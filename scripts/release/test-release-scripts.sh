@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Self-test for scripts/release/*.sh. No network, no Gradle. Prints "PASS n/n" or exits 1.
+# shellcheck disable=SC2319  # "$?" after a compound [ ] && [ ] test is intended (see check())
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,6 +11,7 @@ TOTAL=0
 PASSED=0
 check() { # name, ok(0/1)
   TOTAL=$((TOTAL + 1))
+  [ -z "${KSTEP_TEST_VERBOSE:-}" ] || echo "check: $1" >&2
   if [ "$2" -eq 0 ]; then PASSED=$((PASSED + 1)); else echo "FAIL: $1" >&2; fi
 }
 # expect_rc <name> <expected-rc> <cmd...>
@@ -760,11 +762,176 @@ contains "$WORK/out" "state=absent"; check "image-state reports absent" $?
 STUB_MODE=denied expect_rc "image-state auth error is not absent" 1 st
 expect_rc "image-state rejects a malformed revision" 2 bash "$IS" ghcr.io/x/y:1.0.0 abc
 
+# ---- build-deb (zips built with python3; negative cases run everywhere, the build needs dpkg-deb) ----------
+if command -v python3 >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
+  BD="$HERE/build-deb.sh"
+  # mkdebzip <out.zip> <version> [flags...]: slip abs symlink extra tk runtime so3 nobridge nolauncher dup macl noelf wrongjar wrongroot
+  mkdebzip() {
+    local out="$1" ver="$2"; shift 2
+    python3 -I -W ignore - "$out" "$ver" "$@" <<'PY'
+import sys, zipfile
+out, ver, flags = sys.argv[1], sys.argv[2], set(sys.argv[3:])
+root = "kstep-%s-linux-x86-64-native" % ver
+if "wrongroot" in flags: root = "kstep-9.9.9-linux-x86-64-native"
+elf = b"\x7fELF\x02\x01\x01" + b"\0" * 11 + b"\x3e\x00" + b"\0" * 32
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    def add(n, d=b"x", mode=0o100644):
+        i = zipfile.ZipInfo(n); i.external_attr = mode << 16; z.writestr(i, d)
+    plat = "macos-aarch64" if "macl" in flags else "linux-x86-64"
+    if "nolauncher" not in flags:
+        add(root + "/bin/kstep", ('#!/bin/sh\nif [ "$PLATFORM" != "%s" ]; then exit 2; fi\n' % plat).encode(), 0o100755)
+    add(root + "/lib/kstep-cli-%s.jar" % ("9.9.9" if "wrongjar" in flags else ver))
+    add(root + "/NATIVE-README.txt"); add(root + "/LICENSE", b"Apache License\n\nText\n"); add(root + "/NOTICE")
+    if "nobridge" not in flags:
+        add(root + "/lib/native/linux-x86-64/libkstep_occt_bridge.so", b"notelf" if "noelf" in flags else elf)
+        add(root + "/lib/native/linux-x86-64/libkstep_planegcs_bridge.so", elf)
+    if "extra" in flags: add(root + "/evil.sh")
+    if "slip" in flags: add("../escape")
+    if "abs" in flags: add("/etc/evil")
+    if "symlink" in flags: add(root + "/lib/link", b"/etc/passwd", 0o120777)
+    if "tk" in flags: add(root + "/lib/native/linux-x86-64/libTKernel.so.7.9")
+    if "runtime" in flags: add(root + "/runtime/bin/java")
+    if "so3" in flags: add(root + "/lib/native/linux-x86-64/libthird.so")
+    if "dup" in flags: add(root + "/NOTICE")
+PY
+  }
+  mkdir -p "$WORK/bd-ok" "$WORK/bd-out"
+  BZ="$WORK/bd-ok/kstep-0.6.0-linux-x86-64-native.zip"
+  mkdebzip "$BZ" 0.6.0
+  expect_rc "build-deb: no arguments" 2 bash "$BD"
+  expect_rc "build-deb: two arguments" 2 bash "$BD" "$BZ" 0.6.0
+  expect_rc "build-deb: four arguments" 2 bash "$BD" "$BZ" 0.6.0 "$WORK/bd-out" extra
+  for bad in '0.6.0;touch '"$WORK"'/pwned' '0.6.0$(touch '"$WORK"'/pwned)' $'0.6.0\n' v0.6.0 01.0.0 0.6.0-rc1 "" "0.6.0 "; do
+    expect_rc "build-deb rejects version [$bad]" 2 bash "$BD" "$BZ" "$bad" "$WORK/bd-out"
+  done
+  [ ! -e "$WORK/pwned" ]; check "build-deb: no command injection through the version" $?
+  expect_rc "build-deb: zip name does not match the version" 2 bash "$BD" "$BZ" 0.6.1 "$WORK/bd-out"
+  expect_rc "build-deb: missing out-dir" 2 bash "$BD" "$BZ" 0.6.0 "$WORK/does-not-exist"
+  SOURCE_DATE_EPOCH=abc expect_rc "build-deb: SOURCE_DATE_EPOCH=abc" 2 bash "$BD" "$BZ" 0.6.0 "$WORK/bd-out"
+  expect_rc "build-deb: missing zip" 2 bash "$BD" "$WORK/bd-ok/kstep-0.6.1-linux-x86-64-native.zip" 0.6.1 "$WORK/bd-out"
+  for flag in extra slip abs symlink tk runtime so3 nobridge nolauncher dup macl noelf wrongjar wrongroot; do
+    mkdir -p "$WORK/bd-$flag" "$WORK/bd-o-$flag"
+    mkdebzip "$WORK/bd-$flag/kstep-0.6.0-linux-x86-64-native.zip" 0.6.0 "$flag"
+    expect_rc "build-deb rejects [$flag]" 1 bash "$BD" "$WORK/bd-$flag/kstep-0.6.0-linux-x86-64-native.zip" 0.6.0 "$WORK/bd-o-$flag"
+    [ -z "$(ls -A "$WORK/bd-o-$flag")" ]; check "build-deb leaves nothing behind for [$flag]" $?
+  done
+else
+  echo "note: python3/unzip missing, skipping build-deb tests" >&2
+fi
+
+# ---- build-deb / verify-deb happy path and negatives (need dpkg-deb, md5sum and GNU touch/date: Debian/Ubuntu) ----
+VD="$HERE/verify-deb.sh"
+if command -v python3 >/dev/null 2>&1 && command -v dpkg-deb >/dev/null 2>&1 && command -v md5sum >/dev/null 2>&1 \
+  && date -d @0 >/dev/null 2>&1; then
+  mkdir -p "$WORK/hp1" "$WORK/hp2"
+  SOURCE_DATE_EPOCH=1700000000 expect_rc "build-deb happy path" 0 bash "$BD" "$BZ" 0.6.0 "$WORK/hp1"
+  GOOD="$WORK/hp1/kstep_0.6.0_amd64.deb"
+  [ -f "$GOOD" ]; check "build-deb wrote kstep_0.6.0_amd64.deb" $?
+  expect_rc "verify-deb accepts the built package" 0 bash "$VD" "$GOOD" 0.6.0
+  SOURCE_DATE_EPOCH=1700000000 bash "$BD" "$BZ" 0.6.0 "$WORK/hp2" >/dev/null 2>&1
+  [ "$(sha256sum "$GOOD" | cut -d' ' -f1)" = "$(sha256sum "$WORK/hp2/kstep_0.6.0_amd64.deb" | cut -d' ' -f1)" ]
+  check "build-deb is reproducible with a fixed SOURCE_DATE_EPOCH" $?
+  expect_rc "checksum.sh on the .deb" 0 bash "$HERE/checksum.sh" "$GOOD"
+  grep -qE '^[0-9a-f]{64}  kstep_0\.6\.0_amd64\.deb$' "$GOOD.sha256"; check "the .deb checksum has the sha256sum format" $?
+  expect_rc "verify-deb rejects a wrong version argument" 2 bash "$VD" "$GOOD" 0.6.1
+  cp "$GOOD" "$WORK/kstep_0.6.1_amd64.deb"
+  expect_rc "verify-deb rejects a file name with another version" 2 bash "$VD" "$WORK/kstep_0.6.1_amd64.deb" 0.6.0
+  # mutate <name> <shell-snippet run inside the unpacked tree>: rebuild the package and verify it fails
+  mutate() {
+    local name="$1" snippet="$2" t="$WORK/mut-$1"
+    rm -rf "$t"; mkdir -p "$t/out"
+    dpkg-deb -R "$GOOD" "$t/tree"
+    ( cd "$t/tree" && eval "$snippet" )
+    dpkg-deb --root-owner-group -Zxz -b "$t/tree" "$t/out/kstep_0.6.0_amd64.deb" >/dev/null 2>&1
+    expect_rc "verify-deb rejects [$name]" 1 bash "$VD" "$t/out/kstep_0.6.0_amd64.deb" 0.6.0
+  }
+  mutate wrong-version "sed -i 's/^Version: .*/Version: 0.6.1/' DEBIAN/control"
+  mutate wrong-package "sed -i 's/^Package: .*/Package: other/' DEBIAN/control"
+  mutate wrong-arch "sed -i 's/^Architecture: .*/Architecture: arm64/' DEBIAN/control"
+  mutate no-occt-depends "sed -i 's/libocct-ocaf-7.9 (>= 7.9.2+dfsg), //; s/, libocct-ocaf-7.9 (>= 7.9.2+dfsg)//' DEBIAN/control"
+  mutate postinst "printf '#!/bin/sh\nexit 0\n' > DEBIAN/postinst && chmod 0755 DEBIAN/postinst"
+  mutate mode-0777 "chmod 0777 usr/lib/kstep/lib/kstep-cli-0.6.0.jar"
+  mutate setuid "chmod 4755 usr/lib/kstep/bin/kstep"
+  mutate etc-file "mkdir -p etc && echo x > etc/foo"
+  mutate wrong-symlink "rm usr/bin/kstep && ln -s /bin/sh usr/bin/kstep"
+  mutate third-so "echo x > usr/lib/kstep/lib/native/linux-x86-64/libthird.so"
+  mutate bundled-occt "echo x > usr/lib/kstep/lib/native/linux-x86-64/libTKernel.so.7.9"
+  mutate no-copyright "rm usr/share/doc/kstep/copyright"
+  mutate bad-md5 "echo tamper >> usr/share/doc/kstep/NOTICE"
+  if [ "$(id -u)" = "0" ]; then
+    t="$WORK/mut-owner"; mkdir -p "$t/out"; dpkg-deb -R "$GOOD" "$t/tree"; chown -R 1234:1234 "$t/tree/usr"
+    dpkg-deb -Zxz -b "$t/tree" "$t/out/kstep_0.6.0_amd64.deb" >/dev/null 2>&1
+    expect_rc "verify-deb rejects [files not owned by root]" 1 bash "$VD" "$t/out/kstep_0.6.0_amd64.deb" 0.6.0
+  fi
+else
+  echo "SKIP: build-deb/verify-deb happy path and negatives need dpkg-deb, GNU date/touch (run in ubuntu:26.04, see docs/building.adoc)" >&2
+fi
+expect_rc "verify-deb: usage" 2 bash "$VD"
+expect_rc "verify-deb: invalid version" 2 bash "$VD" "$WORK/none.deb" '0.6.0;x'
+
+# ---- apt-payload ----------------------------------------------------------------------------------------------
+AP="$HERE/apt-payload.sh"
+if command -v jq >/dev/null 2>&1; then
+  mkdir -p "$WORK/ap"
+  printf 'debian-package-bytes' > "$WORK/ap/kstep_0.6.0_amd64.deb"
+  bash "$HERE/checksum.sh" "$WORK/ap/kstep_0.6.0_amd64.deb" >/dev/null
+  expect_rc "apt-payload happy path" 0 bash "$AP" "$WORK/ap" 0.6.0 kstep-lang/kSTEP
+  [ "$(jq -r '.deb.name' "$WORK/out")" = "kstep_0.6.0_amd64.deb" ]; check "apt-payload deb.name" $?
+  [ "$(jq -r '.tag' "$WORK/out")" = "v0.6.0" ]; check "apt-payload tag" $?
+  [ "$(jq -r '.deb.url' "$WORK/out")" = "https://github.com/kstep-lang/kSTEP/releases/download/v0.6.0/kstep_0.6.0_amd64.deb" ]; check "apt-payload deb.url" $?
+  [ "$(jq -r '.deb.sha256' "$WORK/out")" = "$(cut -d' ' -f1 "$WORK/ap/kstep_0.6.0_amd64.deb.sha256")" ]; check "apt-payload deb.sha256" $?
+  cp -r "$WORK/ap" "$WORK/ap-bad"; printf 'tampered' > "$WORK/ap-bad/kstep_0.6.0_amd64.deb"
+  expect_rc "apt-payload rejects a checksum mismatch" 1 bash "$AP" "$WORK/ap-bad" 0.6.0 kstep-lang/kSTEP
+  cp -r "$WORK/ap" "$WORK/ap-other"; sed -i.bak 's/kstep_0.6.0_amd64.deb/other.deb/' "$WORK/ap-other/kstep_0.6.0_amd64.deb.sha256"
+  expect_rc "apt-payload rejects a .sha256 that names another file" 1 bash "$AP" "$WORK/ap-other" 0.6.0 kstep-lang/kSTEP
+  expect_rc "apt-payload rejects a missing .deb" 1 bash "$AP" "$WORK" 0.6.0 kstep-lang/kSTEP
+  expect_rc "apt-payload rejects an invalid version" 2 bash "$AP" "$WORK/ap" '0.6.0;x' kstep-lang/kSTEP
+  expect_rc "apt-payload rejects an invalid repository" 2 bash "$AP" "$WORK/ap" 0.6.0 'a/b;c'
+  expect_rc "apt-payload usage" 2 bash "$AP" "$WORK/ap"
+else
+  echo "note: jq missing, skipping apt-payload tests" >&2
+fi
+
 # ---- release.yml invariants ------------------------------------------------------------------
+# ---- Depends drift-check helpers (literal matching, ldd line parsing) ----
+. "$HERE/deb-drift-lib.sh"
+DEP='openjdk-21-jre-headless | java-runtime-headless (>= 21), libc6 (>= 2.39), libstdc++6, libgcc-s1, libocct-foundation-7.9t64'
+depends_has_pkg "$DEP" libstdc++6; check "drift: libstdc++6 found literally in Depends" $?
+depends_has_pkg "$DEP" libocct-foundation-7.9t64; check "drift: libocct-foundation-7.9t64 found (dots literal)" $?
+depends_has_pkg "$DEP" java-runtime-headless; check "drift: alternative java-runtime-headless found" $?
+depends_has_pkg "$DEP" libc6; check "drift: version constraint stripped (libc6)" $?
+! depends_has_pkg "$DEP" libstdcxx6; check "drift: no regex wildcard match for +" $?
+! depends_has_pkg "$DEP" libocct-foundation-7X9t64; check "drift: dot is not a wildcard" $?
+! depends_has_pkg "$DEP" libgcc; check "drift: no substring match" $?
+! depends_has_pkg "libc6, libgcc-s1" libstdc++6; check "drift: missing package is reported absent" $?
+LDD_OUT=$'\tlinux-vdso.so.1 (0x00007ffd)\n\tlibstdc++.so.6 => /lib/x86_64-linux-gnu/libstdc++.so.6 (0x0000)\n\t/lib64/ld-linux-x86-64.so.2 (0x0000)\n\tlibm.so.6 => not found'
+[ "$(printf '%s\n' "$LDD_OUT" | ldd_resolve libstdc++.so.6)" = "/lib/x86_64-linux-gnu/libstdc++.so.6" ]; check "drift: ldd '=>' line resolved" $?
+[ "$(printf '%s\n' "$LDD_OUT" | ldd_resolve ld-linux-x86-64.so.2)" = "/lib64/ld-linux-x86-64.so.2" ]; check "drift: ldd loader line without '=>' resolved" $?
+[ -z "$(printf '%s\n' "$LDD_OUT" | ldd_resolve libm.so.6)" ]; check "drift: 'not found' is not resolved" $?
+[ -z "$(printf '%s\n' "$LDD_OUT" | ldd_resolve libz.so.1)" ]; check "drift: unknown library is not resolved" $?
+DPKG_DIV=$'diversion by libc6 from: /lib64/ld-linux-x86-64.so.2\ndiversion by libc6 to: /lib64/ld-linux-x86-64.so.2.usr-is-merged\nlibc6:amd64: /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2'
+[ "$(printf '%s\n' "$DPKG_DIV" | dpkg_owner_pkg)" = "libc6" ]; check "drift: dpkg -S diversion lines skipped, owner is libc6" $?
+[ "$(printf '%s\n' "$DPKG_DIV" | head -n 2 | dpkg_owner_pkg)" = "" ]; check "drift: diversion-only output yields no owner" $?
+[ "$(printf 'libstdc++6:amd64: /lib/x86_64-linux-gnu/libstdc++.so.6\n' | dpkg_owner_pkg)" = "libstdc++6" ]; check "drift: arch qualifier and '+' in name handled" $?
+[ "$(printf 'kstep: /usr/bin/kstep\n' | dpkg_owner_pkg)" = "kstep" ]; check "drift: plain owner line" $?
+[ -z "$(printf 'dpkg-query: no path found matching pattern /x\n' | dpkg_owner_pkg)" ]; check "drift: no owner -> empty" $?
+
 WF="$HERE/../../.github/workflows/release.yml"
 if [ -f "$WF" ]; then
   ! grep -q -- '--target occt' "$WF"; check "release.yml never builds the occt target (OCCT is not distributed)" $?
   ! grep -qE 'docker/(login|build-push)-action' "$WF"; check "release.yml uses no docker login/build-push action (no token in third-party code)" $?
+  [ "$(grep -vE '^ *#' "$WF" | grep -c 'contents: write')" = "1" ]; check "release.yml has exactly one contents: write" $?
+  # No ${{ }} expression may appear inside a run: block (injection); expressions belong in env:.
+  awk '/^ *run: *[|>]?-?$/ {inrun=1; ind=match($0,/[^ ]/); next}
+       /^ *run: / {if ($0 ~ /\$\{\{/) bad=1; next}
+       inrun { if ($0 ~ /^ *$/) next; cur=match($0,/[^ ]/); if (cur<=ind) inrun=0; else if ($0 ~ /\$\{\{/) bad=1 }
+       END {exit bad}' "$WF"; check "release.yml has no \${{ }} expression inside a run: block" $?
+  ! grep -E '^ *-? *uses: ' "$WF" | grep -vqE '@[0-9a-f]{40}( |$)'; check "every action in release.yml is pinned to a 40-character SHA" $?
+  [ "$(grep -c 'secrets.APT_DISPATCH_TOKEN' "$WF")" = "2" ]; check "APT_DISPATCH_TOKEN is used exactly twice (gate and dispatch step)" $?
+  awk '/^  deb:/ {f=1; next} /^  [a-z-]+:$/ {f=0} f && /contents: read/ {ok=1} END {exit !ok}' "$WF"; check "job deb has contents: read" $?
+  awk '/^  deb:/ {f=1; next} /^  [a-z-]+:$/ {f=0} f && /contents: write/ {bad=1} END {exit bad}' "$WF"; check "job deb has no write permission" $?
+  grep -q 'kstep_\${VERSION}_amd64' "$WF"; check "release.yml writes the package name as \${VERSION}_amd64 (not \$VERSION_amd64)" $?
+  ! grep -qE 'kstep_\$VERSION_amd64|kstep_\$\{\{ *needs' "$WF"; check "release.yml has no \$VERSION_amd64 pitfall" $?
 fi
 
 echo "PASS $PASSED/$TOTAL"

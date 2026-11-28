@@ -320,3 +320,23 @@ brew install --formula kstep-local/verify/kstep && brew test kstep-local/verify/
 brew linkage kstep-local/verify/kstep && brew audit --strict --formula kstep-local/verify/kstep
 brew uninstall --formula kstep-local/verify/kstep && brew untap kstep-local/verify   # clean up
 ----
+
+== Building — Debian package (local)
+
+The package (ADR-0102) is assembled from a *Linux* native archive with `scripts/release/build-deb.sh`, which needs `dpkg-deb`, so on
+macOS run it in an `ubuntu:26.04` container. The archive must be the Linux one (`kstep-<version>-linux-x86-64-native.zip`, built
+on Linux with `-Pkstep.occt.require=true`); a macOS archive is refused.
+
+[source,bash]
+----
+export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock   # Colima
+docker run --rm -v "$PWD:/w:ro" -v "$HOME/kstep-deb:/s" ubuntu:26.04 bash -c '
+  apt-get update && apt-get install -y --no-install-recommends unzip
+  SOURCE_DATE_EPOCH=$(date +%s) bash /w/scripts/release/build-deb.sh /s/kstep-<version>-linux-x86-64-native.zip <version> /s/out'
+# verify, statically and by installing (clean container, as root):
+#   bash scripts/release/verify-deb.sh --require-lintian --install --fixture <kts> /s/out/kstep_<version>_amd64.deb <version>
+----
+
+Mount only paths below the home directory under Colima. Under QEMU amd64 emulation `tar` cannot extract (ENOSYS), so `lintian` and
+the md5sums check cannot run there; `KSTEP_VERIFY_NO_EXTRACT=1` skips them loudly. The installation itself works, because `dpkg`
+extracts without `tar`.

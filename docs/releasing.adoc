@@ -29,6 +29,11 @@ The workflow has several jobs with separated rights:
 | `contents: write`
 | Re-validates the tag, checks the checksum, then creates or updates the GitHub release with the
   `gh` CLI. It checks out and runs no repository code.
+| `deb`
+| `contents: read`
+| Gate before `publish` (ADR-0102). Builds `kstep_<version>_amd64.deb` from the verified linux-x86-64 native archive (`build-deb.sh`,
+  `SOURCE_DATE_EPOCH` = commit time of the tag) and installs it in a clean `ubuntu:26.04` amd64 container (`verify-deb.sh --install`,
+  `lintian`, Depends drift check). Skipped for tags without native archive support.
 | `docker-build`
 | `contents: read`
 | Gate before `publish`, also in a dry run (ADR-0101). Builds the JVM-only image from the verified zip for linux/amd64 (full
@@ -40,6 +45,10 @@ The workflow has several jobs with separated rights:
   directly before the push, skips an existing tag with the same revision, fails on a different one, pushes
   `ghcr.io/kstep-lang/kstep-cli:<version>` (and `latest` only for a major version of 1 or more) and logs out. The only job with
   `packages: write`.
+| `apt-repo`
+| `contents: read`
+| Runs after `publish`, only with the secret `APT_DISPATCH_TOKEN` (otherwise a notice). Downloads the published `.deb`, checks it
+  and dispatches `kstep-release` to `kstep-lang/apt`. Can never fail the release.
 | `maven-central`
 | `contents: read`
 | Runs after `publish`, only when the four Maven Central secrets exist. Publishes the twelve library
@@ -216,6 +225,38 @@ The Windows bucket lives in its own repository, `kstep-lang/scoop-kstep` (create
 `kstep-cli-<version>.zip` and needs `java/temurin21-jre`; the updater workflow runs on a six-hour cron and reads the release list
 itself (kSTEP sends nothing), so all releases of the 0.x series, which are pre-releases, are found. Windows has no geometry and the
 bucket has never been run on Windows. See the README of the bucket.
+
+== Debian package and the APT repository (ADR-0102)
+
+*Flow.* The job `deb` builds `kstep_<version>_amd64.deb` and proves in a clean container that it installs, runs and removes cleanly;
+`publish` attaches it (and its `.sha256`) to the release; `apt-repo` then dispatches `kstep-release` with `{version, tag, deb:{name,url,
+sha256}}` to `kstep-lang/apt`, whose workflow `publish.yml` rebuilds the signed `reprepro` repository (suite `resolute`, amd64) for the
+five most recent releases and deploys it to GitHub Pages. The `.deb` is for Ubuntu 26.04 amd64 only. No RPM is built (ADR-0102).
+
+*One-time setup (manual, by the maintainer; nothing of this exists yet).*
+
+. Create the repository `kstep-lang/apt` from the local `apt-kstep` (default branch `master`).
+. Create a dedicated GPG signing key with an expiry date, add the secrets `APT_GPG_PRIVATE_KEY` (and `APT_GPG_PASSPHRASE`) to `kstep-lang/apt`.
+. Enable Pages (source: GitHub Actions) there. A custom domain is optional and undecided: set the variable `APT_CNAME` and the DNS entry,
+  and `APT_BASE_URL` for `verify.yml`.
+. Create a fine-grained token with Contents read/write on `kstep-lang/apt` only and store it as `APT_DISPATCH_TOKEN` in `kstep-lang/kSTEP`.
+. Run `publish.yml` once by hand after the first release that carries a `.deb`, then `verify.yml`.
+
+*Manual fallback.* If the dispatch failed: `gh workflow run publish.yml -R kstep-lang/apt -f releases=5`. Re-run a release (`--clobber`)
+only before its first APT publish: the rebuilt `.deb` differs, and clients that cached the index would see a hash mismatch; after that,
+bump the patch version.
+
+*Local checks* (the happy paths need `dpkg-deb`, so run them in the container):
+
+[source,bash]
+----
+export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock   # Colima
+docker run --rm -v "$PWD:/w" -w /w ubuntu:26.04 bash -c 'apt-get update && apt-get install -y --no-install-recommends \
+  unzip zip python3 jq lintian file && bash scripts/release/test-release-scripts.sh'
+----
+
+Because `v0.5.0` has no native archive, neither a dry run nor a push of that tag exercises `deb` or `apt-repo`; they first run with
+the next release tag.
 
 == Native runtime archive (local build)
 

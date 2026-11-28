@@ -1,0 +1,168 @@
+= ADR-0102: Debian package and APT repository (Welle DIST-3)
+:toc:
+
+== Status
+
+Accepted except for the open decisions below. Implemented on a feature branch (Welle DIST-3). Extends ADR-0025 (release pipeline),
+ADR-0100 (native archives, Homebrew tap) and ADR-0101 (container image, Scoop bucket). Scope: `.github/workflows/release.yml`,
+`scripts/release/` (`build-deb.sh`, `verify-deb.sh`, `apt-payload.sh`, `deb-depends.txt`, `test-release-scripts.sh`) and the new
+repository `kstep-lang/apt` (created locally as `apt-kstep`, not on GitHub). No Kotlin logic, no database, so no migration and no new
+error code. `NOTICE` is unchanged: the package ships the same files as the native archive, and the archive's `NOTICE` already covers them.
+
+*What is verified and what is not.* See <<Measured results>> for the exact runs. In short: the scripts and their self-test (including
+real `dpkg-deb` and `lintian` runs in `ubuntu:26.04`), the workflow with `actionlint` and `yamllint`, and an installation of the package
+in a clean `ubuntu:26.04` container for linux/amd64 (emulated on Apple Silicon, with stub bridge libraries). *Not verified:* the jobs
+`deb` and `apt-repo` and the repository workflows on GitHub (they have never run; `v0.5.0` has no native archive, so even a dry run
+on that tag skips them), `occt: available` from an installed package, `reprepro` and the GPG signature with a real key, GitHub Pages,
+DNS, and every other distribution.
+
+== Context
+
+Ubuntu users can install the native archive by hand, but that needs unpacking, OCCT and a JDK by hand. A `.deb` lets `apt` resolve them.
+Facts that shaped the decisions:
+
+* The Linux bridge is built on Ubuntu 26.04 and linked against its OCCT 7.9.2 and glibc (DT_RPATH `/usr/lib/x86_64-linux-gnu`,
+  ADR-0100 D4). OCCT is not distributed by kSTEP (ADR-0005, ADR-0100 D3) and neither is a Java runtime.
+* The launcher resolves symbolic links, so `/usr/bin/kstep` can be a plain relative symlink; it uses `JAVA_HOME` or `java` on `PATH`
+  and does not check the version (JDK 21 or newer is needed).
+* OpenJDK 25 `Provides: java-runtime-headless (= 25)` only, not `java21-runtime-headless`. `default-jre-headless` is Java 25 on 26.04.
+* Every kSTEP release is a pre-release (0.x) and none is "latest".
+
+The runtime packages were derived on `ubuntu:26.04` by installing them and running `dpkg -S` on every `-lTK*` library named in
+`kstep-geometry/build.gradle.kts`:
+
+[cols="2,3"]
+|===
+| Package | Libraries
+
+| `libocct-foundation-7.9` | TKernel, TKMath
+| `libocct-modeling-data-7.9` | TKBRep, TKG2d, TKG3d, TKGeomBase
+| `libocct-modeling-algorithms-7.9` | TKBO, TKFillet, TKGeomAlgo, TKMesh, TKPrim, TKTopAlgo, TKOffset
+| `libocct-data-exchange-7.9` | TKDE, TKDESTEP, TKXCAF, TKXSBase
+| `libocct-ocaf-7.9` | TKCAF, TKCDF, TKLCAF
+| `libc6` | libc.so.6, libm.so.6, ld-linux-x86-64.so.2
+| `libstdc++6` | libstdc++.so.6
+| `libgcc-s1` | libgcc_s.so.1
+|===
+
+These are the same five OCCT packages as in the `occt` target of the `Dockerfile` (ADR-0101); the shlibs entry is `(>= 7.9.2+dfsg)`.
+
+== Decision
+
+D1. The package is assembled from the *already verified* `linux-x86-64` native archive with `dpkg-deb` (`build-deb.sh`), no third-party
+tool (no fpm, nfpm, jpackage) and no third-party action. The archive listing is validated before anything is extracted: names must
+lie under the archive root, no `..`, absolute path or backslash, no symlink entry, no duplicate, and only a whitelist of files
+(launcher, jars, the two bridges, three text files). The version must equal the version in the archive name and in
+`lib/kstep-cli-<version>.jar`; the launcher must be the Linux one and the bridges ELF x86-64.
+
+D2. Layout: program under `/usr/lib/kstep` (`bin`, `lib`, `lib/native/linux-x86-64`), `/usr/bin/kstep` a relative symlink to
+`../lib/kstep/bin/kstep`, documentation (`copyright` in DEP-5 format, `NOTICE`, `changelog.gz`) under `/usr/share/doc/kstep`. Every
+entry is `root/root`, directories 0755, files 0644, only the launcher 0755, no setuid/setgid. *No maintainer scripts* and no
+`conffiles`. The package is built with `-Zxz` (the Ubuntu default would be zstd, which older `reprepro` cannot read) and, with a fixed
+`SOURCE_DATE_EPOCH` (the tag's commit time), is byte-for-byte reproducible.
+
+D3. OCCT and the Java runtime are not shipped; they are dependencies from the distribution. `Depends:` is
+`openjdk-21-jre-headless | java-runtime-headless (>= 21)` plus the nine packages in the table above. `libc6`, `libstdc++6` and
+`libgcc-s1` carry no version floor: the suite targets 26.04 only, and any version installable there is at least as new as the build
+environment. Real floors would come from `dpkg-shlibdeps`; `verify-deb.sh --install` prints its output informatively (Q6).
+
+D4. `scripts/release/deb-depends.txt` is the single source of the dependency list (with the provenance of every line). `build-deb.sh`
+writes it into `DEBIAN/control`, `verify-deb.sh` compares the package against it, and the *drift check* in `verify-deb.sh --install`
+proves it is complete in a clean container: `ldd` on both bridges must show no `not found`, and for every `NEEDED` entry
+(`readelf -d`) the owning package (`dpkg -S`, trying `/usr/lib` and `/lib` forms because of usrmerge) must appear in `Depends`.
+
+D5. Only `amd64`, only Ubuntu 26.04: the APT suite is `resolute` (Codename = Suite), not `stable`, so nobody on Ubuntu 24.04 or Debian
+is led to believe the package is installable there.
+
+D6. The repository includes pre-releases on purpose (all of 0.x are pre-releases). This differs from the kUML repository, which
+excludes them.
+
+D7. `apt-repo` (after `publish`) downloads the *published* `.deb` and `.sha256` from the release, checks the checksum, recomputes it
+in `apt-payload.sh`, and only dispatches `kstep-release` to `kstep-lang/apt` with `{version, tag, deb:{name,url,sha256}}`. The
+receiving workflow compares three values: the `.sha256` file, the digest GitHub reports for the asset (when it reports one), and the
+package's own `Package`/`Version`/`Architecture` fields. This protects against transfer errors and swapped assets; it does *not*
+protect against a compromised release, because all three come from the same place. Signing the packages with a key held outside
+GitHub would be needed for that and is not part of this wave.
+
+D8. Secrets: `APT_DISPATCH_TOKEN` (a fine-grained token with Contents read/write on `kstep-lang/apt`, stored in kSTEP) is seen by one
+step; without it the job skips with a notice and cannot fail the release. The signing key (`APT_GPG_PRIVATE_KEY`, optional
+`APT_GPG_PASSPHRASE`) lives only in the repository build job of `kstep-lang/apt`, is imported after the packages were verified into a
+private `GNUPGHOME`, and is deleted in an `always()` step. `pages: write` and `id-token: write` are granted to the deploy job only,
+not workflow-wide (an improvement over the kUML repository). Both `Release.gpg` and `InRelease` are verified, once with the key ring
+and once with only the exported public key.
+
+D9. The job `deb` is a *gate before `publish`*, like `docker-build`: no release without an installable package. It never installs on
+the runner (its preinstalled libraries and `JAVA_HOME` would hide missing dependencies); it installs in a pinned, clean
+`ubuntu:26.04` linux/amd64 container with `lintian --fail-on error`.
+
+== Not decided: RPM
+
+No RPM is built. The bridge is linked against Ubuntu's glibc and OCCT; its `DT_RPATH` is `/usr/lib/x86_64-linux-gnu`, which does not
+exist on Fedora or RHEL (`/usr/lib64`); the OCCT packages are named differently there (`opencascade-*`). Repackaging the same binary
+would be untested and promise more than is proven. Conditions for a later wave: a build leg on Fedora (RPATH `/usr/lib64`, a linkage
+check like `check-native-linkage.sh`), RPM `Requires` derived with `rpm -q --whatprovides`, an installation test in a `fedora:<n>`
+container, and possibly a repository `kstep-lang/rpm` modelled on `kuml-dev/rpm`.
+
+== Platforms and honest limits
+
+* Ubuntu 26.04 amd64 only. Whether it works on Debian, other Ubuntu releases or derivatives is unknown and not claimed.
+* The launcher does not check the Java version. If the default `java` alternative was manually set to Java 17, `kstep` fails to start.
+* Re-running a release with `--clobber` creates a different `.deb` with the same version; clients that cached the old index see a hash
+  mismatch. Re-run only before the first APT publish, otherwise bump the patch version. `reprepro` itself refuses the same version with
+  different content, which is harmless because the repository is rebuilt from scratch on every run.
+* `lintian` warnings are expected and accepted: `unstripped-binary-or-object` (the bridges are deliberately left untouched, they are
+  verified in the `native` job), `binary-without-manpage`, `jar-not-in-usr-share`. Errors fail the build; there is no suppression file.
+* No signature of the packages themselves, no provenance, no SBOM (follow-up).
+* The workflow label `ubuntu-26.04` of the `native` job is a preview label that `actionlint` does not know (older than this wave);
+  `deb` runs on `ubuntu-latest` and the container carries the 26.04 userland.
+* A new `kstep-lang/apt` repository needs a signing key, Pages, optionally DNS (undecided) and the dispatch token before anything works.
+
+== Alternatives rejected
+
+* *Shipping OCCT in the package*: LGPL duties, ADR-0100 D3.
+* *fpm/nfpm or `jpackage`*: a second tool in the supply chain for something `dpkg-deb` does; jpackage would bundle a JVM.
+* *Installing on the runner for the test*: hides missing dependencies.
+* *A `stable` suite*: promises more than the binary can do.
+* *Maintainer scripts* (for example for an alternatives entry): not needed, a symlink does the job and nothing runs as root at install.
+* *Letting the repository job trust the dispatch payload*: it recomputes everything from the release instead.
+
+== Open decisions for the maintainer
+
+* Q1: Domain for the repository (`apt.kstep.dev`) and Pages; until decided the Pages default URL is documented and the `CNAME` file is
+  written only when the variable `APT_CNAME` is set.
+* Q2: Suite name `resolute` (recommended, done) or `stable`.
+* Q3: Repository name `kstep-lang/apt` (local directory `apt-kstep`), unlike `homebrew-kstep`/`scoop-kstep`.
+* Q4: A job in `ci.yml` that builds and installs the package on every push would prove `occt: available` from the `.deb` early; it needs
+  a push and is a separate wave.
+* Q5: The Maintainer field is `Irakli Betchvaia <irakli@betchvaia.de>`, as in the POM, and public in every package.
+* Q6: Version floors for `libc6`, `libstdc++6`, `libgcc-s1` from `dpkg-shlibdeps` after the first real CI run.
+
+== Measured results
+
+See the end of this document for the numbers recorded when the wave was verified.
+
+Recorded on 2026-11-28 on an Apple Silicon Mac (Colima, `ubuntu:26.04` arm64 natively and linux/amd64 under QEMU emulation):
+
+* `scripts/release/test-release-scripts.sh`: on macOS 248/248 (the `dpkg-deb` happy paths are skipped with a loud `SKIP` line); in an
+  `ubuntu:26.04` container with `dpkg-deb`, `lintian`, `jq`, `python3`, `unzip`: 259/259 with no skip. This covers 14 manipulated
+  archives refused by `build-deb.sh`, injection attempts in the version, the happy path, byte-identical rebuilds with a fixed
+  `SOURCE_DATE_EPOCH`, 14 mutated packages refused by `verify-deb.sh` (wrong version/package/architecture, missing OCCT dependency,
+  `postinst`, mode 0777, setuid, foreign path, wrong symlink, third `.so`, bundled `libTK*`, missing copyright, md5 mismatch, owner not
+  root), the `apt-payload.sh` cases and the `release.yml` invariants (one `contents: write`, no expression inside a `run:` block, every
+  action pinned to a SHA, `APT_DISPATCH_TOKEN` used twice, `${VERSION}_amd64` written correctly). `lintian --fail-on error` accepts
+  the built stub package.
+* `shellcheck` on all scripts and workflows of both repositories, `actionlint` and `yamllint` on `release.yml` and the three workflows
+  of `apt-kstep` (the only finding is the `ubuntu-26.04` runner-label warning that predates this wave).
+* *Installation under amd64 emulation.* A package built from the real JVM jars of this build and the real launcher, with *stub bridge
+  libraries* (an ELF header only, 50 bytes), installed in a clean `ubuntu:26.04` linux/amd64 container with `apt-get install`: all
+  dependencies resolved (OCCT 7.9.2+dfsg-4 and OpenJDK 21.0.13 were installed), `/usr/bin/kstep` is the symlink, `kstep --version`
+  without `JAVA_HOME` prints `kstep 0.5.0` (both bridges report `unavailable` because they are stubs), and `apt-get remove` leaves no
+  file behind. Not run there: `lintian` and the md5sums check (QEMU cannot extract with `tar`, ENOSYS; `KSTEP_VERIFY_NO_EXTRACT=1`
+  skips them loudly, CI never sets it), the Depends drift check and the STL render (need the real bridges).
+* `./gradlew clean check --no-build-cache` on the feature branch: BUILD SUCCESSFUL in 13 min 46 s, 4888 tests, 0 failures, 45 skipped
+  (the OCCT/PlaneGCS-gated ones, unchanged by this wave).
+* `apt-kstep` self-test of `fetch-debs.sh`: 23/23 with stubbed `gh` and `dpkg-deb`.
+
+*Not run, and therefore not claimed:* the Depends drift check against the real bridges, `occt: available` from an installed package, a
+Linux native build under emulation (not attempted; the pinned runner build is the proof), `reprepro` with a signing key, GitHub Pages,
+and every job and workflow on GitHub.

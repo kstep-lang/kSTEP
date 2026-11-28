@@ -106,6 +106,11 @@ the link:docs/roadmap.adoc[Roadmap]. Both say what is and is not verified.
 * *Scoop* (prepared, the bucket `kstep-lang/scoop-kstep` is not on GitHub yet and has never been tested on Windows):
   `scoop bucket add java`, `scoop bucket add kstep <bucket-url>`, `scoop install kstep` installs the JVM zip with the Temurin 21 JRE.
   There is no geometry on Windows. The launcher uses `JAVA_HOME` if set, so a `JAVA_HOME` pointing at an older JDK breaks it.
+* *APT* (prepared by ADR-0102, not published; there is no `.deb` in any release and the repository `kstep-lang/apt` is not on GitHub
+  yet): Ubuntu 26.04 on amd64 only. Once published: `curl -fsSL BASE/kstep.gpg | sudo tee /usr/share/keyrings/kstep.gpg >/dev/null`,
+  `echo "deb [signed-by=/usr/share/keyrings/kstep.gpg] BASE resolute main" | sudo tee /etc/apt/sources.list.d/kstep.list`,
+  `sudo apt update && sudo apt install kstep` (`BASE` is the repository address, not decided yet). apt installs OCCT 7.9 and OpenJDK 21
+  from Ubuntu as dependencies. Not for Debian, other Ubuntu releases or arm64; no RPM exists.
 * Not supported: geometry on Windows (the JVM-only CLI through Scoop is prepared but untested) and Intel Macs.
 
 == Quickstart

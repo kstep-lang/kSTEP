@@ -28,8 +28,14 @@ name: Release
 #   linux/amd64 + linux/arm64 and is idempotent (docker-image-state.sh). The local `occt` Dockerfile target is never built here
 #   (OCCT is not distributed). No Docker login or build-and-push action is used: the token never reaches third-party code.
 #   Provenance and SBOM are off (follow-up). The image is built from the Dockerfile of the workflow revision, not of the tag.
+# - Debian package (ADR-0102): job `deb` is a gate before `publish`. It builds kstep_<version>_amd64.deb from the
+#   verified linux-x86-64 native archive (build-deb.sh, dpkg-deb, no third-party tool or action) and installs it in a
+#   clean ubuntu:26.04 container (verify-deb.sh --install: Depends, symlink, `kstep --version` with OCCT/PlaneGCS,
+#   STL render, Depends drift check, removal). The runner itself is never used for the install test: its preinstalled
+#   libraries and JAVA_HOME would hide missing Depends. Job `apt-repo` runs after `publish` and only dispatches
+#   `kstep-release` to kstep-lang/apt (skipped with a notice without APT_DISPATCH_TOKEN; cannot fail the release).
 # - Deliberately NOT pull_request_target. Secrets: the job's github.token, the Maven Central set (one
-#   job) and HOMEBREW_TAP_TOKEN (one step).
+#   job), HOMEBREW_TAP_TOKEN (one step) and APT_DISPATCH_TOKEN (one step).
 on:
   push:
     tags: ['v*.*.*']
@@ -449,6 +455,115 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  deb:
+    name: build + verify Debian package (amd64)
+    needs: [build, native]
+    if: needs.build.outputs.has_native == 'true'
+    # dpkg-deb is architecture independent; the install test runs in a pinned linux/amd64 container.
+    # Fallback if Docker is missing: `container: ubuntu:26.04@sha256:...` and verify-deb.sh --install directly as root.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Re-validate tag and version
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if ! [[ "$TAG" =~ $RE ]] || [ "$VERSION" != "${TAG#v}" ]; then
+            echo "::error::Invalid tag/version from build job."
+            exit 1
+          fi
+
+      - name: Check out release tooling (workflow revision)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+          sparse-checkout: scripts/release
+
+      - name: Check out the tagged source (fixture and commit date only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.build.outputs.tag }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: kstep-tests/src/test/resources/export-box-20x30x40.kstep.kts
+          sparse-checkout-cone-mode: false
+
+      - name: Tag still points at the built commit
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          BUILT_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          COMMIT="$(git -C src rev-parse "refs/tags/$TAG^{commit}" 2>/dev/null || git -C src rev-parse HEAD)"
+          if [ "$COMMIT" != "$BUILT_COMMIT" ]; then
+            echo "::error::Tag $TAG moved since the build job ($BUILT_COMMIT -> $COMMIT); refusing to build."
+            exit 1
+          fi
+
+      - name: Download the verified linux-x86-64 native archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-linux-x86-64
+          path: native
+
+      - name: Build the Debian package
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          (cd native && sha256sum -c "kstep-$VERSION-linux-x86-64-native.zip.sha256")
+          SOURCE_DATE_EPOCH="$(git -C src log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
+          mkdir deb-assets
+          bash tools/scripts/release/build-deb.sh "native/kstep-$VERSION-linux-x86-64-native.zip" "$VERSION" deb-assets
+          bash tools/scripts/release/checksum.sh "deb-assets/kstep_${VERSION}_amd64.deb"
+          ls -l deb-assets
+
+      - name: Show the package
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          {
+            echo '### Debian package'
+            echo '```'
+            dpkg-deb --info "deb-assets/kstep_${VERSION}_amd64.deb"
+            dpkg-deb --contents "deb-assets/kstep_${VERSION}_amd64.deb"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install and verify in a clean ubuntu:26.04 container (amd64)
+        timeout-minutes: 30
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          KSTEP_VERIFY_ALLOW_NO_OCCT: ''
+        run: |
+          # The strict mode must be on: a missing OCCT is a failure here, never a skip.
+          test -z "${KSTEP_VERIFY_ALLOW_NO_OCCT:-}"
+          docker run --rm --platform linux/amd64 -e VERSION \
+            -v "$PWD/deb-assets:/deb:ro" -v "$PWD/tools:/tools:ro" -v "$PWD/src:/src:ro" \
+            ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db \
+            bash -c '
+              set -euo pipefail
+              APT=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30)
+              timeout 300 apt-get "${APT[@]}" update
+              timeout 600 apt-get "${APT[@]}" install -y --no-install-recommends lintian binutils
+              bash /tools/scripts/release/verify-deb.sh --require-lintian --install \
+                --fixture /src/kstep-tests/src/test/resources/export-box-20x30x40.kstep.kts \
+                "/deb/kstep_${VERSION}_amd64.deb" "$VERSION"
+            '
+
+      - name: Upload the Debian package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deb-amd64
+          path: deb-assets/
+          retention-days: 7
+          if-no-files-found: error
+
   docker-build:
     name: build + verify container image (JVM-only)
     needs: build
@@ -526,13 +641,14 @@ jobs:
 
   publish:
     name: publish GitHub release
-    needs: [build, native, docker-build]
-    # `native` and `docker-build` are skipped for tags without native archive support (has_native=false);
+    needs: [build, native, docker-build, deb]
+    # `native`, `docker-build` and `deb` are skipped for tags without native archive support (has_native=false);
     # a failed or cancelled native leg or image build blocks the release. A dry run publishes nothing.
     if: >-
       !cancelled() && needs.build.result == 'success' &&
       (needs.native.result == 'success' || (needs.native.result == 'skipped' && needs.build.outputs.has_native == 'false')) &&
       (needs.docker-build.result == 'success' || (needs.docker-build.result == 'skipped' && needs.build.outputs.has_native == 'false')) &&
+      (needs.deb.result == 'success' || (needs.deb.result == 'skipped' && needs.build.outputs.has_native == 'false')) &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false))
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -554,6 +670,13 @@ jobs:
           merge-multiple: true
           path: release-assets
 
+      - name: Download Debian package
+        if: needs.build.outputs.has_native == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: deb-amd64
+          path: release-assets
+
       - name: Re-validate tag and verify checksum
         env:
           TAG: ${{ needs.build.outputs.tag }}
@@ -569,7 +692,7 @@ jobs:
           cd release-assets
           sha256sum -c "kstep-cli-$VERSION.zip.sha256"
           # Only known file names may be released (a stray artifact must not slip into the release).
-          NRE="^(RELEASE_NOTES\\.md|kstep-cli-$VERSION\\.zip(\\.sha256)?|kstep-$VERSION-(linux-x86-64|macos-aarch64)-native\\.zip(\\.sha256)?)$"
+          NRE="^(RELEASE_NOTES\\.md|kstep-cli-$VERSION\\.zip(\\.sha256)?|kstep-$VERSION-(linux-x86-64|macos-aarch64)-native\\.zip(\\.sha256)?|kstep_${VERSION}_amd64\\.deb(\\.sha256)?)$"
           for f in *; do
             [[ "$f" =~ $NRE ]] || { echo "::error::unexpected file in the release assets: $f"; exit 1; }
           done
@@ -579,6 +702,9 @@ jobs:
             done
             NATIVE_ZIPS=(kstep-*-native.zip)
             [ "${#NATIVE_ZIPS[@]}" = "2" ] || { echo "::error::expected exactly two native archives"; exit 1; }
+            sha256sum -c "kstep_${VERSION}_amd64.deb.sha256"
+            DEBS=(kstep_*_amd64.deb)
+            [ "${#DEBS[@]}" = "1" ] || { echo "::error::expected exactly one Debian package"; exit 1; }
           fi
 
       - name: Tag still points at the built commit
@@ -607,6 +733,9 @@ jobs:
           NOTES="release-assets/RELEASE_NOTES.md"
           FILES=("$ZIP" "$SUM")
           for f in release-assets/kstep-"$VERSION"-*-native.zip release-assets/kstep-"$VERSION"-*-native.zip.sha256; do
+            [ -f "$f" ] && FILES+=("$f")
+          done
+          for f in "release-assets/kstep_${VERSION}_amd64.deb" "release-assets/kstep_${VERSION}_amd64.deb.sha256"; do
             [ -f "$f" ] && FILES+=("$f")
           done
           ERR="$(mktemp)"
@@ -878,6 +1007,104 @@ jobs:
             cat payload.json
             echo '```'
             echo 'Manual alternative: `gh workflow run update-formula.yml -R kstep-lang/homebrew-kstep -f version=<v> -f macos_sha256=<sha> -f linux_sha256=<sha>`'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  apt-repo:
+    name: update the APT repository
+    needs: [build, publish]
+    if: needs.publish.result == 'success' && needs.build.outputs.has_native == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Dispatch only. Failing here never invalidates the release: it is idempotent and the repository can be
+    # rebuilt by hand (see docs/releasing.adoc).
+    permissions:
+      contents: read
+    steps:
+      - name: Detect the APT dispatch token
+        id: gate
+        env:
+          HAS_TOKEN: ${{ secrets.APT_DISPATCH_TOKEN != '' }}
+        run: |
+          if [ "$HAS_TOKEN" = "true" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::APT_DISPATCH_TOKEN not set, skipping the APT repository update"
+          fi
+
+      - name: Re-validate tag and version, tag still on the built commit
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+          BUILT_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if ! [[ "$TAG" =~ $RE ]] || [ "$VERSION" != "${TAG#v}" ]; then
+            echo "::error::Invalid tag/version from build job."
+            exit 1
+          fi
+          COMMIT="$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)"
+          if [ "$COMMIT" != "$BUILT_COMMIT" ]; then
+            echo "::error::Tag $TAG moved since the build job; refusing to update the APT repository."
+            exit 1
+          fi
+
+      - name: Check out release tooling (workflow revision)
+        if: steps.gate.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+          sparse-checkout: scripts/release
+
+      - name: Download the published package and verify it
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # The real release content, not the workflow artifact: this is what apt will serve.
+          mkdir assets
+          gh release download "$TAG" -p "kstep_${VERSION}_amd64.deb" -p "kstep_${VERSION}_amd64.deb.sha256" -D assets
+          cd assets
+          sha256sum -c "kstep_${VERSION}_amd64.deb.sha256"
+
+      - name: Build the payload
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bash tools/scripts/release/apt-payload.sh assets "$VERSION" "$GH_REPO" > payload.json
+
+      - name: Dispatch the APT repository update
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.APT_DISPATCH_TOKEN }}
+        run: |
+          # The only step that sees the dispatch token. No set -x; errors are shown without the response body.
+          if ! jq -n --slurpfile p payload.json '{event_type: "kstep-release", client_payload: $p[0]}' \
+            | gh api repos/kstep-lang/apt/dispatches --method POST --input - >/dev/null 2>dispatch.err; then
+            echo "::error::The APT dispatch failed; rebuild the repository by hand (docs/releasing.adoc)."
+            head -c 300 dispatch.err | sed -E 's/(token|Bearer) [A-Za-z0-9_-]+/\1 ***/g' >&2
+            exit 1
+          fi
+
+      - name: Summary
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          # shellcheck disable=SC2016  # the backticks are Markdown, not command substitution
+          {
+            echo '### APT repository'
+            echo 'Dispatched `kstep-release` to kstep-lang/apt with:'
+            echo '```json'
+            cat payload.json
+            echo '```'
+            echo 'Manual alternative: `gh workflow run publish.yml -R kstep-lang/apt`'
           } >> "$GITHUB_STEP_SUMMARY"
 
   docker-publish:

@@ -1,0 +1,22 @@
+# Debian Depends of the kstep package (ADR-0102), one dependency per line; '#' starts a comment.
+# Single source of truth: build-deb.sh writes it into DEBIAN/control, verify-deb.sh compares the
+# built package against it and the CI drift check (ldd / NEEDED / dpkg -S) proves it is complete.
+# Derived on ubuntu:26.04 (resolute) by `dpkg -S` of every -lTK* library of kstep-geometry/build.gradle.kts.
+# Launcher needs JDK 21+; openjdk-25-jre-headless provides java-runtime-headless (= 25) only, hence the alternative.
+openjdk-21-jre-headless | java-runtime-headless (>= 21)
+# TKernel, TKMath
+libocct-foundation-7.9 (>= 7.9.2+dfsg)
+# TKBRep, TKG2d, TKG3d, TKGeomBase
+libocct-modeling-data-7.9 (>= 7.9.2+dfsg)
+# TKBO, TKFillet, TKGeomAlgo, TKMesh, TKPrim, TKTopAlgo, TKOffset
+libocct-modeling-algorithms-7.9 (>= 7.9.2+dfsg)
+# TKDE, TKDESTEP, TKXCAF, TKXSBase
+libocct-data-exchange-7.9 (>= 7.9.2+dfsg)
+# TKCAF, TKCDF, TKLCAF
+libocct-ocaf-7.9 (>= 7.9.2+dfsg)
+# libc.so.6, libm.so.6, ld-linux-x86-64.so.2 (no lower bound, see ADR-0102)
+libc6
+# libstdc++.so.6
+libstdc++6
+# libgcc_s.so.1
+libgcc-s1

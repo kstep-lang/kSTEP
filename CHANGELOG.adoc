@@ -9,6 +9,18 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Release pipeline prepared for a Debian package and an APT repository (Welle DIST-3, ADR-0102). New `build-deb.sh` (builds
+  `kstep_<version>_amd64.deb` with `dpkg-deb` from the verified linux-x86-64 native archive; validates the archive listing first;
+  reproducible with `SOURCE_DATE_EPOCH`), `verify-deb.sh` (control data, modes, owners, no maintainer scripts, md5sums, `lintian`, and with
+  `--install` a real installation, `kstep --version`, a Depends drift check via `ldd`/`readelf`/`dpkg -S`, and removal),
+  `apt-payload.sh`, and `deb-depends.txt` as the single source of the dependencies (five OCCT 7.9 packages, OpenJDK 21 or newer, libc6,
+  libstdc++6, libgcc-s1). `release.yml` gets a gate job `deb` (builds the package and installs it in a clean `ubuntu:26.04` amd64
+  container) and a job `apt-repo` that only dispatches `kstep-release` to `kstep-lang/apt` after the release (skipped without
+  `APT_DISPATCH_TOKEN`). New repository `kstep-lang/apt` (suite `resolute`, amd64, `reprepro`, GPG-signed, GitHub Pages, includes
+  pre-releases), created locally only. Not released and not run on GitHub: the jobs `deb`/`apt-repo` and the repository workflows
+  never ran, nothing is published, no signing key exists. Ubuntu 26.04 amd64 only; no RPM (see the ADR for why). Verified locally: the
+  scripts with their self-test (including real `dpkg-deb` and `lintian` in `ubuntu:26.04`), the workflows with `actionlint`/`yamllint`,
+  and an installation under amd64 emulation with stub bridge libraries; `occt: available` from an installed package is not verified.
 * Release pipeline prepared for a container image and a Scoop bucket (Welle DIST-2, ADR-0101). New `Dockerfile` (JVM-only image on
   `eclipse-temurin:21-jre-noble`, digest-pinned, non-root uid 10001, works with `--read-only`; a local-only `occt` target on
   Ubuntu 26.04) packaging the released `kstep-cli-<version>.zip`; `release.yml` gets a gate job `docker-build` (build and verify both
