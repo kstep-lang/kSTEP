@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted except for the open decision on publishing an OCCT image (Q1 below). Implemented on a feature branch (Welle DIST-2).
+Accepted. The open decision on publishing an OCCT image (Q1 below) is decided by ADR-0103. Implemented on a feature branch (Welle DIST-2).
 Extends ADR-0025 (release pipeline) and ADR-0100 (native archives, Homebrew tap). Scope: `Dockerfile`, `.github/workflows/release.yml`,
 `scripts/release/` (`docker-context.sh`, `verify-docker-image.sh`, `docker-image-state.sh`, `verify-dist.sh`,
 `test-release-scripts.sh`), `kstep-cli/build.gradle.kts` (licence files in the JVM zip) and the new repository `kstep-lang/scoop-kstep`
@@ -47,7 +47,7 @@ distribution, the native archive, launcher `bin/kstep`, amd64 only. It is a targ
 
 D3. Licensing. The published image contains no OCCT (ADR-0005 stays valid). A locally built `occt` image is a private combination.
 Whoever passes it on takes over the LGPL-2.1 section 6 duties (licence text, source offer, relinking). Whether kSTEP ever publishes
-an OCCT image is *not decided here* (Q1). The published image does contain the Temurin JRE (GPL-2.0 with the Classpath Exception) and
+an OCCT image is *not decided here* (Q1; decided by ADR-0103: published as `<version>-occt`). The published image does contain the Temurin JRE (GPL-2.0 with the Classpath Exception) and
 Ubuntu packages under their own licences; `NOTICE` says so and points to the upstream sources (Q2).
 
 D4. Release integration in two jobs. `docker-build` is a gate before `publish` and also runs in a dry run: it builds both platforms
@@ -104,7 +104,7 @@ installer (`get.scoop.sh`); that trust is Scoop's.
 
 == Open decisions for the maintainer
 
-* Q1: Should an image with OCCT ever be published (LGPL-2.1 section 6: licence text, source offer, relink)? Not in this wave.
+* Q1: Should an image with OCCT ever be published (LGPL-2.1 section 6: licence text, source offer, relink)? Not in this wave. Decided by ADR-0103: yes, as the separate tag `<version>-occt` (linux/amd64).
 * Q2: Is the `NOTICE` paragraph plus a pointer to the upstream sources enough for the Temurin and Ubuntu content of the published
   image? The same practice as `kuml-cli`, but to be confirmed.
 * Q3 to Q11 were decided with the recommendations of the plan: no `latest` before 1.0, image name `kstep-cli`, placeholder first

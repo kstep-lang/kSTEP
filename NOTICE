@@ -97,7 +97,8 @@ this repository; the JNI shim dynamically links against the system OCCT
 installation present on the build machine, and compilation is skipped
 entirely when that installation is absent (see
 docs/adr/ADR-0005-occt-jni-bridge.adoc). This product does not currently
-bundle or redistribute any OCCT binary.
+bundle or redistribute any OCCT binary, with one exception: the container image variant `<version>-occt` (ADR-0103, see the
+paragraph on the container images below).
 
 This product's kstep-constraints module vendors the PlaneGCS 2D geometric
 constraint solver (Salusoft89's standalone WASM-bindings fork of the
@@ -158,11 +159,19 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 kSTEP native runtime archives (release assets since ADR-0100, and the Homebrew tap that installs them): the OCCT bridge dynamically
 links OpenCascade Technology (LGPL 2.1 with exception). OCCT is not redistributed in the archives, in the tap or in any release
-asset; it must be installed separately (Homebrew `opencascade`, or the distribution package). No Java runtime is bundled either.
+asset (the container image variant `<version>-occt` is the one exception, see below); it must be installed separately (Homebrew `opencascade`, or the distribution package). No Java runtime is bundled either.
 
 kSTEP Desktop macOS app (opt-in build, ADR-0082): the app bundles a jlink runtime of OpenJDK 21 (GPLv2 with the Classpath
 Exception); its license texts stay in the bundle under `Contents/runtime/Contents/Home/legal`. Not a release artefact.
 
-The container image published by kSTEP contains no OCCT. It is based on Eclipse Temurin (GPL-2.0 with the Classpath Exception) and
-Ubuntu packages, each under its own licence; the sources are available from their upstream projects. A locally built `occt` image
-combines kSTEP with OCCT from Ubuntu (LGPL-2.1 with the OCCT exception) and is not distributed by kSTEP.
+kSTEP container images (ADR-0101, ADR-0103). The image `ghcr.io/kstep-lang/kstep-cli:<version>` contains no OCCT. It is based on
+Eclipse Temurin (GPL-2.0 with the Classpath Exception) and Ubuntu packages, each under its own licence; the sources are available from
+their upstream projects. The variant `ghcr.io/kstep-lang/kstep-cli:<version>-occt` (linux/amd64) redistributes, unmodified and
+dynamically linked, the Open CASCADE Technology 7.9 packages of Ubuntu 26.04 (`libocct-*-7.9`, Ubuntu source package `opencascade`;
+licence: GNU LGPL 2.1 with the Open CASCADE Exception 1.0) and the OpenJDK 21 JRE of Ubuntu (GPL-2.0 with the Classpath Exception).
+The licence texts of those packages stay in the image under `/usr/share/doc/libocct-*/copyright` and `/usr/share/common-licenses`.
+`/usr/share/doc/kstep/SOURCE-OFFER.txt` says where the corresponding source is (Ubuntu source packages, `apt source opencascade`,
+snapshot.ubuntu.com, upstream) and how to replace the libraries; `/usr/share/doc/kstep/OCCT-PACKAGES.txt` lists the exact binary and
+source package versions of that image. The OCCT libraries are separate shared objects in `/usr/lib/x86_64-linux-gnu`; kSTEP only links
+to them dynamically. The bridge's `DT_RPATH` takes precedence over `LD_LIBRARY_PATH`, so a replacement is done with a derived image or
+a bind mount (see the source offer).

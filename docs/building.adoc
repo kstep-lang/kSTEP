@@ -321,6 +321,13 @@ brew linkage kstep-local/verify/kstep && brew audit --strict --formula kstep-loc
 brew uninstall --formula kstep-local/verify/kstep && brew untap kstep-local/verify   # clean up
 ----
 
+== Building — container images (local)
+
+The two images (ADR-0101, ADR-0103) are assembled from released archives, not from the sources. How to build the JVM-only image and the
+OCCT image (`--target occt`, linux/amd64 only, needs the Linux native archive) and how to verify them with
+`scripts/release/verify-docker-image.sh` is described in xref:releasing.adoc[releasing.adoc], section "Container images". On macOS use
+Colima (`export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock`); the amd64 build runs under emulation.
+
 == Building — Debian package (local)
 
 The package (ADR-0102) is assembled from a *Linux* native archive with `scripts/release/build-deb.sh`, which needs `dpkg-deb`, so on

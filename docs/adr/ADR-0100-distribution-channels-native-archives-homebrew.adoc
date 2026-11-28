@@ -36,7 +36,7 @@ OCCT is an error, not a skip. It now also rejects a bundled Java runtime and che
 The new `check-native-linkage.sh` inspects the bridge libraries (see D4) and reports the glibc/libstdc++ floor on Linux and the
 minimum macOS version.
 
-D3. OCCT and Java are not distributed. OCCT stays an external, dynamically linked LGPL dependency (ADR-0005, NOTICE); no `libTK*` may
+D3. (Note: ADR-0103 allows OCCT in the container image variant `<version>-occt`, nowhere else.) OCCT and Java are not distributed. OCCT stays an external, dynamically linked LGPL dependency (ADR-0005, NOTICE); no `libTK*` may
 be in an archive. Java is the host's JDK 21.
 
 D4. How the archive finds OCCT (measured, not assumed):

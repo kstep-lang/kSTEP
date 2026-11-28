@@ -16,6 +16,8 @@ in a clean `ubuntu:26.04` container for linux/amd64 (emulated on Apple Silicon, 
 on that tag skips them), `occt: available` from an installed package, `reprepro` and the GPG signature with a real key, GitHub Pages,
 DNS, and every other distribution.
 
+See also ADR-0103: the container image variant `<version>-occt` uses the same OCCT package set as `deb-depends.txt`.
+
 == Context
 
 Ubuntu users can install the native archive by hand, but that needs unpacking, OCCT and a JDK by hand. A `.deb` lets `apt` resolve them.

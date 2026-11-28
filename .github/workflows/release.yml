@@ -22,12 +22,16 @@ name: Release
 #   and ci.yml covers the native test suites on both platforms.
 # - The tap job `homebrew-tap` only dispatches; it is skipped (notice) without HOMEBREW_TAP_TOKEN and
 #   can never fail the release, which is idempotent and can be re-run.
-# - Container image (ADR-0101): job `docker-build` is a gate before `publish` (it also runs in a dry run) and builds + verifies
-#   the JVM-only image from the verified zip, no credentials. Job `docker-publish` runs after `publish`, only for a real release,
-#   and is the only job with `packages: write`; it pushes ghcr.io/kstep-lang/kstep-cli:<version> (no `latest` before 1.0) for
-#   linux/amd64 + linux/arm64 and is idempotent (docker-image-state.sh). The local `occt` Dockerfile target is never built here
-#   (OCCT is not distributed). No Docker login or build-and-push action is used: the token never reaches third-party code.
-#   Provenance and SBOM are off (follow-up). The image is built from the Dockerfile of the workflow revision, not of the tag.
+# - Container images (ADR-0101, ADR-0103): job `docker-build` is a gate before `publish` (it also runs in a dry run) and builds +
+#   verifies both variants from the verified archives, no credentials: the JVM-only image (linux/amd64 + arm64) and the OCCT
+#   image (linux/amd64 only; OCCT from the Ubuntu packages, with the licence material of ADR-0103). Job `docker-publish` runs
+#   after `publish`, only for a real release, and is the only job with `packages: write`; it pushes
+#   ghcr.io/kstep-lang/kstep-cli:<version> (JVM-only) and :<version>-occt (no `latest` / `latest-occt` before 1.0) and is
+#   idempotent per tag (docker-image-state.sh checks revision AND variant). The OCCT image is verified in full before the push
+#   and exactly those verified bytes are pushed (docker tag + docker push of the loaded image, never a second build); its
+#   layers are compared with the pulled image afterwards as a safety net. No Docker login or build-and-push action is used: the token
+#   never reaches third-party code. Provenance and SBOM are off (follow-up). The images are built from the Dockerfile of the
+#   workflow revision, not of the tag.
 # - Debian package (ADR-0102): job `deb` is a gate before `publish`. It builds kstep_<version>_amd64.deb from the
 #   verified linux-x86-64 native archive (build-deb.sh, dpkg-deb, no third-party tool or action) and installs it in a
 #   clean ubuntu:26.04 container (verify-deb.sh --install: Depends, symlink, `kstep --version` with OCCT/PlaneGCS,
@@ -565,11 +569,11 @@ jobs:
           if-no-files-found: error
 
   docker-build:
-    name: build + verify container image (JVM-only)
-    needs: build
+    name: build + verify container images (JVM-only, OCCT)
+    needs: [build, native]
     if: needs.build.outputs.has_native == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     # The image is built and tested without credentials: it runs code from the zip.
     permissions:
       contents: read
@@ -601,12 +605,20 @@ jobs:
           name: release-assets
           path: release-assets
 
-      - name: Verify checksum and build the Docker context
+      - name: Download the verified linux-x86-64 native archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-linux-x86-64
+          path: native
+
+      - name: Verify checksums and build the Docker context
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           (cd release-assets && sha256sum -c "kstep-cli-$VERSION.zip.sha256")
-          bash tools/scripts/release/docker-context.sh "release-assets/kstep-cli-$VERSION.zip" "$VERSION" ctx
+          (cd native && sha256sum -c "kstep-$VERSION-linux-x86-64-native.zip.sha256")
+          bash tools/scripts/release/docker-context.sh "release-assets/kstep-cli-$VERSION.zip" "$VERSION" ctx \
+            "native/kstep-$VERSION-linux-x86-64-native.zip"
 
       - name: Set up QEMU (arm64 emulation)
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -638,6 +650,18 @@ jobs:
             -t kstep-ci:arm64 -f tools/Dockerfile ctx
           bash tools/scripts/release/verify-docker-image.sh kstep-ci:arm64 "$VERSION" \
             tools/kstep-tests/src/test/resources --platform linux/arm64 --quick
+
+      - name: Build and verify the OCCT image (linux/amd64, full)
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          REVISION: ${{ needs.build.outputs.commit }}
+        run: |
+          # The runner is natively amd64: the full verification (STEP export, licence material, ldd) runs here.
+          docker buildx build --platform linux/amd64 --target occt --load --provenance=false --sbom=false \
+            --build-arg KSTEP_VERSION="$VERSION" --build-arg KSTEP_REVISION="$REVISION" \
+            -t kstep-ci:occt -f tools/Dockerfile ctx
+          bash tools/scripts/release/verify-docker-image.sh kstep-ci:occt "$VERSION" \
+            tools/kstep-tests/src/test/resources --platform linux/amd64 --occt
 
   publish:
     name: publish GitHub release
@@ -1116,7 +1140,7 @@ jobs:
       github.repository == 'kstep-lang/kSTEP' &&
       (github.event_name == 'push' || inputs.dry_run == false)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     # The only job with packages: write. A failure here never invalidates the release; "Re-run failed jobs" is idempotent.
     permissions:
       contents: read
@@ -1160,8 +1184,9 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           mkdir published
-          gh release download "$TAG" -p "kstep-cli-$VERSION.zip" -p "kstep-cli-$VERSION.zip.sha256" -D published
-          (cd published && sha256sum -c "kstep-cli-$VERSION.zip.sha256")
+          gh release download "$TAG" -p "kstep-cli-$VERSION.zip" -p "kstep-cli-$VERSION.zip.sha256" \
+            -p "kstep-$VERSION-linux-x86-64-native.zip" -p "kstep-$VERSION-linux-x86-64-native.zip.sha256" -D published
+          (cd published && sha256sum -c "kstep-cli-$VERSION.zip.sha256" && sha256sum -c "kstep-$VERSION-linux-x86-64-native.zip.sha256")
 
       - name: Download the build artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1169,12 +1194,20 @@ jobs:
           name: release-assets
           path: release-assets
 
+      - name: Download the native build artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-linux-x86-64
+          path: native
+
       - name: Build the Docker context from the verified bytes
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           cmp "published/kstep-cli-$VERSION.zip" "release-assets/kstep-cli-$VERSION.zip"
-          bash tools/scripts/release/docker-context.sh "published/kstep-cli-$VERSION.zip" "$VERSION" ctx
+          cmp "published/kstep-$VERSION-linux-x86-64-native.zip" "native/kstep-$VERSION-linux-x86-64-native.zip"
+          bash tools/scripts/release/docker-context.sh "published/kstep-cli-$VERSION.zip" "$VERSION" ctx \
+            "published/kstep-$VERSION-linux-x86-64-native.zip"
 
       - name: Set up QEMU (arm64 emulation)
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -1184,7 +1217,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Build and check the image once more (no credentials yet)
+      - name: Build and check the images once more (no credentials yet)
         env:
           VERSION: ${{ needs.build.outputs.version }}
           REVISION: ${{ needs.build.outputs.commit }}
@@ -1194,6 +1227,16 @@ jobs:
             -t kstep-ci:amd64 -f tools/Dockerfile ctx
           bash tools/scripts/release/verify-docker-image.sh kstep-ci:amd64 "$VERSION" \
             tools/kstep-tests/src/test/resources --platform linux/amd64 --quick
+          # The OCCT image is verified in full before anything is pushed. It is built exactly once: the loaded, verified
+          # image is what gets tagged and pushed below (apt output is not reproducible, so a second build could differ).
+          # Its layers are kept to prove, after the push, that the pushed bytes are the verified ones.
+          docker buildx build --platform linux/amd64 --target occt --load --provenance=false --sbom=false \
+            --build-arg KSTEP_VERSION="$VERSION" --build-arg KSTEP_REVISION="$REVISION" \
+            -t kstep-ci:occt -f tools/Dockerfile ctx
+          bash tools/scripts/release/verify-docker-image.sh kstep-ci:occt "$VERSION" \
+            tools/kstep-tests/src/test/resources --platform linux/amd64 --occt
+          docker image inspect --format '{{json .RootFS.Layers}}' kstep-ci:occt > occt-layers.json
+          cat occt-layers.json
 
       - name: Log in to ghcr.io
         env:
@@ -1203,26 +1246,31 @@ jobs:
           # The only step that gives the token to docker, directly before the push. No set -x.
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
 
-      - name: Probe for an existing image of this version
+      - name: Probe for existing images of this version
         id: probe
         env:
           VERSION: ${{ needs.build.outputs.version }}
           REVISION: ${{ needs.build.outputs.commit }}
         run: |
-          STATE="$(bash tools/scripts/release/docker-image-state.sh "$IMAGE:$VERSION" "$REVISION")"
-          echo "$STATE"
-          case "$STATE" in
-            state=absent) echo "push=true" >> "$GITHUB_OUTPUT" ;;
-            state=same)
-              echo "push=false" >> "$GITHUB_OUTPUT"
-              echo "::notice::$IMAGE:$VERSION already exists for this revision; nothing to push." ;;
-            *)
-              echo "::error::$IMAGE:$VERSION already exists and was built from another revision; refusing to overwrite."
-              exit 1 ;;
-          esac
+          probe() { # <image ref> <variant> <output name>
+            local state
+            state="$(bash tools/scripts/release/docker-image-state.sh "$1" "$REVISION" "$2")"
+            echo "$1: $state"
+            case "$state" in
+              state=absent) echo "$3=true" >> "$GITHUB_OUTPUT" ;;
+              state=same)
+                echo "$3=false" >> "$GITHUB_OUTPUT"
+                echo "::notice::$1 already exists for this revision; nothing to push." ;;
+              *)
+                echo "::error::$1 already exists and was built from another revision or variant; refusing to overwrite."
+                exit 1 ;;
+            esac
+          }
+          probe "$IMAGE:$VERSION" jvm push_jvm
+          probe "$IMAGE:$VERSION-occt" occt push_occt
 
-      - name: Push the multi-platform image
-        if: steps.probe.outputs.push == 'true'
+      - name: Push the multi-platform JVM-only image
+        if: steps.probe.outputs.push_jvm == 'true'
         env:
           VERSION: ${{ needs.build.outputs.version }}
           REVISION: ${{ needs.build.outputs.commit }}
@@ -1235,31 +1283,77 @@ jobs:
             --build-arg KSTEP_VERSION="$VERSION" --build-arg KSTEP_REVISION="$REVISION" \
             "${TAGS[@]}" -f tools/Dockerfile ctx
 
-      - name: Ensure the latest tag (stable release, version already pushed)
-        if: steps.probe.outputs.push == 'false' && needs.build.outputs.prerelease == 'false'
+      - name: Push the OCCT image (linux/amd64 only)
+        if: steps.probe.outputs.push_occt == 'true'
         env:
           VERSION: ${{ needs.build.outputs.version }}
           REVISION: ${{ needs.build.outputs.commit }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
-          # A previous run may have pushed <version> but not `latest`. Only an absent `latest` is created;
-          # one that belongs to another revision (a newer release) is left alone.
-          STATE="$(bash tools/scripts/release/docker-image-state.sh "$IMAGE:latest" "$REVISION")"
-          echo "$STATE"
-          if [ "$STATE" = "state=absent" ]; then
-            docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION"
+          # `latest-occt` only for a stable release, like `latest`.
+          # Push the image that was verified in full (kstep-ci:occt), not a rebuild of it.
+          docker tag kstep-ci:occt "$IMAGE:$VERSION-occt"
+          docker push "$IMAGE:$VERSION-occt"
+          if [ "$PRERELEASE" = "false" ]; then
+            docker tag kstep-ci:occt "$IMAGE:latest-occt"
+            docker push "$IMAGE:latest-occt"
           fi
 
-      - name: Verify the pushed image
+      - name: Ensure the latest tags (stable release, version already pushed)
+        if: needs.build.outputs.prerelease == 'false'
         env:
           VERSION: ${{ needs.build.outputs.version }}
           REVISION: ${{ needs.build.outputs.commit }}
+          PUSH_JVM: ${{ steps.probe.outputs.push_jvm }}
+          PUSH_OCCT: ${{ steps.probe.outputs.push_occt }}
         run: |
-          bash tools/scripts/release/docker-image-state.sh "$IMAGE:$VERSION" "$REVISION" | tee state.txt
-          grep -qx 'state=same' state.txt || { echo "::error::the pushed image is missing or has the wrong revision"; exit 1; }
-          docker buildx imagetools inspect "$IMAGE:$VERSION" | tee inspect.txt
+          # A previous run may have pushed <version> but not `latest`. Only an absent tag is created;
+          # one that belongs to another revision (a newer release) is left alone.
+          if [ "$PUSH_JVM" = "false" ]; then
+            STATE="$(bash tools/scripts/release/docker-image-state.sh "$IMAGE:latest" "$REVISION" jvm)"
+            echo "latest: $STATE"
+            if [ "$STATE" = "state=absent" ]; then
+              docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION"
+            fi
+          fi
+          if [ "$PUSH_OCCT" = "false" ]; then
+            STATE="$(bash tools/scripts/release/docker-image-state.sh "$IMAGE:latest-occt" "$REVISION" occt)"
+            echo "latest-occt: $STATE"
+            if [ "$STATE" = "state=absent" ]; then
+              docker buildx imagetools create -t "$IMAGE:latest-occt" "$IMAGE:$VERSION-occt"
+            fi
+          fi
+
+      - name: Verify the pushed images
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          REVISION: ${{ needs.build.outputs.commit }}
+          PUSH_OCCT: ${{ steps.probe.outputs.push_occt }}
+        run: |
+          bash tools/scripts/release/docker-image-state.sh "$IMAGE:$VERSION" "$REVISION" jvm | tee state-jvm.txt
+          grep -qx 'state=same' state-jvm.txt || { echo "::error::the pushed JVM-only image is missing or has the wrong revision/variant"; exit 1; }
+          bash tools/scripts/release/docker-image-state.sh "$IMAGE:$VERSION-occt" "$REVISION" occt | tee state-occt.txt
+          grep -qx 'state=same' state-occt.txt || { echo "::error::the pushed OCCT image is missing or has the wrong revision/variant"; exit 1; }
+          docker buildx imagetools inspect "$IMAGE:$VERSION" | tee inspect-jvm.txt
           for plat in linux/amd64 linux/arm64; do
-            grep -q "$plat" inspect.txt || { echo "::error::the pushed image lacks $plat"; exit 1; }
+            grep -q "$plat" inspect-jvm.txt || { echo "::error::the pushed JVM-only image lacks $plat"; exit 1; }
           done
+          # A single-platform push is a plain image manifest, not an index: `imagetools inspect` prints no Platform line for it,
+          # so the platform is read from the image config after the pull, and an index (if any) must not list arm64.
+          docker buildx imagetools inspect "$IMAGE:$VERSION-occt" --raw | tee inspect-occt.json
+          jq -e '((.manifests // []) | map(select(.platform.architecture == "arm64")) | length) == 0' inspect-occt.json >/dev/null \
+            || { echo "::error::the OCCT image must not contain linux/arm64"; exit 1; }
+          docker pull --platform linux/amd64 "$IMAGE:$VERSION-occt"
+          [ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE:$VERSION-occt")" = "linux/amd64" ] \
+            || { echo "::error::the pushed OCCT image is not linux/amd64"; exit 1; }
+          docker image inspect --format '{{json .RootFS.Layers}}' "$IMAGE:$VERSION-occt" > pushed-layers.json
+          if [ "$PUSH_OCCT" = "true" ]; then
+            # Only for an image pushed by this run: a tag from an earlier run was verified by that run.
+            cmp occt-layers.json pushed-layers.json \
+              || { echo "::error::the pushed OCCT image differs from the verified one (apt archive moved between build and push?). The tag exists: a person must decide (docs/releasing.adoc)."; exit 1; }
+          fi
+          bash tools/scripts/release/verify-docker-image.sh "$IMAGE:$VERSION-occt" "$VERSION" \
+            tools/kstep-tests/src/test/resources --platform linux/amd64 --occt --quick
 
       - name: Log out of ghcr.io
         if: always()
@@ -1272,5 +1366,6 @@ jobs:
           {
             echo '### Container image'
             echo "\`$IMAGE:$VERSION\` (linux/amd64, linux/arm64, JVM-only, no OCCT)"
+            echo "\`$IMAGE:$VERSION-occt\` (linux/amd64 only, with OCCT 7.9 from Ubuntu, LGPL material in /usr/share/doc/kstep)"
             echo 'A new ghcr.io package starts private: set it to public and link it to the repository (docs/releasing.adoc).'
           } >> "$GITHUB_STEP_SUMMARY"

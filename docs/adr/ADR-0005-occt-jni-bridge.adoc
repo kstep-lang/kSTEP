@@ -9,6 +9,8 @@ milestone naming; not yet decided whether a future M3 absorbs it).
 
 Note (ADR-0100): OCCT is also not distributed in the native release archives or the Homebrew tap; they link to the user's own OCCT.
 
+Superseded in part by ADR-0103: the container image variant `<version>-occt` redistributes the unmodified Ubuntu OCCT 7.9 packages.
+
 == Context
 
 Per kSTEP-ADR-0001 (V1 scope reduction, recorded in the project vault, not this

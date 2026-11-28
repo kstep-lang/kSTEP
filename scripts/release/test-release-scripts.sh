@@ -677,6 +677,13 @@ PY
   mkdir -p "$WORK/dc-n"; mkzip "$WORK/dc-n/kstep-1.0.0-linux-x86-64-native.zip" kstep-1.0.0-linux-x86-64-native
   expect_rc "docker-context with a native zip" 0 bash "$DC" "$WORK/kstep-cli-1.0.0.zip" 1.0.0 "$WORK/dc-nout" "$WORK/dc-n/kstep-1.0.0-linux-x86-64-native.zip"
   [ -x "$WORK/dc-nout/kstep-native/bin/kstep" ]; check "docker-context unpacks the native zip" $?
+  [ -s "$WORK/dc-nout/kstep-doc/SOURCE-OFFER.txt" ] && grep -q 'kstep-cli:1.0.0-occt' "$WORK/dc-nout/kstep-doc/SOURCE-OFFER.txt" \
+    && ! grep -q '@VERSION@' "$WORK/dc-nout/kstep-doc/SOURCE-OFFER.txt"; check "docker-context writes the source offer with the version" $?
+  [ -f "$WORK/dc-nout/kstep-doc/LICENSE" ] && [ -f "$WORK/dc-nout/kstep-doc/NOTICE" ]; check "docker-context copies LICENSE and NOTICE into kstep-doc" $?
+  [ ! -e "$WORK/dc-out/kstep-doc" ]; check "docker-context without a native zip creates no kstep-doc" $?
+  mkdir -p "$WORK/dc-notpl"; cp "$DC" "$WORK/dc-notpl/docker-context.sh"
+  expect_rc "docker-context fails without the source offer template" 1 bash "$WORK/dc-notpl/docker-context.sh" "$WORK/kstep-cli-1.0.0.zip" 1.0.0 "$WORK/dc-notpl-out" "$WORK/dc-n/kstep-1.0.0-linux-x86-64-native.zip"
+  contains "$WORK/err" "source offer template"; check "docker-context reports the missing template" $?
   mkdir -p "$WORK/dc-ntk"; mkzip "$WORK/dc-ntk/kstep-1.0.0-linux-x86-64-native.zip" kstep-1.0.0-linux-x86-64-native tk
   expect_rc "docker-context rejects libTK in the native zip" 1 bash "$DC" "$WORK/kstep-cli-1.0.0.zip" 1.0.0 "$WORK/dc-ntk-out" "$WORK/dc-ntk/kstep-1.0.0-linux-x86-64-native.zip"
   contains "$WORK/err" "libTK"; check "reports libTK" $?
@@ -689,37 +696,69 @@ VI="$HERE/verify-docker-image.sh"
 mkdir -p "$WORK/vi-fixtures"; : > "$WORK/vi-fixtures/hello-assembly.kstep.kts"
 cat > "$WORK/docker-stub" <<'STUB'
 #!/usr/bin/env bash
-# STUB_USER, STUB_VERSION_LABEL, STUB_VERSION_OUT, STUB_LIBS, STUB_UID control the answers.
+# STUB_OCCT=1 switches the defaults to a healthy OCCT image. Overrides: STUB_USER, STUB_VERSION_LABEL, STUB_VERSION_OUT,
+# STUB_LIBS, STUB_UID, STUB_DU_KB, STUB_ENTRY, STUB_VARIANT, STUB_LICENSES, STUB_DOCPROBE (message = probe fails),
+# STUB_LDD, STUB_TKS (libTK files found under /opt/kstep), STUB_STEP_BODY.
+if [ -n "${STUB_OCCT:-}" ]; then
+  D_ENTRY=/opt/kstep/bin/kstep; D_VARIANT=occt
+  D_LIC="Apache-2.0 AND LGPL-2.1-only WITH OCCT-exception-1.0 AND LGPL-2.0-or-later"
+  D_VOUT=$'kstep 1.0.0\nocct: available 7.9.3\nplanegcs: available abc'; D_DU=800000
+else
+  D_ENTRY=/opt/kstep/bin/kstep-cli; D_VARIANT=jvm; D_LIC=Apache-2.0; D_VOUT="kstep 1.0.0"; D_DU=420000
+fi
+D_LDD=$'\tlinux-vdso.so.1 (0x00007ffd)\n\tlibTKernel.so.7.9 => /usr/lib/x86_64-linux-gnu/libTKernel.so.7.9 (0x0000)\n\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0000)'
 case "$1" in
   image)
     fmt="$4"
     case "$fmt" in
       *Config.User*) printf '%s\n' "${STUB_USER-10001:10001}" ;;
       *WorkingDir*) echo /work ;;
-      *Entrypoint*) echo /opt/kstep/bin/kstep-cli ;;
+      *Entrypoint*) printf '%s\n' "${STUB_ENTRY-$D_ENTRY}" ;;
+      *image.variant*) printf '%s\n' "${STUB_VARIANT-$D_VARIANT}" ;;
       *image.version*) printf '%s\n' "${STUB_VERSION_LABEL-1.0.0}" ;;
-      *image.licenses*) echo Apache-2.0 ;;
+      *image.licenses*) printf '%s\n' "${STUB_LICENSES-$D_LIC}" ;;
     esac
     exit 0 ;;
   run)
     shift
+    outhost=""
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --entrypoint) ep="$2"; shift 2 ;;
-        --rm) shift ;;
+        -v) case "$2" in *:/out) outhost="${2%:/out}" ;; esac; shift 2 ;;
+        --user|--tmpfs|--platform) shift 2 ;;
+        --rm|--read-only) shift ;;
         *) break ;;
       esac
     done
+    shift # the image
     if [ "${ep:-}" = "id" ]; then printf '%s\n' "${STUB_UID-10001}"; exit 0; fi
     if [ "${ep:-}" = "/bin/sh" ]; then
-      case "$*" in *"du -sxk"*) printf '%s\n' "${STUB_DU_KB-420000}"; exit 0 ;; esac
-      printf '%s' "${STUB_LIBS-}"; exit 0
+      case "$*" in
+        *"du -sxk"*) printf '%s\n' "${STUB_DU_KB-$D_DU}" ;;
+        *"ldd "*) printf '%s\n' "${STUB_LDD-$D_LDD}" ;;
+        *copyright*) if [ -n "${STUB_DOCPROBE:-}" ]; then echo "$STUB_DOCPROBE"; exit 1; fi ;;
+        *"find /opt/kstep"*) printf '%s' "${STUB_TKS-}" ;;
+        *) printf '%s' "${STUB_LIBS-}" ;;
+      esac
+      exit 0
     fi
-    printf '%s\n' "${STUB_VERSION_OUT-kstep 1.0.0}"; exit 0 ;;
+    case "${1:-}" in
+      --version) printf '%s\n' "${STUB_VERSION_OUT-$D_VOUT}" ;;
+      export)
+        out="${*##*--out }"; [ -n "$outhost" ] && printf '%s\n' "${STUB_STEP_BODY-ISO-10303-21
+MANIFOLD_SOLID_BREP}" > "$outhost/$(basename "$out")" ;;
+      render)
+        out="${*##*--out }"; [ -n "$outhost" ] && echo solid > "$outhost/$(basename "$out")" ;;
+      import)
+        echo '{"errorKind":"geometry_unavailable"}'; exit 1 ;;
+    esac
+    exit 0 ;;
 esac
 exit 3
 STUB
 chmod +x "$WORK/docker-stub"
+: > "$WORK/vi-fixtures/export-box-20x30x40.kstep.kts"
 vi() { DOCKER="$WORK/docker-stub" bash "$VI" img:1 1.0.0 "$WORK/vi-fixtures" --quick; }
 expect_rc "verify-docker-image happy path (quick)" 0 vi
 contains "$WORK/out" "OK:"; check "verify-docker-image prints OK" $?
@@ -733,34 +772,98 @@ contains "$WORK/err" "soft limit"; check "reports the size limit of the image" $
 STUB_DU_KB=abc expect_rc "verify-docker-image rejects a garbled size measurement" 1 vi
 STUB_LIBS=/usr/lib/libTKernel.so expect_rc "verify-docker-image rejects libTK in the JVM image" 1 vi
 contains "$WORK/err" "native libraries"; check "reports native libraries in the image" $?
+STUB_VARIANT=occt expect_rc "verify-docker-image rejects an occt-labelled image without --occt" 1 vi
+contains "$WORK/err" "dev.kstep.image.variant"; check "reports the variant label mismatch (jvm side)" $?
 expect_rc "verify-docker-image usage error" 2 bash "$VI" img:1
+# the JVM image in full mode (export under the hardened flags, import reports geometry_unavailable)
+viF() { DOCKER="$WORK/docker-stub" bash "$VI" img:1 1.0.0 "$WORK/vi-fixtures"; }
+STUB_STEP_BODY=ISO-10303-21 expect_rc "verify-docker-image happy path (full, jvm)" 0 viF
+# the OCCT image
+vio() { STUB_OCCT=1 DOCKER="$WORK/docker-stub" bash "$VI" img:1 1.0.0 "$WORK/vi-fixtures" --occt "$@"; }
+expect_rc "verify-docker-image occt happy path (full)" 0 vio
+expect_rc "verify-docker-image occt happy path (quick)" 0 vio --quick
+STUB_VARIANT=jvm expect_rc "verify-docker-image --occt rejects variant jvm" 1 vio
+contains "$WORK/err" "dev.kstep.image.variant"; check "reports the variant label mismatch (occt side)" $?
+STUB_LICENSES=Apache-2.0 expect_rc "verify-docker-image --occt rejects a licence label without the LGPL" 1 vio
+contains "$WORK/err" "LGPL-2.1-only WITH OCCT-exception-1.0"; check "reports the missing LGPL in the licence label" $?
+STUB_DOCPROBE="missing /usr/share/doc/libocct-ocaf-7.9/copyright" expect_rc "verify-docker-image --occt rejects a missing copyright file" 1 vio
+contains "$WORK/out" "libocct-ocaf-7.9/copyright"; check "shows which licence file is missing" $?
+STUB_LDD=$'\tlibTKernel.so.7.9 => not found' expect_rc "verify-docker-image --occt rejects an unresolved library" 1 vio
+contains "$WORK/err" "unresolved"; check "reports the unresolved library" $?
+STUB_LDD=$'\tlibTKernel.so.7.9 => /opt/kstep/lib/libTKernel.so.7.9 (0x0)' expect_rc "verify-docker-image --occt rejects libTKernel outside the distribution path" 1 vio
+contains "$WORK/err" "does not resolve to /usr/lib/x86_64-linux-gnu"; check "reports libTKernel from the wrong path" $?
+STUB_TKS=/opt/kstep/lib/libTKernel.so.7.9 expect_rc "verify-docker-image --occt rejects bundled libTK under /opt/kstep" 1 vio
+STUB_STEP_BODY=ISO-10303-21 expect_rc "verify-docker-image --occt rejects a STEP file without MANIFOLD_SOLID_BREP" 1 vio
+contains "$WORK/err" "MANIFOLD_SOLID_BREP"; check "reports the missing solid" $?
+STUB_DU_KB=1100000 expect_rc "verify-docker-image --occt rejects an image over the occt limit" 1 vio
+contains "$WORK/err" "KSTEP_MAX_OCCT_IMAGE_MB"; check "reports the occt size limit" $?
+STUB_DU_KB=1100000 KSTEP_MAX_OCCT_IMAGE_MB=2000 expect_rc "verify-docker-image --occt honours KSTEP_MAX_OCCT_IMAGE_MB" 0 vio --quick
+STUB_ENTRY=/opt/kstep/bin/kstep-cli expect_rc "verify-docker-image --occt rejects the JVM entrypoint" 1 vio
+
+# ---- Dockerfile structure and drift against the Debian dependencies (ADR-0103) ------------------------------
+DF="$HERE/../../Dockerfile"
+if [ -f "$DF" ]; then
+  [ "$(grep -E '^FROM ' "$DF" | tail -n 1 | sed 's/.* AS //')" = "jvm" ]; check "Dockerfile: the last stage is jvm (the default target)" $?
+  [ "$(grep -cE '^ARG (JRE|OCCT_BASE)_IMAGE=.*@sha256:[0-9a-f]{64}$' "$DF")" = "2" ]; check "Dockerfile: both base images are pinned by digest" $?
+  grep -q 'uname -m.*x86_64' "$DF"; check "Dockerfile: the occt stage refuses non-amd64 builds" $?
+  [ "$(grep -c 'dev.kstep.image.variant=' "$DF")" = "2" ]; check "Dockerfile: both stages set dev.kstep.image.variant" $?
+  grep -q 'dev.kstep.image.variant="occt"' "$DF" && grep -q 'dev.kstep.image.variant="jvm"' "$DF"; check "Dockerfile: variant values occt and jvm" $?
+  ! grep -vE '^[[:space:]]*#' "$DF" | grep -qE 'rm .*(/usr/share/doc|common-licenses)|dpkg\.cfg\.d|unminimize'; check "Dockerfile: licence texts of the distribution are not removed" $?
+  grep -q 'LGPL-2.1-only WITH OCCT-exception-1.0' "$DF"; check "Dockerfile: occt licence label names the LGPL and the OCCT exception" $?
+  grep -q 'COPY .*kstep-doc/ /usr/share/doc/kstep/' "$DF" && grep -q 'OCCT-PACKAGES.txt' "$DF"; check "Dockerfile: source offer and package list go to /usr/share/doc/kstep" $?
+  DF_PKGS="$(grep -vE '^[[:space:]]*#' "$DF" | grep -oE 'libocct-[a-z-]+-7\.9' | sort -u | tr '\n' ' ')"
+  DEB_PKGS="$(grep -vE '^[[:space:]]*#' "$HERE/deb-depends.txt" | grep -oE 'libocct-[a-z-]+-7\.9' | sort -u | tr '\n' ' ')"
+  [ -n "$DF_PKGS" ] && [ "$DF_PKGS" = "$DEB_PKGS" ]; check "drift: the OCCT packages of the Dockerfile equal deb-depends.txt" $?
+fi
 
 # ---- docker-image-state (docker replaced by a stub) -------------------------------------------
 IS="$HERE/docker-image-state.sh"
-REV1="1111111111111111111111111111111111111111"; REV2="2222222222222222222222222222222222222222"
+REV1="1111111111111111111111111111111111111111"
 cat > "$WORK/docker-state-stub" <<'STUB'
 #!/usr/bin/env bash
-# STUB_MODE: same | other | mixed | notfound | denied
+# STUB_MODE: same | other | mixed | mixedvar | novariant | single | notfound | denied.  STUB_VARIANT: the variant label (default jvm).
+R1=1111111111111111111111111111111111111111; R2=2222222222222222222222222222222222222222
+V="${STUB_VARIANT:-jvm}"
+lab() { printf '{"config":{"Labels":{"org.opencontainers.image.revision":"%s","dev.kstep.image.variant":"%s"}}}' "$1" "$2"; }
 case "${STUB_MODE:-same}" in
-  same) echo '{"image":{"linux/amd64":{"config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111"}}},"linux/arm64":{"config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111"}}}}}' ;;
-  other) echo '{"image":{"linux/amd64":{"config":{"Labels":{"org.opencontainers.image.revision":"2222222222222222222222222222222222222222"}}}}}' ;;
-  mixed) echo '{"image":{"linux/amd64":{"config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111"}}},"linux/arm64":{"config":{"Labels":{"org.opencontainers.image.revision":"2222222222222222222222222222222222222222"}}}}}' ;;
+  same) printf '{"image":{"linux/amd64":%s,"linux/arm64":%s}}\n' "$(lab $R1 "$V")" "$(lab $R1 "$V")" ;;
+  other) printf '{"image":{"linux/amd64":%s}}\n' "$(lab $R2 "$V")" ;;
+  mixed) printf '{"image":{"linux/amd64":%s,"linux/arm64":%s}}\n' "$(lab $R1 "$V")" "$(lab $R2 "$V")" ;;
+  mixedvar) printf '{"image":{"linux/amd64":%s,"linux/arm64":%s}}\n' "$(lab $R1 jvm)" "$(lab $R1 occt)" ;;
+  novariant) printf '{"image":{"linux/amd64":{"config":{"Labels":{"org.opencontainers.image.revision":"%s"}}}}}\n' $R1 ;;
+  single) printf '{"name":"x","image":%s}\n' "$(lab $R1 "$V")" ;;
   notfound) echo "ghcr.io/x/y:1.0.0: not found" >&2; exit 1 ;;
   denied) echo "denied: permission_denied" >&2; exit 1 ;;
 esac
 STUB
 chmod +x "$WORK/docker-state-stub"
-st() { DOCKER="$WORK/docker-state-stub" bash "$IS" ghcr.io/x/y:1.0.0 "$REV1"; }
+st() { DOCKER="$WORK/docker-state-stub" bash "$IS" ghcr.io/x/y:1.0.0 "$REV1" "${1:-jvm}"; }
 STUB_MODE=same expect_rc "image-state same revision" 0 st
 contains "$WORK/out" "state=same"; check "image-state reports same" $?
+STUB_MODE=same STUB_VARIANT=occt expect_rc "image-state same revision, occt" 0 st occt
+contains "$WORK/out" "state=same"; check "image-state reports same for occt" $?
 STUB_MODE=other expect_rc "image-state other revision" 0 st
 contains "$WORK/out" "state=different"; check "image-state reports different" $?
 STUB_MODE=mixed expect_rc "image-state mixed revisions" 0 st
 contains "$WORK/out" "state=different"; check "image-state reports mixed as different" $?
+STUB_MODE=same STUB_VARIANT=jvm expect_rc "image-state wrong variant (jvm image probed as occt)" 0 st occt
+contains "$WORK/out" "state=different"; check "image-state reports the wrong variant as different" $?
+STUB_MODE=same STUB_VARIANT=occt expect_rc "image-state wrong variant (occt image probed as jvm)" 0 st jvm
+contains "$WORK/out" "state=different"; check "image-state reports an occt image under the jvm tag as different" $?
+STUB_MODE=novariant expect_rc "image-state missing variant label" 0 st
+contains "$WORK/out" "state=different"; check "image-state reports a missing variant label as different" $?
+STUB_MODE=mixedvar expect_rc "image-state mixed variants across platforms" 0 st
+contains "$WORK/out" "state=different"; check "image-state reports mixed variants as different" $?
+STUB_MODE=single STUB_VARIANT=occt expect_rc "image-state single manifest (occt)" 0 st occt
+contains "$WORK/out" "state=same"; check "image-state handles a single manifest" $?
+STUB_MODE=single STUB_VARIANT=occt expect_rc "image-state single manifest, wrong variant" 0 st jvm
+contains "$WORK/out" "state=different"; check "image-state single manifest of the wrong variant is different" $?
 STUB_MODE=notfound expect_rc "image-state absent" 0 st
 contains "$WORK/out" "state=absent"; check "image-state reports absent" $?
 STUB_MODE=denied expect_rc "image-state auth error is not absent" 1 st
-expect_rc "image-state rejects a malformed revision" 2 bash "$IS" ghcr.io/x/y:1.0.0 abc
+expect_rc "image-state rejects a malformed revision" 2 bash "$IS" ghcr.io/x/y:1.0.0 abc jvm
+expect_rc "image-state rejects an invalid variant" 2 bash "$IS" ghcr.io/x/y:1.0.0 "$REV1" arm
+expect_rc "image-state requires the variant" 2 bash "$IS" ghcr.io/x/y:1.0.0 "$REV1"
 
 # ---- build-deb (zips built with python3; negative cases run everywhere, the build needs dpkg-deb) ----------
 if command -v python3 >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
@@ -918,7 +1021,73 @@ DPKG_DIV=$'diversion by libc6 from: /lib64/ld-linux-x86-64.so.2\ndiversion by li
 
 WF="$HERE/../../.github/workflows/release.yml"
 if [ -f "$WF" ]; then
-  ! grep -q -- '--target occt' "$WF"; check "release.yml never builds the occt target (OCCT is not distributed)" $?
+  # ---- container push policy (ADR-0101, ADR-0103): which images may be pushed, with which tags, from which job ----
+  # check_docker_push_policy <workflow>: prints the violated rules to stderr, returns 1 on any violation. Comments are
+  # ignored and backslash continuations are joined first, so a rule sees a whole command.
+  check_docker_push_policy() {
+    local wf="$1" bad=0 j ref
+    j="$(grep -vE '^[[:space:]]*#' "$wf" | awk '{ l=$0; while (l ~ /\\[ \t]*$/ && (getline n) > 0) { sub(/\\[ \t]*$/, "", l); sub(/^[ \t]+/, "", n); l = l " " n } print l }')"
+    # (a) every buildx --push is the JVM image for both platforms with TAGS; the OCCT image is never rebuilt for the push
+    while IFS= read -r ref; do
+      [ -n "$ref" ] || continue
+      if printf '%s\n' "$ref" | grep -q -- '--platform linux/amd64,linux/arm64 --target jvm .*"\${TAGS\[@\]}"'; then continue; fi
+      echo "policy (a): unexpected push: $ref" >&2; bad=1
+    done <<<"$(printf '%s\n' "$j" | grep -- '--push' || true)"
+    # (a2) the OCCT image is pushed with `docker push` of the already verified local image, only under its two tags
+    while IFS= read -r ref; do
+      [ -n "$ref" ] || continue
+      case "$ref" in
+        'docker push "$IMAGE:$VERSION-occt"'|'docker push "$IMAGE:latest-occt"') ;;
+        *) echo "policy (a2): unexpected docker push: $ref" >&2; bad=1 ;;
+      esac
+    done <<<"$(printf '%s\n' "$j" | sed -E 's/^[[:space:]]+//' | grep '^docker push' || true)"
+    printf '%s\n' "$j" | grep -q 'docker tag kstep-ci:occt "\$IMAGE:\$VERSION-occt"' || { echo "policy (a2): the verified image is not what gets tagged" >&2; bad=1; }
+    # (b) the occt target never meets arm64
+    if printf '%s\n' "$j" | grep -- '--target occt' | grep -q 'arm64'; then echo "policy (b): occt with arm64" >&2; bad=1; fi
+    # (c) the image references are exactly the four known tags
+    local got want
+    got="$(printf '%s\n' "$j" | grep -oE '\$IMAGE:[$A-Za-z0-9_{}.-]+' | sort -u | tr '\n' ' ')"
+    want='$IMAGE:$VERSION $IMAGE:$VERSION-occt $IMAGE:latest $IMAGE:latest-occt '
+    [ "$got" = "$want" ] || { echo "policy (c): image references are [$got], expected [$want]" >&2; bad=1; }
+    # (d) imagetools create only retags latest <- version and latest-occt <- version-occt
+    while IFS= read -r ref; do
+      [ -n "$ref" ] || continue
+      case "$ref" in
+        *'imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION"') ;;
+        *'imagetools create -t "$IMAGE:latest-occt" "$IMAGE:$VERSION-occt"') ;;
+        *) echo "policy (d): unexpected imagetools create: $ref" >&2; bad=1 ;;
+      esac
+    done <<<"$(printf '%s\n' "$j" | grep 'imagetools create' || true)"
+    # (e) pushing and retagging only in job docker-publish; (g) packages: write once, in that job
+    local jobs
+    jobs="$(grep -vE '^[[:space:]]*#' "$wf" | awk '/^  [a-z-]+:$/ {job=$1} /--push|imagetools create|docker push/ {print "push " job} /packages: write/ {print "write " job}' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"
+    case "$jobs" in
+      *"push docker-build"*|*"push build"*|*"push publish:"*) echo "policy (e): push/retag outside docker-publish: $jobs" >&2; bad=1 ;;
+    esac
+    [ "$(grep -vE '^[[:space:]]*#' "$wf" | grep -c 'packages: write')" = "1" ] || { echo "policy (g): packages: write must appear exactly once" >&2; bad=1; }
+    printf '%s' "$jobs" | grep -q 'write docker-publish:' || { echo "policy (g): packages: write is not in docker-publish" >&2; bad=1; }
+    printf '%s' "$jobs" | grep -q 'push docker-publish:' || { echo "policy (e): no push in docker-publish" >&2; bad=1; }
+    # (f) the image name is defined exactly once
+    [ "$(grep -vE '^[[:space:]]*#' "$wf" | grep -c 'IMAGE: ghcr.io/kstep-lang/kstep-cli$')" = "1" ] || { echo "policy (f): IMAGE must be defined once as ghcr.io/kstep-lang/kstep-cli" >&2; bad=1; }
+    return "$bad"
+  }
+  check_docker_push_policy "$WF" 2>"$WORK/policy.err"; check "release.yml container push policy holds (targets, platforms, tags, jobs)" $?
+  # Mutation tests: every deviation of the original must be caught.
+  policy_mutant() { # <name> <sed expression>
+    sed -e "$2" "$WF" > "$WORK/wf-mutant.yml"
+    if cmp -s "$WF" "$WORK/wf-mutant.yml"; then echo "mutation [$1] did not change the workflow" >&2; check "policy mutation [$1] applies" 1; return; fi
+    ! check_docker_push_policy "$WORK/wf-mutant.yml" 2>/dev/null; check "policy catches mutation: $1" $?
+  }
+  policy_mutant "occt built with arm64" 's|--platform linux/amd64 --target occt --load|--platform linux/amd64,linux/arm64 --target occt --load|'
+  policy_mutant "occt rebuilt for the push" 's|docker push "$IMAGE:$VERSION-occt"|docker buildx build --platform linux/amd64 --target occt --push -t "$IMAGE:$VERSION-occt" -f tools/Dockerfile ctx|'
+  policy_mutant "occt pushes an unknown tag" 's|docker push "$IMAGE:latest-occt"|docker push "$IMAGE:edge"|'
+  policy_mutant "unknown tag :edge" 's|docker tag kstep-ci:occt "$IMAGE:latest-occt"|docker tag kstep-ci:occt "$IMAGE:edge"|'
+  policy_mutant "push in docker-build" 's|--target occt --load|--target occt --push|'
+  policy_mutant "latest taken from the occt tag" 's|imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION"|imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION-occt"|'
+  policy_mutant "occt tag from the jvm image" 's|-t "$IMAGE:latest-occt" "$IMAGE:$VERSION-occt"|-t "$IMAGE:latest-occt" "$IMAGE:$VERSION"|'
+  policy_mutant "extra packages: write" 's|contents: read|contents: read\n      packages: write|'
+  policy_mutant "jvm image pushed with the occt tags" 's|"${TAGS\[@\]}" -f|"${OTHER_TAGS[@]}" -f|'
+  policy_mutant "second image name" 's|IMAGE: ghcr.io/kstep-lang/kstep-cli$|IMAGE: ghcr.io/kstep-lang/kstep-cli-x|'
   ! grep -qE 'docker/(login|build-push)-action' "$WF"; check "release.yml uses no docker login/build-push action (no token in third-party code)" $?
   [ "$(grep -vE '^ *#' "$WF" | grep -c 'contents: write')" = "1" ]; check "release.yml has exactly one contents: write" $?
   # No ${{ }} expression may appear inside a run: block (injection); expressions belong in env:.

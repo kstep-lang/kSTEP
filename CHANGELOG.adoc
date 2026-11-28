@@ -9,6 +9,19 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Container image variant with OCCT (Welle DIST-4, ADR-0103). The release workflow now also builds and pushes
+  `ghcr.io/kstep-lang/kstep-cli:<version>-occt` (linux/amd64 only): Ubuntu 26.04 with the unmodified OCCT 7.9 packages
+  (dynamically linked, LGPL-2.1 with the OCCT exception), OpenJDK 21 JRE and the native bridges. The tag `<version>` stays JVM-only
+  multi-arch; `latest` and `latest-occt` come only from 1.0. The image keeps the copyright files of the packages and adds
+  `/usr/share/doc/kstep` (`SOURCE-OFFER.txt`, `OCCT-PACKAGES.txt` with the exact versions, `LICENSE`, `NOTICE`). New label
+  `dev.kstep.image.variant`; `docker-image-state.sh` now needs the variant and treats a tag as `same` only for matching revision and
+  variant; `verify-docker-image.sh --occt` checks licence files, `ldd`, no bundled `libTK*`, STEP export with `MANIFOLD_SOLID_BREP` and a
+  size gate (`KSTEP_MAX_OCCT_IMAGE_MB`, default 1000); `docker-context.sh` writes the licence material from `occt-source-offer.txt`. The
+  job `docker-build` now needs `native`; `docker-publish` verifies the OCCT image in full before the push and compares the layers of the
+  pushed image with the verified one. A workflow guard with mutation tests replaces the old rule "never build the occt target".
+  Verified locally: scripts and self-test, `actionlint`/`yamllint`, and a build of the `occt` stage for linux/amd64 under emulation
+  with stand-in bridges. Not run: the jobs on GitHub, the real bridge in the image (`occt: available`), STEP export from the image,
+  nothing published. Open: the form of the LGPL source offer (ADR-0103 Q1).
 * Release pipeline prepared for a Debian package and an APT repository (Welle DIST-3, ADR-0102). New `build-deb.sh` (builds
   `kstep_<version>_amd64.deb` with `dpkg-deb` from the verified linux-x86-64 native archive; validates the archive listing first;
   reproducible with `SOURCE_DATE_EPOCH`), `verify-deb.sh` (control data, modes, owners, no maintainer scripts, md5sums, `lintian`, and with

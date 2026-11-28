@@ -1,0 +1,122 @@
+= ADR-0103: Container image variant with OCCT (Welle DIST-4)
+:toc:
+
+== Status
+
+Accepted except for the open questions below. Implemented on a feature branch (Welle DIST-4). Decides Q1 of ADR-0101 (publish an image
+with OCCT: yes, as a separate tag), and supersedes ADR-0005 and ADR-0100 D3 in part: the container variant `<version>-occt`
+redistributes the unmodified Ubuntu OCCT 7.9 packages. Archives, the Homebrew tap, the Debian package and the JVM-only image still
+do not contain OCCT. Scope: `Dockerfile`, `.github/workflows/release.yml`, `scripts/release/` (`docker-context.sh`,
+`docker-image-state.sh`, `verify-docker-image.sh`, `occt-source-offer.txt`, `test-release-scripts.sh`), `NOTICE`, README and docs. No
+Kotlin logic, no database, so no migration and no new error code.
+
+*What is verified and what is not.* See <<Measured results>>. In short: the scripts and their self-test, the workflow with `actionlint`
+and `yamllint`, and a real build of the `occt` stage for linux/amd64 (emulated on Apple Silicon) with stand-in native bridges. *Not
+verified:* the jobs `docker-build` and `docker-publish` on GitHub (they have never run), the real bridge `libkstep_occt_bridge.so` inside
+this image (`occt: available 7.9`), and a STEP export with `MANIFOLD_SOLID_BREP` from the image. The first proof is the CI job
+`docker-build` of the first release that carries it. This is not legal advice.
+
+== Context
+
+ADR-0101 published a JVM-only image and left open whether an image with OCCT may be published. The geometry functions (import, solids,
+constraints) need OCCT and the native bridges, so container users without OCCT cannot use them. The Ubuntu 26.04 archive provides OCCT
+7.9 as packages, and the Debian package (ADR-0102) already depends on exactly that set. An image is a redistribution of binaries, so the
+LGPL-2.1 duties apply to it, unlike for the archives and the tap, which only link to the user's own OCCT.
+
+== Decision
+
+D1. *Tags.* The meaning of existing tags does not change. `ghcr.io/kstep-lang/kstep-cli:<version>` stays JVM-only for linux/amd64 and
+linux/arm64. `kstep-cli:<version>-occt` is new: OCCT 7.9 and the native bridges, *linux/amd64 only* (an arm64 pull fails with "no
+matching manifest", on purpose: the bridge is built and verified for linux-x86-64 only). `latest` stays JVM-only and exists only from 1.0
+on; `latest-occt` points to `<version>-occt`, also only from 1.0 on. One ghcr package, not two, so visibility and the repository link
+apply to both variants. A new label `dev.kstep.image.variant=jvm|occt` is set in both stages; `docker-image-state.sh` treats a tag as
+`same` only if revision and variant match, so one variant can never sit under the tag of the other.
+
+D2. *Where OCCT comes from.* Unmodified packages from the Ubuntu 26.04 archive, installed with `apt`: `libocct-foundation-7.9`,
+`libocct-modeling-data-7.9`, `libocct-modeling-algorithms-7.9`, `libocct-data-exchange-7.9`, `libocct-ocaf-7.9` (the set of
+`deb-depends.txt`; a test keeps the two in sync), plus what apt pulls in (the build showed `libocct-draw-7.9` and
+`libocct-visualization-7.9`). OCCT is not built by kSTEP. Base `ubuntu:26.04@sha256:...` (pinned), `openjdk-21-jre-headless` (a JRE,
+which is enough to run kSTEP), user 10001:10001, program files owned by root. The bridge comes from the verified archive
+`kstep-<version>-linux-x86-64-native.zip`; `docker-context.sh` still rejects any `libTK*` inside it. After the install the build checks
+that every installed `libocct-*` package is at least `7.9.2+dfsg`.
+
+D3. *LGPL-2.1 (OCCT) and the other licences.* Only dynamic linking: the bridge has `NEEDED libTK*`, and every `libTK*` resolves to
+`/usr/lib/x86_64-linux-gnu` (checked with `ldd` by `verify-docker-image.sh`; no `libTK*` may exist under `/opt/kstep`). The licence
+material stays in the image and is extended:
+
+* `/usr/share/doc/libocct-*/copyright` of the packages (not removed; they contain the Open CASCADE exception text, checked in a native
+  arm64 install) and `/usr/share/common-licenses/LGPL-2.1`, `GPL-2`.
+* `/usr/share/doc/kstep/SOURCE-OFFER.txt`: what is redistributed, under which licence, where the source comes from (Ubuntu source
+  package `opencascade`, `apt source`, `snapshot.ubuntu.com`, upstream), how to replace the libraries.
+* `/usr/share/doc/kstep/OCCT-PACKAGES.txt`, written at build time with `dpkg-query`: binary package, version, source package, source
+  version of every installed OCCT package and of the JRE. These are the exact versions, whatever the archive held on build day.
+* `/usr/share/doc/kstep/LICENSE` and `NOTICE` from the native archive. PlaneGCS (LGPL-2.0-or-later) is named in the offer; its source is
+  in the repository at the release tag.
+
+Replacing the libraries: the bridge carries `DT_RPATH /usr/lib/x86_64-linux-gnu`, which takes precedence over `LD_LIBRARY_PATH`.
+`KSTEP_OCCT_LIB_DIR` therefore does *not* redirect the lookup in this image, and the documentation does not promise it. The offer
+describes a derived image (`FROM ...:<version>-occt`, `USER root`, `COPY libTK*.so.7.9 /usr/lib/x86_64-linux-gnu/`, `USER
+10001:10001`) or bind-mounting single `.so` files. Only the `ldd` resolution is tested, not a real replacement.
+
+Labels of the occt stage: `org.opencontainers.image.licenses="Apache-2.0 AND LGPL-2.1-only WITH OCCT-exception-1.0 AND
+LGPL-2.0-or-later AND GPL-2.0-only WITH Classpath-exception-2.0"`, `source`, `base.name=ubuntu:26.04` and a description that points to
+`/usr/share/doc/kstep`. The licence label of the JVM image is left as it is (it names only Apache-2.0 although the image holds a
+Temurin JRE; outside this wave).
+
+D4. *Pipeline.* `docker-build` (gate) now needs `native` and builds and verifies the OCCT image in full on the amd64 runner
+(`verify-docker-image.sh --occt`: labels, size gate, `--version` with `occt: available 7.9` and `planegcs: available`, licence files,
+`ldd`, no bundled `libTK*`, STL render, STEP export with `MANIFOLD_SOLID_BREP`, all under `--read-only` and an arbitrary uid).
+`docker-publish` rebuilds the context from the published archive bytes (compared with the build artifact), builds and fully verifies the
+OCCT image before the login, keeps its layer list, probes both tags separately (revision and variant), pushes the JVM image and then
+the OCCT image (the verified local image is tagged and pushed with `docker push`, not rebuilt), creates a missing `latest`/`latest-occt` only for stable releases, and after the push checks both manifests (OCCT: amd64
+and no arm64), pulls the OCCT tag and compares its layers with the verified image, then runs the quick checks on the pulled image. A
+workflow guard in the self-test (with mutation tests) fixes which images and tags may be pushed, from which job, and that `occt` never
+meets arm64.
+
+D5. *Unchanged.* Homebrew, the `.deb` and the archives keep OCCT as a dependency of the distribution; only the image carries it.
+
+== Platforms and honest limits
+
+* linux/amd64 only. No arm64 OCCT image: the native bridge for linux-arm64 does not exist, and emulating amd64 on arm64 hosts is the
+  user's choice (`--platform linux/amd64`).
+* apt output is not reproducible: the Ubuntu archive moves. The OCCT image is therefore built once; the verified image is the one
+  that is pushed. The job still compares layers after the push as a safety net and fails loudly if they differ (`docs/releasing.adoc`).
+* The base image digests age; there is no automatic bump.
+* Size: the unpacked image is about 650 MB, mostly OCCT and its dependencies (measured below). The gate `KSTEP_MAX_OCCT_IMAGE_MB`
+  defaults to 1000 and is to be calibrated after the first CI run.
+* The `.deb` and this image share `deb-depends.txt`'s OCCT set but not the installed closure.
+
+== Alternatives rejected
+
+* Own Debian package or own OCCT build: more to maintain and to audit; the distribution packages carry their own copyright files.
+* `latest` pointing to the OCCT image: changes the meaning of an existing tag and moves LGPL duties onto users who did not ask.
+* Static linking of OCCT: breaks the replaceability argument of LGPL-2.1.
+* arm64 by emulation in CI: slow, and it would claim a platform that is not verified.
+* A second ghcr package: a second manual visibility step per release for no gain.
+
+== Open questions for the maintainer
+
+* Q1: Form of the source offer. The image holds a pointer to the Ubuntu source packages and to `snapshot.ubuntu.com`. LGPL-2.1
+  sections 4 and 6 strictly want the source "from the same place" or a written offer valid for three years. Options: (a) pointer only
+  (done), (b) additionally a written offer with a contact address (the maintainer must choose one), (c) mirror the exact source packages
+  as a release asset or OCI artifact (scope extension, the asset allowlist `NRE` of the `publish` job would change). Recommendation:
+  (a) plus (b).
+* Q2: Image size limit, preliminary 1000 MB.
+* Q3: The website `kstep.dev` is not part of this wave and is updated with the next release.
+
+== Measured results
+
+Local, Colima on Apple Silicon:
+
+* Native arm64 `ubuntu:26.04` (digest pin): the five packages install (7.9.2+dfsg-4, source `opencascade`); each
+  `/usr/share/doc/libocct-*-7.9/copyright` exists and contains the Open CASCADE exception text; `/usr/share/common-licenses/LGPL-2.1`
+  exists. So no extra exception file is shipped.
+* `--platform linux/amd64` (emulated) build of the `occt` stage with stub bridge libraries (the Linux native zip does not exist
+  locally): builds in about 50 s; labels, user, entrypoint, `OCCT-PACKAGES.txt` (7 `libocct-*` packages and the JRE), copyright files and
+  `SOURCE-OFFER.txt` present; `ldd` of a real `libTK*` resolves to `/usr/lib/x86_64-linux-gnu`; no `libTK*` under `/opt/kstep`;
+  unpacked size about 650 MB. With a stand-in bridge (a real OCCT library that links `libTKernel`) and a stub launcher printing the
+  `--version` lines, `verify-docker-image.sh --occt --quick` ends with `OK`. The arm64 build of the stage stops at the architecture guard.
+* `scripts/release/test-release-scripts.sh`: see CHANGELOG for the counts of the final run.
+
+*Not run, and therefore not claimed:* the real bridge in the image (`occt: available`), STEP export and STL render in the image, a
+real derived image replacing the libraries, and the jobs on GitHub.

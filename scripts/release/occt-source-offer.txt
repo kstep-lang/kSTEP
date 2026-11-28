@@ -1,0 +1,53 @@
+kSTEP @VERSION@ container image, variant "occt": source offer and licence notice
+================================================================================
+
+This image redistributes, unmodified and dynamically linked, the following
+third-party software from the Ubuntu 26.04 archive:
+
+  Open CASCADE Technology (OCCT) 7.9, Ubuntu source package "opencascade"
+    Licence: GNU LGPL version 2.1 with the Open CASCADE exception 1.0
+    Binary packages: libocct-foundation-7.9, libocct-modeling-data-7.9,
+      libocct-modeling-algorithms-7.9, libocct-data-exchange-7.9, libocct-ocaf-7.9
+    Licence texts: /usr/share/doc/libocct-*/copyright and
+      /usr/share/common-licenses/LGPL-2.1
+
+  OpenJDK 21 JRE (headless), Ubuntu source package "openjdk-21"
+    Licence: GNU GPL version 2 with the Classpath exception
+
+  PlaneGCS (vendored source, compiled into libkstep_planegcs_bridge.so)
+    Licence: GNU LGPL version 2 or later. Its source is part of the kSTEP
+    source code at the git tag of this version:
+    https://github.com/kstep-lang/kSTEP
+
+These packages pull in further OCCT packages of the same source (for example
+libocct-draw-7.9, libocct-visualization-7.9) as dependencies. The exact binary and
+source package versions in this image are listed in
+/usr/share/doc/kstep/OCCT-PACKAGES.txt.
+
+Where to get the corresponding source
+-------------------------------------
+  * Ubuntu source packages: enable a deb-src line for ubuntu 26.04 (resolute)
+    and run  apt source opencascade=<source version from OCCT-PACKAGES.txt>
+  * Historic versions: https://snapshot.ubuntu.com/
+  * Upstream: https://dev.opencascade.org/
+
+The kSTEP code itself (Apache-2.0) is at https://github.com/kstep-lang/kSTEP
+(tag v@VERSION@). The licence and notice files of kSTEP are in
+/usr/share/doc/kstep/LICENSE and /usr/share/doc/kstep/NOTICE.
+
+Replacing the OCCT libraries
+----------------------------
+The OCCT libraries are separate shared objects (libTK*.so.7.9 in
+/usr/lib/x86_64-linux-gnu); kSTEP only links to them dynamically. You may
+replace them with your own build of a compatible OCCT version. The native
+bridge carries a DT_RPATH of /usr/lib/x86_64-linux-gnu, which takes precedence
+over LD_LIBRARY_PATH, so KSTEP_OCCT_LIB_DIR does not redirect the lookup in this
+image. Use a derived image:
+
+  FROM ghcr.io/kstep-lang/kstep-cli:@VERSION@-occt
+  USER root
+  COPY libTK*.so.7.9 /usr/lib/x86_64-linux-gnu/
+  USER 10001:10001
+
+or bind-mount individual .so files over the ones in /usr/lib/x86_64-linux-gnu.
+This is a description, not a legal opinion.

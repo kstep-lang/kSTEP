@@ -36,9 +36,10 @@ The workflow has several jobs with separated rights:
   `lintian`, Depends drift check). Skipped for tags without native archive support.
 | `docker-build`
 | `contents: read`
-| Gate before `publish`, also in a dry run (ADR-0101). Builds the JVM-only image from the verified zip for linux/amd64 (full
-  checks) and linux/arm64 (emulated, quick checks) and runs `verify-docker-image.sh`. No credentials. Skipped for tags without
-  native archive support.
+| Gate before `publish`, also in a dry run (ADR-0101, ADR-0103). Needs `native`. Builds the JVM-only image from the verified zip for
+  linux/amd64 (full checks) and linux/arm64 (emulated, quick checks) and the OCCT image from the verified linux-x86-64 native archive
+  for linux/amd64 (full checks, `--occt`), and runs `verify-docker-image.sh`. No credentials. Skipped for tags without native archive
+  support.
 | `docker-publish`
 | `contents: read`, `packages: write`
 | Runs after `publish`, only for a real release. Proves that the release zip equals the verified artifact, logs in to `ghcr.io`
@@ -176,24 +177,43 @@ gh workflow run update-formula.yml -R kstep-lang/homebrew-kstep \
 A trial run on GitHub (`workflow_dispatch`, `dry_run=true`) is only possible after the workflow is on `master`. Status: the new jobs
 were checked with `actionlint`/`yamllint` and their scripts with the self-test, but have not run on GitHub yet.
 
-== Container image (ADR-0101)
+== Container images (ADR-0101, ADR-0103)
 
-The image is a package of the already released JVM zip: `scripts/release/docker-context.sh` validates the zip (layout, no zip slip,
-no symbolic links, a size limit, no native libraries, `LICENSE` and `NOTICE` present) and unpacks it into a build context, and the
-`Dockerfile` at the repository root copies it. The build context is that directory, not the repository. The image comes from the
-`Dockerfile` of the workflow revision, not of the tag, so rebuilding an old tag uses today's `Dockerfile`. Provenance and SBOM are off
-(`--provenance=false --sbom=false`), a follow-up. Before 1.0 there is no `latest` tag; the documentation always names a version.
+Two images are published, both from the already released archives. `<version>` is the JVM-only image (linux/amd64 and linux/arm64),
+`<version>-occt` adds OCCT 7.9 from Ubuntu 26.04 and the native bridges (linux/amd64 only, no arm64 manifest: an arm64 pull fails on
+purpose). `latest` and `latest-occt` exist only from 1.0, `latest-occt` always points to `<version>-occt`. Both tags live in one ghcr
+package. Label `dev.kstep.image.variant` (`jvm`/`occt`) keeps one variant from sitting under the tag of the other.
+
+`scripts/release/docker-context.sh` validates the zip(s) (layout, no zip slip, no symbolic links, a size limit, `LICENSE` and `NOTICE`
+present, no `libTK*` in the native zip) and unpacks them into a build context: `kstep/` (JVM zip), `kstep-native/` and `kstep-doc/`
+(source offer from `occt-source-offer.txt`, `LICENSE`, `NOTICE`) when the native zip is the fourth argument. The `Dockerfile` at the
+repository root copies them. The build context is that directory, not the repository. The images come from the `Dockerfile` of the
+workflow revision, not of the tag, so rebuilding an old tag uses today's `Dockerfile`. Provenance and SBOM are off
+(`--provenance=false --sbom=false`), a follow-up.
+
+*LGPL duties of the OCCT image (ADR-0103).* Before each release check that `/usr/share/doc/kstep` and the copyright files of the OCCT
+packages are in the image (the gate does), and that `NOTICE`, the source offer and `OCCT-PACKAGES.txt` match what is shipped. The source
+offer points to the Ubuntu source packages and snapshot.ubuntu.com; whether a written offer with a contact address is added is open
+(ADR-0103 Q1). The OCCT libraries cannot be replaced through `KSTEP_OCCT_LIB_DIR` in this image (the bridge's `DT_RPATH` wins); use a
+derived image or a bind mount, as the source offer says.
+
+*If the pushed OCCT image differs from the verified one.* `apt` output is not reproducible, so `docker-publish` builds the OCCT image once,
+verifies it in full before the login and pushes exactly that local image (`docker tag` + `docker push`, no second build). It compares
+`RootFS.Layers` with the pushed one afterwards as a safety net. If they differ the tag already exists and the job fails:
+a person decides whether the pushed image is acceptable (pull it and run `verify-docker-image.sh ... --occt`) or whether the tag must be
+removed in the package settings and the job re-run. Never overwrite a tag silently.
 
 *Manual steps of the repository owner.*
 
 . The `GITHUB_TOKEN` needs `packages: write`: the organization must allow it for workflows.
 . After the first push the `ghcr.io` package is private. Set it to *public* in the package settings and link it to the repository
   (package settings, "Connect repository"; the organization setting "Inherit access" keeps the permissions in sync). Until then an
-  anonymous `docker pull` fails.
+  anonymous `docker pull` fails. This is done once for the package and covers both variants.
 . Not yet verified: how `ghcr.io` answers for a package that does not exist yet. `docker-image-state.sh` treats only "not found",
   "manifest unknown" and "name unknown" as absent; any other answer (for example `denied`) fails the job instead of pushing. If the
-  first release stops there, push the first image by hand (build as in the next section, `docker login ghcr.io` with a token that has
-  `write:packages`, then `docker buildx build --platform linux/amd64,linux/arm64 --target jvm --push ...`) and re-run the job.
+  first release stops there, push the first images by hand (build as in the next section, `docker login ghcr.io` with a token that has
+  `write:packages`, then `docker buildx build --platform linux/amd64,linux/arm64 --target jvm --push -t ...:<version> ...` and
+  `docker buildx build --platform linux/amd64 --target occt --push -t ...:<version>-occt ...`) and re-run the job.
 
 *Local build and check* (Colima: `export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock`; BuildKit is required, the legacy
 builder would also build the `occt` stage):
@@ -209,15 +229,23 @@ scripts/release/verify-docker-image.sh kstep-ci:arm64 <version> kstep-tests/src/
 Under Colima the fixtures and the temporary output directory must be below a mounted path (the home directory); set
 `KSTEP_VERIFY_TMPDIR` to such a directory. `--load` of a multi-platform image is not possible, so build per platform.
 
-*The local `occt` target.* Pass the native zip as the fourth argument of `docker-context.sh` and build `--target occt`
-(linux/amd64 only, Ubuntu 26.04 because the bridge is linked against it, OCCT 7.9 from the distribution, `--occt` for the verify
-script). The release pipeline never builds it: the published image contains no OCCT, and whoever passes on an `occt` image takes over
-the LGPL-2.1 section 6 duties (licence text, source offer, relinking). Whether kSTEP ever publishes such an image is an open decision
-of the maintainer (ADR-0101).
+*The OCCT image locally.* Pass the native zip as the fourth argument of `docker-context.sh` and build `--target occt` (linux/amd64
+only, Ubuntu 26.04 because the bridge is linked against it, OCCT 7.9 from the distribution) and verify with `--occt`:
+
+[source,bash]
+----
+scripts/release/docker-context.sh kstep-cli-<version>.zip <version> /tmp/kstep-ctx kstep-<version>-linux-x86-64-native.zip
+docker buildx build --platform linux/amd64 --target occt --load --provenance=false --sbom=false \
+  --build-arg KSTEP_VERSION=<version> --build-arg KSTEP_REVISION=$(git rev-parse HEAD) -t kstep-ci:occt -f Dockerfile /tmp/kstep-ctx
+scripts/release/verify-docker-image.sh kstep-ci:occt <version> kstep-tests/src/test/resources --platform linux/amd64 --occt
+----
+
+On Apple Silicon this runs under amd64 emulation (the `apt` part is quick, a script export is slow: add `--quick`). The size gate is
+`KSTEP_MAX_OCCT_IMAGE_MB` (default 1000, to be calibrated after the first CI run).
 
 *Updating the pinned base images.* `JRE_IMAGE` and `OCCT_BASE_IMAGE` in the `Dockerfile` are pinned by index digest and therefore
 age (security updates); there is no automatic bump. At every release: `docker buildx imagetools inspect eclipse-temurin:21-jre-noble`
-(and `ubuntu:26.04`), put the new `Digest:` line into the `Dockerfile`, run the local build and check above.
+(and `ubuntu:26.04`), put the new `Digest:` line into the `Dockerfile`, run the local builds and checks above (both images).
 
 == Scoop bucket (ADR-0101)
 
