@@ -14,7 +14,7 @@ A release is a `vX.Y.Z` tag. Pushing it runs `.github/workflows/release.yml`
 
 . Check the `maven-central` job in the Actions log (see <<Publishing to Maven Central>>).
 
-The workflow has three jobs with separated rights:
+The workflow has several jobs with separated rights:
 
 |===
 | Job | Permissions | What it does
@@ -29,6 +29,17 @@ The workflow has three jobs with separated rights:
 | `contents: write`
 | Re-validates the tag, checks the checksum, then creates or updates the GitHub release with the
   `gh` CLI. It checks out and runs no repository code.
+| `docker-build`
+| `contents: read`
+| Gate before `publish`, also in a dry run (ADR-0101). Builds the JVM-only image from the verified zip for linux/amd64 (full
+  checks) and linux/arm64 (emulated, quick checks) and runs `verify-docker-image.sh`. No credentials. Skipped for tags without
+  native archive support.
+| `docker-publish`
+| `contents: read`, `packages: write`
+| Runs after `publish`, only for a real release. Proves that the release zip equals the verified artifact, logs in to `ghcr.io`
+  directly before the push, skips an existing tag with the same revision, fails on a different one, pushes
+  `ghcr.io/kstep-lang/kstep-cli:<version>` (and `latest` only for a major version of 1 or more) and logs out. The only job with
+  `packages: write`.
 | `maven-central`
 | `contents: read`
 | Runs after `publish`, only when the four Maven Central secrets exist. Publishes the twelve library
@@ -155,6 +166,56 @@ gh workflow run update-formula.yml -R kstep-lang/homebrew-kstep \
 
 A trial run on GitHub (`workflow_dispatch`, `dry_run=true`) is only possible after the workflow is on `master`. Status: the new jobs
 were checked with `actionlint`/`yamllint` and their scripts with the self-test, but have not run on GitHub yet.
+
+== Container image (ADR-0101)
+
+The image is a package of the already released JVM zip: `scripts/release/docker-context.sh` validates the zip (layout, no zip slip,
+no symbolic links, a size limit, no native libraries, `LICENSE` and `NOTICE` present) and unpacks it into a build context, and the
+`Dockerfile` at the repository root copies it. The build context is that directory, not the repository. The image comes from the
+`Dockerfile` of the workflow revision, not of the tag, so rebuilding an old tag uses today's `Dockerfile`. Provenance and SBOM are off
+(`--provenance=false --sbom=false`), a follow-up. Before 1.0 there is no `latest` tag; the documentation always names a version.
+
+*Manual steps of the repository owner.*
+
+. The `GITHUB_TOKEN` needs `packages: write`: the organization must allow it for workflows.
+. After the first push the `ghcr.io` package is private. Set it to *public* in the package settings and link it to the repository
+  (package settings, "Connect repository"; the organization setting "Inherit access" keeps the permissions in sync). Until then an
+  anonymous `docker pull` fails.
+. Not yet verified: how `ghcr.io` answers for a package that does not exist yet. `docker-image-state.sh` treats only "not found",
+  "manifest unknown" and "name unknown" as absent; any other answer (for example `denied`) fails the job instead of pushing. If the
+  first release stops there, push the first image by hand (build as in the next section, `docker login ghcr.io` with a token that has
+  `write:packages`, then `docker buildx build --platform linux/amd64,linux/arm64 --target jvm --push ...`) and re-run the job.
+
+*Local build and check* (Colima: `export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock`; BuildKit is required, the legacy
+builder would also build the `occt` stage):
+
+[source,bash]
+----
+scripts/release/docker-context.sh kstep-cli-<version>.zip <version> /tmp/kstep-ctx
+docker buildx build --platform linux/arm64 --target jvm --load --provenance=false --sbom=false \
+  --build-arg KSTEP_VERSION=<version> --build-arg KSTEP_REVISION=$(git rev-parse HEAD) -t kstep-ci:arm64 -f Dockerfile /tmp/kstep-ctx
+scripts/release/verify-docker-image.sh kstep-ci:arm64 <version> kstep-tests/src/test/resources
+----
+
+Under Colima the fixtures and the temporary output directory must be below a mounted path (the home directory); set
+`KSTEP_VERIFY_TMPDIR` to such a directory. `--load` of a multi-platform image is not possible, so build per platform.
+
+*The local `occt` target.* Pass the native zip as the fourth argument of `docker-context.sh` and build `--target occt`
+(linux/amd64 only, Ubuntu 26.04 because the bridge is linked against it, OCCT 7.9 from the distribution, `--occt` for the verify
+script). The release pipeline never builds it: the published image contains no OCCT, and whoever passes on an `occt` image takes over
+the LGPL-2.1 section 6 duties (licence text, source offer, relinking). Whether kSTEP ever publishes such an image is an open decision
+of the maintainer (ADR-0101).
+
+*Updating the pinned base images.* `JRE_IMAGE` and `OCCT_BASE_IMAGE` in the `Dockerfile` are pinned by index digest and therefore
+age (security updates); there is no automatic bump. At every release: `docker buildx imagetools inspect eclipse-temurin:21-jre-noble`
+(and `ubuntu:26.04`), put the new `Digest:` line into the `Dockerfile`, run the local build and check above.
+
+== Scoop bucket (ADR-0101)
+
+The Windows bucket lives in its own repository, `kstep-lang/scoop-kstep` (created locally, not on GitHub yet). Its manifest points at
+`kstep-cli-<version>.zip` and needs `java/temurin21-jre`; the updater workflow runs on a six-hour cron and reads the release list
+itself (kSTEP sends nothing), so all releases of the 0.x series, which are pre-releases, are found. Windows has no geometry and the
+bucket has never been run on Windows. See the README of the bucket.
 
 == Native runtime archive (local build)
 

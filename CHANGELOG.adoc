@@ -9,6 +9,17 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Release pipeline prepared for a container image and a Scoop bucket (Welle DIST-2, ADR-0101). New `Dockerfile` (JVM-only image on
+  `eclipse-temurin:21-jre-noble`, digest-pinned, non-root uid 10001, works with `--read-only`; a local-only `occt` target on
+  Ubuntu 26.04) packaging the released `kstep-cli-<version>.zip`; `release.yml` gets a gate job `docker-build` (build and verify both
+  platforms, no credentials) and a job `docker-publish` that pushes `ghcr.io/kstep-lang/kstep-cli:<version>` for linux/amd64 and
+  linux/arm64 after the release (idempotent, no `latest` before 1.0, no third-party action touches the token). New scripts
+  `docker-context.sh` (validates and unpacks the zip), `verify-docker-image.sh`, `docker-image-state.sh`. The JVM zip now carries
+  `LICENSE` and `NOTICE`, and `verify-dist.sh` checks them. New bucket repository `kstep-lang/scoop-kstep` (manifest for the JVM zip,
+  updater with tests, update workflow), created locally only. Not released: the workflows were only linted and never ran, nothing is
+  published, no OCCT is distributed. Verified on Apple Silicon: the image on linux/arm64 (full checks, read-only, arbitrary uid), the
+  linux/amd64 image under emulation (quick checks), the `occt` target only as far as package resolution (the bridge was not loaded in
+  it), the bucket scripts offline and against the real GitHub API. Scoop itself was never run (no Windows).
 * Release pipeline prepared for native archives and a Homebrew tap (Welle DIST-1, ADR-0100). `release.yml` gets a job `native` that builds
   `kstep-<version>-linux-x86-64-native.zip` and `kstep-<version>-macos-aarch64-native.zip` with the real OCCT and PlaneGCS bridges,
   verifies them strictly (`verify-native-dist.sh`, now also rejecting a bundled Java runtime) and checks their linkage

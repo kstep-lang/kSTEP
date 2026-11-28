@@ -96,7 +96,17 @@ the link:docs/roadmap.adoc[Roadmap]. Both say what is and is not verified.
 * *Homebrew* (prepared, the tap `kstep-lang/homebrew-kstep` is not published yet and the formula holds placeholders):
   `brew install kstep-lang/kstep/kstep` installs the native archive with `opencascade` and `openjdk@21`. Verified on Apple Silicon
   only; Linuxbrew is unverified.
-* Not supported: Windows and Intel Macs.
+* *Container image* (prepared by ADR-0101, not published yet; it is built and pushed by the release workflow from the first release
+  that has it): `ghcr.io/kstep-lang/kstep-cli:<version>`, linux/amd64 and linux/arm64, JVM-only. There is no `latest` tag before 1.0, so
+  always name a version: `docker run --rm -v "$PWD:/work" --user "$(id -u):$(id -g)" ghcr.io/kstep-lang/kstep-cli:<version> export
+  /work/product.kstep.kts --out /work/product.step`. The image runs as a non-root user and works with `--read-only`. It carries no OCCT:
+  `import`, geometry and constraints report "unavailable". Whoever needs geometry builds the `occt` target locally (linux/amd64, Ubuntu
+  26.04 with OCCT 7.9 from the distribution; see link:docs/releasing.adoc[releasing.adoc]); that image is a private build and is not
+  distributed by kSTEP.
+* *Scoop* (prepared, the bucket `kstep-lang/scoop-kstep` is not on GitHub yet and has never been tested on Windows):
+  `scoop bucket add java`, `scoop bucket add kstep <bucket-url>`, `scoop install kstep` installs the JVM zip with the Temurin 21 JRE.
+  There is no geometry on Windows. The launcher uses `JAVA_HOME` if set, so a `JAVA_HOME` pointing at an older JDK breaks it.
+* Not supported: geometry on Windows (the JVM-only CLI through Scoop is prepared but untested) and Intel Macs.
 
 == Quickstart
 

@@ -69,6 +69,17 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 }
 
+// The JVM-only distribution zip (kstep-cli-<version>.zip, also what the container image and the Scoop bucket
+// package) carries the licence files at its root, like the native archive does.
+distributions {
+    main {
+        contents {
+            from(rootProject.file("LICENSE"))
+            from(rootProject.file("NOTICE"))
+        }
+    }
+}
+
 // kstep-cli's own (small) test sourceset: planExportGeometry/countPlacedUsages are `internal`,
 // and kstep-tests only sees this module's public API (same reasoning as kstep-shape).
 dependencies {

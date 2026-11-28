@@ -113,6 +113,7 @@ if command -v zip >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
     local r="$WORK/d-$1/kstep-cli-1.0.0"
     mkdir -p "$r/bin" "$r/lib"
     : > "$r/bin/kstep-cli"; : > "$r/bin/kstep-cli.bat"; : > "$r/lib/kstep-cli-1.0.0.jar"
+    : > "$r/LICENSE"; : > "$r/NOTICE"
     echo "$r"
   }
   r="$(mkdist so)"; : > "$r/lib/libfoo.so"
@@ -131,6 +132,14 @@ if command -v zip >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
   (cd "$WORK/d-nolaunch" && zip -qr ../nolaunch.zip kstep-cli-1.0.0)
   expect_rc "verify-dist rejects missing launcher" 1 bash "$D" "$WORK/nolaunch.zip" 1.0.0
 
+  r="$(mkdist nolicense)"; rm "$r/LICENSE"
+  (cd "$WORK/d-nolicense" && zip -qr ../nolicense.zip kstep-cli-1.0.0)
+  expect_rc "verify-dist rejects a missing LICENSE" 1 bash "$D" "$WORK/nolicense.zip" 1.0.0
+  contains "$WORK/err" "missing kstep-cli-1.0.0/LICENSE"; check "reports missing LICENSE" $?
+  r="$(mkdist nonotice)"; rm "$r/NOTICE"
+  (cd "$WORK/d-nonotice" && zip -qr ../nonotice.zip kstep-cli-1.0.0)
+  expect_rc "verify-dist rejects a missing NOTICE" 1 bash "$D" "$WORK/nonotice.zip" 1.0.0
+
   r="$(mkdist ai)"; : > "$r/lib/prompt-executor-anthropic-client-jvm-1.3.0.jar"; : > "$r/lib/ktor-client-core-jvm-3.4.3.jar"
   (cd "$WORK/d-ai" && zip -qr ../ai.zip kstep-cli-1.0.0)
   expect_rc "verify-dist rejects AI/LLM client jars" 1 bash "$D" "$WORK/ai.zip" 1.0.0
@@ -148,6 +157,7 @@ if command -v zip >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
     local r="$WORK/d-$1/kstep-cli-1.0.0"
     mkdir -p "$r/bin" "$r/lib"
     : > "$r/bin/kstep-cli.bat"; : > "$r/lib/kstep-cli-1.0.0.jar"
+    : > "$r/LICENSE"; : > "$r/NOTICE"
     cat > "$r/bin/kstep-cli" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
@@ -613,6 +623,148 @@ PY
   expect_rc "verify-maven .asc without --signed" 1 bash "$VM" "$WORK/repo-asc" 1.0.0 "$VM_LIST"
 else
   echo "note: python3/unzip missing, skipping verify-maven-artifacts tests" >&2
+fi
+
+
+# ---- docker-context (zips built with python3; no Java, no Docker) ---------------------------
+if command -v python3 >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
+  DC="$HERE/docker-context.sh"
+  # mkzip <out.zip> <root> [flags...]: flags add or remove things (slip, abs, symlink, so, nolic, tk, bigfile, nobin)
+  mkzip() {
+    local out="$1" root="$2"; shift 2
+    python3 -I - "$out" "$root" "$@" <<'PY'
+import sys, zipfile
+out, root, flags = sys.argv[1], sys.argv[2], set(sys.argv[3:])
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    def add(n, d=b"x", mode=0o100644):
+        i = zipfile.ZipInfo(n); i.external_attr = mode << 16; z.writestr(i, d)
+    native = root.endswith("-native")
+    if "nobin" not in flags:
+        add(root + ("/bin/kstep" if native else "/bin/kstep-cli"), b"#!/bin/sh\n", 0o100755)
+    add(root + "/lib/a.jar")
+    if "nolic" not in flags: add(root + "/LICENSE")
+    add(root + "/NOTICE")
+    if native:
+        add(root + "/lib/native/linux-x86-64/libkstep_occt_bridge.so")
+        add(root + "/lib/native/linux-x86-64/libkstep_planegcs_bridge.so")
+    if "slip" in flags: add("../evil")
+    if "abs" in flags: add("/etc/evil")
+    if "symlink" in flags: add(root + "/lib/link", b"/etc/passwd", 0o120777)
+    if "so" in flags: add(root + "/lib/libfoo.so")
+    if "tk" in flags: add(root + "/lib/native/linux-x86-64/libTKernel.so.7.9")
+    if "outside" in flags: add("other/file")
+    if "bigfile" in flags: add(root + "/lib/big.bin", b"\0" * (700 * 1024 * 1024))
+PY
+  }
+  mkzip "$WORK/dc-ok.zip" kstep-cli-1.0.0; cp "$WORK/dc-ok.zip" "$WORK/kstep-cli-1.0.0.zip"
+  expect_rc "docker-context happy path" 0 bash "$DC" "$WORK/kstep-cli-1.0.0.zip" 1.0.0 "$WORK/dc-out"
+  [ -x "$WORK/dc-out/kstep/bin/kstep-cli" ] && [ -f "$WORK/dc-out/kstep/LICENSE" ]; check "docker-context unpacks and sets the exec bit" $?
+  expect_rc "docker-context rejects a non-empty outdir" 1 bash "$DC" "$WORK/kstep-cli-1.0.0.zip" 1.0.0 "$WORK/dc-out"
+  expect_rc "docker-context rejects the wrong version" 1 bash "$DC" "$WORK/kstep-cli-1.0.0.zip" 1.0.1 "$WORK/dc-x1"
+  expect_rc "docker-context rejects a malformed version" 1 bash "$DC" "$WORK/kstep-cli-1.0.0.zip" '1.0.0;x' "$WORK/dc-x2"
+  expect_rc "docker-context usage error" 2 bash "$DC" "$WORK/kstep-cli-1.0.0.zip"
+  for flag in slip abs symlink so nolic nobin outside; do
+    mkdir -p "$WORK/dc-$flag"; mkzip "$WORK/dc-$flag/kstep-cli-1.0.0.zip" kstep-cli-1.0.0 "$flag"
+    expect_rc "docker-context rejects [$flag]" 1 bash "$DC" "$WORK/dc-$flag/kstep-cli-1.0.0.zip" 1.0.0 "$WORK/dc-o-$flag"
+    [ ! -e "$WORK/dc-o-$flag" ]; check "docker-context creates nothing for [$flag]" $?
+  done
+  mkdir -p "$WORK/dc-big"; mkzip "$WORK/dc-big/kstep-cli-1.0.0.zip" kstep-cli-1.0.0 bigfile
+  expect_rc "docker-context rejects the size limit" 1 bash "$DC" "$WORK/dc-big/kstep-cli-1.0.0.zip" 1.0.0 "$WORK/dc-o-big"
+  contains "$WORK/err" "limit"; check "reports the size limit" $?
+  # native zip
+  mkdir -p "$WORK/dc-n"; mkzip "$WORK/dc-n/kstep-1.0.0-linux-x86-64-native.zip" kstep-1.0.0-linux-x86-64-native
+  expect_rc "docker-context with a native zip" 0 bash "$DC" "$WORK/kstep-cli-1.0.0.zip" 1.0.0 "$WORK/dc-nout" "$WORK/dc-n/kstep-1.0.0-linux-x86-64-native.zip"
+  [ -x "$WORK/dc-nout/kstep-native/bin/kstep" ]; check "docker-context unpacks the native zip" $?
+  mkdir -p "$WORK/dc-ntk"; mkzip "$WORK/dc-ntk/kstep-1.0.0-linux-x86-64-native.zip" kstep-1.0.0-linux-x86-64-native tk
+  expect_rc "docker-context rejects libTK in the native zip" 1 bash "$DC" "$WORK/kstep-cli-1.0.0.zip" 1.0.0 "$WORK/dc-ntk-out" "$WORK/dc-ntk/kstep-1.0.0-linux-x86-64-native.zip"
+  contains "$WORK/err" "libTK"; check "reports libTK" $?
+else
+  echo "note: python3/unzip missing, skipping docker-context tests" >&2
+fi
+
+# ---- verify-docker-image (docker replaced by a stub) -----------------------------------------
+VI="$HERE/verify-docker-image.sh"
+mkdir -p "$WORK/vi-fixtures"; : > "$WORK/vi-fixtures/hello-assembly.kstep.kts"
+cat > "$WORK/docker-stub" <<'STUB'
+#!/usr/bin/env bash
+# STUB_USER, STUB_VERSION_LABEL, STUB_VERSION_OUT, STUB_LIBS, STUB_UID control the answers.
+case "$1" in
+  image)
+    fmt="$4"
+    case "$fmt" in
+      *Config.User*) printf '%s\n' "${STUB_USER-10001:10001}" ;;
+      *WorkingDir*) echo /work ;;
+      *Entrypoint*) echo /opt/kstep/bin/kstep-cli ;;
+      *image.version*) printf '%s\n' "${STUB_VERSION_LABEL-1.0.0}" ;;
+      *image.licenses*) echo Apache-2.0 ;;
+    esac
+    exit 0 ;;
+  run)
+    shift
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --entrypoint) ep="$2"; shift 2 ;;
+        --rm) shift ;;
+        *) break ;;
+      esac
+    done
+    if [ "${ep:-}" = "id" ]; then printf '%s\n' "${STUB_UID-10001}"; exit 0; fi
+    if [ "${ep:-}" = "/bin/sh" ]; then
+      case "$*" in *"du -sxk"*) printf '%s\n' "${STUB_DU_KB-420000}"; exit 0 ;; esac
+      printf '%s' "${STUB_LIBS-}"; exit 0
+    fi
+    printf '%s\n' "${STUB_VERSION_OUT-kstep 1.0.0}"; exit 0 ;;
+esac
+exit 3
+STUB
+chmod +x "$WORK/docker-stub"
+vi() { DOCKER="$WORK/docker-stub" bash "$VI" img:1 1.0.0 "$WORK/vi-fixtures" --quick; }
+expect_rc "verify-docker-image happy path (quick)" 0 vi
+contains "$WORK/out" "OK:"; check "verify-docker-image prints OK" $?
+STUB_USER=root expect_rc "verify-docker-image rejects user root" 1 vi
+STUB_USER='' expect_rc "verify-docker-image rejects an empty user" 1 vi
+STUB_VERSION_LABEL=0.9.0 expect_rc "verify-docker-image rejects a wrong version label" 1 vi
+STUB_VERSION_OUT="kstep 0.9.0" expect_rc "verify-docker-image rejects a wrong --version" 1 vi
+STUB_UID=0 expect_rc "verify-docker-image rejects uid 0" 1 vi
+STUB_DU_KB=600000 expect_rc "verify-docker-image rejects an unpacked image over the limit" 1 vi
+contains "$WORK/err" "soft limit"; check "reports the size limit of the image" $?
+STUB_DU_KB=abc expect_rc "verify-docker-image rejects a garbled size measurement" 1 vi
+STUB_LIBS=/usr/lib/libTKernel.so expect_rc "verify-docker-image rejects libTK in the JVM image" 1 vi
+contains "$WORK/err" "native libraries"; check "reports native libraries in the image" $?
+expect_rc "verify-docker-image usage error" 2 bash "$VI" img:1
+
+# ---- docker-image-state (docker replaced by a stub) -------------------------------------------
+IS="$HERE/docker-image-state.sh"
+REV1="1111111111111111111111111111111111111111"; REV2="2222222222222222222222222222222222222222"
+cat > "$WORK/docker-state-stub" <<'STUB'
+#!/usr/bin/env bash
+# STUB_MODE: same | other | mixed | notfound | denied
+case "${STUB_MODE:-same}" in
+  same) echo '{"image":{"linux/amd64":{"config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111"}}},"linux/arm64":{"config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111"}}}}}' ;;
+  other) echo '{"image":{"linux/amd64":{"config":{"Labels":{"org.opencontainers.image.revision":"2222222222222222222222222222222222222222"}}}}}' ;;
+  mixed) echo '{"image":{"linux/amd64":{"config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111"}}},"linux/arm64":{"config":{"Labels":{"org.opencontainers.image.revision":"2222222222222222222222222222222222222222"}}}}}' ;;
+  notfound) echo "ghcr.io/x/y:1.0.0: not found" >&2; exit 1 ;;
+  denied) echo "denied: permission_denied" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$WORK/docker-state-stub"
+st() { DOCKER="$WORK/docker-state-stub" bash "$IS" ghcr.io/x/y:1.0.0 "$REV1"; }
+STUB_MODE=same expect_rc "image-state same revision" 0 st
+contains "$WORK/out" "state=same"; check "image-state reports same" $?
+STUB_MODE=other expect_rc "image-state other revision" 0 st
+contains "$WORK/out" "state=different"; check "image-state reports different" $?
+STUB_MODE=mixed expect_rc "image-state mixed revisions" 0 st
+contains "$WORK/out" "state=different"; check "image-state reports mixed as different" $?
+STUB_MODE=notfound expect_rc "image-state absent" 0 st
+contains "$WORK/out" "state=absent"; check "image-state reports absent" $?
+STUB_MODE=denied expect_rc "image-state auth error is not absent" 1 st
+expect_rc "image-state rejects a malformed revision" 2 bash "$IS" ghcr.io/x/y:1.0.0 abc
+
+# ---- release.yml invariants ------------------------------------------------------------------
+WF="$HERE/../../.github/workflows/release.yml"
+if [ -f "$WF" ]; then
+  ! grep -q -- '--target occt' "$WF"; check "release.yml never builds the occt target (OCCT is not distributed)" $?
+  ! grep -qE 'docker/(login|build-push)-action' "$WF"; check "release.yml uses no docker login/build-push action (no token in third-party code)" $?
 fi
 
 echo "PASS $PASSED/$TOTAL"

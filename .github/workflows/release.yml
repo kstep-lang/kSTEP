@@ -22,6 +22,12 @@ name: Release
 #   and ci.yml covers the native test suites on both platforms.
 # - The tap job `homebrew-tap` only dispatches; it is skipped (notice) without HOMEBREW_TAP_TOKEN and
 #   can never fail the release, which is idempotent and can be re-run.
+# - Container image (ADR-0101): job `docker-build` is a gate before `publish` (it also runs in a dry run) and builds + verifies
+#   the JVM-only image from the verified zip, no credentials. Job `docker-publish` runs after `publish`, only for a real release,
+#   and is the only job with `packages: write`; it pushes ghcr.io/kstep-lang/kstep-cli:<version> (no `latest` before 1.0) for
+#   linux/amd64 + linux/arm64 and is idempotent (docker-image-state.sh). The local `occt` Dockerfile target is never built here
+#   (OCCT is not distributed). No Docker login or build-and-push action is used: the token never reaches third-party code.
+#   Provenance and SBOM are off (follow-up). The image is built from the Dockerfile of the workflow revision, not of the tag.
 # - Deliberately NOT pull_request_target. Secrets: the job's github.token, the Maven Central set (one
 #   job) and HOMEBREW_TAP_TOKEN (one step).
 on:
@@ -443,14 +449,90 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  docker-build:
+    name: build + verify container image (JVM-only)
+    needs: build
+    if: needs.build.outputs.has_native == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # The image is built and tested without credentials: it runs code from the zip.
+    permissions:
+      contents: read
+    steps:
+      - name: Re-validate tag and version
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if ! [[ "$TAG" =~ $RE ]] || [ "$VERSION" != "${TAG#v}" ]; then
+            echo "::error::Invalid tag/version from build job."
+            exit 1
+          fi
+
+      - name: Check out release tooling (workflow revision)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+          # Cone mode: the repository root files (the Dockerfile) are included as well.
+          sparse-checkout: |
+            scripts/release
+            kstep-tests/src/test/resources
+
+      - name: Download release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Verify checksum and build the Docker context
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          (cd release-assets && sha256sum -c "kstep-cli-$VERSION.zip.sha256")
+          bash tools/scripts/release/docker-context.sh "release-assets/kstep-cli-$VERSION.zip" "$VERSION" ctx
+
+      - name: Set up QEMU (arm64 emulation)
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and verify linux/amd64
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          REVISION: ${{ needs.build.outputs.commit }}
+        run: |
+          docker buildx build --platform linux/amd64 --target jvm --load --provenance=false --sbom=false \
+            --build-arg KSTEP_VERSION="$VERSION" --build-arg KSTEP_REVISION="$REVISION" \
+            -t kstep-ci:amd64 -f tools/Dockerfile ctx
+          bash tools/scripts/release/verify-docker-image.sh kstep-ci:amd64 "$VERSION" \
+            tools/kstep-tests/src/test/resources --platform linux/amd64
+
+      - name: Build and verify linux/arm64 (emulated, quick checks only)
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          REVISION: ${{ needs.build.outputs.commit }}
+        run: |
+          # No script export under QEMU: Kotlin scripting is very slow when emulated.
+          docker buildx build --platform linux/arm64 --target jvm --load --provenance=false --sbom=false \
+            --build-arg KSTEP_VERSION="$VERSION" --build-arg KSTEP_REVISION="$REVISION" \
+            -t kstep-ci:arm64 -f tools/Dockerfile ctx
+          bash tools/scripts/release/verify-docker-image.sh kstep-ci:arm64 "$VERSION" \
+            tools/kstep-tests/src/test/resources --platform linux/arm64 --quick
+
   publish:
     name: publish GitHub release
-    needs: [build, native]
-    # `native` is skipped for tags without native archive support (has_native=false); a failed or
-    # cancelled native leg blocks the release. A dry run publishes nothing.
+    needs: [build, native, docker-build]
+    # `native` and `docker-build` are skipped for tags without native archive support (has_native=false);
+    # a failed or cancelled native leg or image build blocks the release. A dry run publishes nothing.
     if: >-
       !cancelled() && needs.build.result == 'success' &&
       (needs.native.result == 'success' || (needs.native.result == 'skipped' && needs.build.outputs.has_native == 'false')) &&
+      (needs.docker-build.result == 'success' || (needs.docker-build.result == 'skipped' && needs.build.outputs.has_native == 'false')) &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false))
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -796,4 +878,172 @@ jobs:
             cat payload.json
             echo '```'
             echo 'Manual alternative: `gh workflow run update-formula.yml -R kstep-lang/homebrew-kstep -f version=<v> -f macos_sha256=<sha> -f linux_sha256=<sha>`'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  docker-publish:
+    name: publish the container image to ghcr.io
+    needs: [build, publish]
+    # `publish` only succeeds for a real release (a dry run skips it); the repository guard is defense in depth.
+    if: >-
+      needs.publish.result == 'success' && needs.build.outputs.has_native == 'true' &&
+      github.repository == 'kstep-lang/kSTEP' &&
+      (github.event_name == 'push' || inputs.dry_run == false)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # The only job with packages: write. A failure here never invalidates the release; "Re-run failed jobs" is idempotent.
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/kstep-lang/kstep-cli
+    steps:
+      - name: Re-validate tag and version, tag still on the built commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+          BUILT_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if ! [[ "$TAG" =~ $RE ]] || [ "$VERSION" != "${TAG#v}" ]; then
+            echo "::error::Invalid tag/version from build job."
+            exit 1
+          fi
+          COMMIT="$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)"
+          if [ "$COMMIT" != "$BUILT_COMMIT" ]; then
+            echo "::error::Tag $TAG moved since the build job; refusing to publish the image."
+            exit 1
+          fi
+
+      - name: Check out release tooling (workflow revision)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/release
+            kstep-tests/src/test/resources
+
+      - name: Download the published release zip and the build artifact, prove they are identical
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          mkdir published
+          gh release download "$TAG" -p "kstep-cli-$VERSION.zip" -p "kstep-cli-$VERSION.zip.sha256" -D published
+          (cd published && sha256sum -c "kstep-cli-$VERSION.zip.sha256")
+
+      - name: Download the build artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Build the Docker context from the verified bytes
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cmp "published/kstep-cli-$VERSION.zip" "release-assets/kstep-cli-$VERSION.zip"
+          bash tools/scripts/release/docker-context.sh "published/kstep-cli-$VERSION.zip" "$VERSION" ctx
+
+      - name: Set up QEMU (arm64 emulation)
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and check the image once more (no credentials yet)
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          REVISION: ${{ needs.build.outputs.commit }}
+        run: |
+          docker buildx build --platform linux/amd64 --target jvm --load --provenance=false --sbom=false \
+            --build-arg KSTEP_VERSION="$VERSION" --build-arg KSTEP_REVISION="$REVISION" \
+            -t kstep-ci:amd64 -f tools/Dockerfile ctx
+          bash tools/scripts/release/verify-docker-image.sh kstep-ci:amd64 "$VERSION" \
+            tools/kstep-tests/src/test/resources --platform linux/amd64 --quick
+
+      - name: Log in to ghcr.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          # The only step that gives the token to docker, directly before the push. No set -x.
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+      - name: Probe for an existing image of this version
+        id: probe
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          REVISION: ${{ needs.build.outputs.commit }}
+        run: |
+          STATE="$(bash tools/scripts/release/docker-image-state.sh "$IMAGE:$VERSION" "$REVISION")"
+          echo "$STATE"
+          case "$STATE" in
+            state=absent) echo "push=true" >> "$GITHUB_OUTPUT" ;;
+            state=same)
+              echo "push=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::$IMAGE:$VERSION already exists for this revision; nothing to push." ;;
+            *)
+              echo "::error::$IMAGE:$VERSION already exists and was built from another revision; refusing to overwrite."
+              exit 1 ;;
+          esac
+
+      - name: Push the multi-platform image
+        if: steps.probe.outputs.push == 'true'
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          REVISION: ${{ needs.build.outputs.commit }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          TAGS=(-t "$IMAGE:$VERSION")
+          # `latest` only for a stable (major >= 1) release: before 1.0 there is deliberately no `latest`.
+          if [ "$PRERELEASE" = "false" ]; then TAGS+=(-t "$IMAGE:latest"); fi
+          docker buildx build --platform linux/amd64,linux/arm64 --target jvm --push --provenance=false --sbom=false \
+            --build-arg KSTEP_VERSION="$VERSION" --build-arg KSTEP_REVISION="$REVISION" \
+            "${TAGS[@]}" -f tools/Dockerfile ctx
+
+      - name: Ensure the latest tag (stable release, version already pushed)
+        if: steps.probe.outputs.push == 'false' && needs.build.outputs.prerelease == 'false'
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          REVISION: ${{ needs.build.outputs.commit }}
+        run: |
+          # A previous run may have pushed <version> but not `latest`. Only an absent `latest` is created;
+          # one that belongs to another revision (a newer release) is left alone.
+          STATE="$(bash tools/scripts/release/docker-image-state.sh "$IMAGE:latest" "$REVISION")"
+          echo "$STATE"
+          if [ "$STATE" = "state=absent" ]; then
+            docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION"
+          fi
+
+      - name: Verify the pushed image
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          REVISION: ${{ needs.build.outputs.commit }}
+        run: |
+          bash tools/scripts/release/docker-image-state.sh "$IMAGE:$VERSION" "$REVISION" | tee state.txt
+          grep -qx 'state=same' state.txt || { echo "::error::the pushed image is missing or has the wrong revision"; exit 1; }
+          docker buildx imagetools inspect "$IMAGE:$VERSION" | tee inspect.txt
+          for plat in linux/amd64 linux/arm64; do
+            grep -q "$plat" inspect.txt || { echo "::error::the pushed image lacks $plat"; exit 1; }
+          done
+
+      - name: Log out of ghcr.io
+        if: always()
+        run: docker logout ghcr.io || true
+
+      - name: Summary
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          {
+            echo '### Container image'
+            echo "\`$IMAGE:$VERSION\` (linux/amd64, linux/arm64, JVM-only, no OCCT)"
+            echo 'A new ghcr.io package starts private: set it to public and link it to the repository (docs/releasing.adoc).'
           } >> "$GITHUB_STEP_SUMMARY"

@@ -26,6 +26,9 @@ has "$ROOT/bin/kstep-cli" || fail "missing $ROOT/bin/kstep-cli"
 has "$ROOT/bin/kstep-cli.bat" || fail "missing $ROOT/bin/kstep-cli.bat"
 has "$ROOT/lib/kstep-cli-$VERSION.jar" || fail "missing $ROOT/lib/kstep-cli-$VERSION.jar"
 
+has "$ROOT/LICENSE" || fail "missing $ROOT/LICENSE"
+has "$ROOT/NOTICE" || fail "missing $ROOT/NOTICE"
+
 DUPES="$(printf '%s\n' "$LIST" | sort | uniq -d)"
 [ -z "$DUPES" ] || fail "duplicate zip entries (Gradle 9 duplicate strategy): $DUPES"
 

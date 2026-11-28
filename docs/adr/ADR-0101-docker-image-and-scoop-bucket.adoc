@@ -1,0 +1,128 @@
+= ADR-0101: Container image and Scoop bucket (Welle DIST-2)
+:toc:
+
+== Status
+
+Accepted except for the open decision on publishing an OCCT image (Q1 below). Implemented on a feature branch (Welle DIST-2).
+Extends ADR-0025 (release pipeline) and ADR-0100 (native archives, Homebrew tap). Scope: `Dockerfile`, `.github/workflows/release.yml`,
+`scripts/release/` (`docker-context.sh`, `verify-docker-image.sh`, `docker-image-state.sh`, `verify-dist.sh`,
+`test-release-scripts.sh`), `kstep-cli/build.gradle.kts` (licence files in the JVM zip) and the new repository `kstep-lang/scoop-kstep`
+(created locally, not on GitHub). No Kotlin logic, no database, so no migration and no new error code.
+
+*What is verified and what is not.* Verified on Apple Silicon (macOS, Colima 29.5, buildx 0.39): the image for linux/arm64 natively
+with the full checks (including `--read-only`, an arbitrary uid and a tmpfs for caches), the same image for linux/amd64 under
+emulation with the quick checks, the `occt` target only as far as package resolution (the apt packages install, `libTKDESTEP.so.7.9` and
+OpenJDK 21 are present), the scripts with their self-test and `shellcheck`, the workflow with `actionlint` and `yamllint` (the
+`ubuntu-26.04` runner-label warning is older than this wave), the bucket scripts offline and read-only against the real GitHub API.
+*Not verified:* the workflow on GitHub (never run), pushing to `ghcr.io` (including how `ghcr.io` answers for a package that does not
+exist yet), the `occt` image end to end (the Linux native archive only exists on Linux; the bridge was never loaded in it, so the
+runtime package set is a derivation, not a proof), `hadolint` (not installed), Scoop and everything on Windows.
+
+== Context
+
+The released CLI zip (`kstep-cli-<version>.zip`) is JVM-only. Users who do not want to install a JDK and users on Windows have no
+easy route. Facts that shaped the decisions:
+
+* The zip root is `kstep-cli-<version>/`, the launchers are `bin/kstep-cli` and `bin/kstep-cli.bat`. There is no `kstep.bat`.
+* `kstep --version` prints the `occt:` and `planegcs:` lines only in the native mode (`-Dkstep.native.dist=true`, set by the native
+  launcher only). A JVM-only image prints just `kstep <version>`. The honest proof of "no geometry" is `kstep import`, which reports
+  `"errorKind":"geometry_unavailable"` with exit 1.
+* Every kSTEP release (v0.1.1 to v0.5.0) is a pre-release and none is "latest". `gh release view` without a tag and Scoop's
+  `checkver.github` therefore find nothing.
+* The JVM zip carried neither `LICENSE` nor `NOTICE`; only the native archive did.
+* The Linux native bridge is linked against Ubuntu 26.04 (DT_RPATH `/usr/lib/x86_64-linux-gnu`, glibc/libstdc++ floor, ADR-0100 D4).
+
+== Decision
+
+D1. The published image `ghcr.io/kstep-lang/kstep-cli` is JVM-only, for linux/amd64 and linux/arm64, based on
+`eclipse-temurin:21-jre-noble` pinned by index digest. It only packages the released and verified `kstep-cli-<version>.zip`; nothing
+is compiled in the Dockerfile. It contains no `libTK*` and no `libkstep_*` (tested). `-Dkstep.native.dist=true` is deliberately not
+set. The user is 10001:10001, program files belong to root and are not writable, `HOME=/tmp`, the working directory is `/work`, the
+entrypoint is the Gradle launcher, and `/usr/local/bin/kstep` is a symlink to it. No `JAVA_TOOL_OPTIONS` (it prints a line to stderr).
+
+D2. A second Dockerfile target `occt` (local self-build only, never built or pushed by the pipeline; a test guards that `release.yml`
+never names it): base `ubuntu:26.04` (digest-pinned), `openjdk-21-jre-headless` and the OCCT 7.9 runtime packages from the
+distribution, the native archive, launcher `bin/kstep`, amd64 only. It is a target, not a build argument, and its stage stands before
+`jvm`, so the default target (the last stage) is `jvm`. BuildKit is required: the legacy builder would build the `occt` stage too.
+
+D3. Licensing. The published image contains no OCCT (ADR-0005 stays valid). A locally built `occt` image is a private combination.
+Whoever passes it on takes over the LGPL-2.1 section 6 duties (licence text, source offer, relinking). Whether kSTEP ever publishes
+an OCCT image is *not decided here* (Q1). The published image does contain the Temurin JRE (GPL-2.0 with the Classpath Exception) and
+Ubuntu packages under their own licences; `NOTICE` says so and points to the upstream sources (Q2).
+
+D4. Release integration in two jobs. `docker-build` is a gate before `publish` and also runs in a dry run: it builds both platforms
+from the verified zip and runs `verify-docker-image.sh` (full on amd64; quick on emulated arm64, because Kotlin scripting is very slow
+under QEMU). `docker-publish` runs after `publish`, only for a real release, and is the only job with `packages: write`. A failure
+there does not invalidate the release; "Re-run failed jobs" is idempotent.
+
+D5. Tags: always `<version>`; `latest` only if `prerelease` is false (major >= 1). Before 1.0 there is no `latest`, and the
+documentation always names a version (a bare `docker pull ghcr.io/kstep-lang/kstep-cli` fails until then).
+
+D6. Idempotency: `docker-image-state.sh` reads the existing `<version>` manifest and its `org.opencontainers.image.revision` labels.
+Same revision: skip with a notice. Another revision: error, never overwrite. "Not found" (also "manifest unknown", "name unknown"): push.
+Any other answer (authentication, network) is an error, the same rule as `gh release view` in `publish`.
+
+D7. Provenance and SBOM are explicitly off (`--provenance=false --sbom=false`); they belong to a follow-up wave, like signatures
+(releasing.adoc).
+
+D8. Scoop: a new repository `kstep-lang/scoop-kstep`, local only. The manifest points at the JVM zip, depends on `java/temurin21-jre`
+and aliases `bin\kstep-cli.bat` to `kstep`. The first manifest is a placeholder (`0.0.0`, all-zero hash) written by hand; the updater
+fills it. Windows gets no geometry and is untested.
+
+D9. Supply chain. No `docker/login-action` and no `docker/build-push-action`: the token reaches only `docker login` through stdin,
+directly before the push, and is logged out with `if: always()`. The two docker setup actions (QEMU, Buildx) are pinned by commit and
+never see the token. The image is built and tested without credentials before the login. The Dockerfile has no `ADD <url>`, no
+`curl | sh`, no secrets. The published zip and the workflow artifact are proven identical with `cmp` before the image is built from
+them. `docker-context.sh` rejects zip slip, absolute paths, symbolic links, entries outside the root, native libraries in the JVM
+zip, anything but the two bridges in the native zip, and archives over a size limit. The Windows test workflow runs Scoop's official
+installer (`get.scoop.sh`); that trust is Scoop's.
+
+== Platforms and honest limits
+
+* linux/amd64 and linux/arm64 for the published image. The arm64 variant is tested natively on an Apple Silicon Mac (Colima VM) and
+  with quick checks under QEMU in CI; nothing of this ran in CI yet.
+* The image comes from the Dockerfile of the workflow revision, not of the tag: rebuilding an old tag uses today's Dockerfile.
+* Drift of the Dockerfile (or of the base digests) is noticed at the release dry run, not on every push. A CI job that builds the
+  image on each push is optional for a later wave (Q11).
+* Pinned digests age. There is no Renovate; the procedure is in `docs/releasing.adoc` (check at every release).
+* A new `ghcr.io` package is private until the owner sets it public and links the repository (manual, documented). The organization
+  must allow `packages: write` for workflow tokens.
+* Windows: no geometry, never tested. The launcher uses a set `JAVA_HOME`; one pointing at a JDK older than 21 fails with
+  `UnsupportedClassVersionError`. This is documented, not worked around (Q6).
+
+== Alternatives rejected
+
+* *Bundling OCCT in the published image*: LGPL duties and an unclear distribution position, see D3.
+* *Building with Gradle inside the Dockerfile*: slow, not reproducible against the released zip, and a second place where the build
+  can differ from the verified artifact.
+* *Alpine/musl base*: the JVM-only image would work, but the glibc-linked native bridge could never be used there, and the two images
+  would differ more than necessary.
+* *`docker/login-action` / `docker/build-push-action` with the token*: third-party code with a token for no gain; plain `docker`
+  commands do the same.
+* *Native arm64 runners plus a manifest merge*: unnecessary for a JVM-only image whose arm64 variant has no native code.
+* *`latest` from 0.x*: kUML pushes it even for 0.x; here it is withheld on purpose, so nobody pulls an unstable build by default.
+
+== Open decisions for the maintainer
+
+* Q1: Should an image with OCCT ever be published (LGPL-2.1 section 6: licence text, source offer, relink)? Not in this wave.
+* Q2: Is the `NOTICE` paragraph plus a pointer to the upstream sources enough for the Temurin and Ubuntu content of the published
+  image? The same practice as `kuml-cli`, but to be confirmed.
+* Q3 to Q11 were decided with the recommendations of the plan: no `latest` before 1.0, image name `kstep-cli`, placeholder first
+  manifest, `JAVA_HOME` only documented, `docker-build` is a gate, no dispatch sender in kSTEP (the cron suffices), provenance/SBOM off,
+  local Scoop commits directly on `master` (initial history, no remote), no CI image job yet.
+
+== Measured results
+
+* JVM image (linux/arm64, built on the Mac): 642 MB on disk as `docker image ls` shows it, 183 MB as `docker image inspect` reports
+  (compressed content store). `--version` prints `kstep 0.5.0`, the user is uid 10001, `verify-docker-image.sh` (full) passed with
+  `--user <host uid>:<host gid> --read-only --tmpfs /tmp`, which proves that `HOME=/tmp` suffices for the Kotlin scripting caches.
+* Size gate: `docker image inspect .Size` depends on the storage backend (183 MB above is the compressed size under the containerd
+  snapshotter; the classic overlay2 store reports the unpacked size, about 410 MB: base image 312 MB plus the 96 MB distribution).
+  `verify-docker-image.sh` therefore measures the unpacked root filesystem inside the container (`du -sx /`) and fails above
+  500 MB (`KSTEP_MAX_JVM_IMAGE_MB`), the same on every backend.
+* linux/amd64 under emulation: the build works, the quick checks pass (184 MB).
+* `occt` target under amd64 emulation with a dummy native directory: the build with the OCCT 7.9 runtime packages takes about 52 s,
+  OpenJDK 21.0.13 and `libTKDESTEP.so.7.9` are present. Bridge loading and the STL render are *not verified*.
+* Bucket updater against the real API (read-only, on a copy of the manifest): finds v0.5.0 with its digest and the matching
+  `.sha256` file; the second run reports "unchanged". Offline self-test: 43/43.
+* `test-release-scripts.sh`: 180/180; full `./gradlew clean check --no-build-cache --rerun-tasks` green (4888 tests, 45 skipped, 0 failed, 11 min).

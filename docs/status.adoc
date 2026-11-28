@@ -278,7 +278,7 @@ this writing:
   the real shape live from `ap242-v1-entities.exp` on every run and
   fails the build on any divergence not explicitly named in its
   allowlist — so the gap is now bounded and guarded, not open-ended.
-  A native runtime archive for the host platform exists (ADR-0050): macOS arm64 verified locally, Linux x86-64 verified by a CI step on the archive. The release workflow builds both archives and a Homebrew tap is prepared (ADR-0100), but no release carries them yet and neither the workflow nor Linux has run on GitHub.
+  A native runtime archive for the host platform exists (ADR-0050): macOS arm64 verified locally, Linux x86-64 verified by a CI step on the archive. The release workflow builds both archives and a Homebrew tap is prepared (ADR-0100), but no release carries them yet and neither the workflow nor Linux has run on GitHub. A container image (`ghcr.io/kstep-lang/kstep-cli`, JVM-only) and a Scoop bucket are prepared (ADR-0101): verified locally on Apple Silicon only (arm64 natively, amd64 emulated, quick checks), the workflow linted only, nothing published, Windows untested, the OCCT image target not run end to end.
 
 See xref:roadmap.adoc#roadmap[Roadmap] for the full divergence inventory and what
   remains deliberately deferred.
