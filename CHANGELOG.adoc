@@ -7,10 +7,24 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+== 0.6.0 — 2026-11-28 (pre-release)
+
+Highlights:
+
+* First release with native archives (`kstep-0.6.0-linux-x86-64-native.zip`, `kstep-0.6.0-macos-aarch64-native.zip`), a Debian package
+  (`kstep_0.6.0_amd64.deb`, Ubuntu 26.04 amd64) and container images (`ghcr.io/kstep-lang/kstep-cli:0.6.0`, JVM-only, amd64 and
+  arm64; `ghcr.io/kstep-lang/kstep-cli:0.6.0-occt`, amd64, with OCCT 7.9 from unmodified Ubuntu packages).
+* The jobs `native`, `deb`, `apt-repo`, `docker-build` and `docker-publish` had never run on GitHub before this tag; this release exercises
+  them for the first time. They were checked beforehand only locally (scripts with self-tests, `actionlint`/`yamllint`, Apple Silicon).
+* Not public yet: the repositories `kstep-lang/homebrew-kstep`, `kstep-lang/apt` and `kstep-lang/scoop-kstep` exist only locally, so
+  `brew install`, `apt install` and `scoop install` do not work yet. The ghcr package has to be set to public after the first push.
+* Not verified: Linux with Linuxbrew, Scoop on Windows, the real bridge inside the image (`occt: available`) and a STEP export from the
+  image. The archives are neither signed nor notarized.
+
 === Added
 
-* Container image variant with OCCT (Welle DIST-4, ADR-0103). The release workflow now also builds and pushes
-  `ghcr.io/kstep-lang/kstep-cli:<version>-occt` (linux/amd64 only): Ubuntu 26.04 with the unmodified OCCT 7.9 packages
+* Container image variant with OCCT (Welle DIST-4, ADR-0103). The release workflow builds and pushes
+  `ghcr.io/kstep-lang/kstep-cli:<version>-occt` (linux/amd64 only; for this release `0.6.0-occt`): Ubuntu 26.04 with the unmodified OCCT 7.9 packages
   (dynamically linked, LGPL-2.1 with the OCCT exception), OpenJDK 21 JRE and the native bridges. The tag `<version>` stays JVM-only
   multi-arch; `latest` and `latest-occt` come only from 1.0. The image keeps the copyright files of the packages and adds
   `/usr/share/doc/kstep` (`SOURCE-OFFER.txt`, `OCCT-PACKAGES.txt` with the exact versions, `LICENSE`, `NOTICE`). New label
@@ -19,40 +33,44 @@ minor versions may contain breaking changes.
   size gate (`KSTEP_MAX_OCCT_IMAGE_MB`, default 1000); `docker-context.sh` writes the licence material from `occt-source-offer.txt`. The
   job `docker-build` now needs `native`; `docker-publish` verifies the OCCT image in full before the push and compares the layers of the
   pushed image with the verified one. A workflow guard with mutation tests replaces the old rule "never build the occt target".
-  Verified locally: scripts and self-test, `actionlint`/`yamllint`, and a build of the `occt` stage for linux/amd64 under emulation
-  with stand-in bridges. Not run: the jobs on GitHub, the real bridge in the image (`occt: available`), STEP export from the image,
-  nothing published. Open: the form of the LGPL source offer (ADR-0103 Q1).
-* Release pipeline prepared for a Debian package and an APT repository (Welle DIST-3, ADR-0102). New `build-deb.sh` (builds
+  The image ships `SOURCE-OFFER.txt` and `OCCT-PACKAGES.txt`; the wording of that offer is a first version and has not been reviewed by
+  a lawyer (this is not legal advice; see ADR-0103). Verified locally before the release: scripts and self-test, `actionlint`/`yamllint`,
+  and a build of the `occt` stage for linux/amd64 under emulation with stand-in bridges. Not verified: the real bridge inside the image
+  (`occt: available`) and a STEP export from the image. The jobs run on GitHub for the first time with this release. The ghcr package must
+  be set to public by hand after the first push (see `docs/releasing.adoc`).
+* Debian package and APT repository (Welle DIST-3, ADR-0102). New `build-deb.sh` (builds
   `kstep_<version>_amd64.deb` with `dpkg-deb` from the verified linux-x86-64 native archive; validates the archive listing first;
   reproducible with `SOURCE_DATE_EPOCH`), `verify-deb.sh` (control data, modes, owners, no maintainer scripts, md5sums, `lintian`, and with
   `--install` a real installation, `kstep --version`, a Depends drift check via `ldd`/`readelf`/`dpkg -S`, and removal),
   `apt-payload.sh`, and `deb-depends.txt` as the single source of the dependencies (five OCCT 7.9 packages, OpenJDK 21 or newer, libc6,
-  libstdc++6, libgcc-s1). `release.yml` gets a gate job `deb` (builds the package and installs it in a clean `ubuntu:26.04` amd64
+  libstdc++6, libgcc-s1). `release.yml` has a gate job `deb` (builds the package and installs it in a clean `ubuntu:26.04` amd64
   container) and a job `apt-repo` that only dispatches `kstep-release` to `kstep-lang/apt` after the release (skipped without
-  `APT_DISPATCH_TOKEN`). New repository `kstep-lang/apt` (suite `resolute`, amd64, `reprepro`, GPG-signed, GitHub Pages, includes
-  pre-releases), created locally only. Not released and not run on GitHub: the jobs `deb`/`apt-repo` and the repository workflows
-  never ran, nothing is published, no signing key exists. Ubuntu 26.04 amd64 only; no RPM (see the ADR for why). Verified locally: the
-  scripts with their self-test (including real `dpkg-deb` and `lintian` in `ubuntu:26.04`), the workflows with `actionlint`/`yamllint`,
-  and an installation under amd64 emulation with stub bridge libraries; `occt: available` from an installed package is not verified.
-* Release pipeline prepared for a container image and a Scoop bucket (Welle DIST-2, ADR-0101). New `Dockerfile` (JVM-only image on
-  `eclipse-temurin:21-jre-noble`, digest-pinned, non-root uid 10001, works with `--read-only`; a local-only `occt` target on
-  Ubuntu 26.04) packaging the released `kstep-cli-<version>.zip`; `release.yml` gets a gate job `docker-build` (build and verify both
-  platforms, no credentials) and a job `docker-publish` that pushes `ghcr.io/kstep-lang/kstep-cli:<version>` for linux/amd64 and
-  linux/arm64 after the release (idempotent, no `latest` before 1.0, no third-party action touches the token). New scripts
-  `docker-context.sh` (validates and unpacks the zip), `verify-docker-image.sh`, `docker-image-state.sh`. The JVM zip now carries
-  `LICENSE` and `NOTICE`, and `verify-dist.sh` checks them. New bucket repository `kstep-lang/scoop-kstep` (manifest for the JVM zip,
-  updater with tests, update workflow), created locally only. Not released: the workflows were only linted and never ran, nothing is
-  published, no OCCT is distributed. Verified on Apple Silicon: the image on linux/arm64 (full checks, read-only, arbitrary uid), the
-  linux/amd64 image under emulation (quick checks), the `occt` target only as far as package resolution (the bridge was not loaded in
-  it), the bucket scripts offline and against the real GitHub API. Scoop itself was never run (no Windows).
-* Release pipeline prepared for native archives and a Homebrew tap (Welle DIST-1, ADR-0100). `release.yml` gets a job `native` that builds
+  `APT_DISPATCH_TOKEN`). `kstep_0.6.0_amd64.deb` is attached to this release. The repository `kstep-lang/apt` (suite `resolute`, amd64,
+  `reprepro`, GPG-signed, GitHub Pages, includes pre-releases) exists only locally and is not public, no signing key exists yet, so
+  `apt install kstep` does not work yet; install the `.deb` from the release page instead. The jobs `deb` and `apt-repo` run on GitHub for the first
+  time with this release. Ubuntu 26.04 amd64 only; no RPM (see the ADR for why). Verified locally: the scripts with their self-test
+  (including real `dpkg-deb` and `lintian` in `ubuntu:26.04`), the workflows with `actionlint`/`yamllint`, and an installation under
+  amd64 emulation with stub bridge libraries; `occt: available` from an installed package is not verified.
+* Container image and Scoop bucket (Welle DIST-2, ADR-0101). New `Dockerfile` (JVM-only image on
+  `eclipse-temurin:21-jre-noble`, digest-pinned, non-root uid 10001, works with `--read-only`; an `occt` target on
+  Ubuntu 26.04, published since DIST-4 as `:<version>-occt`) packaging the released `kstep-cli-<version>.zip`; `release.yml` has a gate job
+  `docker-build` (builds and verifies the images, no credentials) and a job `docker-publish` that pushes
+  `ghcr.io/kstep-lang/kstep-cli:<version>` for linux/amd64 and linux/arm64 after the release (idempotent, no `latest` before 1.0, no
+  third-party action touches the token). New scripts `docker-context.sh` (validates and unpacks the zip), `verify-docker-image.sh`,
+  `docker-image-state.sh`. The JVM zip now carries `LICENSE` and `NOTICE`, and `verify-dist.sh` checks them. New bucket repository
+  `kstep-lang/scoop-kstep` (manifest for the JVM zip, updater with tests, update workflow), which exists only locally and is not public,
+  so `scoop install` does not work yet. The jobs `docker-build` and `docker-publish` run on GitHub for the first time with this release.
+  Verified on Apple Silicon before the release: the JVM-only image on linux/arm64 (full checks, read-only, arbitrary uid), on linux/amd64
+  under emulation (quick checks), the bucket scripts offline and against the real GitHub API. Scoop itself was never run (no Windows).
+* Native archives and Homebrew tap (Welle DIST-1, ADR-0100). `release.yml` has a job `native` that builds
   `kstep-<version>-linux-x86-64-native.zip` and `kstep-<version>-macos-aarch64-native.zip` with the real OCCT and PlaneGCS bridges,
   verifies them strictly (`verify-native-dist.sh`, now also rejecting a bundled Java runtime) and checks their linkage
   (`check-native-linkage.sh`: allowed dependencies, rpaths, glibc floor, macOS `minos`), and a job `homebrew-tap` that dispatches the
-  tap update. The Linux launcher honours `KSTEP_OCCT_LIB_DIR`. New tap repository `kstep-lang/homebrew-kstep` (formula `kstep`,
-  updater with tests, update workflow), created locally only. Not released: no tag carries these archives yet, the tap is not on
-  GitHub, the formula holds placeholders, and the workflows have only been linted, never run. Verified on Apple Silicon (archive,
-  `brew install`, `brew test`, `brew linkage`, `brew audit --strict` from a temporary tap); Linux and Linuxbrew are unverified.
+  tap update. The Linux launcher honours `KSTEP_OCCT_LIB_DIR`. v0.6.0 is the first release that carries these two archives (unsigned and
+  not notarized; OCCT 7.9.x and JDK 21 must be installed separately). The tap repository `kstep-lang/homebrew-kstep` (formula `kstep`,
+  updater with tests, update workflow) exists only locally and is not public, so `brew install` does not work yet. The job `native` runs on
+  GitHub for the first time with this release. Verified on Apple Silicon before the release (archive, `brew install` from a temporary tap,
+  `brew test`, `brew linkage`, `brew audit --strict`); Linux and Linuxbrew are unverified.
 * kSTEP Desktop: a status bar at the bottom of the window (Welle SB-1, ADR-0099). The status that stood in the toolbar (file name,
   export line with "Show in Folder", sandbox notice, run status, preview origin) moved into it; the toolbar keeps only the icon
   buttons. While the MCP server runs, an indicator at the right end replaces the "MCP", "MCP edit" and "MCP files" segments: a dot that

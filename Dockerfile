@@ -3,9 +3,9 @@
 # Build context: the output of scripts/release/docker-context.sh (NOT the repository root). The images only
 # package the already released and verified archives; nothing is compiled here.
 #
-#   scripts/release/docker-context.sh kstep-cli-0.5.0.zip 0.5.0 /tmp/ctx kstep-0.5.0-linux-x86-64-native.zip
-#   docker buildx build --target jvm  --build-arg KSTEP_VERSION=0.5.0 -t kstep-cli:0.5.0 -f Dockerfile /tmp/ctx
-#   docker buildx build --target occt --platform linux/amd64 --build-arg KSTEP_VERSION=0.5.0 -t kstep-cli:0.5.0-occt -f Dockerfile /tmp/ctx
+#   scripts/release/docker-context.sh kstep-cli-0.6.0.zip 0.6.0 /tmp/ctx kstep-0.6.0-linux-x86-64-native.zip
+#   docker buildx build --target jvm  --build-arg KSTEP_VERSION=0.6.0 -t kstep-cli:0.6.0 -f Dockerfile /tmp/ctx
+#   docker buildx build --target occt --platform linux/amd64 --build-arg KSTEP_VERSION=0.6.0 -t kstep-cli:0.6.0-occt -f Dockerfile /tmp/ctx
 #
 # Targets:
 #   jvm   (default, the LAST stage) published as :<version>: JVM-only, linux/amd64 + linux/arm64, no OCCT.

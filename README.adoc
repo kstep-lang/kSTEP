@@ -14,9 +14,9 @@ unstable. Tagged releases (https://github.com/kstep-lang/kSTEP/releases[GitHub r
 link:CHANGELOG.adoc[CHANGELOG]) are pre-releases: v0.1.0 is source-only, from
 v0.1.1 on a JVM-only CLI zip without native bridges is attached. The twelve library
 modules are published to Maven Central (group `dev.kstep`) from v0.4.0 on, without
-native libraries (see link:docs/releasing.adoc[releasing]); nothing is published to
-Homebrew. Native archives with geometry and a Homebrew tap are prepared (ADR-0100) but no release carries
-them yet. See link:docs/status.adoc[Status] for what actually works today.
+native libraries (see link:docs/releasing.adoc[releasing]). v0.6.0 is the first release that also carries native archives
+(linux-x86-64, macos-aarch64), a `.deb` for Ubuntu 26.04 and container images. The Homebrew tap, the APT repository and the Scoop bucket
+are not public yet, so `brew install`, `apt install` and `scoop install` do not work yet. See link:docs/status.adoc[Status] for what actually works today.
 
 Licensed under the Apache License, Version 2.0. See link:LICENSE[LICENSE].
 
@@ -60,7 +60,7 @@ afterwards as an optional layer.
 
 == Status
 
-The current release is **v0.5.0** (2026-11-17), a pre-release; changes on
+The current release is **v0.6.0** (2026-11-28), a pre-release; changes on
 the `master` branch after it are listed under "Unreleased" in the
 link:CHANGELOG.adoc[CHANGELOG]. What is in place:
 
@@ -89,27 +89,28 @@ the link:docs/roadmap.adoc[Roadmap]. Both say what is and is not verified.
 
 * *JVM zip* (`kstep-cli-<version>.zip`, every release, JDK 21): the CLI without geometry. OCCT and constraint functions report
   "unavailable".
-* *Native archive* (`kstep-<version>-<platform>-native.zip`, prepared by ADR-0100, attached from the first release built with it):
+* *Native archive* (`kstep-<version>-<platform>-native.zip`, ADR-0100; attached to v0.6.0 for linux-x86-64 and macos-aarch64, unsigned and not notarized):
   the CLI plus the OCCT and PlaneGCS bridges, so geometry works. Needs JDK 21 and OCCT 7.9.x on the machine, not bundled.
   Ubuntu 26.04 (x86-64): `apt install libocct-data-exchange-dev libocct-modeling-algorithms-dev libocct-ocaf-dev`. macOS Apple
   Silicon: `brew install opencascade openjdk@21`.
-* *Homebrew* (prepared, the tap `kstep-lang/homebrew-kstep` is not published yet and the formula holds placeholders):
-  `brew install kstep-lang/kstep/kstep` installs the native archive with `opencascade` and `openjdk@21`. Verified on Apple Silicon
+* *Homebrew* (prepared, *not public yet*: the tap `kstep-lang/homebrew-kstep` exists only locally, so this command does not work yet):
+  `brew install kstep-lang/kstep/kstep` will install the native archive with `opencascade` and `openjdk@21`. Verified on Apple Silicon
   only; Linuxbrew is unverified.
-* *Container images* (prepared by ADR-0101 and ADR-0103, not published yet; they are built and pushed by the release workflow from the
-  first release that has them): `ghcr.io/kstep-lang/kstep-cli:<version>` is JVM-only (linux/amd64 and linux/arm64) and
+* *Container images* (ADR-0101 and ADR-0103; built and pushed by the release workflow, first with v0.6.0; the ghcr package is set to public
+  by hand after the first push, so until then a `docker pull` may fail): `ghcr.io/kstep-lang/kstep-cli:<version>` is JVM-only (linux/amd64 and linux/arm64) and
   `ghcr.io/kstep-lang/kstep-cli:<version>-occt` adds OCCT 7.9 from Ubuntu 26.04 and the native bridges (*linux/amd64 only*; an arm64
   pull fails with "no matching manifest"). There is no `latest` and no `latest-occt` before 1.0, so always name a version:
   `docker run --rm -v "$PWD:/work" --user "$(id -u):$(id -g)" ghcr.io/kstep-lang/kstep-cli:<version> export /work/product.kstep.kts
   --out /work/product.step`. The images run as a non-root user and work with `--read-only`. The JVM-only image carries no OCCT:
   `import`, geometry and constraints report "unavailable". The `-occt` image redistributes the Ubuntu OCCT packages under the LGPL-2.1
-  with the OCCT exception; licences, a source offer and the exact package versions are in `/usr/share/doc/kstep`. Not verified yet:
-  the `-occt` image has never run end to end (the first proof is the release workflow).
-* *Scoop* (prepared, the bucket `kstep-lang/scoop-kstep` is not on GitHub yet and has never been tested on Windows):
+  with the OCCT exception; licences, a source offer and the exact package versions are in `/usr/share/doc/kstep`. Not verified: the real
+  bridge inside the `-occt` image (`occt: available`) and a STEP export from it; the release workflow runs these jobs for the first time with v0.6.0.
+* *Scoop* (prepared, *not public yet*: the bucket `kstep-lang/scoop-kstep` exists only locally, so these commands do not work yet; never tested on Windows):
   `scoop bucket add java`, `scoop bucket add kstep <bucket-url>`, `scoop install kstep` installs the JVM zip with the Temurin 21 JRE.
   There is no geometry on Windows. The launcher uses `JAVA_HOME` if set, so a `JAVA_HOME` pointing at an older JDK breaks it.
-* *APT* (prepared by ADR-0102, not published; there is no `.deb` in any release and the repository `kstep-lang/apt` is not on GitHub
-  yet): Ubuntu 26.04 on amd64 only. Once published: `curl -fsSL BASE/kstep.gpg | sudo tee /usr/share/keyrings/kstep.gpg >/dev/null`,
+* *Debian package and APT* (ADR-0102): v0.6.0 attaches `kstep_0.6.0_amd64.deb` (Ubuntu 26.04 amd64 only, `sudo apt install ./kstep_0.6.0_amd64.deb`
+  installs it with its dependencies). The APT repository `kstep-lang/apt` is *not public yet* (exists only locally, no signing key), so the
+  following does not work yet. Once published: `curl -fsSL BASE/kstep.gpg | sudo tee /usr/share/keyrings/kstep.gpg >/dev/null`,
   `echo "deb [signed-by=/usr/share/keyrings/kstep.gpg] BASE resolute main" | sudo tee /etc/apt/sources.list.d/kstep.list`,
   `sudo apt update && sudo apt install kstep` (`BASE` is the repository address, not decided yet). apt installs OCCT 7.9 and OpenJDK 21
   from Ubuntu as dependencies. Not for Debian, other Ubuntu releases or arm64; no RPM exists.
@@ -350,13 +351,14 @@ https://dev.opencascade.org[Open CASCADE Technology (OCCT)] library
 Open CASCADE Exception 1.0 — see
 https://dev.opencascade.org/resources/licensing. No OCCT binary, header,
 or source is vendored in this repository, and this product does not
-currently bundle or redistribute any OCCT binary; see link:NOTICE[NOTICE]
+currently bundle or redistribute any OCCT binary, except the container image variant `<version>-occt` (first published
+with v0.6.0), which contains the unmodified Ubuntu OCCT packages; see link:NOTICE[NOTICE]
 and `docs/adr/ADR-0005-occt-jni-bridge.adoc` for the full license and
 provenance discussion.
 
 == Native runtime archive (opt-in)
 
 `./gradlew :kstep-cli:nativeRuntimeZip -Pkstep.native.embedInJar=false` builds a host-platform archive with the OCCT and
-PlaneGCS bridges as plain files and a `bin/kstep` launcher. OCCT 7.9.x must be installed separately. From the first release
-after ADR-0100 the release workflow builds and verifies these archives for linux-x86-64 and macos-aarch64; see ADR-0050,
+PlaneGCS bridges as plain files and a `bin/kstep` launcher. OCCT 7.9.x must be installed separately. The release workflow
+builds and verifies these archives for linux-x86-64 and macos-aarch64; v0.6.0 is the first release that carries them; see ADR-0050,
 ADR-0100 and `docs/building.adoc`.

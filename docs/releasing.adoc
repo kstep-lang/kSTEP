@@ -29,9 +29,13 @@ The workflow has several jobs with separated rights:
 | `contents: write`
 | Re-validates the tag, checks the checksum, then creates or updates the GitHub release with the
   `gh` CLI. It checks out and runs no repository code.
+| `native`
+| `contents: read`
+| Gate before `publish` (ADR-0100). Builds `kstep-<version>-linux-x86-64-native.zip` and `kstep-<version>-macos-aarch64-native.zip` with the
+  real bridges and verifies them (`verify-native-dist.sh`, `check-native-linkage.sh`). Both legs are mandatory. First run: v0.6.0.
 | `deb`
 | `contents: read`
-| Gate before `publish` (ADR-0102). Builds `kstep_<version>_amd64.deb` from the verified linux-x86-64 native archive (`build-deb.sh`,
+| Gate before `publish` (ADR-0102). Needs `build` and `native`. Builds `kstep_<version>_amd64.deb` from the verified linux-x86-64 native archive (`build-deb.sh`,
   `SOURCE_DATE_EPOCH` = commit time of the tag) and installs it in a clean `ubuntu:26.04` amd64 container (`verify-deb.sh --install`,
   `lintian`, Depends drift check). Skipped for tags without native archive support.
 | `docker-build`
@@ -44,8 +48,13 @@ The workflow has several jobs with separated rights:
 | `contents: read`, `packages: write`
 | Runs after `publish`, only for a real release. Proves that the release zip equals the verified artifact, logs in to `ghcr.io`
   directly before the push, skips an existing tag with the same revision, fails on a different one, pushes
-  `ghcr.io/kstep-lang/kstep-cli:<version>` (and `latest` only for a major version of 1 or more) and logs out. The only job with
-  `packages: write`.
+  `ghcr.io/kstep-lang/kstep-cli:<version>` (JVM-only, amd64 and arm64) and `ghcr.io/kstep-lang/kstep-cli:<version>-occt` (amd64; built
+  once, verified in full with `--occt` before the push, layers compared with the pushed image afterwards), `latest` only for a major
+  version of 1 or more, and logs out. The only job with `packages: write`.
+| `homebrew-tap`
+| `contents: read`
+| Runs after `publish` and dispatches `kstep-release` to `kstep-lang/homebrew-kstep` (needs `HOMEBREW_TAP_TOKEN`, otherwise a notice). The
+  tap repository is not public yet, so as of v0.6.0 this dispatch has no receiver. Can never fail the release.
 | `apt-repo`
 | `contents: read`
 | Runs after `publish`, only with the secret `APT_DISPATCH_TOKEN` (otherwise a notice). Downloads the published `.deb`, checks it
@@ -56,7 +65,8 @@ The workflow has several jobs with separated rights:
   modules, signed, and skips versions that are already on Maven Central. See below.
 |===
 
-Assets: `kstep-cli-X.Y.Z.zip` and `kstep-cli-X.Y.Z.zip.sha256`. Verify a download with
+Assets: `kstep-cli-X.Y.Z.zip`, `kstep-X.Y.Z-linux-x86-64-native.zip`, `kstep-X.Y.Z-macos-aarch64-native.zip`, `kstep_X.Y.Z_amd64.deb`
+(from v0.6.0 on) and the `.sha256` file of each. Verify a download with
 `sha256sum -c kstep-cli-X.Y.Z.zip.sha256`. The launcher inside the zip is `bin/kstep-cli`
 (the usage text calls the command `kstep`). Releases of a `0.x` version are marked as pre-release
 automatically. Only plain `vX.Y.Z` tags are accepted, no suffixes.
@@ -175,7 +185,8 @@ gh workflow run update-formula.yml -R kstep-lang/homebrew-kstep \
 ----
 
 A trial run on GitHub (`workflow_dispatch`, `dry_run=true`) is only possible after the workflow is on `master`. Status: the new jobs
-were checked with `actionlint`/`yamllint` and their scripts with the self-test, but have not run on GitHub yet.
+were checked with `actionlint`/`yamllint` and their scripts with the self-test. First run on GitHub: v0.6.0. Check the outcome of
+`native`, `deb`, `docker-build`, `docker-publish`, `apt-repo` and `homebrew-tap` in the Actions log after pushing the tag.
 
 == Container images (ADR-0101, ADR-0103)
 
@@ -249,7 +260,7 @@ age (security updates); there is no automatic bump. At every release: `docker bu
 
 == Scoop bucket (ADR-0101)
 
-The Windows bucket lives in its own repository, `kstep-lang/scoop-kstep` (created locally, not on GitHub yet). Its manifest points at
+The Windows bucket lives in its own repository, `kstep-lang/scoop-kstep` (created locally, not public yet). Its manifest points at
 `kstep-cli-<version>.zip` and needs `java/temurin21-jre`; the updater workflow runs on a six-hour cron and reads the release list
 itself (kSTEP sends nothing), so all releases of the 0.x series, which are pre-releases, are found. Windows has no geometry and the
 bucket has never been run on Windows. See the README of the bucket.
@@ -261,7 +272,7 @@ bucket has never been run on Windows. See the README of the bucket.
 sha256}}` to `kstep-lang/apt`, whose workflow `publish.yml` rebuilds the signed `reprepro` repository (suite `resolute`, amd64) for the
 five most recent releases and deploys it to GitHub Pages. The `.deb` is for Ubuntu 26.04 amd64 only. No RPM is built (ADR-0102).
 
-*One-time setup (manual, by the maintainer; nothing of this exists yet).*
+*One-time setup (manual, by the maintainer; the repository `kstep-lang/apt` and its key are not public yet).*
 
 . Create the repository `kstep-lang/apt` from the local `apt-kstep` (default branch `master`).
 . Create a dedicated GPG signing key with an expiry date, add the secrets `APT_GPG_PRIVATE_KEY` (and `APT_GPG_PASSPHRASE`) to `kstep-lang/apt`.
@@ -283,9 +294,24 @@ docker run --rm -v "$PWD:/w" -w /w ubuntu:26.04 bash -c 'apt-get update && apt-g
   unzip zip python3 jq lintian file && bash scripts/release/test-release-scripts.sh'
 ----
 
-Because `v0.5.0` has no native archive, neither a dry run nor a push of that tag exercises `deb` or `apt-repo`; they first run with
-the next release tag.
+Because `v0.5.0` has no native archive, neither a dry run nor a push of that tag exercises `deb` or `apt-repo`; `v0.6.0` is the first
+tag that does, so check their outcome there.
 
 == Native runtime archive (local build)
 
 Locally the archive is built as described in ADR-0050 and `docs/building.adoc`.
+
+== Post-release checklist (from v0.6.0)
+
+. Check every job in the Actions log. Maven Central is immutable, so the gates `native`, `deb` and `docker-build` run before `publish`:
+  if one of them fails, nothing is public (no release, no Maven Central upload, no image). `docker-publish`, `apt-repo`,
+  `homebrew-tap` and `maven-central` run after `publish`; a failure there leaves the release in place and the job is re-run.
+. The images appear on `ghcr.io` only after `docker-publish` has finished successfully, not before.
+. Set the ghcr package `kstep-cli` to *public* and link it to the repository (package settings, "Connect repository"). Until then an
+  anonymous `docker pull` fails. This is done once and covers both tags.
+. Verify with a clean machine or a logged-out Docker: `docker pull ghcr.io/kstep-lang/kstep-cli:<version>` and
+  `docker pull ghcr.io/kstep-lang/kstep-cli:<version>-occt` (amd64), then `docker run --rm ghcr.io/kstep-lang/kstep-cli:<version> --version`.
+. Check that the release carries both native archives, the `.deb` and their `.sha256` files, and that the release body equals the
+  `== X.Y.Z` section of `CHANGELOG.adoc`.
+. The tap, the APT repository and the Scoop bucket are only usable after their repositories are created on GitHub and their secrets
+  are set (see the sections above); until then do not announce `brew install`, `apt install` or `scoop install`.
