@@ -15,8 +15,8 @@ link:CHANGELOG.adoc[CHANGELOG]) are pre-releases: v0.1.0 is source-only, from
 v0.1.1 on a JVM-only CLI zip without native bridges is attached. The twelve library
 modules are published to Maven Central (group `dev.kstep`) from v0.4.0 on, without
 native libraries (see link:docs/releasing.adoc[releasing]). v0.6.0 is the first release that also carries native archives
-(linux-x86-64, macos-aarch64), a `.deb` for Ubuntu 26.04 and container images. The Homebrew tap, the APT repository and the Scoop bucket
-are not public yet, so `brew install`, `apt install` and `scoop install` do not work yet. See link:docs/status.adoc[Status] for what actually works today.
+(linux-x86-64, macos-aarch64), a `.deb` for Ubuntu 26.04 and container images. The Homebrew tap, the APT repository (`https://apt.kstep.dev`) and the Scoop bucket
+are public since 2026-11-29 (see <<Installation>> for what was verified on which platform). See link:docs/status.adoc[Status] for what actually works today.
 
 Licensed under the Apache License, Version 2.0. See link:LICENSE[LICENSE].
 
@@ -93,28 +93,29 @@ the link:docs/roadmap.adoc[Roadmap]. Both say what is and is not verified.
   the CLI plus the OCCT and PlaneGCS bridges, so geometry works. Needs JDK 21 and OCCT 7.9.x on the machine, not bundled.
   Ubuntu 26.04 (x86-64): `apt install libocct-data-exchange-dev libocct-modeling-algorithms-dev libocct-ocaf-dev`. macOS Apple
   Silicon: `brew install opencascade openjdk@21`.
-* *Homebrew* (prepared, *not public yet*: the tap `kstep-lang/homebrew-kstep` exists only locally, so this command does not work yet):
-  `brew install kstep-lang/kstep/kstep` will install the native archive with `opencascade` and `openjdk@21`. Verified on Apple Silicon
-  only; Linuxbrew is unverified.
-* *Container images* (ADR-0101 and ADR-0103; built and pushed by the release workflow, first with v0.6.0; the ghcr package is set to public
-  by hand after the first push, so until then a `docker pull` may fail): `ghcr.io/kstep-lang/kstep-cli:<version>` is JVM-only (linux/amd64 and linux/arm64) and
+* *Homebrew* (tap `kstep-lang/homebrew-kstep`, public): `brew install kstep-lang/kstep/kstep` installs the native archive with
+  `opencascade` and `openjdk@21`. Verified on Apple Silicon (`brew install`, `brew test`, `brew linkage`, `brew audit --strict`;
+  `occt: available`); Linuxbrew is unverified.
+* *Container images* (ADR-0101 and ADR-0103; built and pushed by the release workflow since v0.6.0, the ghcr package is public and an anonymous
+  pull of both tags was checked): `ghcr.io/kstep-lang/kstep-cli:<version>` is JVM-only (linux/amd64 and linux/arm64) and
   `ghcr.io/kstep-lang/kstep-cli:<version>-occt` adds OCCT 7.9 from Ubuntu 26.04 and the native bridges (*linux/amd64 only*; an arm64
   pull fails with "no matching manifest"). There is no `latest` and no `latest-occt` before 1.0, so always name a version:
   `docker run --rm -v "$PWD:/work" --user "$(id -u):$(id -g)" ghcr.io/kstep-lang/kstep-cli:<version> export /work/product.kstep.kts
   --out /work/product.step`. The images run as a non-root user and work with `--read-only`. The JVM-only image carries no OCCT:
   `import`, geometry and constraints report "unavailable". The `-occt` image redistributes the Ubuntu OCCT packages under the LGPL-2.1
-  with the OCCT exception; licences, a source offer and the exact package versions are in `/usr/share/doc/kstep`. Not verified: the real
-  bridge inside the `-occt` image (`occt: available`) and a STEP export from it; the release workflow runs these jobs for the first time with v0.6.0.
-* *Scoop* (prepared, *not public yet*: the bucket `kstep-lang/scoop-kstep` exists only locally, so these commands do not work yet; never tested on Windows):
-  `scoop bucket add java`, `scoop bucket add kstep <bucket-url>`, `scoop install kstep` installs the JVM zip with the Temurin 21 JRE.
+  with the OCCT exception; licences, a source offer and the exact package versions are in `/usr/share/doc/kstep`. Verified for v0.6.0
+  under amd64 emulation: the `-occt` image reports `occt: available 7.9.2` and exports a boolean-cut part to STEP with geometry, which
+  `kstep import --validate` reads back without findings.
+* *Scoop* (bucket `kstep-lang/scoop-kstep`, public; *never run on Windows*): `scoop bucket add java`,
+  `scoop bucket add kstep https://github.com/kstep-lang/scoop-kstep`, `scoop install kstep` installs the JVM zip with the Temurin 21 JRE.
   There is no geometry on Windows. The launcher uses `JAVA_HOME` if set, so a `JAVA_HOME` pointing at an older JDK breaks it.
-* *Debian package and APT* (ADR-0102): v0.6.0 attaches `kstep_0.6.0_amd64.deb` (Ubuntu 26.04 amd64 only, `sudo apt install ./kstep_0.6.0_amd64.deb`
-  installs it with its dependencies). The APT repository `kstep-lang/apt` is *not public yet* (exists only locally, no signing key), so the
-  following does not work yet. Once published: `curl -fsSL BASE/kstep.gpg | sudo tee /usr/share/keyrings/kstep.gpg >/dev/null`,
-  `echo "deb [signed-by=/usr/share/keyrings/kstep.gpg] BASE resolute main" | sudo tee /etc/apt/sources.list.d/kstep.list`,
-  `sudo apt update && sudo apt install kstep` (`BASE` is the repository address, not decided yet). apt installs OCCT 7.9 and OpenJDK 21
-  from Ubuntu as dependencies. Not for Debian, other Ubuntu releases or arm64; no RPM exists.
-* Not supported: geometry on Windows (the JVM-only CLI through Scoop is prepared but untested) and Intel Macs.
+* *Debian package and APT* (ADR-0102; Ubuntu 26.04 amd64 only): the repository `kstep-lang/apt` is served at `https://apt.kstep.dev` and
+  signed with its own key. `curl -fsSL https://apt.kstep.dev/kstep.gpg | sudo tee /usr/share/keyrings/kstep.gpg >/dev/null`,
+  `echo "deb [signed-by=/usr/share/keyrings/kstep.gpg] https://apt.kstep.dev resolute main" | sudo tee /etc/apt/sources.list.d/kstep.list`,
+  `sudo apt update && sudo apt install kstep`. apt installs OCCT 7.9 and OpenJDK 21 from Ubuntu as dependencies. The repository was
+  checked by installing `kstep` from it in a clean Ubuntu 26.04 container (`occt: available`). The `.deb` is also attached to the release
+  (`sudo apt install ./kstep_0.6.0_amd64.deb`). Not for Debian, other Ubuntu releases or arm64; no RPM exists.
+* Not supported: geometry on Windows (the JVM-only CLI through Scoop is untested on Windows) and Intel Macs.
 
 == Quickstart
 
