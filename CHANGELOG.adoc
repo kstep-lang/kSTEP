@@ -20,6 +20,14 @@ Highlights:
   `brew install`, `apt install` and `scoop install` do not work yet. The ghcr package has to be set to public after the first push.
 * Not verified: Linux with Linuxbrew, Scoop on Windows, the real bridge inside the image (`occt: available`) and a STEP export from the
   image. The archives are neither signed nor notarized.
+* *Status after the release (2026-11-29).* The three lists above describe the state when the tag was cut; the GitHub release text keeps
+  that wording. Since then: the tap `kstep-lang/homebrew-kstep`, the APT repository (`https://apt.kstep.dev`) and the bucket
+  `kstep-lang/scoop-kstep` are public, and the formula and the manifest were updated to 0.6.0; the ghcr package is public (an anonymous pull of
+  both tags works); the twelve library modules of 0.6.0 are on Maven Central. Checked afterwards: `occt: available` and a STEP export with
+  geometry and its re-import in the `-occt` image (amd64, emulated) and from the installed `.deb` and the APT repository in a clean
+  Ubuntu 26.04 container (amd64, emulated); `brew install`, `brew test`, `brew linkage` and `brew audit --strict` on Apple Silicon. Still not
+  verified: Linuxbrew, Scoop on Windows, a manual download and unzip of the native archives, sketches and the PlaneGCS bridge from a package.
+  The archives remain unsigned and not notarized. See `docs/status.adoc` and `docs/releasing.adoc`.
 
 === Added
 
