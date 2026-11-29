@@ -898,6 +898,8 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     if "dup" in flags: add(root + "/NOTICE")
 PY
   }
+  # The stub bridges only carry an ELF header, so strip would reject them; a real strip run is covered by the CI gate job.
+  export STRIP=true
   mkdir -p "$WORK/bd-ok" "$WORK/bd-out"
   BZ="$WORK/bd-ok/kstep-0.6.0-linux-x86-64-native.zip"
   mkdebzip "$BZ" 0.6.0
