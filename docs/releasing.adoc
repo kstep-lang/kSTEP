@@ -174,7 +174,7 @@ JVM zip only (`has_native=false`). `publish` checks every asset name against a w
 
 The job `homebrew-tap` runs after `publish` and sends a `repository_dispatch` (`kstep-release`) to `kstep-lang/homebrew-kstep`. It
 needs the repository secret `HOMEBREW_TAP_TOKEN`: a fine-grained personal access token limited to `kstep-lang/homebrew-kstep` with
-*Contents: read and write*. *Creating the tap repository and setting the secret is done by the repository owner by hand.* Without the
+*Contents: read and write*. The tap repository `kstep-lang/homebrew-kstep` is public (2026-11-29); *setting the secret is done by the repository owner by hand* (see <<release-tokens,Release tokens>>). Without the
 secret the job prints a notice and does nothing; a failed dispatch is an error but never invalidates the release, which is idempotent.
 Manual route:
 
@@ -260,10 +260,10 @@ age (security updates); there is no automatic bump. At every release: `docker bu
 
 == Scoop bucket (ADR-0101)
 
-The Windows bucket lives in its own repository, `kstep-lang/scoop-kstep` (created locally, not public yet). Its manifest points at
+The Windows bucket lives in its own repository, `kstep-lang/scoop-kstep` (public since 2026-11-29). Its manifest points at
 `kstep-cli-<version>.zip` and needs `java/temurin21-jre`; the updater workflow runs on a six-hour cron and reads the release list
 itself (kSTEP sends nothing), so all releases of the 0.x series, which are pre-releases, are found. Windows has no geometry and the
-bucket has never been run on Windows. See the README of the bucket.
+bucket has never been run on Windows. The manifest was set to 0.6.0 by the updater workflow (started by hand once; it also runs on the cron) with a hash equal to the release digest. No token is needed. See the README of the bucket.
 
 == Debian package and the APT repository (ADR-0102)
 
@@ -272,14 +272,13 @@ bucket has never been run on Windows. See the README of the bucket.
 sha256}}` to `kstep-lang/apt`, whose workflow `publish.yml` rebuilds the signed `reprepro` repository (suite `resolute`, amd64) for the
 five most recent releases and deploys it to GitHub Pages. The `.deb` is for Ubuntu 26.04 amd64 only. No RPM is built (ADR-0102).
 
-*One-time setup (manual, by the maintainer; the repository `kstep-lang/apt` and its key are not public yet).*
+*One-time setup (done on 2026-11-29; kept for a rebuild).*
 
-. Create the repository `kstep-lang/apt` from the local `apt-kstep` (default branch `master`).
-. Create a dedicated GPG signing key with an expiry date, add the secrets `APT_GPG_PRIVATE_KEY` (and `APT_GPG_PASSPHRASE`) to `kstep-lang/apt`.
-. Enable Pages (source: GitHub Actions) there. A custom domain is optional and undecided: set the variable `APT_CNAME` and the DNS entry,
-  and `APT_BASE_URL` for `verify.yml`.
-. Create a fine-grained token with Contents read/write on `kstep-lang/apt` only and store it as `APT_DISPATCH_TOKEN` in `kstep-lang/kSTEP`.
-. Run `publish.yml` once by hand after the first release that carries a `.deb`, then `verify.yml`.
+. The repository `kstep-lang/apt` is public (a free organization needs a public repository for Pages), default branch `master`, created from the local `apt-kstep`.
+. A dedicated ed25519 signing key (expiry 2031-11-28) exists; its armored private key is the secret `APT_GPG_PRIVATE_KEY` (and `APT_GPG_PASSPHRASE`) in `kstep-lang/apt`. The revocation certificate is kept offline.
+. Pages is enabled (source: GitHub Actions) with the custom domain `apt.kstep.dev` (DNS CNAME `apt` to `kstep-lang.github.io` at netcup, certificate issued, HTTPS enforced); the variables `APT_CNAME` and `APT_BASE_URL` are set.
+. The token is described in <<release-tokens,Release tokens>>.
+. GitHub registers a workflow only if the file was changed in the last commit of a push: after the first push, change `publish.yml` and `verify.yml` in a small commit (comment) and push again, otherwise `gh workflow run` answers 404.
 
 *Manual fallback.* If the dispatch failed: `gh workflow run publish.yml -R kstep-lang/apt -f releases=5`. Re-run a release (`--clobber`)
 only before its first APT publish: the rebuilt `.deb` differs, and clients that cached the index would see a hash mismatch; after that,
@@ -301,17 +300,44 @@ tag that does, so check their outcome there.
 
 Locally the archive is built as described in ADR-0050 and `docs/building.adoc`.
 
+[[release-tokens]]
+== Release tokens
+
+Two fine-grained personal access tokens let the release workflow start the channel repositories. Both are created in the browser by the
+repository owner (the `gh` CLI cannot create them) and are limited to one repository each.
+
+[cols="2,2,2,3"]
+|===
+|Secret in `kstep-lang/kSTEP` |Repository it may touch |Permission |Status
+
+|`APT_DISPATCH_TOKEN` |`kstep-lang/apt` |Contents: read and write |Set on 2026-11-29; not yet exercised by a real release.
+|`HOMEBREW_TAP_TOKEN` |`kstep-lang/homebrew-kstep` |Contents: read and write |Not set; until then run `update-formula.yml` by hand after a release.
+|===
+
+*Create or renew a token.*
+
+. Open https://github.com/settings/personal-access-tokens/new, choose the organization `kstep-lang` as resource owner, select only the one
+  repository above, set *Contents* to *Read and write*, and the longest expiry (one year). The token name is only a label for the token
+  list (for example `kstep-apt-dispatch`); the secret name in the workflow must match exactly.
+. Store it without showing the value: `gh secret set APT_DISPATCH_TOKEN -R kstep-lang/kSTEP` (respectively `HOMEBREW_TAP_TOKEN`).
+. Check with `gh secret list -R kstep-lang/kSTEP` (names and dates only).
+
+An expired token makes the dispatch step fail (the release stays valid): rebuild by hand with
+`gh workflow run publish.yml -R kstep-lang/apt -f releases=5` and the manual route in the Homebrew section. Renew both tokens before they
+expire (note the expiry date when creating them). The Scoop bucket needs no token; it polls the release list.
+
 == Post-release checklist (from v0.6.0)
 
 . Check every job in the Actions log. Maven Central is immutable, so the gates `native`, `deb` and `docker-build` run before `publish`:
   if one of them fails, nothing is public (no release, no Maven Central upload, no image). `docker-publish`, `apt-repo`,
   `homebrew-tap` and `maven-central` run after `publish`; a failure there leaves the release in place and the job is re-run.
 . The images appear on `ghcr.io` only after `docker-publish` has finished successfully, not before.
-. Set the ghcr package `kstep-cli` to *public* and link it to the repository (package settings, "Connect repository"). Until then an
-  anonymous `docker pull` fails. This is done once and covers both tags.
+. The ghcr package `kstep-cli` is public (set once on 2026-11-29; a free organization first has to allow public packages in its package settings) and linked to the repository. It covers both tags; for a new package repeat this, until then an anonymous `docker pull` fails.
 . Verify with a clean machine or a logged-out Docker: `docker pull ghcr.io/kstep-lang/kstep-cli:<version>` and
   `docker pull ghcr.io/kstep-lang/kstep-cli:<version>-occt` (amd64), then `docker run --rm ghcr.io/kstep-lang/kstep-cli:<version> --version`.
 . Check that the release carries both native archives, the `.deb` and their `.sha256` files, and that the release body equals the
   `== X.Y.Z` section of `CHANGELOG.adoc`.
-. The tap, the APT repository and the Scoop bucket are only usable after their repositories are created on GitHub and their secrets
-  are set (see the sections above); until then do not announce `brew install`, `apt install` or `scoop install`.
+. The tap, the APT repository (`https://apt.kstep.dev`) and the Scoop bucket are public. After a release, check that each was updated:
+  `homebrew-kstep` and `kstep-lang/apt` only if their token is set (otherwise run the workflows by hand), the Scoop bucket within six hours.
+  Then `brew install kstep-lang/kstep/kstep`, `apt install kstep` (Ubuntu 26.04) and `scoop install kstep` can be announced; Scoop on Windows
+  and Linuxbrew have never been run, say so.
