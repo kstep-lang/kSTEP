@@ -13,7 +13,7 @@ new error code.
 archive, `verify-native-dist.sh`, `check-native-linkage.sh`, and a Homebrew install of the formula from a temporary tap with
 `brew test`, `brew linkage` and `brew audit --strict` (see Measured results). Not verified: Linux (neither the new Linux release leg
 nor the formula under Linuxbrew ever ran), and the workflows, which were only checked with `actionlint` and `yamllint` and have
-never run on GitHub (the feature branch is not pushed). The Linux leg is unproven until a first run.
+never run on GitHub when this ADR was written. *Update 2026-11-29 (first release run, v0.6.0).* The release workflow ran on GitHub for `v0.6.0`: both native legs (linux-x86-64 and macos-aarch64) built, verified and published; the Linux archive is now proven by a real run. The `homebrew-tap` job was skipped (`HOMEBREW_TAP_TOKEN` not set, tap repository not on GitHub), so the formula is still untested on Linuxbrew and was not published.
 
 
 See also ADR-0101 (container image, Scoop) and ADR-0102 (Debian package, APT repository), which build on the native archives.
@@ -73,7 +73,7 @@ and `softprops/action-gh-release` stays unused.
 == Platforms and honest limits
 
 * macOS Apple Silicon with Homebrew: verified end to end locally.
-* Linux x86-64 with the distro OCCT (Ubuntu 26.04): verified by the existing CI job for the archive; the new release leg has not run.
+* Linux x86-64 with the distro OCCT (Ubuntu 26.04): verified by the existing CI job for the archive and, since 2026-11-29, by the `v0.6.0` release leg (archive built, verified, published).
 * Linux with Linuxbrew: *unverified* and may fail. The bridge needs the glibc and libstdc++ symbol versions of Ubuntu 26.04
   (`check-native-linkage.sh` prints them as `glibc_floor` and `glibcxx_floor`), which Linuxbrew's runtime may not provide, and the RPATH
   does not match Linuxbrew's OCCT directory (hence `KSTEP_OCCT_LIB_DIR`).

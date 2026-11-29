@@ -14,7 +14,7 @@ with the full checks (including `--read-only`, an arbitrary uid and a tmpfs for 
 emulation with the quick checks, the `occt` target only as far as package resolution (the apt packages install, `libTKDESTEP.so.7.9` and
 OpenJDK 21 are present), the scripts with their self-test and `shellcheck`, the workflow with `actionlint` and `yamllint` (the
 `ubuntu-26.04` runner-label warning is older than this wave), the bucket scripts offline and read-only against the real GitHub API.
-*Not verified:* the workflow on GitHub (never run), pushing to `ghcr.io` (including how `ghcr.io` answers for a package that does not
+*Update 2026-11-29 (first release run, v0.6.0).* `docker-build` and `docker-publish` ran for `v0.6.0` and succeeded; both tags (`0.6.0`, `0.6.0-occt`) were pushed to `ghcr.io`; the package is private until set to public by hand, so an anonymous pull is not yet confirmed. *Not verified (as written before that run):* the workflow on GitHub, pushing to `ghcr.io` (including how `ghcr.io` answers for a package that does not
 exist yet), the `occt` image end to end (the Linux native archive only exists on Linux; the bridge was never loaded in it, so the
 runtime package set is a derivation, not a proof), `hadolint` (not installed), Scoop and everything on Windows.
 
