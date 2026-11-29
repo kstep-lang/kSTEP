@@ -939,7 +939,7 @@ scan before either lands.
   locally). The `maven-central` job of `release.yml` runs after the GitHub release, gated on secrets and idempotent;
   `ci.yml` stages and verifies the artifacts on every PR. `kstep-cli`, `kstep-viewer` and `kstep-tests` are not
   published.
-* Release v0.6.0 (2026-11-28, pre-release) is the first release that carries native archives (linux-x86-64, macos-aarch64), a Debian
+* Release v0.6.0 (2026-11-29, pre-release) is the first release that carries native archives (linux-x86-64, macos-aarch64), a Debian
   package, a container image variant with OCCT and the Homebrew/APT/Scoop update paths (ADR-0100 to ADR-0103); the new jobs are exercised for the
   first time by this release, see the CHANGELOG for what was and was not verified beforehand; the Homebrew tap, the APT repository and the Scoop
   bucket are not public yet. Release v0.5.0 (2026-11-17, pre-release) adds Welle V to Y (instance colours, their effective colour in `kstep import` and `kstep render`,

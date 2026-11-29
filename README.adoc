@@ -60,7 +60,7 @@ afterwards as an optional layer.
 
 == Status
 
-The current release is **v0.6.0** (2026-11-28), a pre-release; changes on
+The current release is **v0.6.0** (2026-11-29), a pre-release; changes on
 the `master` branch after it are listed under "Unreleased" in the
 link:CHANGELOG.adoc[CHANGELOG]. What is in place:
 

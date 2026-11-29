@@ -7,7 +7,7 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
-== 0.6.0 — 2026-11-28 (pre-release)
+== 0.6.0 — 2026-11-29 (pre-release)
 
 Highlights:
 
