@@ -90,7 +90,19 @@ install -m 0755 "$SRC/bin/kstep" "$LIBDIR/bin/kstep"
 for j in "$SRC"/lib/*.jar; do install -m 0644 "$j" "$LIBDIR/lib/$(basename "$j")"; done
 for so in libkstep_occt_bridge.so libkstep_planegcs_bridge.so; do
   install -m 0644 "$SRC/$PLAT/$so" "$LIBDIR/$PLAT/$so"
+  # lintian: unstripped-binary-or-object. Strip real ELF files only (the unit-test stubs are not ELF).
+  if [ "$(head -c4 "$LIBDIR/$PLAT/$so" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]; then
+    STRIP_BIN="${STRIP:-strip}"   # STRIP lets a cross-architecture test override the tool
+    command -v "$STRIP_BIN" >/dev/null 2>&1 || { echo "error: $STRIP_BIN (binutils) is required" >&2; exit 1; }
+    "$STRIP_BIN" --strip-unneeded "$LIBDIR/$PLAT/$so"
+  fi
 done
+mkdir -p "$PKG/usr/share/lintian/overrides"
+# The OCCT bridge resolves libTK*.so.7.9 through the distribution's multiarch directory on purpose (ADR-0102).
+cat > "$PKG/usr/share/lintian/overrides/kstep" <<'OVR'
+kstep: custom-library-search-path *
+OVR
+chmod 0644 "$PKG/usr/share/lintian/overrides/kstep"
 ln -s ../lib/kstep/bin/kstep "$PKG/usr/bin/kstep"
 install -m 0644 "$SRC/NOTICE" "$DOC/NOTICE"
 
@@ -123,8 +135,9 @@ License: LGPL-2+
  found in /usr/share/common-licenses/LGPL-2.
 
 License: Apache-2.0
+ Licensed under the Apache License, Version 2.0. On Debian systems, the complete text of the
+ Apache License version 2.0 can be found in /usr/share/common-licenses/Apache-2.0.
 HDR
-  sed -e 's/^$/ ./' -e 's/^/ /' "$SRC/LICENSE" | sed -e 's/^ \.$/ ./'
 } > "$DOC/copyright"
 chmod 0644 "$DOC/copyright"
 
