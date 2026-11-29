@@ -11,7 +11,7 @@ do not contain OCCT. Scope: `Dockerfile`, `.github/workflows/release.yml`, `scri
 Kotlin logic, no database, so no migration and no new error code.
 
 *What is verified and what is not.* See <<Measured results>>. In short: the scripts and their self-test, the workflow with `actionlint`
-and `yamllint`, and a real build of the `occt` stage for linux/amd64 (emulated on Apple Silicon) with stand-in native bridges. *Update 2026-11-29 (first release run, v0.6.0).* `docker-build` and `docker-publish` ran for `v0.6.0` and succeeded (both tags pushed, package private until set public). *Not
+and `yamllint`, and a real build of the `occt` stage for linux/amd64 (emulated on Apple Silicon) with stand-in native bridges. *Update 2026-11-29 (first release run, v0.6.0).* `docker-build` and `docker-publish` ran for `v0.6.0` and succeeded (both tags pushed; the package was set public by hand afterwards and an anonymous pull of both tags worked; the `-occt` image, started under amd64 emulation, loaded both native bridges and reported `occt: available 7.9.2` and `planegcs: available`; a STEP export from the image was not run). *Not
 verified (as written before that run):* the jobs `docker-build` and `docker-publish` on GitHub (they had never run), the real bridge `libkstep_occt_bridge.so` inside
 this image (`occt: available 7.9`), and a STEP export with `MANIFOLD_SOLID_BREP` from the image. The first proof is the CI job
 `docker-build` of the first release that carries it. This is not legal advice.
