@@ -135,6 +135,9 @@ object MeshProjection {
         val color: MeshColor,
         val vertexShades: VertexShades?,
         val sourceIndex: Int,
+        val az: Double,
+        val bz: Double,
+        val cz: Double,
     )
 
     /** The resolved screen basis + key-light and fill-light directions for one [Camera] pose. */
@@ -346,7 +349,22 @@ object MeshProjection {
             val depth = centroid dot basis.view
 
             raw.add(
-                RawTriangle(ax, ay, bx, by, cx, cy, shade, depth, colorAt(triangleIndex), vertexShades, triangleIndex),
+                RawTriangle(
+                    ax,
+                    ay,
+                    bx,
+                    by,
+                    cx,
+                    cy,
+                    shade,
+                    depth,
+                    colorAt(triangleIndex),
+                    vertexShades,
+                    triangleIndex,
+                    az = v0 dot basis.view,
+                    bz = v1 dot basis.view,
+                    cz = v2 dot basis.view,
+                ),
             )
         }
 
@@ -398,6 +416,9 @@ object MeshProjection {
                         shade = t.shade,
                         depth = t.depth,
                         color = t.color,
+                        az = t.az,
+                        bz = t.bz,
+                        cz = t.cz,
                         vertexShades = t.vertexShades,
                         sourceIndex = t.sourceIndex,
                     )

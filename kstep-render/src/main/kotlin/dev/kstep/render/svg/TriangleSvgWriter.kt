@@ -16,6 +16,9 @@ private val logger = KotlinLogging.logger {}
  * Deterministic on purpose (no timestamp, no random IDs, coordinates rounded to two decimal
  * places): two renders of the same triangle list produce byte-identical output, which is what
  * makes a `kstep render`-produced `.svg` diffable in version control and reproducible in CI.
+ *
+ * Limitation (ADR-0105): SVG output stays painter-sorted by triangle centroid, so long or interpenetrating
+ * triangles can be drawn in the wrong order. The PNG rasterizer and the viewer depth-test per sample.
  */
 object TriangleSvgWriter {
     private const val DECIMALS = 2

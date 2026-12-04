@@ -1,0 +1,85 @@
+= ADR-0105: Per-pixel depth-buffer rasterization for PNG and the viewer
+:toc:
+
+== Status
+
+Accepted. Partially supersedes the painter ordering of ADR-0010, ADR-0011, ADR-0012, ADR-0018 and ADR-0055. No database,
+no migration, no new dependency.
+
+== Context
+
+Assemblies were drawn wrongly: gear colour appeared inside shafts, a pinion disappeared behind the base plate, shafts
+ended in spikes and bores showed hairlines. The cause was painter sorting by triangle centroid: a long or large triangle
+has a centroid that says nothing about its depth at a given pixel. The hairlines came from the 1 px contour that was
+stroked over each triangle to hide anti-aliasing seams.
+
+== Decision
+
+. PNG output uses 3x3 supersampling; the viewer uses 2x2 at rest on low-density screens and 1x1 otherwise.
+. Band buffers are bounded by a sample budget, independent of the output size.
+. No anti-aliasing while the camera moves; a slow interactive frame (more than 25 ms) switches the next one to half
+  resolution, a frame of at most 12 ms switches back.
+. Picking stays exact ray casting; a test checks that it agrees with the rasterizer.
+. Opaque triangles are drawn first with depth writes, translucent ones afterwards, sorted far to near, depth tested only.
+. SVG output stays painter-sorted.
+. Bands are rasterized in parallel on a shared daemon pool; the call is synchronous.
+. The contour stroke is removed.
+
+== Algorithm
+
+`RasterBatch` holds the triangles; the corner depths are the eye depths (orthographic, therefore affine on screen) and
+are normalized to 0..1. `DepthRasterizer` splits the image into horizontal bands. Per band: opaque triangles front to
+back (reverse list order) with a strict `<` depth test, so equal depths are resolved by the centroid order; translucent
+triangles back to front with premultiplied 8-bit source-over; box-filter resolve. Coverage uses a top-left fill rule.
+Edge functions are evaluated per sample in a canonical endpoint order, so two triangles sharing an edge compute exactly
+negated values and every sample is covered once.
+
+Results do not depend on the thread count or the band layout: one thread and eight threads give identical bytes.
+
+== Memory
+
+`bandRows = min(height, max(8, min(maxSamples / (threads * width * s^2), ceil(height / (4 * threads)))))`. The second
+term keeps several bands per thread for load balance. Band buffers take at most about `maxSamples * 8` bytes (64 MB),
+plus the floor of 8 rows. The bin lists grow with triangles times bands touched; the triangle count is bounded natively
+(`OcctKernel.MAX_TRIANGLES`).
+
+== Measurements
+
+`./gradlew :kstep-render:rasterBenchmark` (synthetic scene, seed 42), Apple Silicon Mac, 2026-12-04, median / p95 in ms.
+Rasterization only, without projection and the Skia copy.
+
+[cols="2,2,1,1,1"]
+|===
+|Triangles |Size |s |Median |p95
+
+|7 000 |1900x1000 |1 |2.0 |2.1
+|7 000 |1900x1000 |2 |5.8 |6.1
+|7 000 |3800x2000 |1 |4.7 |4.8
+|7 000 |3800x2000 |2 |20.7 |21.6
+|7 000 |1900x1000 |3 |11.3 |15.6
+|100 000 |1900x1000 |1 |15.9 |16.7
+|100 000 |1900x1000 |2 |37.3 |38.2
+|100 000 |3800x2000 |1 |35.8 |36.9
+|100 000 |3800x2000 |2 |106.8 |114.6
+|100 000 |1900x1000 |3 |66.7 |69.7
+|===
+
+Targets: 7 000 triangles while dragging at most 12 ms (met), 100 000 at rest at most 150 ms (met), 100 000 while dragging
+at most 33 ms (met at 1900x1000; missed slightly at 3800x2000 with 35.8 ms, where the half-resolution switch applies).
+
+== Tests
+
+`PngSvgBitIdentityTest` stays byte-identical: it compares PNG with PNG (with and without vertex normals), the PNG path
+reads flat colour only and the rasterizer is deterministic.
+
+== Limitations
+
+* SVG is still painter-ordered and can show the old artefacts.
+* Overlapping translucent triangles are blended in centroid order; there is no order-independent transparency.
+* On slow machines the viewer drops to half resolution while dragging. Because the switch back looks at the half
+  resolution frame time, it can alternate between full and half resolution on such a machine.
+* Hover and selection redraws are rest-quality frames.
+
+== Follow-up
+
+Order-independent transparency, a BSP split for SVG, a background render thread. ID-buffer picking was rejected for now.

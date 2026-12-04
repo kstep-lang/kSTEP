@@ -53,4 +53,10 @@ object RenderLimits {
 
     /** Above this many triangles an STL/3MF export is logged as "large" (not a cap). */
     const val EXPORT_WARN_TRIANGLES: Int = 50_000
+
+    /** Sample budget of the depth-buffer rasterizer's band buffers, about 64 MB (ADR-0105). */
+    const val RASTER_MAX_SAMPLES_IN_FLIGHT: Int = 8_388_608
+
+    /** Supersampling per axis of PNG output (ADR-0105). */
+    const val RASTER_PNG_SAMPLES_PER_AXIS: Int = 3
 }

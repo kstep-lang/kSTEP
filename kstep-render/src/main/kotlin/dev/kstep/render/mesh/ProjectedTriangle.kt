@@ -32,8 +32,9 @@ data class VertexShades(
  *   only this (via [litR]/[litG]/[litB]) and are therefore completely unaffected by
  *   [vertexShades]'s presence or absence -- see `PngSvgBitIdentityTest`.
  * @property depth Centroid depth along the view direction; LARGER means farther away. The list
- *   [MeshProjection.project] returns is already sorted descending by [depth] -- consumers
- *   draw it in list order (a painter's algorithm) without re-sorting.
+ *   [MeshProjection.project] returns is already sorted descending by [depth]. The SVG writer draws it in
+ *   list order (a painter's algorithm); the PNG rasterizer and the viewer depth-test per sample using
+ *   [az]/[bz]/[cz] and use the order only for translucent triangles and ties (ADR-0105).
  * @property color Per-triangle albedo multiplier, added in kSTEP's viewer-pan-and-material-colors
  *   wave (see docs/adr/ADR-0017-viewer-pan-and-part-colors.adoc). Defaults to [MeshColor.NEUTRAL]
  *   as the LAST constructor parameter -- every pre-wave positional/named call site keeps compiling
@@ -60,6 +61,12 @@ data class ProjectedTriangle(
     val vertexShades: VertexShades? = null,
     /** Index of this triangle in the source mesh's triangle soup, `-1` when hand-constructed. */
     val sourceIndex: Int = -1,
+    /** Eye depth at corner a (larger is farther), for per-pixel depth testing (ADR-0105). */
+    val az: Double = depth,
+    /** See [az] -- corner b. */
+    val bz: Double = depth,
+    /** See [az] -- corner c. */
+    val cz: Double = depth,
 ) {
     /** [shade] multiplied by [color]'s red channel -- the lighting formula itself lives entirely
      *  in [MeshProjection] and is untouched by [color]; this is just the multiplicative combine

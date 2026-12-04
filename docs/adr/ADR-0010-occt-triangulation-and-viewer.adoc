@@ -3,6 +3,8 @@
 
 == Status
 
+Partially superseded by ADR-0105 (painter ordering).
+
 Accepted, implemented. Covers the non-history foundation of ADR-0005's
 "Geometrie Welle 8" row (desktop viewer): native triangle extraction from
 OCCT, a pure isometric projection (backface culling, flat shading,

@@ -3,6 +3,8 @@
 
 == Status
 
+Partially superseded by ADR-0105 (painter ordering).
+
 Accepted, implemented. Adds `kstep render <script.kstep.kts>`: a headless
 SVG/PNG/text preview of a `*.kstep.kts` script, with no window, no display
 server, and no Compose Desktop dependency anywhere on `kstep-cli`'s

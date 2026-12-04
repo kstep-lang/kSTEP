@@ -14,24 +14,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Fill
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.key.Key
@@ -64,13 +65,15 @@ import dev.kstep.geometry.ColoredMesh
 import dev.kstep.geometry.TriangleMesh
 import dev.kstep.render.mesh.Camera
 import dev.kstep.render.mesh.MeshProjection
+import dev.kstep.render.mesh.ProjectedTriangle
 import dev.kstep.render.mesh.ScreenFrame
 import dev.kstep.viewer.camera.CameraInteraction
 import dev.kstep.viewer.camera.ViewerCameraState
-import org.jetbrains.skia.BlendMode
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import org.jetbrains.skia.PaintMode
 import org.jetbrains.skia.PaintStrokeCap
-import org.jetbrains.skia.VertexMode
 import java.awt.Cursor
 import org.jetbrains.skia.Color as SkiaColor
 import org.jetbrains.skia.Paint as SkiaPaint
@@ -94,8 +97,8 @@ fun ViewerControlsHint(modifier: Modifier = Modifier) {
 }
 
 /**
- * Renders [mesh] as an interactive, orbitable projection, painter's-algorithm-ordered and
- * flat-shaded. Uses the exact same [MeshProjection.project] call as `kstep-render`'s headless
+ * Renders [mesh] as an interactive, orbitable projection with per-pixel visibility (ADR-0105), flat or smooth
+ * shaded. Uses the exact same [MeshProjection.project] call as `kstep-render`'s headless
  * rasterizer/SVG writer (moved there from this module in kSTEP's headless-preview-rendering
  * wave, see docs/adr/ADR-0011-headless-preview-rendering.adoc) -- no second, Compose-only
  * projection path to drift out of sync with it.
@@ -361,9 +364,52 @@ private fun CursorHost(
 private class FrameHolder {
     var frame: ScreenFrame? = null
 
+    /** Pixel buffers of the depth-buffer rasterizer (ADR-0105); plain fields, never state. */
+    private val image = RasterImage()
+
+    private var lastCamera: ViewerCameraState? = null
+    private var lastCameraChangeNanos: Long? = null
+    private var halfResolution = false
+
+    fun close() = image.close()
+
+    fun draw(
+        scope: DrawScope,
+        triangles: List<ProjectedTriangle>,
+        camera: ViewerCameraState,
+        highlight: CanvasHighlight?,
+        selectFactor: Double,
+        visibility: CanvasVisibility?,
+    ) {
+        val now = System.nanoTime()
+        val changed = lastCamera != null && lastCamera != camera
+        lastCamera = camera
+        if (changed) lastCameraChangeNanos = now
+        val interactive = RenderQualityPolicy.interactive(changed, lastCameraChangeNanos?.let { now - it })
+        val samples = RenderQualityPolicy.samples(interactive, scope.density)
+        val width =
+            scope.size.width
+                .toInt()
+                .coerceAtLeast(1)
+        val height =
+            scope.size.height
+                .toInt()
+                .coerceAtLeast(1)
+        val factor = RenderQualityPolicy.scale(interactive, halfResolution, width, height)
+        val started = System.nanoTime()
+        image.render(scope, triangles, width, height, factor, samples, highlight, selectFactor, visibility)
+        if (interactive) {
+            val nanos = System.nanoTime() - started
+            halfResolution = RenderQualityPolicy.nextHalfResolution(halfResolution, nanos)
+            logger.debug { "interactive frame ${nanos / 1_000_000} ms, half resolution next: $halfResolution" }
+        }
+    }
+
     /** Outline hash tables, reused every frame; a plain field, never state (ADR-0093). */
     val outlineScratch = OutlineScratch()
 }
+
+private val logger = KotlinLogging.logger {}
 
 private val DRAG_THRESHOLD = 4.dp
 private val OUTLINE_WIDTH = 2.dp
@@ -414,6 +460,15 @@ private fun ShapeCanvasInternal(
     externalFocus: FocusRequester? = null,
 ) {
     val frameHolder = remember { FrameHolder() }
+    DisposableEffect(frameHolder) { onDispose { frameHolder.close() } }
+    // Written 120 ms after the last camera change, read in the draw lambda only: a redraw, no recomposition.
+    val settleTick = remember { mutableIntStateOf(0) }
+    LaunchedEffect(state) {
+        snapshotFlow { state.value }.collectLatest {
+            delay(RenderQualityPolicy.SETTLE_DELAY_MS)
+            settleTick.intValue++
+        }
+    }
     val ownFocus = remember { FocusRequester() }
     val focusRequester = externalFocus ?: ownFocus
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
@@ -664,115 +719,10 @@ private fun ShapeCanvasInternal(
                 } else {
                     highlightNow?.selectT ?: 0.0
                 }
-            // Two DISJOINT draw paths, never mixed within one frame's triangle list -- see
-            // docs/adr/ADR-0018-smooth-vertex-normals.adoc. `triangles` is homogeneous by
-            // construction: `MeshProjection.projectInternal` sets EVERY triangle's
-            // `vertexShades` from the SAME source mesh's `vertexNormals` (either every surviving
-            // triangle gets one, or `mesh.vertexNormals` was `null` and none do) -- so checking
-            // just the first triangle correctly decides the whole frame.
-            if (triangles.isNotEmpty() && triangles[0].vertexShades != null) {
-                // Smooth (Gouraud) shading, via Skia's drawVertices -- ONE batched draw call for
-                // every triangle, in the SAME painter's-algorithm (depth-descending) order
-                // `triangles` is already sorted in, so array order alone reproduces correct
-                // back-to-front overlap (empirically verified: later-listed triangles win on
-                // overlap within a single drawVertices call, exactly like drawPath called
-                // sequentially would). BlendMode.DST is REQUIRED, not a stylistic choice --
-                // empirically verified against this project's pinned Skiko 0.144.6: with a
-                // colors array present, DST reproduces the vertex-interpolated colors verbatim,
-                // while SRC/SRC_OVER/MODULATE-with-a-non-white-paint would tint or discard them.
-                // No 1px stroke pass here (unlike the flat path below) -- drawVertices rasterizes
-                // adjacent triangles without an antialiasing seam between them, and adding a
-                // flat-color stroke on top would paint OVER the smooth interpolation right at
-                // every triangle edge.
-                // Hidden triangles are left out of the batch altogether: no fill, no tint, no outline. A
-                // transparent one stays IN the same batch and keeps its place in the global back-to-front
-                // order, with its alpha in the vertex colours (empirically verified: BlendMode.DST takes the
-                // per-vertex alpha, see SkiaVertexAlphaProbeTest and ADR-0055). Two passes (opaque first, then
-                // transparent) would paint a transparent triangle over a nearer opaque one.
-                var count = triangles.size
-                if (visibilityNow != null && visibilityNow.hasHidden) {
-                    count = 0
-                    for (t in triangles) if (visibilityNow.modeOf(t.sourceIndex) != CanvasVisibility.HIDDEN) count++
-                }
-                val positions = FloatArray(count * 6)
-                val colors = IntArray(count * 3)
-                var pIndex = 0
-                var cIndex = 0
-                for (t in triangles) {
-                    val mode = visibilityNow?.modeOf(t.sourceIndex) ?: CanvasVisibility.VISIBLE
-                    if (mode == CanvasVisibility.HIDDEN) continue
-                    val alphaByte = if (mode == CanvasVisibility.TRANSPARENT) visibilityNow!!.alphaByte else 255
-                    positions[pIndex++] = t.ax.toFloat()
-                    positions[pIndex++] = t.ay.toFloat()
-                    positions[pIndex++] = t.bx.toFloat()
-                    positions[pIndex++] = t.by.toFloat()
-                    positions[pIndex++] = t.cx.toFloat()
-                    positions[pIndex++] = t.cy.toFloat()
-                    val tint = highlightNow?.tintFor(t.sourceIndex, selectFactor) ?: 0.0
-                    for (corner in 0..2) {
-                        val rgb = t.litRgbAt(corner)
-                        if (tint > 0.0 && accent != null) {
-                            for (k in 0..2) rgb[k] = rgb[k] + (accent[k] - rgb[k]) * tint
-                        }
-                        colors[cIndex++] =
-                            SkiaColor.makeARGB(
-                                alphaByte,
-                                (rgb[0].coerceIn(0.0, 1.0) * 255.0).toInt(),
-                                (rgb[1].coerceIn(0.0, 1.0) * 255.0).toInt(),
-                                (rgb[2].coerceIn(0.0, 1.0) * 255.0).toInt(),
-                            )
-                    }
-                }
-                drawIntoCanvas { canvas ->
-                    canvas.skiaCanvas.drawVertices(
-                        VertexMode.TRIANGLES,
-                        positions,
-                        colors,
-                        null,
-                        null,
-                        BlendMode.DST,
-                        SkiaPaint(),
-                    )
-                }
-            } else {
-                for (t in triangles) {
-                    val mode = visibilityNow?.modeOf(t.sourceIndex) ?: CanvasVisibility.VISIBLE
-                    if (mode == CanvasVisibility.HIDDEN) continue
-                    val path =
-                        Path().apply {
-                            moveTo(t.ax.toFloat(), t.ay.toFloat())
-                            lineTo(t.bx.toFloat(), t.by.toFloat())
-                            lineTo(t.cx.toFloat(), t.cy.toFloat())
-                            close()
-                        }
-                    // litR/litG/litB already combine shade with the triangle's MeshColor
-                    // multiplicatively (see ProjectedTriangle's own KDoc) -- both already in [0, 1]
-                    // by construction (shade is coerced in MeshProjection, color channels are
-                    // guaranteed in 0.0..1.0 by MeshColor's own init check), so no extra coerceIn is
-                    // needed here, matching this file's pre-wave style.
-                    val tint = highlightNow?.tintFor(t.sourceIndex, selectFactor) ?: 0.0
-                    val color =
-                        if (tint > 0.0 && accent != null) {
-                            Color(
-                                (t.litR + (accent[0] - t.litR) * tint).coerceIn(0.0, 1.0).toFloat(),
-                                (t.litG + (accent[1] - t.litG) * tint).coerceIn(0.0, 1.0).toFloat(),
-                                (t.litB + (accent[2] - t.litB) * tint).coerceIn(0.0, 1.0).toFloat(),
-                            )
-                        } else {
-                            Color(t.litR.toFloat(), t.litG.toFloat(), t.litB.toFloat())
-                        }
-                    if (mode == CanvasVisibility.TRANSPARENT) {
-                        // Fill only: a 1 px outline in the same alpha would blend twice along every shared edge and
-                        // draw a grid over the part. The seams the outline closes are a lesser evil here.
-                        drawPath(path, color.copy(alpha = visibilityNow!!.alphaByte / 255f), style = Fill)
-                        continue
-                    }
-                    drawPath(path, color, style = Fill)
-                    // Same color, 1px stroke -- closes the antialiasing seams between coplanar
-                    // neighboring triangles (Atkinson's "haarriss" fix, see ADR-0010).
-                    drawPath(path, color, style = Stroke(width = 1f))
-                }
-            }
+            // Visibility is decided per pixel by the depth-buffer rasterizer (ADR-0105); the result is blitted as one
+            // image. Reading settleTick here (draw phase only) makes the settle timer redraw at rest quality.
+            settleTick.intValue
+            frameHolder.draw(this, triangles, cameraState, highlightNow, selectFactor, visibilityNow)
             if (outline is OutlineResult.Segments && highlightNow != null) {
                 val lines = outline.points.copyOf(outline.count * 4)
                 val halo = highlightNow.haloRgb

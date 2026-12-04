@@ -635,6 +635,10 @@ any `shape(...)` call at all (like `bracket.kstep.kts` above) renders a
 product-structure summary card the same way, `content = summary`, exit 0
 — `kstep render` never requires geometry to succeed.
 
+PNG output (and the desktop viewer) decide visibility per pixel with a depth buffer. SVG output is still sorted per
+triangle, so long or interpenetrating triangles can be drawn in the wrong order there; use PNG when that matters
+(ADR-0105).
+
 (kstep-asciidoc wave, see docs/adr/ADR-0019-kstep-asciidoc.adoc)
 Pre-rendering `kstep` preview blocks in an AsciiDoc document — the
 DSL-file-per-block-macro equivalent of `kuml-dev/kUML`'s `kuml-asciidoc`

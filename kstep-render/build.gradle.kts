@@ -36,3 +36,9 @@ tasks.withType<Test>().configureEach {
     // OCCT-gated the same way OcctFeatureOperationsTest is; see README 'Building'.
     systemProperty("kstep.occt.require", providers.gradleProperty("kstep.occt.require").getOrElse("false"))
 }
+
+// Manual benchmark of the depth-buffer rasterizer (ADR-0105); deliberately not part of `check`.
+tasks.register<JavaExec>("rasterBenchmark") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.kstep.render.raster.RasterBenchmarkKt")
+}

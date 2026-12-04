@@ -3,6 +3,8 @@
 
 == Status
 
+The `drawVertices` draw path is replaced by the depth-buffer rasterizer (ADR-0105).
+
 Accepted, implemented. `kstep_occt_bridge.cpp`'s `nativeShapeTriangles`
 now optionally computes and returns per-vertex normals
 (`BRepLib_ToolTriangulatedShape::ComputeNormals`), behind a

@@ -3,6 +3,8 @@
 
 == Status
 
+Partially superseded by ADR-0105 (painter ordering).
+
 Accepted, implemented. `kstep-viewer`'s window is no longer a single
 static isometric snapshot: drag to orbit, scroll to zoom, double-click or
 `R` to reset. `dev.kstep.render.mesh.IsometricProjection` is renamed to

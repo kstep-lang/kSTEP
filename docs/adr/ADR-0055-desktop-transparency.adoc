@@ -3,6 +3,8 @@
 
 == Status
 
+The one-batch translucency through painter order is replaced by the two passes of the depth-buffer rasterizer (ADR-0105).
+
 Accepted (Welle D5). The state machine, the derived arrays, the picking rules and both draw paths are covered by tests (pure logic in the `pick` package; the draw paths end to end through `ImageComposeScene`). The look of the toolbar controls and the tree eye column was seen in one screenshot of the running window; clicking and key handling in the live window was not exercised by hand in this wave, the key mapping and the click zones are tested as pure functions.
 
 == Context
