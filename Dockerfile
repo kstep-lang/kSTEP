@@ -16,8 +16,8 @@
 #
 # Base images are pinned by digest. Digests age (security updates) and there is no automatic bump:
 # see docs/releasing.adoc, "Container image".
-ARG JRE_IMAGE=eclipse-temurin:21-jre-noble@sha256:54999a956a8bf8be9af0052790a6a832bf91a62fad3199fd194c3cc28057fc62
-ARG OCCT_BASE_IMAGE=ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+ARG JRE_IMAGE=eclipse-temurin:21-jre-noble@sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443
+ARG OCCT_BASE_IMAGE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 # ---- occt: published as :<version>-occt, linux/amd64 only (ADR-0103) --------------------------------------------
 FROM ${OCCT_BASE_IMAGE} AS occt

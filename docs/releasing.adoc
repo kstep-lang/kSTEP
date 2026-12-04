@@ -54,7 +54,7 @@ The workflow has several jobs with separated rights:
 | `homebrew-tap`
 | `contents: read`
 | Runs after `publish` and dispatches `kstep-release` to `kstep-lang/homebrew-kstep` (needs `HOMEBREW_TAP_TOKEN`, otherwise a notice). The
-  tap repository is not public yet, so as of v0.6.0 this dispatch has no receiver. Can never fail the release.
+  tap is public and the token was set after the v0.6.0 run; the dispatch has not yet been exercised by a real release. Can never fail the release.
 | `apt-repo`
 | `contents: read`
 | Runs after `publish`, only with the secret `APT_DISPATCH_TOKEN` (otherwise a notice). Downloads the published `.deb`, checks it
@@ -293,8 +293,8 @@ docker run --rm -v "$PWD:/w" -w /w ubuntu:26.04 bash -c 'apt-get update && apt-g
   unzip zip python3 jq lintian file && bash scripts/release/test-release-scripts.sh'
 ----
 
-Because `v0.5.0` has no native archive, neither a dry run nor a push of that tag exercises `deb` or `apt-repo`; `v0.6.0` is the first
-tag that does, so check their outcome there.
+Because `v0.5.0` has no native archive, neither a dry run nor a push of that tag exercises `deb` or `apt-repo`; `v0.6.0` was the first
+tag that did.
 
 == Native runtime archive (local build)
 
@@ -311,7 +311,7 @@ repository owner (the `gh` CLI cannot create them) and are limited to one reposi
 |Secret in `kstep-lang/kSTEP` |Repository it may touch |Permission |Status
 
 |`APT_DISPATCH_TOKEN` |`kstep-lang/apt` |Contents: read and write |Set on 2026-11-29; not yet exercised by a real release.
-|`HOMEBREW_TAP_TOKEN` |`kstep-lang/homebrew-kstep` |Contents: read and write |Not set; until then run `update-formula.yml` by hand after a release.
+|`HOMEBREW_TAP_TOKEN` |`kstep-lang/homebrew-kstep` |Contents: read and write |Set on 2026-11-29 after the v0.6.0 run; not yet exercised by a real release.
 |===
 
 *Create or renew a token.*

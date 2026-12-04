@@ -7,11 +7,24 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+== 0.7.0 — 2026-12-04 (pre-release)
+
+Highlights:
+
+* kSTEP Desktop and PNG output draw hidden surfaces correctly (per-pixel depth buffer). SVG output is unchanged in this respect.
+* Larger models: the Part 21 reader accepts 250 000 instances, so one shape may have about 3 000 faces on export.
+* Not verified: Linuxbrew, Scoop on Windows, the automatic APT and Homebrew update (not yet exercised by a release), the smoothness
+  of rotating large models by hand. The native archives remain unsigned and not notarized.
+
 === Changed
 
 * PNG anti-aliasing is now 3x3 supersampling, so pixels at edges differ slightly from 0.6.0 (ADR-0105).
 * The Part 21 reader limits are raised from 5 000 000 characters / 10 000 instances to 12 500 000 / 250 000 (ADR-0104). `Part21Reader.read`
   and `readRawDocument` take an optional `Part21ReadLimits`.
+* Source compatible but not binary compatible: the signatures of `Part21Reader.read` and `readRawDocument` changed, and
+  `ProjectedTriangle` gained corner depths as defaulted parameters. Recompile against 0.7.0.
+* The desktop viewer skips anti-aliasing while the camera moves and may drop to half resolution on slow frames.
+* The container images use refreshed base images (`eclipse-temurin:21-jre-noble`, `ubuntu:26.04`).
 
 === Fixed
 
@@ -19,11 +32,12 @@ minor versions may contain breaking changes.
   disappear behind large faces, and the hairlines at bores are gone (ADR-0105).
 * Exporting a part with more than about 130 faces no longer fails on the reader's instance limit; one shape may now have about 3 000
   faces. Beyond that the error names the shape.
-* Larger files keep their product and usage identifiers on import and can be checked with `kstep import --validate`.
+* Files within the new limits keep their product and usage identifiers on import and can be checked with `kstep import --validate`.
 
 === Notes
 
 * SVG output stays painter-sorted and can still draw long or interpenetrating triangles in the wrong order.
+* Overlapping translucent triangles are still blended in centroid order.
 * With the higher limit, a file with more than 100 000 AP242 V1 instances is read, but `--validate` reports it as unavailable and fails.
 * Only a single shape is guaranteed to be readable again; a merged file with several large shapes can exceed the reader limits.
 

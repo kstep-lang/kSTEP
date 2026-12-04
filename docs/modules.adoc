@@ -276,7 +276,8 @@
   `Camera.ISOMETRIC` for source- and behavior-compatibility with every
   pre-ADR-0012 call site) into a
   backface-culled, flat-shaded, painter's-algorithm-sorted, canvas-fit
-  `List<ProjectedTriangle>` -- consumed identically by
+  `List<ProjectedTriangle>` (since ADR-0105 the PNG and viewer rasterizer
+  decides visibility per pixel; only SVG relies on the order) -- consumed identically by
   `dev.kstep.render.image.TriangleRasterizer` (plain AWT, promoted from a
   `kstep-viewer` test-only class), the new
   `dev.kstep.render.svg.TriangleSvgWriter` (a deterministic, byte-

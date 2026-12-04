@@ -60,7 +60,7 @@ afterwards as an optional layer.
 
 == Status
 
-The current release is **v0.6.0** (2026-11-29), a pre-release; changes on
+The current release is **v0.7.0** (2026-12-04), a pre-release; changes on
 the `master` branch after it are listed under "Unreleased" in the
 link:CHANGELOG.adoc[CHANGELOG]. What is in place:
 
@@ -89,12 +89,12 @@ the link:docs/roadmap.adoc[Roadmap]. Both say what is and is not verified.
 
 * *JVM zip* (`kstep-cli-<version>.zip`, every release, JDK 21): the CLI without geometry. OCCT and constraint functions report
   "unavailable".
-* *Native archive* (`kstep-<version>-<platform>-native.zip`, ADR-0100; attached to v0.6.0 for linux-x86-64 and macos-aarch64, unsigned and not notarized):
+* *Native archive* (`kstep-<version>-<platform>-native.zip`, ADR-0100; attached from v0.6.0 on for linux-x86-64 and macos-aarch64, unsigned and not notarized):
   the CLI plus the OCCT and PlaneGCS bridges, so geometry works. Needs JDK 21 and OCCT 7.9.x on the machine, not bundled.
   Ubuntu 26.04 (x86-64): `apt install libocct-data-exchange-dev libocct-modeling-algorithms-dev libocct-ocaf-dev`. macOS Apple
   Silicon: `brew install opencascade openjdk@21`.
 * *Homebrew* (tap `kstep-lang/homebrew-kstep`, public): `brew install kstep-lang/kstep/kstep` installs the native archive with
-  `opencascade` and `openjdk@21`. Verified on Apple Silicon (`brew install`, `brew test`, `brew linkage`, `brew audit --strict`;
+  `opencascade` and `openjdk@21`. Checked with v0.6.0 on Apple Silicon (`brew install`, `brew test`, `brew linkage`, `brew audit --strict`;
   `occt: available`); Linuxbrew is unverified.
 * *Container images* (ADR-0101 and ADR-0103; built and pushed by the release workflow since v0.6.0, the ghcr package is public and an anonymous
   pull of both tags was checked): `ghcr.io/kstep-lang/kstep-cli:<version>` is JVM-only (linux/amd64 and linux/arm64) and
@@ -113,8 +113,8 @@ the link:docs/roadmap.adoc[Roadmap]. Both say what is and is not verified.
   signed with its own key. `curl -fsSL https://apt.kstep.dev/kstep.gpg | sudo tee /usr/share/keyrings/kstep.gpg >/dev/null`,
   `echo "deb [signed-by=/usr/share/keyrings/kstep.gpg] https://apt.kstep.dev resolute main" | sudo tee /etc/apt/sources.list.d/kstep.list`,
   `sudo apt update && sudo apt install kstep`. apt installs OCCT 7.9 and OpenJDK 21 from Ubuntu as dependencies. The repository was
-  checked by installing `kstep` from it in a clean Ubuntu 26.04 container (`occt: available`). The `.deb` is also attached to the release
-  (`sudo apt install ./kstep_0.6.0_amd64.deb`). Not for Debian, other Ubuntu releases or arm64; no RPM exists.
+  checked with v0.6.0 by installing `kstep` from it in a clean Ubuntu 26.04 container (`occt: available`). The `.deb` is also attached to the release
+  (`sudo apt install ./kstep_<version>_amd64.deb`). Not for Debian, other Ubuntu releases or arm64; no RPM exists.
 * Not supported: geometry on Windows (the JVM-only CLI through Scoop is untested on Windows) and Intel Macs.
 
 == Quickstart
