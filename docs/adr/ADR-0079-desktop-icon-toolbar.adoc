@@ -24,7 +24,7 @@ D4. One source of rules. The enabled flag and the reason of every button come fr
 
 D5. Toggles. Tree and AI Panel show on with a tinted background (primary at 16 %) and off with the normal icon, never with a dimmed one; this fixes F2. Assistive technology gets the name as content description and "On" or "Off" as state description.
 
-D6. Opacity. A decorative transparent icon and the slider, 80 dp wide. The percentage is not a label but part of the tooltip ("Opacity of transparent parts: 25 %", or "Opacity — No transparent parts") and of the slider's state description. The 5 % step lives in `ToolbarModel`.
+D6. Opacity. A decorative transparent icon and the slider, 80 dp wide, drawn as a thin continuous track with a round handle and without tick marks (it still snaps). The percentage is not a label but part of the tooltip ("Opacity of transparent parts: 25 %", or "Opacity — No transparent parts") and of the slider's state description. The 5 % step lives in `ToolbarModel`.
 
 D7. Icons. One new icon, `MenuIconId.TREE` (a root and two children, ADR-0073 grid rules), used by the toolbar only. The buttons use the tinted painter of the menus.
 

@@ -7,6 +7,10 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Fixed
+
+* kSTEP Desktop: the opacity control in the toolbar looks like a slider (thin track, round handle) instead of two rows of dots.
+
 == 0.7.0 — 2026-12-04 (pre-release)
 
 Highlights:
