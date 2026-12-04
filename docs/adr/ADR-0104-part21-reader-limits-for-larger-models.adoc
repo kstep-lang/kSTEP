@@ -1,0 +1,111 @@
+= ADR-0104: Part 21 reader limits for larger models
+:toc:
+
+== Status
+
+Accepted. Implemented on a feature branch (wave "Larger models"). Closes the follow-up "Geometrie Welle 4f" of ADR-0009. No database, no
+migration, no new error code.
+
+== Context
+
+The reader was capped at 5 000 000 characters and 10 000 instances (`Part21Tokenizer`). `kstep export` reads the STEP text that OCCT
+writes for each shape, so a single part with more than roughly 130 faces could not be exported (a gear wheel with 9 355 instances was
+just below the cap). Measured: about 75-80 instances per face and 47-51 bytes per instance in OCCT output.
+
+The reader has three production callers: `Ap242ShapeExporter` (own OCCT output), the identifier enrichment of `StepImporter` (foreign
+files) and `StepImportValidation` (`kstep import --validate`, foreign files). `kstep export --validate`, MCP `export_part21`, preview and
+render do not read Part 21 and are not affected.
+
+== Method
+
+Machine: Apple M5 Max, 128 GB, macOS arm64, Oracle JDK 21.0.12, OCCT 7.9.3. Measurements were taken with the limits temporarily raised
+(not committed). The harness is not part of the repository.
+
+* Hostile shapes: generated Part 21 text, one JVM per run with `-XX:TieredStopAtLevel=1` (the CLI flag). "Heap" is the smallest of
+  `-Xmx256m`, `512m`, `1g`, `2g` with which the run succeeds. `raw` is `readRawDocument` (TOLERANT), `validate` is
+  `StepImportValidation.validate`.
+* Realistic load: scripts with `OcctKernel.compound` of N prisms of 480 alternating line/arc segments (`extrudeRegion`), run with the
+  installed CLI (`kstep export`, `kstep import`, `kstep import --validate`), median of 3 runs, maximum RSS from `/usr/bin/time -l`.
+  The desktop export worker was not measured separately; it runs the same merge path with 2 GB and 120 s.
+
+== Measurements
+
+=== Realistic geometry
+
+[cols="2,1,1,1,1,1", options="header"]
+|===
+|Model |Instances |Bytes |export (time / RSS) |import (time / RSS) |import --validate (time / RSS)
+
+|1 prism |37 958 |1 860 801 |2.0 s / 392 MB |0.63 s / 178 MB |0.78 s / 243 MB
+|3 prisms |113 834 |5 661 570 |2.8 s / 672 MB |1.2 s / 312 MB |1.5 s / 431 MB
+|6 prisms |227 648 |11 579 644 |3.9 s / 1 015 MB |2.3 s / 463 MB |2.8 s / 755 MB
+|6 prisms, every face coloured |247 894 |12 498 005 |4.3 s / 1 029 MB |2.4 s / 496 MB |3.0 s / 807 MB
+|===
+
+`kstep export` of all four models succeeds with `-Xmx256m`. Reading the 6-prism file alone takes about 0.25 s (raw) and 0.55 s (typed
+validation). `kstep export --validate` of the 6-prism script took 3.8 s; it checks the in-memory product structure (6 instances), not the
+geometry.
+
+Above the new limits, measured for reference: 7 prisms (265 586 instances, 13.6 MB) export in 4.3 s, 14 prisms (531 152, 27.4 MB) in
+7.2 s; `import --validate` of the latter took 5.7 s with 1.6 GB RSS. 27 prisms (53 MB) exceed the 50 000 000 byte import limit.
+
+=== Hostile shapes
+
+Smallest heap for `raw` / `validate`. Each column pairs a character limit with an instance limit; a shape is cut at whichever it hits first.
+
+[cols="3,1,1,1", options="header"]
+|===
+|Shape |50 M / 1 M |25 M / 500 k |12.5 M / 250 k
+
+|tiny instances `#i=A();` |256m / 512m |256m / 256m |256m / 256m
+|20 unset arguments per instance |512m / 1g |256m / 512m |256m / 256m
+|reference chain (stops at depth 64 on `validate`) |512m / 512m |256m / 256m |256m / 256m
+|hub: all instances reference #1 |512m / 512m |256m / 512m |256m / 256m
+|one list of references |512m / 1g |256m / 512m |256m / 256m
+|one list of one-digit numbers |2g / 2g |1g / 1g |512m / 512m
+|one list of empty lists |1g / 1g |512m / 512m |256m / 256m
+|one huge string |256m / 512m |256m / 256m |256m / 256m
+|lists nested 31 deep in every instance |*fails with 2g* |2g / 2g |1g / 1g
+|complex instances with 64 parts |2g / 2g |1g / 1g |512m / 512m
+|typed V1 instances (index limit trips) |512m / 1g |256m / 512m |256m / 256m
+|long numeric literals |256m / 256m |256m / 256m |256m / 256m
+|distinct entity names |512m / 512m |256m / 256m |256m / 256m
+|===
+
+At 12.5 M / 250 k also: 250 000 invalid `PRODUCT` instances (250 000 violations) 512m; typed parameters nested 31 deep 1g. The slowest
+run at 12.5 M / 250 k took under 1 s (median of 3 for the heaviest shapes: 0.25-0.6 s raw, 0.6-0.9 s validate).
+
+== Decision
+
+* `Part21ReadLimits(maxSourceLength, maxInstances)` is a parameter of `Part21Reader.read` and `readRawDocument`.
+* `Part21ReadLimits.DEFAULT` (untrusted input) = *12 500 000 characters, 250 000 instances*. Budget it stands for: every measured hostile
+  shape reads in a 1 GB heap in under 1 s on the machine above, on top of OCCT's own memory in the import worker (2 GB, 60 s). The two
+  larger candidates (500 k / 25 MB, 1 M / 50 MB) were rejected because deeply nested lists need 2 GB or more.
+* `Part21ReadLimits.OWN_OCCT_OUTPUT` (the exporter only) = `DEFAULT`. It must never be higher, so that a single exported shape can be
+  read again. This is about 3 000 faces per shape. A shape above it fails with `Part21LimitExceededException` naming the shape.
+* The typed read does not get a lower preset of its own: at the chosen size it is not more expensive in heap than the other shapes.
+* `Ap242GeometryExtraction.MAX_CLOSURE_SIZE` = `max(200 000, OWN_OCCT_OUTPUT.maxInstances)` = 250 000, so it never binds before the reader.
+* The enrichment size check of `StepImporter` uses `DEFAULT.maxSourceLength` (ISO-8859-1: one byte is one character).
+
+== Revised "cannot trip" arguments
+
+ADR-0022 argued that the reverse-reference index limits (100 000 instances) cannot trip on an accepted document. That is no longer true. A
+document with more than 100 000 *reconstructed V1 instances* is accepted by the reader, and `read(validateModel = true)` then throws
+`ReverseReferenceIndexLimitExceededException`. `kstep import --validate` reports this as unavailable and exits 1 (fail closed). Geometry
+entities are opaque to the typed layer, so real geometry files do not come near it. The index limits are unchanged.
+`AcyclicRelationshipEvaluator.Limits` (100 000 visited per walk, 20 000 000 in total, depth 256) are an independent budget; they throw
+`AcyclicEvaluationLimitExceededException`, which `--validate` reports the same way.
+
+== Unchanged
+
+Value nesting 32, reference chain 64, complex-instance parts 64, identifier length 128, `StepImportLimits` (50 000 000 bytes,
+1 000 000 entities), import worker 2 GB / 60 s and its output cap (it grows with nodes and occurrences, not instances), the boolean limit
+of 200 faces and the profile limit of 512 segments, `MAX_SHAPES` 256, `MAX_TOTAL_GEOMETRY_INSTANCES` 5 000 000.
+
+== Open limitations
+
+* Only *one shape* is guaranteed to be readable again. A merged file with several large shapes (`MAX_TOTAL_GEOMETRY_INSTANCES` is
+  5 000 000) can exceed `DEFAULT`: it then imports without product identifiers (with a warning) and `--validate` reports unavailable;
+  above 1 000 000 entities or 50 000 000 bytes `kstep import` rejects it. Tightening the total was not decided.
+* `kstep import` accepts files up to 50 MB, but enrichment and `--validate` stop at 12.5 MB / 250 000 instances.
+* Heap and time figures come from one machine. CI runners are slower.

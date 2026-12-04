@@ -3,6 +3,9 @@ package dev.kstep.shape
 import dev.kstep.step21.Part21Document
 import dev.kstep.step21.Part21EntityInstance
 import dev.kstep.step21.Part21Header
+import dev.kstep.step21.Part21LimitExceededException
+import dev.kstep.step21.Part21RawDocument
+import dev.kstep.step21.Part21ReadLimits
 import dev.kstep.step21.Part21ReadMode
 import dev.kstep.step21.Part21Reader
 import dev.kstep.step21.Part21SimpleInstance
@@ -45,6 +48,7 @@ object Ap242ShapeExporter {
      * @throws dev.kstep.geometry.OcctUnavailableException if the native OCCT bridge is not available.
      * @throws dev.kstep.geometry.OcctGeometryException if OCCT's writer itself fails.
      * @throws IllegalStateException if [ShapeAssignment.shape] is already closed.
+     * @throws Part21LimitExceededException if one shape's OCCT output exceeds [Part21ReadLimits.OWN_OCCT_OUTPUT].
      */
     fun export(
         header: Part21Header,
@@ -128,11 +132,11 @@ object Ap242ShapeExporter {
         for ((index, assignment) in assignments.withIndex()) {
             val occtText = writeOcctStepText(assignment)
             val occtDoc =
-                Part21Reader.readRawDocument(
+                readShapeText(
                     // Only the styled path: OCCT wraps string literals longer than ~70 characters (layer names) with a
                     // bare line feed INSIDE the literal, which the Part 21 reader rejects (ADR-0039 D8).
                     if (assignment.style.isEmpty) occtText else unwrapStringLiterals(occtText),
-                    Part21ReadMode.TOLERANT,
+                    assignment.shapeName.ifEmpty { assignment.productDefinition.id },
                 )
             val geometry =
                 if (assignment.style.isEmpty) {
@@ -260,6 +264,27 @@ object Ap242ShapeExporter {
         return document.render()
     }
 
+    /**
+     * Reads the OCCT text of one shape with [Part21ReadLimits.OWN_OCCT_OUTPUT] (ADR-0104). A tripped limit is rethrown
+     * with the same type, naming the shape (shortened, control characters removed).
+     */
+    internal fun readShapeText(
+        text: String,
+        shapeName: String,
+        limits: Part21ReadLimits = Part21ReadLimits.OWN_OCCT_OUTPUT,
+    ): Part21RawDocument =
+        try {
+            Part21Reader.readRawDocument(text, Part21ReadMode.TOLERANT, limits)
+        } catch (e: Part21LimitExceededException) {
+            val clean = shapeName.map { if (it.isISOControl()) '?' else it }.joinToString("")
+            val shown = if (clean.length <= MAX_ECHOED_NAME) clean else clean.take(MAX_ECHOED_NAME) + "..."
+            throw Part21LimitExceededException(
+                "geometry of shape '$shown' exceeds the Part 21 limits of ${limits.maxInstances} instances / " +
+                    "${limits.maxSourceLength} characters (ADR-0104); split the part or simplify it: ${e.message}",
+                e,
+            )
+        }
+
     private fun sharedContextOf(
         byId: Map<Int, Part21EntityInstance>,
         representationId: Int,
@@ -299,6 +324,8 @@ object Ap242ShapeExporter {
                 e,
             )
         }
+
+    private const val MAX_ECHOED_NAME = 80
 
     /** Upper bound on shapes per export (DoS guard, ADR-0027). */
     const val MAX_SHAPES: Int = 256

@@ -11,7 +11,7 @@ written; this ADR reads it back, from kSTEP's own files and from files written b
 
 kSTEP could export a validated AP242 product structure with OCCT B-Rep geometry merged in, but it could
 not read geometry: `Part21Reader` only reconstructs the typed V1 product-structure entities, treats
-everything else as opaque, and its tokenizer is capped at 5 000 000 characters and 10 000 instances, far
+everything else as opaque, and its tokenizer was then capped at 5 000 000 characters and 10 000 instances (raised by ADR-0104), far
 below what a real geometry file needs (the 14 KB box file already has 351 entities, a placed assembly
 1 094). A reader that is only as good as kSTEP's own writer would also prove nothing about foreign files.
 
@@ -166,8 +166,8 @@ existing renderer, not of the import.
 
 * No feature or parameter history: imported shapes are opaque B-Reps.
 * Freeform surfaces are read and measured by OCCT but not turned into kSTEP entities.
-* `--validate` covers the V1 entities only, and only inside the Part 21 reader's limits (5 MB, 10 000
-  instances); beyond them it reports `available: false` and exits 1 (ADR-0024: no verdict is a failure).
+* `--validate` covers the V1 entities only, and only inside the Part 21 reader's limits (12 500 000 bytes,
+  250 000 instances since ADR-0104); beyond them it reports `available: false` and exits 1 (ADR-0024: no verdict is a failure).
   A validation finding or a missing verdict still prints the full report, with `status` `validation_failed`,
   and exits 1.
 * Product and usage ids need unique names; comments in the file disable enrichment.

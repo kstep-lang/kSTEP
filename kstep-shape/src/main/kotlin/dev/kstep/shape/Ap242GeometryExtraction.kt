@@ -3,6 +3,7 @@ package dev.kstep.shape
 import dev.kstep.step21.Part21ComplexInstance
 import dev.kstep.step21.Part21EntityInstance
 import dev.kstep.step21.Part21RawDocument
+import dev.kstep.step21.Part21ReadLimits
 import dev.kstep.step21.Part21SimpleInstance
 import dev.kstep.step21.Part21Value
 import dev.kstep.step21.referencedIds
@@ -32,7 +33,9 @@ internal data class GeometrySubgraph(
  */
 internal object Ap242GeometryExtraction {
     private const val MAX_CLOSURE_DEPTH = 4096
-    private const val MAX_CLOSURE_SIZE = 200_000
+
+    // Never smaller than what the reader accepts for our own OCCT text, so the reader's clearer error binds first (ADR-0104).
+    private val MAX_CLOSURE_SIZE = maxOf(200_000, Part21ReadLimits.OWN_OCCT_OUTPUT.maxInstances)
 
     val PRODUCT_STRUCTURE_ENTITY_NAMES: Set<String> =
         setOf(

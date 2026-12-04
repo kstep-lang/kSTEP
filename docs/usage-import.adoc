@@ -115,6 +115,10 @@ per styled item) |10 000 000 |before the transfer
 |before the transfer
 |XCAF nodes / assembly components / distinct parts |10 000 / 10 000 / 2 000 |after the transfer
 |Faces summed over all distinct parts |250 000 |after the transfer
+|Product and usage identifiers (read by kSTEP's own Part 21 reader) |12 500 000 bytes / 250 000 instances
+|above it the import succeeds without identifiers, with a warning (ADR-0104)
+|`--validate` (same reader; at most 100 000 AP242 V1 instances) |12 500 000 bytes / 250 000 instances
+|above it the verdict is unavailable and the command exits 1 (ADR-0104)
 |Names |256 UTF-16 code units |truncated, not rejected
 |Wall-clock time of the whole `kstep import` command |60 s |the worker process is killed; exit code 1
 |Java heap of the import worker |2 GB (`-Xmx2g`) |an OutOfMemoryError ends the worker; exit code 1

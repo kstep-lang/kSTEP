@@ -5,12 +5,15 @@ import dev.kstep.step21.Part21CycleException
 import dev.kstep.step21.Part21DanglingReferenceException
 import dev.kstep.step21.Part21EncodingException
 import dev.kstep.step21.Part21LimitExceededException
+import dev.kstep.step21.Part21ReadLimits
 import dev.kstep.step21.Part21Reader
 import dev.kstep.step21.Part21SyntaxException
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.maps.shouldContainKey
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import kotlin.time.Duration.Companion.seconds
 
 private fun header(schema: String = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF"): String =
     "FILE_DESCRIPTION((''),'2;1');\n" +
@@ -148,19 +151,49 @@ class Part21ReaderTest :
             shouldThrow<Part21LimitExceededException> { Part21Reader.read(source) }
         }
 
-        // Matches the internal MAX_SOURCE_LENGTH = 5_000_000 guard in Part21Tokenizer.
+        // Part21ReadLimits.DEFAULT (ADR-0104).
         "an oversized source string throws Part21LimitExceededException" {
-            val oversized = wrap("#1=PRODUCT('BRK-001','Bracket','Mounting bracket',());\n") + " ".repeat(5_000_001)
-            shouldThrow<Part21LimitExceededException> { Part21Reader.read(oversized) }
+            val oversized = " ".repeat(Part21ReadLimits.DEFAULT.maxSourceLength + 1)
+            val e = shouldThrow<Part21LimitExceededException> { Part21Reader.read(oversized) }
+            e.message shouldContain Part21ReadLimits.DEFAULT.maxSourceLength.toString()
         }
 
-        // Matches the internal MAX_INSTANCES = 10_000 guard in Part21Tokenizer.
-        "more than the supported instance count throws Part21LimitExceededException" {
+        // Tiny instances: the test JVM has a 512 MB heap.
+        "more than the default instance count throws Part21LimitExceededException".config(timeout = 60.seconds) {
+            val max = Part21ReadLimits.DEFAULT.maxInstances
             val sb = StringBuilder()
-            for (i in 1..10_001) {
-                sb.append("#$i=PRODUCT('P$i','P$i','',()); \n")
+            for (i in 1..max + 1) sb.append("#$i=A();\n")
+            val e = shouldThrow<Part21LimitExceededException> { Part21Reader.readRawDocument(wrap(sb.toString())) }
+            e.message shouldContain "instance count of $max"
+        }
+
+        "injected limits accept exactly n instances and reject n + 1, typed and raw" {
+            val limits = Part21ReadLimits(100_000, 50)
+
+            fun contexts(n: Int) = wrap((1..n).joinToString("") { "#$it=APPLICATION_CONTEXT('x');\n" })
+            Part21Reader.read(contexts(50), limits = limits).instances.size shouldBe 50
+            Part21Reader.readRawDocument(contexts(50), limits = limits).instances.size shouldBe 50
+            shouldThrow<Part21LimitExceededException> { Part21Reader.read(contexts(51), limits = limits) }
+            shouldThrow<Part21LimitExceededException> { Part21Reader.readRawDocument(contexts(51), limits = limits) }
+        }
+
+        "an injected length limit accepts exactly n characters and rejects n + 1" {
+            val source = wrap("#1=APPLICATION_CONTEXT('x');\n")
+            Part21Reader.read(source, limits = Part21ReadLimits(source.length, 10)).instances.size shouldBe 1
+            shouldThrow<Part21LimitExceededException> {
+                Part21Reader.read(source, limits = Part21ReadLimits(source.length - 1, 10))
             }
-            shouldThrow<Part21LimitExceededException> { Part21Reader.read(wrap(sb.toString())) }
+        }
+
+        "Part21ReadLimits rejects values below 1" {
+            shouldThrow<IllegalArgumentException> { Part21ReadLimits(0, 1) }
+            shouldThrow<IllegalArgumentException> { Part21ReadLimits(1, 0) }
+            shouldThrow<IllegalArgumentException> { Part21ReadLimits(-1, -1) }
+        }
+
+        "the own-output preset never exceeds the untrusted preset" {
+            (Part21ReadLimits.OWN_OCCT_OUTPUT.maxInstances <= Part21ReadLimits.DEFAULT.maxInstances) shouldBe true
+            (Part21ReadLimits.OWN_OCCT_OUTPUT.maxSourceLength <= Part21ReadLimits.DEFAULT.maxSourceLength) shouldBe true
         }
 
         "a hand-edited file with an empty PRODUCT id surfaces as a WHERE-rule violation, dependent skipped" {

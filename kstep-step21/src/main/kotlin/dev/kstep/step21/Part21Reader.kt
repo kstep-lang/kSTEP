@@ -36,15 +36,18 @@ object Part21Reader {
      * `ModelValidationResult.suppressedFindingCount` (a cycle found by the acyclic check and a UNIQUE violation are
      * facts about the visible instances and are not withheld; a walk through such an instance without finding a
      * cycle is counted as indeterminate). It never changes [Part21ReadResult.isFullySuccessful].
-     * The index limits (100 000 instances) exceed the tokenizer's own instance cap, so they cannot
-     * trip on a document this reader accepts.
+     * The reverse-reference index limits (100 000 instances) are LOWER than [Part21ReadLimits.DEFAULT]'s instance cap:
+     * a document with more than 100 000 reconstructed V1 instances is accepted by the reader, but
+     * `read(validateModel = true)` then throws `ReverseReferenceIndexLimitExceededException` (the acyclic check has
+     * its own budget and throws likewise). `kstep import --validate` reports that as unavailable (fail closed, ADR-0104).
      */
     fun read(
         source: String,
         mode: Part21ReadMode = Part21ReadMode.STRICT,
         validateModel: Boolean = false,
+        limits: Part21ReadLimits = Part21ReadLimits.DEFAULT,
     ): Part21ReadResult {
-        val document = Part21Tokenizer.parseDocument(source, mode)
+        val document = Part21Tokenizer.parseDocument(source, mode, limits)
         val resolved = Part21GraphResolver.resolve(document)
         val unreconstructed = resolved.opaque.keys + resolved.violations.keys + resolved.skipped.keys
         // Instances referenced by something that could not be reconstructed have invisible referrers; the
@@ -76,5 +79,6 @@ object Part21Reader {
     fun readRawDocument(
         source: String,
         mode: Part21ReadMode = Part21ReadMode.TOLERANT,
-    ): Part21RawDocument = Part21Tokenizer.parseDocument(source, mode)
+        limits: Part21ReadLimits = Part21ReadLimits.DEFAULT,
+    ): Part21RawDocument = Part21Tokenizer.parseDocument(source, mode, limits)
 }

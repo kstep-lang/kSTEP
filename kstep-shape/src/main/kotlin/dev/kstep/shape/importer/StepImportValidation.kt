@@ -26,8 +26,9 @@ sealed interface ImportValidationOutcome {
 
 /**
  * Re-reads the file with the typed [Part21Reader] (TOLERANT, population validation on) and reports the
- * AP242 V1 verdict. The reader's own limits (5 MB, 10 000 instances) apply, so large geometry files
- * yield [ImportValidationOutcome.Unavailable] -- documented in ADR-0030, consistent with ADR-0024.
+ * AP242 V1 verdict. The reader's own limits ([dev.kstep.step21.Part21ReadLimits.DEFAULT]) and the
+ * validator's index limits apply, so very large files yield [ImportValidationOutcome.Unavailable] -- documented
+ * in ADR-0030 and ADR-0104, consistent with ADR-0024.
  */
 object StepImportValidation {
     fun validate(content: ByteArray): ImportValidationOutcome =

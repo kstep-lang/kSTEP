@@ -7,6 +7,22 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Changed
+
+* The Part 21 reader limits are raised from 5 000 000 characters / 10 000 instances to 12 500 000 / 250 000 (ADR-0104). `Part21Reader.read`
+  and `readRawDocument` take an optional `Part21ReadLimits`.
+
+=== Fixed
+
+* Exporting a part with more than about 130 faces no longer fails on the reader's instance limit; one shape may now have about 3 000
+  faces. Beyond that the error names the shape.
+* Larger files keep their product and usage identifiers on import and can be checked with `kstep import --validate`.
+
+=== Notes
+
+* With the higher limit, a file with more than 100 000 AP242 V1 instances is read, but `--validate` reports it as unavailable and fails.
+* Only a single shape is guaranteed to be readable again; a merged file with several large shapes can exceed the reader limits.
+
 == 0.6.0 — 2026-11-29 (pre-release)
 
 Highlights:

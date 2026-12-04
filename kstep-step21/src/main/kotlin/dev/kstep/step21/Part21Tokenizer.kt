@@ -27,8 +27,6 @@ package dev.kstep.step21
  * table to check them.
  */
 internal object Part21Tokenizer {
-    private const val MAX_SOURCE_LENGTH = 5_000_000
-    private const val MAX_INSTANCES = 10_000
     private const val MAX_VALUE_NESTING_DEPTH = 32
 
     /**
@@ -37,7 +35,7 @@ internal object Part21Tokenizer {
      * real Part-21 identifier is well under 100 characters (the longest EXPRESS entity/type names
      * in practice run to a few dozen characters); 128 is generous headroom, not a realistic limit.
      * Without this, [parseIdentifier] would happily accumulate an identifier as long as
-     * [MAX_SOURCE_LENGTH] allows, and a caller that logs a resulting "unknown entity name"/HEADER-
+     * [Part21ReadLimits.maxSourceLength] allows, and a caller that logs a resulting "unknown entity name"/HEADER-
      * mismatch [Part21SyntaxException] (see [parseInstanceStatement], [parseHeaderStatement])
      * would have that entire multi-megabyte string land in one log line — see
      * [truncateForMessage]'s KDoc and ADR-0009's Security section, "Logging".
@@ -58,11 +56,12 @@ internal object Part21Tokenizer {
     fun parseDocument(
         source: String,
         mode: Part21ReadMode,
+        limits: Part21ReadLimits,
     ): Part21RawDocument {
-        if (source.length > MAX_SOURCE_LENGTH) {
+        if (source.length > limits.maxSourceLength) {
             throw Part21LimitExceededException(
-                "Part-21 source exceeds the maximum supported length of $MAX_SOURCE_LENGTH characters " +
-                    "(was ${source.length})",
+                "Part-21 source exceeds the maximum supported length of ${limits.maxSourceLength} characters " +
+                    "(was ${source.length}, ADR-0104)",
             )
         }
 
@@ -89,9 +88,9 @@ internal object Part21Tokenizer {
                 )
             }
             instances += instance
-            if (instances.size > MAX_INSTANCES) {
+            if (instances.size > limits.maxInstances) {
                 throw Part21LimitExceededException(
-                    "Part-21 DATA section exceeds the maximum supported instance count of $MAX_INSTANCES",
+                    "Part-21 DATA section exceeds the maximum supported instance count of ${limits.maxInstances} (ADR-0104)",
                 )
             }
             cursor.skipWhitespace()

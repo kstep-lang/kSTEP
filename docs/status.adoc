@@ -327,6 +327,8 @@ See xref:roadmap.adoc#roadmap[Roadmap] for the full divergence inventory and wha
   LLM" surface this project exists to demonstrate — when `name` is
   never assigned. An explicitly empty `name` is unaffected and stays
   `Valid`.
+* (ADR-0104) The Part 21 reader accepts up to 12 500 000 characters and 250 000 instances (before: 5 000 000 / 10 000), for the
+  exporter (per shape, about 3 000 faces) as well as for import enrichment and `import --validate`.
 * (M1 Welle 5) `kstep-step21` now has a real STEP Part 21 (ISO
   10303-21 physical file exchange format) writer and reader for the
   six V1 AP242 entities, in `dev.kstep.step21`. Part 21 is a

@@ -9,6 +9,9 @@ vs. a Part-21-level merge"* -- decided below as a Part-21-level merge, plus a
 new module, `kstep-shape`, and a load-bearing extension to `kstep-step21`'s
 own value grammar.
 
+*Amendment (ADR-0104).* The source-length and instance-count guards quoted below (5 000 000 / 10 000) have since been raised to
+12 500 000 / 250 000; the other guards are unchanged.
+
 == Context
 
 `kstep-step21` (M2) writes a validated `kstep-core` AP242 product structure
@@ -332,7 +335,7 @@ Applying the kSTEP security checklist (CLAUDE.md):
   strictness so genuinely third-party AP242 files (not just kSTEP's own
   merged output) can be read.
 
-| Geometrie Welle 4f
+| Geometrie Welle 4f (done by ADR-0104)
 | Raise the Part-21 DoS limits (`MAX_INSTANCES`, `MAX_SOURCE_LENGTH`) once
   measured against a real part with >= 100,000 entities -- left unchanged
   this wave, since the largest real artifact measured is 594 instances.

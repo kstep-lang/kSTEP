@@ -147,8 +147,9 @@ expression bounds and redeclared inverses throw `UnsupportedInverseException`.
 === Limits (DoS)
 
 `ReverseReferenceIndex.Limits`: 100 000 instances, 1 000 000 references, reference chain length 64
-(the same as the Part 21 reader's chain limit), 65 536 references per attribute. The reader's own
-tokenizer cap is 10 000 instances, so the limits cannot trip on a document the reader accepts. Role
+(the same as the Part 21 reader's chain limit), 65 536 references per attribute. Since ADR-0104 the
+reader accepts up to 250 000 instances, so the limits *can* trip on an accepted document with more than 100 000 reconstructed V1
+instances; `read(validateModel = true)` then throws `ReverseReferenceIndexLimitExceededException`. Role
 text is limited to 512 characters; strings that come from instance data or user input are clipped
 to 200 characters in exception messages; messages never contain attribute values; the first access
 to `Ap242V1SchemaContext` parses the embedded `.exp` once (thread-safe `lazy`).

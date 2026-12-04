@@ -418,6 +418,9 @@ kstep export bracket.kstep.kts
 # Exported 1 root(s) to bracket.step
 ----
 
+A single shape may produce up to 250 000 STEP instances (12 500 000 characters), roughly 3 000 faces; above that the export fails and
+names the shape (ADR-0104).
+
 `--validate` additionally runs the population-level model validation
 (`USEDIN`/`INVERSE`/`UNIQUE` rules and the acyclic usage check, ADR-0024)
 before anything is written. It is off by default. On findings the command

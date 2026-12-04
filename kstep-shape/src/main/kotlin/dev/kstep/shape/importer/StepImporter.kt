@@ -17,6 +17,7 @@ import dev.kstep.geometry.StepImportLimits
 import dev.kstep.geometry.XcafNode
 import dev.kstep.geometry.XcafNodeKind
 import dev.kstep.geometry.XcafStyleTarget
+import dev.kstep.step21.Part21ReadLimits
 import dev.kstep.step21.Part21ReadMode
 import dev.kstep.step21.Part21Reader
 import dev.kstep.step21.Part21SimpleInstance
@@ -33,7 +34,6 @@ import java.nio.charset.StandardCharsets
  */
 object StepImporter {
     private const val LENGTH_UNIT = "mm"
-    private const val PART21_ENRICHMENT_MAX_BYTES = 5_000_000
 
     internal const val NON_RIGID_WARNING =
         "some placements carry scaling, a reflection or numeric noise; those occurrences are not placed"
@@ -511,13 +511,14 @@ object StepImporter {
     /**
      * Best-effort identifier enrichment from the typed Part 21 layer: a product/usage id is attached only when
      * the XCAF name matches exactly one PRODUCT / NEXT_ASSEMBLY_USAGE_OCCURRENCE name. Large or foreign files
-     * (the Part 21 reader caps at 5 MB / 10 000 instances) simply skip it, with a warning.
+     * (beyond [Part21ReadLimits.DEFAULT], ADR-0104) simply skip it, with a warning.
      */
     private fun enrich(
         content: ByteArray,
         warnings: MutableList<String>,
     ): Enrichment {
-        if (content.size > PART21_ENRICHMENT_MAX_BYTES) {
+        // ISO-8859-1 decoding: one byte is one character, so the reader's length limit is a byte limit here.
+        if (content.size > Part21ReadLimits.DEFAULT.maxSourceLength) {
             warnings.add("product identifiers not read: file exceeds the Part 21 reader size limit")
             return Enrichment(emptyMap(), emptyMap())
         }
