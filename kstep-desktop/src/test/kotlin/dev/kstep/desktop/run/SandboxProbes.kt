@@ -24,7 +24,8 @@ typealias SandboxFor = (Path) -> WorkerSandbox
  * only talk to listeners inside the test JVM, never to the internet.
  */
 object SandboxProbes {
-    private const val LISTEN_MILLIS = 10_000
+    /** How long [Listeners.finish] still waits for a packet after the run has ended. */
+    private const val GRACE_MILLIS = 10_000L
 
     /** A valid script that ends in `stepFile { ... }`: a candidate is its probe code followed by this tail. */
     private fun validTail(): String = Files.readString(TestSupport.fixture("hello-assembly.kstep.kts"))
@@ -58,20 +59,18 @@ object SandboxProbes {
             listOf(
                 Thread {
                     try {
-                        tcp.soTimeout = LISTEN_MILLIS
                         tcp.accept().close()
                         gotTcp.set(true)
                     } catch (_: Exception) {
-                        // timeout or closed: nothing arrived
+                        // closed by finish: nothing arrived
                     }
                 },
                 Thread {
                     try {
-                        udp.soTimeout = LISTEN_MILLIS
                         udp.receive(DatagramPacket(ByteArray(16), 16))
                         gotUdp.set(true)
                     } catch (_: Exception) {
-                        // timeout or closed: nothing arrived
+                        // closed by finish: nothing arrived
                     }
                 },
             ).onEach {
@@ -79,7 +78,17 @@ object SandboxProbes {
                 it.start()
             }
 
-        fun finish() = threads.forEach { it.join(LISTEN_MILLIS + 5_000L) }
+        /**
+         * Call after the run. The listeners wait for the whole run, however long compiling the script takes (a deadline
+         * from their start failed the control on a slow runner and could have missed a late connection under the
+         * sandbox); then they get [GRACE_MILLIS] before the sockets are closed.
+         */
+        fun finish() {
+            val deadline = System.nanoTime() + GRACE_MILLIS * 1_000_000
+            threads.forEach { it.join(((deadline - System.nanoTime()) / 1_000_000).coerceAtLeast(1)) }
+            close()
+            threads.forEach { it.join(GRACE_MILLIS) }
+        }
 
         override fun close() {
             tcp.close()
