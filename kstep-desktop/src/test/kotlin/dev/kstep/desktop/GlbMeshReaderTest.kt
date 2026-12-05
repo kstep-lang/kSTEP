@@ -106,6 +106,26 @@ class GlbMeshReaderTest :
             mesh.colorAt(1).a shouldBe (0.5 plusOrMinus 1e-6)
         }
 
+        "a hostile alpha in a VEC4 colour is refused" {
+            val translucent =
+                MeshComposition.mergeColored(
+                    listOf(
+                        PlacedMesh(part(0.0, doubleArrayOf(0.0, 0.0, 1.0)), color = MeshColor(0.1, 0.8, 0.2, 0.5)),
+                    ),
+                )
+            val bytes = GlbWriter.write(translucent).bytes
+            val bin = binOf(bytes)
+            // 3 positions and 3 normals of 12 bytes, then RGBA floats per corner
+            val colorStart = 3 * 12 + 3 * 12
+            ByteBuffer.wrap(bin).order(ByteOrder.LITTLE_ENDIAN).getFloat(colorStart + 12) shouldBe 0.5f
+            for (bad in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, -0.01f, 1.01f)) {
+                val changed = bin.copyOf()
+                val buffer = ByteBuffer.wrap(changed).order(ByteOrder.LITTLE_ENDIAN)
+                for (corner in 0 until 3) buffer.putFloat(colorStart + corner * 16 + 12, bad)
+                rejects(build(jsonOf(bytes), changed))
+            }
+        }
+
         "a GLB without colours reads as the neutral colour" {
             val mesh = GlbMeshReader.read(GlbWriter.write(part(0.0, doubleArrayOf(0.0, 0.0, 1.0))).bytes)!!
             mesh.mesh.triangleCount shouldBe 1

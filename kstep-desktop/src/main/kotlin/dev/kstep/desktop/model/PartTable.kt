@@ -18,6 +18,8 @@ class PartInfo(
     val centroid: DoubleArray,
     /** 1-based script line of the call behind this part (ADR-0091), or `null` when the worker gave none. */
     val sourceLine: Int? = null,
+    /** Opacity of the STEP colour of the part or occurrence (ADR-0106), 1.0 when opaque; per-face values not included. */
+    val alpha: Double = 1.0,
 )
 
 /** The validated part list of one model; [triangleToPart] maps a GLB triangle index to a part index. */

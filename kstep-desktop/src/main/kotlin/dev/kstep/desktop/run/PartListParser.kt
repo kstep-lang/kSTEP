@@ -101,7 +101,14 @@ object PartListParser {
                     sourceLine(obj["sourceLine"])
                         ?: return invalid(index, "invalid sourceLine")
                 }
-            raws += RawPart(name, first.toInt(), count.toInt(), placement, hex.uppercase(), line)
+            // ADR-0106: absent means opaque, present must be a number in [0, 1); shown only, so not matched to the mesh.
+            val opacity =
+                if (!obj.containsKey("alpha")) {
+                    1.0
+                } else {
+                    alpha(obj["alpha"]) ?: return invalid(index, "invalid alpha")
+                }
+            raws += RawPart(name, first.toInt(), count.toInt(), placement, hex.uppercase(), line, opacity)
         }
         if (expectedFirst != total.toLong()) return invalid(-1, "triangle ranges do not cover the mesh")
 
@@ -121,10 +128,17 @@ object PartListParser {
         val placement: PartPlacement,
         val colorHex: String,
         val sourceLine: Int?,
+        val alpha: Double,
     )
 
     private fun sourceLine(e: JsonElement?): Int? =
         integer(e)?.takeIf { it in 1L..DesktopPartLimits.MAX_SOURCE_LINE.toLong() }?.toInt()
+
+    private fun alpha(e: JsonElement?): Double? {
+        val p = e as? JsonPrimitive ?: return null
+        if (p.isString) return null
+        return p.doubleOrNull?.takeIf { it.isFinite() && it >= 0.0 && it < 1.0 }
+    }
 
     private fun invalid(
         index: Int,
@@ -209,6 +223,17 @@ object PartListParser {
             } else {
                 DoubleArray(3) { (min[it] + max[it]) / 2.0 }
             }
-        return PartInfo(raw.name, raw.first, raw.count, raw.placement, raw.colorHex, min, max, centroid, raw.sourceLine)
+        return PartInfo(
+            raw.name,
+            raw.first,
+            raw.count,
+            raw.placement,
+            raw.colorHex,
+            min,
+            max,
+            centroid,
+            raw.sourceLine,
+            raw.alpha,
+        )
     }
 }

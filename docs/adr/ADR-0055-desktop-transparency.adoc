@@ -56,7 +56,7 @@ D14. Toolbar. `Show all` (disabled when nothing is hidden or transparent), `Isol
 * Back faces are culled as before, so a transparent hull shows only its front side; you do not see the inner side of the far wall through it.
 * There is no undo for visibility changes and nothing is saved over an application restart. Visibility is per session, per open file.
 * The camera does not refit when parts are hidden: the fit scale belongs to the first good mesh of the file (ADR-0051), so the view never jumps.
-* The colour transparency of a STEP part (alpha in the colour, ADR-0042/0044) is still not drawn in the desktop; this wave adds a manual per-part visibility only.
+* The colour transparency of a STEP part (alpha in the colour, ADR-0042/0044) is drawn since ADR-0106; this wave added a manual per-part visibility only.
 * The 1 px outline is missing on transparent triangles of the flat path (D8).
 
 == Deviations from the request text
@@ -83,4 +83,4 @@ D14. Toolbar. `Show all` (disabled when nothing is hidden or transparent), `Isol
 
 == Not in this wave
 
-Undo and redo of visibility, saving it with the file, per-part opacity, `Alt`-click to isolate, hiding by colour or by name pattern, refitting the camera, drawing the STEP colour transparency in the desktop, sorting by triangle instead of by centre depth.
+Undo and redo of visibility, saving it with the file, per-part opacity, `Alt`-click to isolate, hiding by colour or by name pattern, refitting the camera, drawing the STEP colour transparency in the desktop (done in ADR-0106), sorting by triangle instead of by centre depth.

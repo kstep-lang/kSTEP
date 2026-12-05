@@ -1,0 +1,64 @@
+= ADR-0106: STEP colour transparency in the desktop and the viewer
+:toc:
+
+== Status
+
+Accepted. Completes ADR-0042/0044 (transparency of part and occurrence colours) and ADR-0055 (manual visibility). No
+database, no migration, no new dependency, no new control.
+
+== Context
+
+`kstep render` draws a STEP colour with alpha below 1 translucently; the canvas of `kstep-viewer` and kSTEP Desktop
+ignored the alpha of a triangle and drew it opaque unless the user had made the part transparent by hand.
+
+== Decisions
+
+D1:: One rounding. `dev.kstep.render.raster.RasterAlpha` turns an opacity into an alpha byte for PNG output and for the
+canvas. An opacity below 1 is blended without depth write even when its byte rounds to 255.
+D2:: A visible part is drawn with its STEP opacity, but not below 5 % (the minimum of the slider); while selected not
+below 25 %. Hovering does not raise it. Opaque triangles take the same path as before.
+D3:: A manually transparent part takes the lower of its STEP opacity and the slider value, not below 5 %. A slider value
+below 5 %, possible only for a library caller of `CanvasVisibility`, is raised to 5 %.
+D4:: The selection tint changes colour only, never alpha. The selection outline (ADR-0093) is drawn for translucent
+parts too, including opacity 0; there is no contour per triangle.
+D5:: Picking: a part whose triangles all have an opacity below 1 ranks like a manually transparent one; it is picked
+only when no opaque part is hit, also at opacity 0. A part with at least one opaque triangle counts as opaque. This is
+computed inside `PickIndex` once per scene, not by merging mode arrays in the application, so it also holds without a
+visibility state.
+D6:: Manual visibility is unchanged: STEP transparency is not a state, it is not counted, the slider does not apply to it
+alone, and `Show All` does not remove it.
+D7:: The part list of the render worker gets an optional number `alpha` for translucent part colours only, rounded to
+four places and capped at 0.9999. Opaque parts are written as before.
+D8:: The inspector of a single part shows a line `Opacity` with the STEP value and, where a floor applies, what is shown.
+D9:: The standalone `kstep-viewer` uses the same fill, so D2 applies there without the selection floor.
+D10:: The floors are interactive only. `kstep render`, GLB, SVG and 3MF output do not change.
+
+== Known limits
+
+* Translucent triangles are blended in the order of their centre depth (ADR-0105), so intersecting translucent parts can
+  blend in the wrong order.
+* Back faces are culled, so only the front side of a transparent hull is drawn.
+* Picking works per part, not per face.
+* The inspector names the opacity of the part or occurrence colour only; face colours with their own alpha are drawn but
+  not named, and a part with an opaque colour and translucent faces has no `Opacity` line.
+
+== Rejected alternatives
+
+* The slider overrides the STEP opacity: a manual "transparent" could make a part more opaque.
+* Multiplying both opacities: the result is hard to predict and quickly invisible.
+* Drawing opacity 0 as invisible: the part could not be seen or found.
+* A new symbol or toggle for STEP transparency.
+* Checking the `alpha` of the part list against the mesh: the field is for display only, and a face with its own alpha on
+  the first triangle would discard the whole part list.
+
+== Security
+
+The `alpha` field comes from the output of a script. It must be a number (not a string), finite and in [0, 1); anything
+else makes the part list invalid through the existing path, with the fixed text `invalid alpha`. GLB colour components
+outside 0..1, NaN included, were already refused and are now covered by tests. The only new allocation is one flag per
+part, bounded by the part limit; the draw phase allocates nothing new.
+
+== Tests
+
+`RasterAlphaTest`, `TriangleAlphaTest`, `ViewerCanvasStepAlphaRenderTest`, `PutPartsTest`, `PartListAlphaTest`,
+`PickIndexStepAlphaTest`, `InspectionTextTest`, `VisibilityArraysTest`, `GlbMeshReaderTest`.

@@ -135,6 +135,7 @@ import dev.kstep.desktop.pick.AssemblyTree
 import dev.kstep.desktop.pick.CopyNames
 import dev.kstep.desktop.pick.GroupInspection
 import dev.kstep.desktop.pick.HoverThrottle
+import dev.kstep.desktop.pick.InspectionText
 import dev.kstep.desktop.pick.MaskMemo
 import dev.kstep.desktop.pick.MenuAction
 import dev.kstep.desktop.pick.MenuModel
@@ -151,6 +152,7 @@ import dev.kstep.desktop.pick.ShowInScriptMessage
 import dev.kstep.desktop.pick.ShowInScriptMessages
 import dev.kstep.desktop.pick.TreeViewLogic
 import dev.kstep.desktop.pick.TreeViewState
+import dev.kstep.desktop.pick.VisibilityArrays
 import dev.kstep.desktop.pick.VisibilityCounts
 import dev.kstep.desktop.pick.VisibilityMachine
 import dev.kstep.desktop.pick.VisibilityScene
@@ -179,6 +181,7 @@ import dev.kstep.desktop.status.StatusSegment
 import dev.kstep.desktop.status.StatusSegments
 import dev.kstep.desktop.status.previewOriginLabel
 import dev.kstep.geometry.TriangleMesh
+import dev.kstep.render.raster.RasterAlpha
 import dev.kstep.viewer.camera.ViewerCameraState
 import dev.kstep.viewer.ui.CanvasHighlight
 import dev.kstep.viewer.ui.CanvasPicking
@@ -1534,6 +1537,12 @@ fun FrameWindowScope.DesktopApp(
                                         MaterialTheme.colorScheme.background,
                                         Modifier.align(Alignment.TopEnd).padding(ViewerOverlayLayout.MARGIN_DP.dp),
                                         action = showInScriptUi(it.name, parts?.parts?.indexOf(it) ?: -1),
+                                        opacity =
+                                            stepOpacityLine(
+                                                it,
+                                                parts?.parts?.indexOf(it) ?: -1,
+                                                visibilityView.value?.arrays,
+                                            ),
                                     )
                                 }
                                 multiInfo?.let {
@@ -1962,3 +1971,16 @@ private fun chooseExportTarget(
     val name = dialog.file ?: return null
     return Path.of(dialog.directory ?: "", name)
 }
+
+/** The "Opacity" line of the single part panel (ADR-0106); that panel's part is always the selected one. */
+private fun stepOpacityLine(
+    part: PartInfo,
+    index: Int,
+    arrays: VisibilityArrays?,
+): String? =
+    InspectionText.stepOpacity(
+        part.alpha,
+        arrays?.partMode?.getOrNull(index) ?: PartMode.VISIBLE,
+        selected = true,
+        sliderByte = Math.round((arrays?.alpha ?: 1f) * RasterAlpha.OPAQUE),
+    )

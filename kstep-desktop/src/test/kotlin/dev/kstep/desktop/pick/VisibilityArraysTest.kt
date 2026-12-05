@@ -1,5 +1,7 @@
 package dev.kstep.desktop.pick
 
+import dev.kstep.desktop.model.PartInfo
+import dev.kstep.desktop.model.PartTable
 import dev.kstep.desktop.pick.TestScenes.triangle
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -26,6 +28,33 @@ class VisibilityArraysTest :
             a.partMode.toList() shouldBe listOf(PartMode.HIDDEN, PartMode.VISIBLE, PartMode.TRANSPARENT)
             a.counts shouldBe VisibilityCounts(hidden = 1, transparent = 1)
             a.alpha shouldBe 0.25f
+        }
+
+        "STEP colour transparency is no manual state: nothing counts as transparent (ADR-0106)" {
+            val translucent =
+                PartTable(
+                    table.parts.map {
+                        PartInfo(
+                            it.name,
+                            it.firstTriangle,
+                            it.triangleCount,
+                            it.placement,
+                            it.colorHex,
+                            it.bboxMin,
+                            it.bboxMax,
+                            it.centroid,
+                            alpha = 0.5,
+                        )
+                    },
+                    table.triangleToPartArray(),
+                )
+            val s = VisibilityScene.of(translucent, tree())
+            val isolated = VisibilityMachine.isolate(VisibilityState(), s, 0..0)
+            VisibilityArrays.build(VisibilityState(), s, tree()).counts shouldBe VisibilityCounts(0, 0)
+            VisibilityArrays.build(isolated, s, tree()).counts shouldBe VisibilityCounts(hidden = 0, transparent = 2)
+            val all = VisibilityArrays.build(VisibilityMachine.showAll(isolated), s, tree())
+            all.counts shouldBe VisibilityCounts(0, 0)
+            translucent.parts.map { it.alpha } shouldBe listOf(0.5, 0.5, 0.5)
         }
 
         "group states are computed bottom-up, mixed where the parts differ" {

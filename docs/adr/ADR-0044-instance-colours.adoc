@@ -155,7 +155,7 @@ element `opacity` on a translucent polygon (not `fill-opacity`, which would blen
 translucent. Everything opaque is byte-identical. Part colours with alpha become translucent in the render too, because
 part and instance colours run through the same path.
 
-*Limits.* No path-exact colours (`SHUO`, gate failed in Welle AA, see ADR-0048), no layers on instances. The viewer (`kstep-viewer`) still draws opaque. Translucent
+*Limits.* No path-exact colours (`SHUO`, gate failed in Welle AA, see ADR-0048), no layers on instances. The viewer (`kstep-viewer`) still draws opaque (amended: drawn since ADR-0106). Translucent
 triangles are painted in the existing back-to-front order without re-sorting, so mutually penetrating translucent parts show
 the usual painter artefacts. `kstep import --render` uses its own fixed palette. Not verified with readers other than
 OpenCascade-based ones and FreeCAD geometry.

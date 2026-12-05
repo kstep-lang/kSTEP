@@ -122,6 +122,10 @@ class PickIndex(
 
     private val eps: Double
 
+    /** Parts whose triangles all have a STEP colour opacity below 1 (ADR-0106). */
+    private val seeThrough: BooleanArray
+    private val anySeeThrough: Boolean
+
     /** Triangles tested by all picks so far (diagnostics for tests). */
     var trianglesTested: Long = 0
         private set
@@ -143,19 +147,34 @@ class PickIndex(
         }
         sceneRadius = sqrt(3.0) * radius
         eps = 1e-9 * max(1.0, extent)
+        seeThrough =
+            BooleanArray(parts.size) { i ->
+                val p = parts[i]
+                (p.firstTriangle until p.firstTriangle + p.triangleCount).all { mesh.colorAt(it).a < 1.0 }
+            }
+        anySeeThrough = seeThrough.any { it }
     }
 
     /**
-     * Index of the nearest part hit by [ray], or `null`. With a visibility [mode] (one [PartMode] code per part; ignored
-     * when its size does not match the table) the nearest OPAQUE part wins over the whole ray, a transparent one is only
-     * taken when no opaque part is hit, and a hidden part is never touched (ADR-0055). Without [mode] every part counts.
+     * Index of the nearest part hit by [ray], or `null`. The nearest OPAQUE part wins over the whole ray; a see-through
+     * one is only taken when no opaque part is hit (ADR-0055, ADR-0106). See-through means: manually transparent in the
+     * visibility [mode] (one [PartMode] code per part; ignored when its size does not match the table), or every
+     * triangle of the part has a STEP colour opacity below 1, even 0. A hidden part is never touched.
      */
     fun pick(
         ray: Ray,
         mode: ByteArray? = null,
     ): Int? {
-        if (mode == null || mode.size != table.parts.size) return nearest(ray) { true }
-        return nearest(ray) { mode[it] == PartMode.VISIBLE } ?: nearest(ray) { mode[it] == PartMode.TRANSPARENT }
+        val m = mode?.takeIf { it.size == table.parts.size }
+        if (m == null && !anySeeThrough) return nearest(ray) { true }
+        return nearest(ray) { (m == null || m[it] == PartMode.VISIBLE) && !seeThrough[it] }
+            ?: nearest(ray) {
+                if (m == null) {
+                    seeThrough[it]
+                } else {
+                    m[it] == PartMode.TRANSPARENT || (m[it] == PartMode.VISIBLE && seeThrough[it])
+                }
+            }
     }
 
     private fun nearest(

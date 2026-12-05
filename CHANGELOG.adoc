@@ -7,6 +7,10 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added
+
+* kSTEP Desktop and `kstep-viewer` draw the transparency of STEP part and occurrence colours, like `kstep render`. A manually transparent part takes the lower of the two opacities; a nearly invisible part is shown at 5 % (25 % while selected) and the inspector names its STEP opacity. See ADR-0106.
+
 === Fixed
 
 * kSTEP Desktop: the opacity control in the toolbar looks like a slider (thin track, round handle) instead of two rows of dots.

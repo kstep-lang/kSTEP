@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
 import dev.kstep.render.mesh.ProjectedTriangle
 import dev.kstep.render.raster.DepthRasterizer
+import dev.kstep.render.raster.RasterAlpha
 import dev.kstep.render.raster.RasterBatch
 import dev.kstep.render.raster.RasterScratch
 import org.jetbrains.skia.Bitmap
@@ -84,7 +85,18 @@ internal class RasterImage : AutoCloseable {
         for (t in triangles) {
             val mode = visibility?.modeOf(t.sourceIndex) ?: CanvasVisibility.VISIBLE
             if (mode == CanvasVisibility.HIDDEN) continue
-            val alpha = if (mode == CanvasVisibility.TRANSPARENT) visibility!!.alphaByte else OPAQUE
+            val a = t.color.a
+            val alpha =
+                if (mode == CanvasVisibility.VISIBLE && !RasterAlpha.isTranslucent(a)) {
+                    OPAQUE // the opaque fast path
+                } else {
+                    TriangleAlpha.effective(
+                        a,
+                        mode,
+                        visibility?.alphaByte ?: OPAQUE,
+                        selected = mode == CanvasVisibility.VISIBLE && highlight?.isSelected(t.sourceIndex) == true,
+                    )
+                }
             val tint = highlight?.tintFor(t.sourceIndex, selectFactor) ?: 0.0
             for (corner in 0..2) {
                 if (corner > 0 && t.vertexShades == null) {
@@ -114,7 +126,7 @@ internal class RasterImage : AutoCloseable {
                 colours[0],
                 colours[1],
                 colours[2],
-                translucent = alpha < OPAQUE,
+                translucent = alpha < OPAQUE || RasterAlpha.isTranslucent(a),
                 id = t.sourceIndex,
             )
         }

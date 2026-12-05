@@ -62,6 +62,7 @@ internal fun InspectionPanel(
     modifier: Modifier = Modifier,
     action: ShowInScriptUi? = null,
     probe: ((String, Rect) -> Unit)? = null,
+    opacity: String? = null,
 ) {
     Column(
         modifier
@@ -101,6 +102,7 @@ internal fun InspectionPanel(
                 modifier = Modifier.padding(start = 6.dp),
             )
         }
+        opacity?.let { Line("Opacity", it) }
         action?.let { ShowInScriptMessageLine(it, probe) }
     }
 }

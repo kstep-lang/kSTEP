@@ -3,10 +3,10 @@ package dev.kstep.render.image
 import dev.kstep.render.RenderLimits
 import dev.kstep.render.mesh.ProjectedTriangle
 import dev.kstep.render.raster.DepthRasterizer
+import dev.kstep.render.raster.RasterAlpha
 import dev.kstep.render.raster.RasterBatch
 import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
-import kotlin.math.roundToInt
 
 /**
  * Headless rasterizer for a projected triangle list onto a white background. Visibility is decided per sample by
@@ -28,7 +28,7 @@ object TriangleRasterizer {
         for (t in triangles) {
             // litR/litG/litB combine shade with the triangle's MeshColor multiplicatively (see ProjectedTriangle's
             // KDoc); coerced here as defense-in-depth, truncated so flat colours stay as they always were.
-            val alpha = if (t.color.a < 1.0) (t.color.a * 255.0).roundToInt().coerceIn(0, 255) else 255
+            val alpha = RasterAlpha.byteOf(t.color.a)
             val argb =
                 (alpha shl 24) or
                     ((t.litR.coerceIn(0.0, 1.0) * 255.0).toInt() shl 16) or
@@ -47,7 +47,7 @@ object TriangleRasterizer {
                 argb,
                 argb,
                 argb,
-                translucent = t.color.a < 1.0,
+                translucent = RasterAlpha.isTranslucent(t.color.a),
                 id = t.sourceIndex,
             )
         }

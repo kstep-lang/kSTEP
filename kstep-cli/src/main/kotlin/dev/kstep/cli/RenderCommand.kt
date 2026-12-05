@@ -338,6 +338,9 @@ internal fun meshExportJson(
         putJsonArray("warnings") { export.warnings.forEach { add(it) } }
     }
 
+private const val ALPHA_SCALE = 10000.0
+private const val MAX_PART_ALPHA = 0.9999
+
 /** Desktop-worker only (ADR-0053): the part list of the written GLB; never part of the public `kstep render` JSON. */
 internal fun JsonObjectBuilder.putParts(parts: List<RenderedPart>) {
     if (parts.size > DesktopPartLimits.MAX_PARTS) {
@@ -357,6 +360,8 @@ internal fun JsonObjectBuilder.putParts(parts: List<RenderedPart>) {
                 putJsonArray("placement") { part.placement.rowMajor3x4().forEach { add(it) } }
                 val c = part.color
                 put("color", "#%02X%02X%02X".format(channel(c.r), channel(c.g), channel(c.b)))
+                // ADR-0106: only when translucent. Capped, because the reader requires a value below 1.
+                if (c.a < 1.0) put("alpha", minOf(Math.round(c.a * ALPHA_SCALE) / ALPHA_SCALE, MAX_PART_ALPHA))
                 part.sourceLine?.takeIf { it in 1..DesktopPartLimits.MAX_SOURCE_LINE }?.let { put("sourceLine", it) }
             }
         }

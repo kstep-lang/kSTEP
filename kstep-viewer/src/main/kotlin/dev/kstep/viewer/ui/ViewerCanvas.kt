@@ -168,7 +168,10 @@ class CanvasHighlight(
         part >= 0 &&
             ((selectedMask != null && part < selectedMask.size && selectedMask[part]) || part in selected..selectedLast)
 
-    /** Whether the SOURCE triangle belongs to a selected part (hover does not count). */
+    /**
+     * Whether the SOURCE triangle belongs to a selected part (hover does not count). A selected, STEP translucent
+     * visible triangle is drawn at least at [TriangleAlpha.SELECT_FLOOR] (ADR-0106); the tint changes colour only.
+     */
     internal fun isSelected(sourceIndex: Int): Boolean {
         if (sourceIndex < 0 || sourceIndex >= triangleToPart.size) return false
         return partSelected(triangleToPart[sourceIndex])
@@ -208,6 +211,9 @@ class CanvasHighlight(
  * [partMode] holds one code per part ([VISIBLE], [TRANSPARENT] or [HIDDEN]), [alpha] (0..1) is the opacity of the
  * transparent parts. A triangle whose index or part is out of range is drawn in full, so a stale table never hides
  * anything by accident. Treated as read-only after construction.
+ *
+ * The STEP colour opacity of a triangle counts as well (ADR-0106): a transparent part takes the lower of [alpha] and
+ * that opacity, never below [TriangleAlpha.FLOOR]; a visible part is drawn with its STEP opacity, with the same floor.
  */
 class CanvasVisibility(
     val triangleToPart: IntArray,

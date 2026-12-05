@@ -42,4 +42,24 @@ class InspectionTextTest :
             InspectionText.triangles(130_000) shouldBe "130,000"
             InspectionText.triangles(1_234_567) shouldBe "1,234,567"
         }
+
+        "the STEP opacity line (ADR-0106)" {
+            val v = PartMode.VISIBLE
+            val t = PartMode.TRANSPARENT
+
+            fun line(
+                a: Double,
+                mode: Byte,
+                selected: Boolean = false,
+            ) = InspectionText.stepOpacity(a, mode, selected, 64)
+
+            line(1.0, v) shouldBe null
+            line(0.5, v, selected = true) shouldBe "50 % (STEP colour)"
+            line(0.0, v) shouldBe "0 % (STEP colour) · shown at 5 %"
+            line(0.0, v, selected = true) shouldBe "0 % (STEP colour) · shown at 25 % while selected"
+            line(0.001, t) shouldBe "< 1 % (STEP colour) · shown at 5 %"
+            line(0.02, t) shouldBe "2 % (STEP colour) · shown at 5 %"
+            line(0.5, t) shouldBe "50 % (STEP colour)"
+            line(0.0, PartMode.HIDDEN) shouldBe "0 % (STEP colour)"
+        }
     })

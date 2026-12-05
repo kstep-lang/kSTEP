@@ -832,7 +832,7 @@ stepFile(fileName = "two-boxes.step") {
 * `kstep import` reads it back as `components[].colour` (`null` without a colour; the text report appends
   `colour (r, g, b)` to the component line). `kstep import` also reports the effective colour of
   each occurrence as `occurrences[].colour`. `kstep render` draws instance colours (they win over the part colour, alpha
-  included: SVG `opacity`, PNG blending, GLB `COLOR_0` as `VEC4` with `alphaMode BLEND`; `kstep-viewer` stays opaque). See docs/adr/ADR-0045-effective-occurrence-colour.adoc.
+  included: SVG `opacity`, PNG blending, GLB `COLOR_0` as `VEC4` with `alphaMode BLEND`; `kstep-viewer` and kSTEP Desktop draw the transparency too, ADR-0106). See docs/adr/ADR-0045-effective-occurrence-colour.adoc.
 * Verified with OCCT's own reader, `kstep import` and FreeCAD (geometry; headless FreeCAD reads no colours):
   `scripts/interop/verify-export-instance-colours.sh`. See docs/adr/ADR-0044-instance-colours.adoc.
 
@@ -1078,9 +1078,14 @@ not drawn and not picked; a click picks the nearest opaque part, and a transpare
 that was selected stays selected, so its panel and tree row remain. The setting survives a re-run of the same file (parts that vanished
 are dropped), is reset when you open another file, and is not saved. It is a view setting only: the script and an export do not change.
 When the window is too narrow the status bar at the bottom leaves out the least important parts (duration, triangle count first); its tooltip then shows the full text.
-The status line and the tree header count the hidden and transparent parts. Known limit: parts are sorted by the depth of the middle of
-each triangle, so a part inside a transparent hull can show over it when the hull has large slanted triangles; and only the front side of
-a transparent hull is drawn. The colour transparency written in a STEP file is not drawn in the desktop.
+The status line and the tree header count the hidden and transparent parts. Known limit: translucent triangles are
+blended in the order of the depth of their middle (ADR-0105), so intersecting translucent parts can blend in the wrong order; and only the
+front side of a transparent hull is drawn.
+
+The colour transparency of STEP part and occurrence colours is drawn as well (ADR-0106). A manually transparent part takes
+the lower of its STEP opacity and the slider value. Nothing drawn is fainter than 5 %, and a selected part not fainter than
+25 %. A click goes through a translucent part to an opaque one behind it. `Show all` does not remove STEP transparency, and
+the status line does not count it. The inspector of a part shows its STEP opacity.
 
 Export names (ADR-0063): a script can suggest file names for the `Export...` dialog with an `export { }` block, for example
 `stepFile(fileName = "bracket.step") { export { step("bracket.step"); glb("bracket-view.glb") } }`. The methods are `step`, `glb`,

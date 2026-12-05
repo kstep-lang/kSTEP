@@ -42,6 +42,18 @@ class PutPartsTest :
             json.containsKey("partsOmitted") shouldBe false
         }
 
+        "alpha is written as a number only for a translucent colour (ADR-0106)" {
+            fun written(a: Double) =
+                render(listOf(part("A", color = MeshColor(0.1, 0.2, 0.3, a))))["parts"]!!.jsonArray[0].jsonObject
+
+            written(1.0).keys shouldBe setOf("name", "firstTriangle", "triangleCount", "placement", "color")
+            for ((a, text) in listOf(0.5 to "0.5", 0.0 to "0.0", 0.99996 to "0.9999", 0.123456 to "0.1235")) {
+                val value = written(a)["alpha"]!!.jsonPrimitive
+                value.isString shouldBe false
+                value.content shouldBe text
+            }
+        }
+
         "the source line is written when set (ADR-0091)" {
             val written = render(listOf(part("A", sourceLine = 12)))["parts"]!!.jsonArray[0].jsonObject
             written["sourceLine"]!!.jsonPrimitive.int shouldBe 12
