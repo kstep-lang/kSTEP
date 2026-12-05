@@ -66,4 +66,4 @@ Both new limits follow from these numbers; they are mirrored natively and pinned
 * Two new limits (cone slenderness, sphere radius), no new dependency (OCCT only).
 * Known and not covered: conical faces created in other ways (STEP import, draft, revolve) are not bounded by the
   slenderness limit.
-* Open: sweep, loft, partial cones and spheres, multi-body booleans.
+* Open: partial cones and spheres, multi-body booleans. (Sweep and loft: see ADR-0108.)

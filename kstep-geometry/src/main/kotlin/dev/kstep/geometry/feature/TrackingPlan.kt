@@ -152,6 +152,9 @@ internal object TrackingPlanner {
             is TranslateFeature,
             is ExtrudeRegionsFeature,
             is RevolveRegionsFeature,
+            // Naming the edges of a sweep or loft is a follow-up (ADR-0108).
+            is SweepRegionFeature,
+            is LoftFeature,
             -> GeneratorKind.NONE
         }
 

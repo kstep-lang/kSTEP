@@ -309,6 +309,8 @@ object FeatureRebuilder {
             is RevolveRegionsFeature ->
                 OcctKernel.revolveRegions(feature.regions, feature.angleDegrees, feature.axis)
             is ExternalRootFeature -> buildExternal(feature)
+            is SweepRegionFeature -> OcctKernel.sweepRegion(feature.region, feature.path)
+            is LoftFeature -> OcctKernel.loft(feature.sections, feature.ruled)
             is SelectedFilletFeature ->
                 OcctKernel.fillet(
                     built[feature.baseIndex],
@@ -547,6 +549,8 @@ object FeatureRebuilder {
             is RevolveRegionFeature,
             is ExtrudeRegionsFeature,
             is RevolveRegionsFeature,
+            is SweepRegionFeature,
+            is LoftFeature,
             is ExternalRootFeature,
             ->
                 error("feature[$index] (${feature::class.simpleName}) cannot be built with edge history")

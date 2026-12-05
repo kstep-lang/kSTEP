@@ -41,6 +41,20 @@ and several separate outer contours become several bodies (`toRegions()`). Tange
 each other are not supported. `scripts/interop/verify-sketch-extensions.sh` re-checks the examples. See
 docs/adr/ADR-0032-sketch-extensions.adoc and, for naming the edges of a sketch, xref:usage-naming.adoc[Usage: naming].
 
+== Sweeping and lofting sketches (ADR-0108)
+
+`solved.sweep(path)` and `solved.sweepFeature(path)` need a single contour; `SketchOperation.Sweep(path)` re-solves the
+sketch in a feature history. A loft combines several sketches:
+
+[source,kotlin]
+----
+val bottom = sketch { rectangle(0.0, 0.0, 10.0, 10.0) }.solve()
+val top = sketch { rectangle(2.0, 2.0, 6.0, 6.0) }.solve()
+OcctKernel.loft(listOf(bottom.toLoftSection(0.0), top.toLoftSection(8.0)), ruled = true)
+----
+
+A loft section must not have holes. Swept sketches have no generated-edge names.
+
 == Revolving a sketch about a line (ADR-0107)
 
 `solved.revolve(...)`, `revolveNamed(...)`, `revolveFeature(...)` and `SketchOperation.Revolve` accept either

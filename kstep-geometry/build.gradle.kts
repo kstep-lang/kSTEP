@@ -217,6 +217,10 @@ val compileOcctBridge =
                     // so TKFillet is the ONLY new toolkit Geometrie Welle 5a needs (see
                     // docs/adr/ADR-0008-occt-feature-operations.adoc).
                     "-lTKFillet",
+                    // ADR-0108: BRepOffsetAPI_MakePipe/ThruSections hold BRepFill_Pipe/BRepFill_Generator members,
+                    // whose symbols live in TKBool -- verified with `nm -gU libTKBool.dylib | grep BRepFill_` (macOS).
+                    // TKBool is already a runtime dependency of TKOffset, same package on Ubuntu.
+                    "-lTKBool",
                     // Welle J: BRepAlgoAPI_Fuse/Cut/Common/BooleanOperation (incl. SimplifyResult) live
                     // in TKBO -- verified with `nm -gU libTKBO.dylib | grep BRepAlgoAPI_Fuse` (macOS;
                     // `nm -D --defined-only libTKBO.so` on Linux). BRepFilletAPI_MakeChamfer is in

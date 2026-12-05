@@ -47,6 +47,32 @@ class NativeCodeContractTest :
             }
         }
 
+        "sweep and loft constants and symbols match the native bridge source" {
+            val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
+
+            fun constant(name: String) =
+                Regex("""constexpr\s+\w+\s+$name\s*=\s*([0-9.eE+-]+);""").find(cpp)!!.groupValues[1].toDouble()
+            constant("kMinSweepLoftFeature") shouldBe OcctKernel.MIN_SWEEP_LOFT_FEATURE
+            constant("kMaxSweepPathSegments") shouldBe OcctKernel.MAX_SWEEP_PATH_SEGMENTS.toDouble()
+            constant("kMaxSweepLateralFaces") shouldBe OcctKernel.MAX_SWEEP_LATERAL_FACES.toDouble()
+            constant("kMaxSweepSlenderness") shouldBe OcctKernel.MAX_SWEEP_SLENDERNESS
+            constant("kSweepBendClearance") shouldBe OcctKernel.SWEEP_BEND_CLEARANCE
+            constant("kSweepTangentTolerance") shouldBe OcctKernel.SWEEP_TANGENT_TOLERANCE
+            constant("kMaxLoftSections") shouldBe OcctKernel.MAX_LOFT_SECTIONS.toDouble()
+            constant("kMaxLoftSegments") shouldBe OcctKernel.MAX_LOFT_SEGMENTS.toDouble()
+            constant("kMaxLoftLateralFaces") shouldBe OcctKernel.MAX_LOFT_LATERAL_FACES.toDouble()
+            constant("kMaxLoftSlenderness") shouldBe OcctKernel.MAX_LOFT_SLENDERNESS
+            constant("kMaxLoftScaleRatio") shouldBe OcctKernel.MAX_LOFT_SCALE_RATIO
+            val declared =
+                dev.kstep.geometry.occt.OcctBridge::class.java.declaredMethods
+                    .map { it.name }
+                    .toSet()
+            listOf("nativeSweepRegion", "nativeLoft").forEach { name ->
+                (name in declared) shouldBe true
+                cpp.contains("Java_dev_kstep_geometry_occt_OcctBridge_$name(") shouldBe true
+            }
+        }
+
         "derived naming constants match the native bridge source" {
             val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
 

@@ -42,6 +42,7 @@
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Check.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -75,7 +76,10 @@
 #include <BRepGProp.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepOffsetAPI_MakePipe.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepOffsetAPI_ThruSections.hxx>
+#include <Geom_Circle.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffset_MakeOffset.hxx>
@@ -966,6 +970,89 @@ struct RegionLoop {
 };
 
 /**
+ * Builds the wire of loop `l` (`n` segments starting at `segIndex`, which is advanced) in the plane z, with its
+ * samples and signed area. `fail` reports an IllegalArgumentException and returns false. Shared by
+ * buildRegionFace (z = 0) and the loft sections (ADR-0108).
+ */
+template <typename Fail>
+bool buildLoopWire(
+    Fail& fail, const std::vector<jint>& kinds, const std::vector<double>& data, int& segIndex, int n, int l, double z,
+    RegionLoop& loop) {
+    BRepBuilderAPI_MakeWire wireMaker;
+    gp_Pnt firstStart;
+    gp_Pnt previousEnd;
+    for (int k = 0; k < n; ++k, ++segIndex) {
+        const double* d = &data[static_cast<size_t>(segIndex) * kSegmentRecord];
+        const int kind = kinds[segIndex];
+        if (kind == 2) {
+            if (n != 1) return fail("a circle segment must be the only segment of its loop");
+            double r = d[2];
+            if (r < kMinDimension || r > kMaxDimension) {
+                return fail("circle radius must be within [" + std::to_string(kMinDimension) + ", " + std::to_string(kMaxDimension) + "]");
+            }
+            gp_Circ circ(gp_Ax2(gp_Pnt(d[0], d[1], z), gp::DZ()), r);
+            BRepBuilderAPI_MakeEdge edgeMaker(circ);
+            if (!edgeMaker.IsDone()) return fail("failed to build a circle edge");
+            wireMaker.Add(edgeMaker.Edge());
+            for (int i = 0; i < 32; ++i) {
+                double a = 2.0 * M_PI * i / 32.0;
+                loop.samples.push_back(gp_Pnt(d[0] + r * std::cos(a), d[1] + r * std::sin(a), z));
+            }
+            firstStart = gp_Pnt(d[0] + r, d[1], z);
+            previousEnd = firstStart;
+        } else if (kind == 0 || kind == 1) {
+            gp_Pnt a(d[0], d[1], z);
+            gp_Pnt b = kind == 0 ? gp_Pnt(d[2], d[3], z) : gp_Pnt(d[4], d[5], z);
+            if (k == 0) {
+                firstStart = a;
+            } else if (a.Distance(previousEnd) > kRegionContinuityTolerance) {
+                return fail("loop " + std::to_string(l) + " is not continuous at segment " + std::to_string(k));
+            }
+            if (a.Distance(b) <= Precision::Confusion()) {
+                return fail("segment " + std::to_string(segIndex) + " has coincident start and end");
+            }
+            if (kind == 0) {
+                BRepBuilderAPI_MakeEdge edgeMaker(a, b);
+                if (!edgeMaker.IsDone()) return fail("failed to build a line edge");
+                wireMaker.Add(edgeMaker.Edge());
+                loop.samples.push_back(a);
+            } else {
+                gp_Pnt m(d[2], d[3], z);
+                GC_MakeArcOfCircle arcMaker(a, m, b);
+                if (!arcMaker.IsDone()) return fail("segment " + std::to_string(segIndex) + " is not a valid three-point arc (collinear points?)");
+                Handle(Geom_TrimmedCurve) arc = arcMaker.Value();
+                BRepBuilderAPI_MakeEdge edgeMaker(arc, arc->FirstParameter(), arc->LastParameter());
+                if (!edgeMaker.IsDone()) return fail("failed to build an arc edge");
+                wireMaker.Add(edgeMaker.Edge());
+                for (int i = 0; i < 16; ++i) {
+                    double u = arc->FirstParameter() + (arc->LastParameter() - arc->FirstParameter()) * i / 16.0;
+                    loop.samples.push_back(arc->Value(u));
+                }
+            }
+            previousEnd = b;
+        } else {
+            return fail("segment kind must be 0 (line), 1 (arc) or 2 (circle), got " + std::to_string(kind));
+        }
+    }
+    if (n > 1 && previousEnd.Distance(firstStart) > kRegionContinuityTolerance) {
+        return fail("loop " + std::to_string(l) + " is not closed");
+    }
+    if (!wireMaker.IsDone()) {
+        return fail("failed to assemble loop " + std::to_string(l) + " into a wire (BRepBuilderAPI_WireError=" + std::to_string(static_cast<int>(wireMaker.Error())) + ")");
+    }
+    loop.wire = wireMaker.Wire();
+    double area = 0.0;
+    for (size_t i = 0; i < loop.samples.size(); ++i) {
+        const gp_Pnt& p = loop.samples[i];
+        const gp_Pnt& q = loop.samples[(i + 1) % loop.samples.size()];
+        area += p.X() * q.Y() - q.X() * p.Y();
+    }
+    loop.signedArea = area / 2.0;
+    if (std::abs(loop.signedArea) <= 1e-12) return fail("loop " + std::to_string(l) + " encloses no area");
+    return true;
+}
+
+/**
  * Validates and builds the planar face (XY plane) of a region: an outer loop plus optional holes.
  * Layout: loopSizes[l] = segment count of loop l; segKinds[s] in {0 line, 1 arc, 2 circle};
  * segData has kSegmentRecord doubles per segment (line: x1 y1 x2 y2; arc: x1 y1 xm ym x2 y2;
@@ -1022,78 +1109,7 @@ bool buildRegionFace(
     int segIndex = 0;
     for (jsize l = 0; l < loopCount; ++l) {
         RegionLoop loop;
-        BRepBuilderAPI_MakeWire wireMaker;
-        const int n = loopSizes[l];
-        gp_Pnt firstStart;
-        gp_Pnt previousEnd;
-        for (int k = 0; k < n; ++k, ++segIndex) {
-            const double* d = &data[static_cast<size_t>(segIndex) * kSegmentRecord];
-            const int kind = kinds[segIndex];
-            if (kind == 2) {
-                if (n != 1) return fail("a circle segment must be the only segment of its loop");
-                double r = d[2];
-                if (r < kMinDimension || r > kMaxDimension) {
-                    return fail("circle radius must be within [" + std::to_string(kMinDimension) + ", " + std::to_string(kMaxDimension) + "]");
-                }
-                gp_Circ circ(gp_Ax2(gp_Pnt(d[0], d[1], 0.0), gp::DZ()), r);
-                BRepBuilderAPI_MakeEdge edgeMaker(circ);
-                if (!edgeMaker.IsDone()) return fail("failed to build a circle edge");
-                wireMaker.Add(edgeMaker.Edge());
-                for (int i = 0; i < 32; ++i) {
-                    double a = 2.0 * M_PI * i / 32.0;
-                    loop.samples.push_back(gp_Pnt(d[0] + r * std::cos(a), d[1] + r * std::sin(a), 0.0));
-                }
-                firstStart = gp_Pnt(d[0] + r, d[1], 0.0);
-                previousEnd = firstStart;
-            } else if (kind == 0 || kind == 1) {
-                gp_Pnt a(d[0], d[1], 0.0);
-                gp_Pnt b = kind == 0 ? gp_Pnt(d[2], d[3], 0.0) : gp_Pnt(d[4], d[5], 0.0);
-                if (k == 0) {
-                    firstStart = a;
-                } else if (a.Distance(previousEnd) > kRegionContinuityTolerance) {
-                    return fail("loop " + std::to_string(l) + " is not continuous at segment " + std::to_string(k));
-                }
-                if (a.Distance(b) <= Precision::Confusion()) {
-                    return fail("segment " + std::to_string(segIndex) + " has coincident start and end");
-                }
-                if (kind == 0) {
-                    BRepBuilderAPI_MakeEdge edgeMaker(a, b);
-                    if (!edgeMaker.IsDone()) return fail("failed to build a line edge");
-                    wireMaker.Add(edgeMaker.Edge());
-                    loop.samples.push_back(a);
-                } else {
-                    gp_Pnt m(d[2], d[3], 0.0);
-                    GC_MakeArcOfCircle arcMaker(a, m, b);
-                    if (!arcMaker.IsDone()) return fail("segment " + std::to_string(segIndex) + " is not a valid three-point arc (collinear points?)");
-                    Handle(Geom_TrimmedCurve) arc = arcMaker.Value();
-                    BRepBuilderAPI_MakeEdge edgeMaker(arc, arc->FirstParameter(), arc->LastParameter());
-                    if (!edgeMaker.IsDone()) return fail("failed to build an arc edge");
-                    wireMaker.Add(edgeMaker.Edge());
-                    for (int i = 0; i < 16; ++i) {
-                        double u = arc->FirstParameter() + (arc->LastParameter() - arc->FirstParameter()) * i / 16.0;
-                        loop.samples.push_back(arc->Value(u));
-                    }
-                }
-                previousEnd = b;
-            } else {
-                return fail("segment kind must be 0 (line), 1 (arc) or 2 (circle), got " + std::to_string(kind));
-            }
-        }
-        if (n > 1 && previousEnd.Distance(firstStart) > kRegionContinuityTolerance) {
-            return fail("loop " + std::to_string(l) + " is not closed");
-        }
-        if (!wireMaker.IsDone()) {
-            return fail("failed to assemble loop " + std::to_string(l) + " into a wire (BRepBuilderAPI_WireError=" + std::to_string(static_cast<int>(wireMaker.Error())) + ")");
-        }
-        loop.wire = wireMaker.Wire();
-        double area = 0.0;
-        for (size_t i = 0; i < loop.samples.size(); ++i) {
-            const gp_Pnt& p = loop.samples[i];
-            const gp_Pnt& q = loop.samples[(i + 1) % loop.samples.size()];
-            area += p.X() * q.Y() - q.X() * p.Y();
-        }
-        loop.signedArea = area / 2.0;
-        if (std::abs(loop.signedArea) <= 1e-12) return fail("loop " + std::to_string(l) + " encloses no area");
+        if (!buildLoopWire(fail, kinds, data, segIndex, loopSizes[l], static_cast<int>(l), 0.0, loop)) return false;
         for (const gp_Pnt& p : loop.samples) allSamples.push_back(p);
         loops.push_back(std::move(loop));
     }
@@ -5539,6 +5555,365 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeExtrudeRegionNamed(
         return 0;
     }
     return extrudeRegionImpl(env, loopSizes, segKinds, segData, height, &query, outMap);
+}
+
+// ------------------------------------------------------------------------------------------
+// ADR-0108: sweep and loft. Limits hand-synchronized with dev.kstep.geometry.OcctKernel. Measured
+// (OCCT 7.9.3, macOS arm64, scripts/interop/measure-sweep-loft.sh): profile features of 1e-5 or less
+// crash (SIGSEGV), 1e-4 works; BRepAlgoAPI_Check costs ~1.8 s / 280 MB at 258 faces, ~7.5 s / 1.2 GB at 1026.
+// ------------------------------------------------------------------------------------------
+constexpr double kMinSweepLoftFeature = 1e-3;
+constexpr int kMaxSweepPathSegments = 64;
+constexpr int kMaxSweepLateralFaces = 256;
+constexpr double kMaxSweepSlenderness = 1000.0;
+constexpr double kSweepBendClearance = 1.05;
+constexpr double kSweepTangentTolerance = 1e-7;
+constexpr int kMaxLoftSections = 16;
+constexpr int kMaxLoftSegments = 256;
+constexpr int kMaxLoftLateralFaces = 256;
+constexpr double kMaxLoftSlenderness = 1000.0;
+constexpr double kMaxLoftScaleRatio = 1000.0;
+// The native samples are coarser than Kotlin's, so the size-relative limits get this slack here.
+constexpr double kSweepLoftNativeSlack = 1.05;
+
+/** Rejects (IAE, returns false) a segment smaller than kMinSweepLoftFeature. Data was validated finite before. */
+static bool checkSegmentSizes(
+    JNIEnv* env, const std::vector<jint>& kinds, const std::vector<double>& data, const std::string& fn) {
+    for (size_t s = 0; s < kinds.size(); ++s) {
+        const double* d = &data[s * kSegmentRecord];
+        double size = 0.0;
+        if (kinds[s] == 2) {
+            size = d[2];
+        } else if (kinds[s] == 0) {
+            size = std::hypot(d[2] - d[0], d[3] - d[1]);
+        } else if (kinds[s] == 1) {
+            size = std::hypot(d[4] - d[0], d[5] - d[1]);
+        } else {
+            continue;  // reported by the wire builder
+        }
+        if (!(size >= kMinSweepLoftFeature * (1.0 - 1e-9))) {
+            throwJava(
+                env, "java/lang/IllegalArgumentException",
+                fn + ": profile segment " + std::to_string(s) + " is smaller than " + std::to_string(kMinSweepLoftFeature));
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Mean width 2A/P of a wire with more than one edge; circles are covered by the radius floor. */
+static bool wireThickEnough(const TopoDS_Wire& wire) {
+    GProp_GProps lineProps;
+    BRepGProp::LinearProperties(wire, lineProps);
+    BRepBuilderAPI_MakeFace face(wire, Standard_True);
+    if (!face.IsDone()) return false;
+    GProp_GProps areaProps;
+    BRepGProp::SurfaceProperties(face.Face(), areaProps);
+    return 2.0 * std::abs(areaProps.Mass()) / lineProps.Mass() >= kMinSweepLoftFeature * 0.98;
+}
+
+/** Common end of sweep and loft: one solid, BRepCheck, positive volume, no self-interference, register. */
+static jlong finishSweptSolid(JNIEnv* env, TopoDS_Shape result, const char* fnName) {
+    const std::string fn(fnName);
+    if (countSolids(result) != 1) {
+        throwJava(env, "java/lang/IllegalArgumentException", fn + ": the result is not exactly one solid");
+        return 0;
+    }
+    result = unwrapSingleSolid(result);
+    if (!postCheckSolid(env, result, fnName, "java/lang/IllegalArgumentException")) return 0;
+    // BRepCheck does not find intersecting faces. The result is fresh (shares nothing registered): no lock.
+    BRepAlgoAPI_Check check(result, Standard_True, Standard_True);
+    if (!check.IsValid()) {
+        throwJava(env, "java/lang/IllegalArgumentException", fn + ": resulting solid intersects itself");
+        return 0;
+    }
+    return registerShape(std::move(result));
+}
+
+struct PathInfo {
+    double length = 0.0;
+    double minRadius = 0.0;  // 0 = no arc
+};
+
+static bool readSweepPath(
+    JNIEnv* env, jdoubleArray startArr, jintArray kindsArr, jdoubleArray dataArr, int profileSegments,
+    TopoDS_Wire& spine, PathInfo& info) {
+    const std::string fn = "nativeSweepRegion";
+    auto fail = [&](const std::string& msg) {
+        throwJava(env, "java/lang/IllegalArgumentException", fn + ": " + msg);
+        return false;
+    };
+    if (startArr == nullptr || kindsArr == nullptr || dataArr == nullptr) {
+        throwJava(env, "java/lang/NullPointerException", fn + ": path arrays must not be null");
+        return false;
+    }
+    const jsize n = env->GetArrayLength(kindsArr);
+    if (n < 1 || n > kMaxSweepPathSegments) return fail("path must have 1.." + std::to_string(kMaxSweepPathSegments) + " segments");
+    if (env->GetArrayLength(startArr) != 3 || env->GetArrayLength(dataArr) != n * 6) return fail("wrong path array length");
+    if (static_cast<long long>(profileSegments) * n > kMaxSweepLateralFaces) {
+        return fail("profile segments x path segments must be at most " + std::to_string(kMaxSweepLateralFaces));
+    }
+    double start[3];
+    std::vector<jint> kinds(n);
+    std::vector<double> data(static_cast<size_t>(n) * 6);
+    env->GetDoubleArrayRegion(startArr, 0, 3, start);
+    env->GetIntArrayRegion(kindsArr, 0, n, kinds.data());
+    env->GetDoubleArrayRegion(dataArr, 0, n * 6, data.data());
+    if (env->ExceptionCheck()) return false;
+    auto bounded = [](double v) { return std::isfinite(v) && std::abs(v) <= kMaxAbsCoordinate; };
+    for (double v : start) {
+        if (!bounded(v)) return fail("path coordinates must be finite and in range");
+    }
+    for (double v : data) {
+        if (!bounded(v)) return fail("path coordinates must be finite and in range");
+    }
+    if (std::abs(start[2]) > 1e-9) return fail("the path must start at z = 0");
+
+    BRepBuilderAPI_MakeWire wire;
+    const gp_Pnt origin(start[0], start[1], start[2]);
+    gp_Pnt from = origin;
+    gp_Vec previous(0.0, 0.0, 1.0);
+    std::vector<gp_Pnt> points;
+    for (jsize i = 0; i < n; ++i) {
+        const double* d = &data[static_cast<size_t>(i) * 6];
+        const gp_Pnt mid(d[0], d[1], d[2]);
+        const gp_Pnt end(d[3], d[4], d[5]);
+        const std::string where = "path segment " + std::to_string(i);
+        if (!(from.Distance(end) >= kMinSweepLoftFeature * (1.0 - 1e-9))) return fail(where + " is too short");
+        gp_Vec head;
+        gp_Vec tail;
+        if (kinds[i] == 0) {
+            BRepBuilderAPI_MakeEdge edge(from, end);
+            if (!edge.IsDone()) return fail(where + " could not be built");
+            wire.Add(edge.Edge());
+            head = tail = gp_Vec(from, end);
+            info.length += from.Distance(end);
+        } else if (kinds[i] == 1) {
+            if (from.Distance(mid) <= kRegionContinuityTolerance || mid.Distance(end) <= kRegionContinuityTolerance) {
+                return fail(where + " has coincident arc points");
+            }
+            GC_MakeArcOfCircle arc(from, mid, end);
+            if (!arc.IsDone()) return fail(where + " is not a valid three-point arc");
+            Handle(Geom_TrimmedCurve) curve = arc.Value();
+            Handle(Geom_Circle) circle = Handle(Geom_Circle)::DownCast(curve->BasisCurve());
+            if (circle.IsNull()) return fail(where + " is not a circular arc");
+            const double radius = circle->Radius();
+            if (!(radius > kMinDimension && radius <= kMaxDimension)) return fail(where + " radius out of range");
+            gp_Pnt p;
+            curve->D1(curve->FirstParameter(), p, head);
+            curve->D1(curve->LastParameter(), p, tail);
+            BRepBuilderAPI_MakeEdge edge(curve, curve->FirstParameter(), curve->LastParameter());
+            if (!edge.IsDone()) return fail(where + " could not be built");
+            wire.Add(edge.Edge());
+            info.length += radius * (curve->LastParameter() - curve->FirstParameter());
+            if (info.minRadius == 0.0 || radius < info.minRadius) info.minRadius = radius;
+            points.push_back(mid);
+        } else {
+            return fail("path segment kind must be 0 (line) or 1 (arc)");
+        }
+        // The tangent tolerance is doubled natively: Kotlin computes the same angles from its own arc centres.
+        if (!(previous.Dot(head) > 0.0) ||
+            previous.Normalized().Crossed(head.Normalized()).Magnitude() > 2.0 * kSweepTangentTolerance) {
+            return fail(i == 0 ? "the path must start with tangent +Z" : where + " starts with a corner");
+        }
+        previous = tail;
+        points.push_back(end);
+        from = end;
+    }
+    double extent = 0.0;
+    for (const gp_Pnt& p : points) extent = std::max(extent, origin.Distance(p));
+    const double tolerance = std::max(kRegionContinuityTolerance, 1e-9 * extent);
+    double ux = 0.0;
+    double uy = 0.0;
+    for (const gp_Pnt& p : points) {
+        const double dx = p.X() - origin.X();
+        const double dy = p.Y() - origin.Y();
+        const double l = std::hypot(dx, dy);
+        if (ux == 0.0 && uy == 0.0) {
+            if (l > tolerance) {
+                ux = dx / l;
+                uy = dy / l;
+            }
+        } else if (std::abs(ux * dy - uy * dx) > 2.0 * tolerance) {
+            return fail("the path is not planar");
+        }
+    }
+    if (!(info.length <= kMaxDimension)) return fail("path is too long");
+    if (!wire.IsDone()) return fail("failed to assemble the path wire");
+    spine = wire.Wire();
+    return true;
+}
+
+/** Copies the region arrays for the size checks (buildRegionFace has already validated them). */
+static void copyRegionArrays(
+    JNIEnv* env, jintArray kindsArr, jdoubleArray dataArr, std::vector<jint>& kinds, std::vector<double>& data) {
+    kinds.resize(env->GetArrayLength(kindsArr));
+    data.resize(env->GetArrayLength(dataArr));
+    env->GetIntArrayRegion(kindsArr, 0, static_cast<jsize>(kinds.size()), kinds.data());
+    env->GetDoubleArrayRegion(dataArr, 0, static_cast<jsize>(data.size()), data.data());
+}
+
+static jlong sweepRegionImpl(
+    JNIEnv* env, jintArray loopSizes, jintArray segKinds, jdoubleArray segData, jdoubleArray pathStart,
+    jintArray pathKinds, jdoubleArray pathData) {
+    try {
+        TopoDS_Face face;
+        std::vector<gp_Pnt> samples;
+        if (!buildRegionFace(env, loopSizes, segKinds, segData, "nativeSweepRegion", face, samples)) return 0;
+        std::vector<jint> kinds;
+        std::vector<double> data;
+        copyRegionArrays(env, segKinds, segData, kinds, data);
+        if (!checkSegmentSizes(env, kinds, data, "nativeSweepRegion")) return 0;
+        auto fail = [&](const std::string& msg) {
+            throwJava(env, "java/lang/IllegalArgumentException", "nativeSweepRegion: " + msg);
+            return static_cast<jlong>(0);
+        };
+        for (TopExp_Explorer ex(face, TopAbs_WIRE); ex.More(); ex.Next()) {
+            int edges = 0;
+            for (TopExp_Explorer e(ex.Current(), TopAbs_EDGE); e.More(); e.Next()) ++edges;
+            if (edges > 1 && !wireThickEnough(TopoDS::Wire(ex.Current()))) return fail("a profile loop is too thin");
+        }
+        TopoDS_Wire spine;
+        PathInfo info;
+        if (!readSweepPath(env, pathStart, pathKinds, pathData, static_cast<int>(kinds.size()), spine, info)) return 0;
+        double start[3];
+        env->GetDoubleArrayRegion(pathStart, 0, 3, start);
+        double reach = 0.0;
+        double minX = samples.front().X(), maxX = minX, minY = samples.front().Y(), maxY = minY;
+        for (const gp_Pnt& p : samples) {
+            reach = std::max(reach, std::hypot(p.X() - start[0], p.Y() - start[1]));
+            minX = std::min(minX, p.X());
+            maxX = std::max(maxX, p.X());
+            minY = std::min(minY, p.Y());
+            maxY = std::max(maxY, p.Y());
+        }
+        const double halfExtent = std::max(maxX - minX, maxY - minY) / 2.0;
+        if (info.minRadius != 0.0 && info.minRadius < reach * kSweepBendClearance * (1.0 - 1e-9)) {
+            return fail("the path bends too tightly for the profile");
+        }
+        if (info.length > kMaxSweepSlenderness * halfExtent * kSweepLoftNativeSlack) return fail("the sweep is too slender");
+        BRepOffsetAPI_MakePipe maker(spine, face);
+        maker.Build();
+        if (!maker.IsDone()) {
+            throwJava(env, "java/lang/IllegalStateException", "OCCT could not sweep the region");
+            return 0;
+        }
+        return finishSweptSolid(env, maker.Shape(), "nativeSweepRegion");
+    } catch (const Standard_Failure& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("OCCT error sweeping region: ") + e.GetMessageString());
+    } catch (const std::exception& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("Native error sweeping region: ") + e.what());
+    } catch (...) {
+        throwJava(env, "java/lang/IllegalStateException", "Unknown native error sweeping region");
+    }
+    return 0;
+}
+
+static jlong loftImpl(
+    JNIEnv* env, jintArray sizesArr, jintArray kindsArr, jdoubleArray dataArr, jdoubleArray zsArr, jboolean ruled) {
+    auto fail = [&](const std::string& msg) {
+        throwJava(env, "java/lang/IllegalArgumentException", "nativeLoft: " + msg);
+        return false;
+    };
+    try {
+        if (sizesArr == nullptr || kindsArr == nullptr || dataArr == nullptr || zsArr == nullptr) {
+            throwJava(env, "java/lang/NullPointerException", "nativeLoft: arrays must not be null");
+            return 0;
+        }
+        const jsize n = env->GetArrayLength(sizesArr);
+        const jsize segments = env->GetArrayLength(kindsArr);
+        if (n < 2 || n > kMaxLoftSections) return fail("a loft needs 2.." + std::to_string(kMaxLoftSections) + " sections");
+        if (segments < n || segments > kMaxLoftSegments) return fail("segment count out of range");
+        if (env->GetArrayLength(zsArr) != n || env->GetArrayLength(dataArr) != segments * kSegmentRecord) {
+            return fail("wrong array length");
+        }
+        std::vector<jint> sizes(n);
+        std::vector<double> zs(n);
+        std::vector<jint> kinds;
+        std::vector<double> data;
+        env->GetIntArrayRegion(sizesArr, 0, n, sizes.data());
+        env->GetDoubleArrayRegion(zsArr, 0, n, zs.data());
+        copyRegionArrays(env, kindsArr, dataArr, kinds, data);
+        if (env->ExceptionCheck()) return 0;
+        long long total = 0;
+        bool sameCount = true;
+        for (jint size : sizes) {
+            if (size < 1 || size > segments) return fail("every section needs between one and all segments");
+            total += size;
+            sameCount = sameCount && size == sizes[0];
+        }
+        if (total != segments) return fail("section sizes must sum to the segment count");
+        const long long perSpan = sameCount ? sizes[0] : segments;
+        if ((n - 1) * perSpan > kMaxLoftLateralFaces) return fail("too many lateral faces");
+        for (double v : data) {
+            if (!std::isfinite(v) || std::abs(v) > kMaxAbsCoordinate) return fail("segment data must be finite and in range");
+        }
+        for (jsize i = 0; i < n; ++i) {
+            if (!std::isfinite(zs[i]) || std::abs(zs[i]) > kMaxAbsCoordinate) return fail("z must be finite and in range");
+            if (i > 0 && !(zs[i] - zs[i - 1] >= kMinSweepLoftFeature * (1.0 - 1e-9))) return fail("z must strictly increase");
+        }
+        if (!checkSegmentSizes(env, kinds, data, "nativeLoft")) return 0;
+        for (jint s = 0; s < segments; ++s) {
+            if (kinds[s] == 2 && data[static_cast<size_t>(s) * kSegmentRecord + 2] > kMaxDimension) return fail("radius too large");
+        }
+        BRepOffsetAPI_ThruSections maker(Standard_True, ruled == JNI_TRUE, 1e-6);
+        int segIndex = 0;
+        double smallest = 0.0;
+        double largest = 0.0;
+        double span = 0.0;
+        gp_Pnt previousCenter;
+        for (jsize i = 0; i < n; ++i) {
+            RegionLoop loop;
+            if (!buildLoopWire(fail, kinds, data, segIndex, sizes[i], static_cast<int>(i), zs[i], loop)) return 0;
+            if (sizes[i] > 1 && !wireThickEnough(loop.wire)) return fail("a section is too thin");
+            double minX = loop.samples.front().X(), maxX = minX, minY = loop.samples.front().Y(), maxY = minY;
+            for (const gp_Pnt& p : loop.samples) {
+                minX = std::min(minX, p.X());
+                maxX = std::max(maxX, p.X());
+                minY = std::min(minY, p.Y());
+                maxY = std::max(maxY, p.Y());
+            }
+            const double extent = std::max(maxX - minX, maxY - minY);
+            const gp_Pnt center((minX + maxX) / 2.0, (minY + maxY) / 2.0, zs[i]);
+            if (i > 0) span += center.Distance(previousCenter);
+            previousCenter = center;
+            smallest = i == 0 ? extent : std::min(smallest, extent);
+            largest = std::max(largest, extent);
+            TopoDS_Wire wire = loop.wire;
+            if (loop.signedArea < 0.0) wire.Reverse();
+            maker.AddWire(wire);
+        }
+        if (largest > kMaxLoftScaleRatio * smallest * kSweepLoftNativeSlack) return fail("section sizes differ too much");
+        if (span > kMaxLoftSlenderness * smallest * kSweepLoftNativeSlack) return fail("the loft is too slender");
+        maker.CheckCompatibility(Standard_True);
+        maker.Build();
+        if (!maker.IsDone() || maker.GetStatus() != BRepFill_ThruSectionErrorStatus_Done) {
+            throwJava(env, "java/lang/IllegalStateException", "OCCT could not loft the sections");
+            return 0;
+        }
+        return finishSweptSolid(env, maker.Shape(), "nativeLoft");
+    } catch (const Standard_Failure& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("OCCT error lofting: ") + e.GetMessageString());
+    } catch (const std::exception& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("Native error lofting: ") + e.what());
+    } catch (...) {
+        throwJava(env, "java/lang/IllegalStateException", "Unknown native error lofting");
+    }
+    return 0;
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeSweepRegion(
+    JNIEnv* env, jobject /*self*/, jintArray loopSizes, jintArray segKinds, jdoubleArray segData, jdoubleArray pathStart,
+    jintArray pathKinds, jdoubleArray pathData) {
+    return sweepRegionImpl(env, loopSizes, segKinds, segData, pathStart, pathKinds, pathData);
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeLoft(
+    JNIEnv* env, jobject /*self*/, jintArray loopSizes, jintArray segKinds, jdoubleArray segData, jdoubleArray zs,
+    jboolean ruled) {
+    return loftImpl(env, loopSizes, segKinds, segData, zs, ruled);
 }
 
 static jlong revolveRegionImpl(

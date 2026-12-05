@@ -958,6 +958,10 @@ Since ADR-0107 (unreleased) the geometry kernel builds cones, truncated cones an
 arbitrary line in the profile plane. Verified on macOS arm64 with OCCT 7.9.3; Linux only after the CI run. Full solids
 only; cone and sphere edges have no persistent names.
 
+Since ADR-0108 (unreleased) the geometry kernel sweeps a profile along a planar path and lofts through parallel
+sections, within documented limits and without persistent edge names. Verified on macOS arm64 with OCCT 7.9.3; Linux
+only after the CI run.
+
 Since ADR-0106 (unreleased) kSTEP Desktop and `kstep-viewer` draw the transparency of STEP part and occurrence colours.
 Not checked by hand in the live window.
 

@@ -5,6 +5,7 @@ import dev.kstep.geometry.NamedShape
 import dev.kstep.geometry.OcctShape
 import dev.kstep.geometry.RevolveAxis
 import dev.kstep.geometry.RevolveAxisSpec
+import dev.kstep.geometry.SweepPath
 import dev.kstep.geometry.feature.ExternalRootFeature
 
 /** Named numeric parameters handed to a [SketchDefinition]; unknown names fail loudly. */
@@ -34,6 +35,11 @@ sealed interface SketchOperation {
     data class Revolve(
         val angleDegrees: Double = 360.0,
         val axis: RevolveAxisSpec = RevolveAxis.Y,
+    ) : SketchOperation
+
+    /** Sweep the (single-contour) profile along [path] (ADR-0108); no generated-edge names. */
+    data class Sweep(
+        val path: SweepPath,
     ) : SketchOperation
 }
 
@@ -107,10 +113,11 @@ class SketchFeature(
         return when (val op = operation) {
             is SketchOperation.Extrude -> solved.extrude(op.height)
             is SketchOperation.Revolve -> solved.revolve(op.angleDegrees, op.axis)
+            is SketchOperation.Sweep -> solved.sweep(op.path)
         }
     }
 
-    override val supportsGeneratedNaming: Boolean get() = true
+    override val supportsGeneratedNaming: Boolean get() = operation !is SketchOperation.Sweep
 
     /**
      * Builds the shape and reports the edges generated from [sources] ([SketchCorner] / [SketchEdgeOf] by point
@@ -122,6 +129,11 @@ class SketchFeature(
         return when (val op = operation) {
             is SketchOperation.Extrude -> solved.extrudeNamed(op.height, sources)
             is SketchOperation.Revolve -> solved.revolveNamed(op.angleDegrees, op.axis, sources)
+            is SketchOperation.Sweep ->
+                throw SketchException(
+                    SketchErrorKind.INVALID_INPUT,
+                    "a sketch sweep cannot name generated edges yet (ADR-0108)",
+                )
         }
     }
 

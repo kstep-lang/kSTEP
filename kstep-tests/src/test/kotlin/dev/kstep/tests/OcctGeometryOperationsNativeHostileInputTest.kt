@@ -7,6 +7,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import java.lang.reflect.InvocationTargetException
 
 /**
@@ -27,6 +28,99 @@ class OcctGeometryOperationsNativeHostileInputTest :
         ) = OcctBridge::class.java.getDeclaredMethod(name, *types)
 
         fun cause(block: () -> Any?): Throwable? = shouldThrow<InvocationTargetException> { block() }.cause
+
+        "hostile inputs to the sweep and loft native functions never crash".config(enabled = available) {
+            val d = DoubleArray::class.java
+            val i = IntArray::class.java
+            val sweep = method("nativeSweepRegion", i, i, d, d, i, d)
+            val loft = method("nativeLoft", i, i, d, d, java.lang.Boolean.TYPE)
+
+            fun circles(vararg radii: Double) =
+                DoubleArray(radii.size * 6).also { a -> radii.forEachIndexed { k, r -> a[k * 6 + 2] = r } }
+
+            fun line(
+                x: Double,
+                z: Double,
+            ) = doubleArrayOf(0.0, 0.0, 0.0, x, 0.0, z)
+
+            fun arc(
+                mx: Double,
+                mz: Double,
+                x: Double,
+                z: Double,
+            ) = doubleArrayOf(mx, 0.0, mz, x, 0.0, z)
+            val one = intArrayOf(1)
+            val kind = intArrayOf(2)
+            val disc = circles(2.0)
+            val start = doubleArrayOf(0.0, 0.0, 0.0)
+            val before = OcctBridge.nativeLiveShapeCount()
+
+            fun swept(vararg args: Any?) = cause { sweep.invoke(OcctBridge, *args) }
+            (swept(null, kind, disc, start, intArrayOf(0), line(0.0, 5.0)) is NullPointerException) shouldBe true
+            (swept(one, kind, disc, null, intArrayOf(0), line(0.0, 5.0)) is NullPointerException) shouldBe true
+            val badPaths =
+                listOf(
+                    intArrayOf(0) to DoubleArray(5),
+                    intArrayOf() to DoubleArray(0),
+                    IntArray(65) to DoubleArray(390),
+                    intArrayOf(0) to line(Double.NaN, 5.0),
+                    intArrayOf(0) to line(0.0, Double.POSITIVE_INFINITY),
+                    intArrayOf(2) to line(0.0, 5.0),
+                    intArrayOf(-1) to line(0.0, 5.0),
+                    intArrayOf(0) to line(0.0, 1e-5),
+                    intArrayOf(0) to line(3.0, 5.0),
+                    intArrayOf(0, 0) to line(0.0, 5.0) + line(5.0, 10.0),
+                    intArrayOf(1) to arc(0.0, 2.0, 0.0, 4.0),
+                    // radius 1 with a profile reach of 2
+                    intArrayOf(1) to arc(0.2929, 0.7071, 1.0, 1.0),
+                    intArrayOf(0) to line(0.0, 5000.0),
+                )
+            badPaths.forEach { (kinds, data) ->
+                (swept(one, kind, disc, start, kinds, data) is IllegalArgumentException) shouldBe true
+            }
+            // A profile with a 1e-5 hole crashes OCCT with SIGSEGV: the native size check must stop it.
+            (
+                swept(intArrayOf(1, 1), intArrayOf(2, 2), circles(10.0, 1e-5), start, intArrayOf(0), line(0.0, 5.0))
+                    is IllegalArgumentException
+            ) shouldBe true
+            // A loop crossing itself passes the native per-segment checks; only the self-interference check sees it.
+            val crossing =
+                line(0.0, 10.0) + arc(8.5355339059, 13.5355339059, 5.0, 5.0) + line(-5.0, 5.0)
+            swept(one, kind, circles(1.0), start, intArrayOf(0, 1, 0), crossing)!!.message!! shouldContain
+                "intersects itself"
+
+            fun lofted(
+                sizes: IntArray?,
+                kinds: IntArray,
+                data: DoubleArray,
+                zs: DoubleArray,
+            ) = cause { loft.invoke(OcctBridge, sizes, kinds, data, zs, false) }
+            val two = intArrayOf(1, 1)
+            val twoKinds = intArrayOf(2, 2)
+            (lofted(null, twoKinds, circles(1.0, 1.0), doubleArrayOf(0.0, 1.0)) is NullPointerException) shouldBe true
+            val bad =
+                listOf(
+                    lofted(one, kind, disc, doubleArrayOf(0.0)),
+                    lofted(IntArray(17) { 1 }, IntArray(17) { 2 }, DoubleArray(102), DoubleArray(17) { it.toDouble() }),
+                    lofted(two, twoKinds, circles(1.0, 1.0), doubleArrayOf(1.0, 0.0)),
+                    lofted(two, twoKinds, circles(1.0, 1.0), doubleArrayOf(0.0, Double.NaN)),
+                    lofted(two, twoKinds, circles(1.0, Double.NaN), doubleArrayOf(0.0, 1.0)),
+                    lofted(two, twoKinds, circles(1.0, 1e-5), doubleArrayOf(0.0, 1.0)),
+                    lofted(two, twoKinds, circles(0.01, 100.0), doubleArrayOf(0.0, 1.0)),
+                    lofted(two, twoKinds, circles(1.0, 1.0), doubleArrayOf(0.0, 5000.0)),
+                    lofted(two, twoKinds, circles(1.0), doubleArrayOf(0.0, 1.0)),
+                    lofted(intArrayOf(1, -1), twoKinds, circles(1.0, 1.0), doubleArrayOf(0.0, 1.0)),
+                    // an open section
+                    lofted(
+                        two,
+                        intArrayOf(0, 2),
+                        doubleArrayOf(0.0, 0.0, 1.0, 0.0, 0.0, 0.0) + circles(1.0),
+                        doubleArrayOf(0.0, 1.0),
+                    ),
+                )
+            bad.forEach { (it is IllegalArgumentException) shouldBe true }
+            OcctBridge.nativeLiveShapeCount() shouldBe before
+        }
 
         "hostile inputs to the cone, sphere and revolve-about-line functions never crash".config(enabled = available) {
             val d = DoubleArray::class.java

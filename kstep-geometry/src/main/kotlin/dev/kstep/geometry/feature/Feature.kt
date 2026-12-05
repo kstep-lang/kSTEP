@@ -3,6 +3,7 @@ package dev.kstep.geometry.feature
 import dev.kstep.geometry.BooleanOperation
 import dev.kstep.geometry.GeneratedRole
 import dev.kstep.geometry.GenerationSource
+import dev.kstep.geometry.LoftSection
 import dev.kstep.geometry.NeutralPlane
 import dev.kstep.geometry.PocketDepth
 import dev.kstep.geometry.PocketProfile
@@ -11,6 +12,7 @@ import dev.kstep.geometry.ProfileRegion
 import dev.kstep.geometry.RevolveAxis
 import dev.kstep.geometry.RevolveAxisSpec
 import dev.kstep.geometry.ShellDirection
+import dev.kstep.geometry.SweepPath
 import dev.kstep.geometry.select.EdgeSelector
 import dev.kstep.geometry.select.FaceSelector
 import dev.kstep.geometry.select.SelectionTolerance
@@ -21,7 +23,7 @@ import dev.kstep.geometry.select.SelectionTolerance
  *
  * Two kinds of case: root features that build a shape from scalars ([BoxFeature],
  * [ExtrudeFeature], [CylinderFeature],
- * [ConeFeature], [SphereFeature], [RevolveFeature]) and [DerivedFeature]s that consume one or
+ * [ConeFeature], [SphereFeature], [RevolveFeature], [SweepRegionFeature], [LoftFeature]) and [DerivedFeature]s that consume one or
  * more EARLIER shapes of the same sequence, referenced by index ([FilletFeature],
  * [ChamferFeature], [TranslateFeature], [MirrorFeature], [ScaleFeature], [ShellFeature], [PocketFeature],
  * [DraftFeature], [ThickenFeature], [BooleanFeature], [HoleFeature]). The split exists so
@@ -69,6 +71,18 @@ data class FilletFeature(
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
 }
+
+/** Replays [dev.kstep.geometry.OcctKernel.sweepRegion] (ADR-0108). A root feature without persistent names. */
+data class SweepRegionFeature(
+    val region: ProfileRegion,
+    val path: SweepPath,
+) : Feature
+
+/** Replays [dev.kstep.geometry.OcctKernel.loft] (ADR-0108). A root feature without persistent names. */
+data class LoftFeature(
+    val sections: List<LoftSection>,
+    val ruled: Boolean = false,
+) : Feature
 
 /** A [Feature] that consumes earlier shapes of the same [FeatureSequence], referenced by index. */
 sealed interface DerivedFeature : Feature {

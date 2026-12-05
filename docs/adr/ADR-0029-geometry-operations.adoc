@@ -144,7 +144,7 @@ dependency, no JSDAI.
   (verified through `kstep export`, OCCT typed reader and FreeCAD, see below).
 * Multi-body results, stable edge identity, arbitrary revolve axes, sweep/loft, a deadline abort for
   booleans and a unified vector type remain follow-ups. (Cone, sphere and revolve axes in the profile plane: see
-  ADR-0107.)
+  ADR-0107. Sweep and loft: see ADR-0108.)
 
 == Verification
 

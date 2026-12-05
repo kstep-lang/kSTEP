@@ -21,6 +21,7 @@ import dev.kstep.constraints.TangentLineCircleConstraint
 import dev.kstep.constraints.VerticalConstraint
 import dev.kstep.geometry.ExternalGenerationSource
 import dev.kstep.geometry.GenerationSource
+import dev.kstep.geometry.LoftSection
 import dev.kstep.geometry.NamedShape
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.OcctShape
@@ -32,11 +33,13 @@ import dev.kstep.geometry.ProfileSegment
 import dev.kstep.geometry.RevolveAxis
 import dev.kstep.geometry.RevolveAxisSpec
 import dev.kstep.geometry.SegmentAt
+import dev.kstep.geometry.SweepPath
 import dev.kstep.geometry.feature.ExtrudeRegionFeature
 import dev.kstep.geometry.feature.ExtrudeRegionsFeature
 import dev.kstep.geometry.feature.Feature
 import dev.kstep.geometry.feature.RevolveRegionFeature
 import dev.kstep.geometry.feature.RevolveRegionsFeature
+import dev.kstep.geometry.feature.SweepRegionFeature
 import dev.kstep.geometry.groupLoopsIntoRegions
 import dev.kstep.geometry.requireValid
 import dev.kstep.geometry.requireValidDisjoint
@@ -524,6 +527,30 @@ class SolvedSketch internal constructor(
         } else {
             OcctKernel.revolveRegions(regions, angleDegrees, axis)
         }
+    }
+
+    /**
+     * Sweeps the profile along [path] (ADR-0108); see [OcctKernel.sweepRegion]. Needs a single contour.
+     *
+     * @throws SketchException with [SketchErrorKind.INVALID_PROFILE] for several separate contours.
+     */
+    fun sweep(path: SweepPath): OcctShape = OcctKernel.sweepRegion(toRegion(), path)
+
+    /** The solved profile swept along [path] as a history feature (a snapshot; it is not re-solved). */
+    fun sweepFeature(path: SweepPath): Feature = SweepRegionFeature(toRegion(), path)
+
+    /**
+     * The profile as a loft cross section at height [z] (ADR-0108).
+     *
+     * @throws SketchException with [SketchErrorKind.INVALID_INPUT] for holes, [SketchErrorKind.INVALID_PROFILE]
+     *   for several separate contours.
+     */
+    fun toLoftSection(z: Double): LoftSection {
+        val region = toRegion()
+        if (region.holes.isNotEmpty()) {
+            throw SketchException(SketchErrorKind.INVALID_INPUT, "a loft section must not have holes")
+        }
+        return LoftSection(region.outer, z)
     }
 
     /**

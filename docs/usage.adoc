@@ -1303,3 +1303,35 @@ The axis line lies in the XY plane of the profile; the sense of rotation follows
 The profile must stay on one side of it (points on the line are fine). Only full cones and spheres are built; a cone is at most 1000 times as high as its larger radius
 and a sphere radius is at most 5e6.
 See ADR-0107.
+
+== Sweep and loft (ADR-0108)
+
+An arc of a sweep path has to continue the previous tangent exactly (to 1e-7), so compute its points instead of
+rounding them:
+
+[source,kotlin]
+----
+val disc = ProfileLoop(listOf(ProfileSegment.Circle(ProfilePoint(0.0, 0.0), 2.0)))
+val s = kotlin.math.sqrt(0.5)
+val path = SweepPath(
+    Point3(0.0, 0.0, 0.0),
+    listOf(
+        PathSegment.Line(Point3(0.0, 0.0, 10.0)),
+        PathSegment.Arc(Point3(20.0 * (1 - s), 0.0, 10.0 + 20.0 * s), Point3(20.0, 0.0, 30.0)),
+    ),
+)
+val pipe = OcctKernel.sweepRegion(ProfileRegion(disc), path)
+val horn = OcctKernel.loft(
+    listOf(
+        LoftSection(disc, 0.0),
+        LoftSection(ProfileLoop(listOf(ProfileSegment.Circle(ProfilePoint(0.0, 0.0), 5.0))), 12.0),
+    ),
+    ruled = true,
+)
+----
+
+The path starts at z = 0 along +Z, lies in one plane containing Z, has no corners and is not closed. Every arc radius is
+at least 1.05 times the largest distance of the profile from the path start, and distant parts of the path stay apart.
+A loft takes 2 to 16 hole-free loops at increasing z; OCCT decides which start points correspond.
+Profile features, path segments and section gaps are at least 1e-3; at most 256 lateral faces. Results that intersect
+themselves are rejected. Neither operation names edges; use selectors. All limits: ADR-0108.

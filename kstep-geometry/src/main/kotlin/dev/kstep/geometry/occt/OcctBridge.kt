@@ -736,6 +736,28 @@ object OcctBridge {
         distance: Double,
     ): Long
 
+    /**
+     * Sweeps a planar region (encoding as [nativeExtrudeRegion]) along a path (ADR-0108): `pathStart` is x y z,
+     * `pathKinds` is 0 (line) or 1 (arc), `pathData` has mid xyz and end xyz per segment.
+     */
+    external fun nativeSweepRegion(
+        loopSizes: IntArray,
+        segKinds: IntArray,
+        segData: DoubleArray,
+        pathStart: DoubleArray,
+        pathKinds: IntArray,
+        pathData: DoubleArray,
+    ): Long
+
+    /** Lofts through one loop per section (`loopSizes[i]` segments at height `zs[i]`) (ADR-0108). */
+    external fun nativeLoft(
+        loopSizes: IntArray,
+        segKinds: IntArray,
+        segData: DoubleArray,
+        zs: DoubleArray,
+        ruled: Boolean,
+    ): Long
+
     /** Number of shapes currently registered in the native handle registry (test-only handle hygiene). */
     external fun nativeLiveShapeCount(): Int
 }

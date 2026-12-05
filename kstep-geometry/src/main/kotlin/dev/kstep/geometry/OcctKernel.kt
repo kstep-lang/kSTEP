@@ -152,6 +152,43 @@ object OcctKernel {
     /** Largest radius of [makeSphere] (meshing bound, ADR-0107). */
     const val MAX_SPHERE_RADIUS: Double = 5e6
 
+    /** Shortest accepted profile segment, circle radius, loop mean width, path segment and loft section gap of
+     *  [sweepRegion] and [loft]. Measured (OCCT 7.9.3): pipes with a profile feature of 1e-5 or less crash the
+     *  process with SIGSEGV; 1e-4 works. See docs/adr/ADR-0108-sweep-and-loft.adoc. */
+    const val MIN_SWEEP_LOFT_FEATURE: Double = 1e-3
+
+    /** Maximum segments of a [SweepPath]. */
+    const val MAX_SWEEP_PATH_SEGMENTS: Int = 64
+
+    /** Maximum (profile segments) x (path segments) of [sweepRegion]. The mandatory self-interference check
+     *  measured about 1.8 s and 280 MB at 258 faces, 7.5 s and 1.2 GB at 1026 (ADR-0108). */
+    const val MAX_SWEEP_LATERAL_FACES: Int = 256
+
+    /** A sweep path may be at most this times half the larger side of the profile's bounding box. */
+    const val MAX_SWEEP_SLENDERNESS: Double = 1000.0
+
+    /** Every arc of a sweep path needs a radius of at least this times the profile reach. */
+    const val SWEEP_BEND_CLEARANCE: Double = 1.05
+
+    /** Largest sine of the angle between tangents that still counts as tangent continuous. */
+    const val SWEEP_TANGENT_TOLERANCE: Double = 1e-7
+
+    /** Maximum sections of [loft]. */
+    const val MAX_LOFT_SECTIONS: Int = 16
+
+    /** Maximum segments of all [loft] sections together. */
+    const val MAX_LOFT_SEGMENTS: Int = 256
+
+    /** Maximum estimated lateral faces of [loft]: (sections - 1) x segments, where `segments` is the common
+     *  count, or the sum over all sections if the counts differ. Measured: about 6.5 s at the limit (ADR-0108). */
+    const val MAX_LOFT_LATERAL_FACES: Int = 256
+
+    /** The summed distance between section centres may be at most this times the smallest section size. */
+    const val MAX_LOFT_SLENDERNESS: Double = 1000.0
+
+    /** Largest ratio between the sizes of two [loft] sections. */
+    const val MAX_LOFT_SCALE_RATIO: Double = 1000.0
+
     /** Maximum triangle count [OcctShape.triangulate] returns. Mirrors `kMaxTriangles` in
      *  kstep_occt_bridge.cpp (hand-synchronized pair, the same pattern ADR-0007's
      *  `NativeConstraintKind` already uses -- see that ADR's Decision section). Measured (OCCT
@@ -1966,6 +2003,82 @@ object OcctKernel {
                 throw OcctGeometryException("OCCT failed to revolve a region by $angleDegrees degrees", e)
             }
         return OcctShape(handle)
+    }
+
+    /**
+     * Sweeps a planar [region] along [path] into one solid (OCCT `BRepOffsetAPI_MakePipe`, ADR-0108). The profile
+     * stays rigid in the moving frame of the planar path. The path must start at z = 0 with tangent +Z, be tangent
+     * continuous, open and planar (its plane contains Z). Limits: [MAX_SWEEP_PATH_SEGMENTS],
+     * [MAX_SWEEP_LATERAL_FACES], [MAX_SWEEP_SLENDERNESS], [SWEEP_BEND_CLEARANCE], [MIN_SWEEP_LOFT_FEATURE], and
+     * parts of the path far apart must stay more than twice the profile reach apart (conservative). No persistent
+     * edge names are produced.
+     *
+     * @throws IllegalArgumentException for an invalid region or path, or a result that intersects itself.
+     * @throws OcctUnavailableException if the native bridge is not available.
+     * @throws OcctGeometryException if OCCT itself fails.
+     */
+    fun sweepRegion(
+        region: ProfileRegion,
+        path: SweepPath,
+    ): OcctShape {
+        SweepLoftValidation.validateSweep(region, path)
+        requireAvailable()
+        val encoded = RegionValidation.encode(RegionValidation.normalized(region))
+        val kinds = IntArray(path.segments.size)
+        val data = DoubleArray(path.segments.size * 6)
+        path.segments.forEachIndexed { i, segment ->
+            val end =
+                when (segment) {
+                    is PathSegment.Line -> segment.end
+                    is PathSegment.Arc -> {
+                        kinds[i] = 1
+                        data[i * 6] = segment.mid.x
+                        data[i * 6 + 1] = segment.mid.y
+                        data[i * 6 + 2] = segment.mid.z
+                        segment.end
+                    }
+                }
+            data[i * 6 + 3] = end.x
+            data[i * 6 + 4] = end.y
+            data[i * 6 + 5] = end.z
+        }
+        val start = doubleArrayOf(path.start.x, path.start.y, path.start.z)
+        return OcctShape(
+            nativeSweep("sweep a region along ${kinds.size} path segments") {
+                OcctBridge.nativeSweepRegion(encoded.loopSizes, encoded.kinds, encoded.data, start, kinds, data)
+            },
+        )
+    }
+
+    /**
+     * Lofts one solid through [sections] (OCCT `BRepOffsetAPI_ThruSections`, ADR-0108). Sections are single loops
+     * without holes in planes parallel to XY with strictly increasing z; their segment counts may differ. With
+     * [ruled] the faces between neighbouring sections are ruled, otherwise one smooth surface runs through all of
+     * them. OCCT (not the caller) decides which start points correspond. Limits: [MAX_LOFT_SECTIONS],
+     * [MAX_LOFT_SEGMENTS], [MAX_LOFT_LATERAL_FACES], [MAX_LOFT_SLENDERNESS], [MAX_LOFT_SCALE_RATIO],
+     * [MIN_SWEEP_LOFT_FEATURE]. No persistent edge names are produced.
+     *
+     * @throws IllegalArgumentException for invalid sections, or a result that is invalid or intersects itself.
+     * @throws OcctUnavailableException if the native bridge is not available.
+     * @throws OcctGeometryException if OCCT itself fails.
+     */
+    fun loft(
+        sections: List<LoftSection>,
+        ruled: Boolean = false,
+    ): OcctShape {
+        SweepLoftValidation.validateLoft(sections)
+        requireAvailable()
+        val encoded =
+            sections.map { RegionValidation.encode(RegionValidation.normalized(ProfileRegion(it.loop))) }
+        val sizes = IntArray(sections.size) { encoded[it].kinds.size }
+        val kinds = encoded.flatMap { it.kinds.asList() }.toIntArray()
+        val data = encoded.flatMap { it.data.asList() }.toDoubleArray()
+        val zs = DoubleArray(sections.size) { sections[it].z }
+        return OcctShape(
+            nativeSweep("loft through ${sections.size} sections") {
+                OcctBridge.nativeLoft(sizes, kinds, data, zs, ruled)
+            },
+        )
     }
 
     /**

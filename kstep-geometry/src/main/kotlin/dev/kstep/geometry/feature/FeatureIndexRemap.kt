@@ -14,6 +14,8 @@ internal fun Feature.remapIndices(f: (Int) -> Int): Feature =
         is ConeFeature,
         is SphereFeature,
         is RevolveFeature,
+        is SweepRegionFeature,
+        is LoftFeature,
         is ExtrudeRegionFeature,
         is RevolveRegionFeature,
         is ExtrudeRegionsFeature,

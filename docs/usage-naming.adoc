@@ -25,7 +25,8 @@ OcctKernel.extrudeProfileNamed(profile, 10.0, GenerationSources.profileVertices(
 ----
 
 A revolve about a `RevolveAxisLine` names its edges exactly like a revolve about X or Y. Cones and spheres generate no
-names (like cylinders); choose their edges with selectors (ADR-0107).
+names (like cylinders); choose their edges with selectors (ADR-0107). Sweeps and lofts are not generators either
+(ADR-0108).
 
 A vertex source has `SIDE` images, an edge source (`ProfileEdge`, `SketchEdgeOf`) has `START` and `END` copies. Nothing is
 guessed: a source without an image (a vertex on the axis of a full revolve), a deleted edge or a wrong `expected`
