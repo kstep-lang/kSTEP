@@ -111,13 +111,13 @@ val taller = thicken(box, top, 2.0)
   makes a face vanish: `KSTEP-S-003` (`hello-draft-invalid.kstep.kts`). Feature: `DraftFeature`.
 * *Thicken.* Distance > 0, planar faces; the faces move along their outward normal and their neighbours are extended.
   Feature: `ThickenFeature`.
-* *Tracking.* A name set before a pocket (`TrackedEdges`, `GeneratedEdges` at an earlier generator) is followed through it,
-  because the cut keeps the original edges. A draft or thicken rebuilds every edge, so tracking through them is refused with
-  the reason. The new faces and edges have no persistent names yet.
+* *Tracking.* A name set before a pocket, draft or thicken (`TrackedEdges`, `GeneratedEdges` at an earlier generator) is
+  followed through it (draft and thicken since ADR-0109). Pocket walls and corners have names of their own, see
+  xref:usage-naming.adoc[persistent naming].
 * Limits (measured, ADR-0040): pocket input up to 400 faces, profile up to 1024 points; draft and thicken input up to 200
   faces.
-* Not covered: names for the new faces, a rotated rectangle, pockets that reach the rim, curved faces, negative thickening.
-  See ADR-0040.
+* Not covered: face names, names for the edges of drafted or offset faces, a rotated rectangle, pockets that reach the
+  rim, curved faces, negative thickening. See ADR-0040 and ADR-0109.
 
 `scripts/interop/verify-face-ops-2.sh` re-checks the six example exports with OCCT and FreeCAD (`--spike` runs the
 standalone spike, `--baseline` compares the older examples byte for byte with the previous commit). No new OCCT toolkit is

@@ -8,7 +8,9 @@
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRep_Tool.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepGProp.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
@@ -485,7 +487,7 @@ static void s5() {
                 TopExp::MapShapes(mo.Shape(), TopAbs_FACE, oe);
                 int ident = 0;
                 for (int i = 1; i <= fs.Extent(); ++i) if (oe.FindIndex(fs(i)) > 0) ++ident;
-                std::printf("   offset: faces identical by identity=%d of %d (no Modified API on BRepOffset_MakeOffset)\n", ident, fs.Extent());
+                std::printf("   offset: faces identical by identity=%d of %d (identity only; Modified/Generated/IsDeleted are measured by --g3-naming)\n", ident, fs.Extent());
             }
         }
         BRepOffset_MakeOffset mo;
@@ -512,7 +514,278 @@ static void s5() {
     }
 }
 
-int main() {
+
+// ------------------------------------------------------------------------------------------
+// --g3-naming (ADR-0109): pocket wall/corner/floor provenance, DraftAngle::ModifiedShape and BRepOffset_MakeOffset history.
+// ------------------------------------------------------------------------------------------
+static std::string pt(const gp_Pnt& p) {
+    char b[96];
+    auto z = [](double v) { return std::abs(v) < 5e-7 ? 0.0 : v; };
+    std::snprintf(b, sizeof b, "(%.6g,%.6g,%.6g)", z(p.X()), z(p.Y()), z(p.Z()));
+    return b;
+}
+static std::string edgeText(const TopoDS_Shape& s) {
+    const TopoDS_Edge e = TopoDS::Edge(s);
+    BRepAdaptor_Curve c(e);
+    const double a = c.FirstParameter(), z = c.LastParameter();
+    return pt(c.Value(a)) + "-" + pt(c.Value((a + z) / 2)) + "-" + pt(c.Value(z));
+}
+static TopTools_IndexedMapOfShape mapOf(const TopoDS_Shape& s, TopAbs_ShapeEnum t) {
+    TopTools_IndexedMapOfShape m;
+    TopExp::MapShapes(s, t, m);
+    return m;
+}
+static TopoDS_Shape firstSolid(const TopoDS_Shape& s) {
+    TopExp_Explorer ex(s, TopAbs_SOLID);
+    return ex.More() ? ex.Current() : s;
+}
+static void addUnique(std::vector<int>& v, int i) {
+    for (int k : v) if (k == i) return;
+    v.push_back(i);
+}
+/** Images of `edge` in the result edge map: itself by identity plus maker.Modified. */
+static std::vector<int> imagesOf(BRepBuilderAPI_MakeShape& mk, const TopoDS_Shape& edge, const TopTools_IndexedMapOfShape& res) {
+    std::vector<int> out;
+    if (res.FindIndex(edge) > 0) addUnique(out, res.FindIndex(edge));
+    for (TopTools_ListIteratorOfListOfShape it(mk.Modified(edge)); it.More(); it.Next())
+        if (it.Value().ShapeType() == TopAbs_EDGE && res.FindIndex(it.Value()) > 0) addUnique(out, res.FindIndex(it.Value()));
+    return out;
+}
+static void printImages(const char* label, size_t i, const std::vector<int>& idx, const TopTools_IndexedMapOfShape& res) {
+    std::printf("   %s[%zu]: %zu edge(s)", label, i, idx.size());
+    for (int k : idx) std::printf(" %s", edgeText(res(k)).c_str());
+    std::printf("\n");
+}
+
+static void pocketCase(const char* label, const TopoDS_Shape& body, const std::vector<std::pair<double, double>>& pts, double circleD,
+                       double centreU, double centreV, double depth, bool through, bool print) {
+    const Frame f = frameForFace(body, faceWhere(body, 0, 0, 1));
+    const double margin = 0.06, length = through ? 20 + 2 * margin : depth + margin;
+    std::vector<TopoDS_Shape> vs, es;
+    TopoDS_Face face;
+    bool added = true;
+    TopoDS_Wire wire;
+    if (circleD > 0) {
+        gp_Circ c(gp_Ax2(at(f, centreU, centreV, margin), f.n), circleD / 2.0);
+        BRepBuilderAPI_MakeEdge e(c);
+        es.push_back(e.Edge());
+        wire = BRepBuilderAPI_MakeWire(e.Edge()).Wire();
+    } else {
+        BRepBuilderAPI_MakePolygon poly;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            poly.Add(at(f, pts[i].first, pts[i].second, margin));
+            if (i > 0) { added = added && poly.Added(); es.push_back(poly.Edge()); }
+            vs.push_back(i == 0 ? poly.FirstVertex() : poly.LastVertex());
+        }
+        poly.Close();
+        es.push_back(poly.Edge());
+        wire = poly.Wire();
+    }
+    face = BRepBuilderAPI_MakeFace(wire, Standard_True).Face();
+    const TopTools_IndexedMapOfShape faceEdges = mapOf(face, TopAbs_EDGE), faceVerts = mapOf(face, TopAbs_VERTEX);
+    int sharedE = 0, sharedV = 0;
+    for (auto& e : es) sharedE += faceEdges.Contains(e) ? 1 : 0;
+    for (auto& v : vs) sharedV += faceVerts.Contains(v) ? 1 : 0;
+    BRepPrimAPI_MakePrism prism(face, gp_Vec(f.n) * -length);
+    prism.Build();
+    BRepAlgoAPI_Cut c(body, prism.Shape());
+    const TopoDS_Shape res = firstSolid(c.Shape());
+    const TopTools_IndexedMapOfShape re = mapOf(res, TopAbs_EDGE);
+    // unnamed rebuild of the same tool (PG6)
+    TopoDS_Face face2;
+    if (circleD > 0) {
+        face2 = BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(at(f, centreU, centreV, margin), f.n), circleD / 2.0)).Edge()).Wire(), Standard_True).Face();
+    } else {
+        BRepBuilderAPI_MakePolygon poly;
+        for (auto& p : pts) poly.Add(at(f, p.first, p.second, margin));
+        poly.Close();
+        face2 = BRepBuilderAPI_MakeFace(poly.Wire(), Standard_True).Face();
+    }
+    BRepAlgoAPI_Cut c2(body, BRepPrimAPI_MakePrism(face2, gp_Vec(f.n) * -length).Shape());
+    const TopoDS_Shape res2 = firstSolid(c2.Shape());
+    std::printf("[%s] added=%d edgesRecorded=%zu sharedEdges=%d sharedVerts=%d/%zu V=%.6f F=%d E=%d valid=%d\n", label, added ? 1 : 0,
+                es.size(), sharedE, sharedV, vs.size(), volume(res), count(res, TopAbs_FACE), re.Extent(), BRepCheck_Analyzer(res).IsValid() ? 1 : 0);
+    const TopTools_IndexedMapOfShape re2 = mapOf(res2, TopAbs_EDGE);
+    bool same = re2.Extent() == re.Extent() && volume(res2) == volume(res) && count(res2, TopAbs_FACE) == count(res, TopAbs_FACE);
+    for (int i = 1; same && i <= re.Extent(); ++i) same = edgeText(re(i)) == edgeText(re2(i));
+    std::printf("   PG6 recorded == unrecorded: %d\n", same ? 1 : 0);
+
+    // prism provenance counts and the images in the cut result
+    auto genOne = [&](const TopoDS_Shape& s, TopAbs_ShapeEnum t, TopoDS_Shape& out) {
+        int n = 0;
+        for (TopTools_ListIteratorOfListOfShape it(prism.Generated(s)); it.More(); it.Next())
+            if (it.Value().ShapeType() == t) { out = it.Value(); ++n; }
+        return n;
+    };
+    int badV = 0, badE = 0, badL = 0;
+    for (size_t i = 0; i < vs.size(); ++i) {
+        TopoDS_Shape lateral;
+        if (genOne(vs[i], TopAbs_EDGE, lateral) != 1) { ++badV; continue; }
+        if (print) printImages("PG2 corner", i, imagesOf(c, lateral, re), re);
+    }
+    for (size_t i = 0; i < es.size(); ++i) {
+        TopoDS_Shape lateral;
+        if (genOne(es[i], TopAbs_FACE, lateral) != 1) { ++badE; continue; }
+        std::vector<int> section;
+        for (TopTools_ListIteratorOfListOfShape it(c.Generated(lateral)); it.More(); it.Next())
+            if (it.Value().ShapeType() == TopAbs_EDGE && re.FindIndex(it.Value()) > 0) addUnique(section, re.FindIndex(it.Value()));
+        if (print) printImages("PG3 section", i, section, re);
+        const TopoDS_Shape last = prism.LastShape(es[i]);
+        if (last.IsNull() || last.ShapeType() != TopAbs_EDGE) { ++badL; continue; }
+        if (print) printImages("PG4 floor", i, imagesOf(c, last, re), re);
+    }
+    std::printf("   PG1 corners=%zu badGeneratedVertex=%d profileEdges=%zu badGeneratedEdge=%d badLastShape=%d\n", vs.size(), badV, es.size(), badE, badL);
+}
+
+/** Verdict over all input edges: images must be edges of the result, injective; prints positions when `print`. */
+static void verdict(const char* label, const TopoDS_Shape& in, const std::vector<std::vector<int>>& images,
+                    const TopTools_IndexedMapOfShape& res, bool print) {
+    const TopTools_IndexedMapOfShape ie = mapOf(in, TopAbs_EDGE);
+    std::vector<int> uses(res.Extent() + 1, 0);
+    int one = 0, none = 0, many = 0, dup = 0;
+    for (int i = 0; i < ie.Extent(); ++i) {
+        if (images[i].size() == 1) { ++one; ++uses[images[i][0]]; }
+        else if (images[i].empty()) ++none;
+        else ++many;
+    }
+    for (int u : uses) if (u > 1) ++dup;
+    std::printf("   %s: in=%d out=%d one=%d none=%d many=%d nonInjectiveImages=%d\n", label, ie.Extent(), res.Extent(), one, none, many, dup);
+    if (!print) return;
+    for (int i = 0; i < ie.Extent(); ++i) {
+        std::printf("      e%-2d %s ->", i, edgeText(ie(i + 1)).c_str());
+        for (int k : images[i]) std::printf(" %s%s", edgeText(res(k)).c_str(), BRep_Tool::IsClosed(TopoDS::Edge(res(k))) ? " closed" : "");
+        std::printf("\n");
+    }
+}
+
+static void draftCase(const char* label, const TopoDS_Shape& in, const std::vector<int>& faces, double neutralZ, bool print) {
+    BRepOffsetAPI_DraftAngle da(in);
+    const gp_Dir pull(0, 0, 1);
+    const gp_Pln neutral(gp_Pnt(0, 0, neutralZ), pull);
+    for (int i : faces) {
+        da.Add(faceAt(in, i), pull, 5 * M_PI / 180, neutral);
+        if (!da.AddDone()) { std::printf("[%s] AddDone false\n", label); return; }
+    }
+    da.Build();
+    if (!da.IsDone()) { std::printf("[%s] not done\n", label); return; }
+    const TopoDS_Shape res = firstSolid(da.Shape());
+    const TopTools_IndexedMapOfShape re = mapOf(res, TopAbs_EDGE), ie = mapOf(in, TopAbs_EDGE);
+    std::vector<std::vector<int>> images(ie.Extent());
+    int threw = 0, notEdge = 0, notInResult = 0, mod = 0, gen = 0;
+    auto t0 = std::chrono::steady_clock::now();
+    for (int i = 1; i <= ie.Extent(); ++i) {
+        try {
+            const TopoDS_Shape m = da.ModifiedShape(ie(i));
+            if (m.IsNull() || m.ShapeType() != TopAbs_EDGE) ++notEdge;
+            else if (re.FindIndex(m) <= 0) ++notInResult;
+            else images[i - 1].push_back(re.FindIndex(m));
+        } catch (const Standard_Failure&) { ++threw; }
+    }
+    const double elapsed = ms(t0);
+    for (int i = 1; i <= ie.Extent(); ++i) {
+        mod += da.Modified(ie(i)).Extent();
+        gen += da.Generated(ie(i)).Extent();
+    }
+    std::printf("[%s] V=%.6f F=%d valid=%d ModifiedShape threw=%d notEdge=%d notInResult=%d | Modified=%d Generated=%d (%.2f ms)\n", label,
+                volume(res), count(res, TopAbs_FACE), BRepCheck_Analyzer(res).IsValid() ? 1 : 0, threw, notEdge, notInResult, mod, gen, elapsed);
+    verdict("DG1 ModifiedShape", in, images, re, print);
+}
+
+static void offsetCase(const char* label, const TopoDS_Shape& in, const std::vector<std::pair<int, double>>& faces, bool print) {
+    BRepOffset_MakeOffset mo;
+    mo.Initialize(in, 0.0, Precision::Confusion(), BRepOffset_Skin, Standard_True, Standard_False, GeomAbs_Intersection, Standard_False);
+    for (auto& f : faces) mo.SetOffsetOnFace(faceAt(in, f.first), f.second);
+    mo.MakeOffsetShape();
+    if (!mo.IsDone()) { std::printf("[%s] not done\n", label); return; }
+    const TopoDS_Shape res = firstSolid(mo.Shape());
+    const TopTools_IndexedMapOfShape re = mapOf(res, TopAbs_EDGE), ie = mapOf(in, TopAbs_EDGE);
+    std::vector<std::vector<int>> images(ie.Extent());
+    int identity = 0, mod = 0, gen = 0, del = 0, threw = 0;
+    auto t0 = std::chrono::steady_clock::now();
+    for (int i = 1; i <= ie.Extent(); ++i) {
+        try {
+            const TopoDS_Shape& e = ie(i);
+            if (re.FindIndex(e) > 0) { ++identity; addUnique(images[i - 1], re.FindIndex(e)); }
+            for (TopTools_ListIteratorOfListOfShape it(mo.Modified(e)); it.More(); it.Next()) {
+                ++mod;
+                if (it.Value().ShapeType() == TopAbs_EDGE && re.FindIndex(it.Value()) > 0) addUnique(images[i - 1], re.FindIndex(it.Value()));
+            }
+            for (TopTools_ListIteratorOfListOfShape it(mo.Generated(e)); it.More(); it.Next()) {
+                ++gen;
+                if (it.Value().ShapeType() == TopAbs_EDGE && re.FindIndex(it.Value()) > 0) addUnique(images[i - 1], re.FindIndex(it.Value()));
+            }
+            if (mo.IsDeleted(e)) ++del;
+        } catch (const Standard_Failure&) { ++threw; }
+    }
+    std::printf("[%s] V=%.6f F=%d valid=%d identity=%d Modified=%d Generated=%d IsDeleted=%d threw=%d (%.2f ms)\n", label, volume(res),
+                count(res, TopAbs_FACE), BRepCheck_Analyzer(res).IsValid() ? 1 : 0, identity, mod, gen, del, threw, ms(t0));
+    verdict("TG1 Modified+Generated+identity", in, images, re, print);
+}
+
+static std::vector<int> sideFaces(const TopoDS_Shape& s) {
+    std::vector<int> out;
+    const TopTools_IndexedMapOfShape fs = mapOf(s, TopAbs_FACE);
+    for (int i = 1; i <= fs.Extent(); ++i) {
+        BRepAdaptor_Surface sa(TopoDS::Face(fs(i)));
+        if (sa.GetType() == GeomAbs_Plane && std::abs(sa.Plane().Axis().Direction().Z()) < 0.5) out.push_back(i);
+    }
+    return out;
+}
+static TopoDS_Shape ngon(int sides, double r, double h) {
+    BRepBuilderAPI_MakePolygon p;
+    for (int i = 0; i < sides; ++i) p.Add(gp_Pnt(r * std::cos(2 * M_PI * i / sides), r * std::sin(2 * M_PI * i / sides), 0));
+    p.Close();
+    return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(p.Wire(), Standard_True).Face(), gp_Vec(0, 0, h)).Shape();
+}
+
+static void g3() {
+    std::printf("== G3 naming (OCCT %s)\n", OCC_VERSION_COMPLETE);
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(40, 30, 20).Shape();
+    const std::vector<std::pair<double, double>> sq = {{-5, -5}, {5, -5}, {5, 5}, {-5, 5}};
+    const std::vector<std::pair<double, double>> hexCcw = {{-8, -4}, {0, -8}, {8, -4}, {8, 4}, {0, 8}, {-8, 4}};
+    const std::vector<std::pair<double, double>> ell = {{-8, -8}, {8, -8}, {8, 0}, {0, 0}, {0, 8}, {-8, 8}};
+    std::vector<std::pair<double, double>> cw(ell.rbegin(), ell.rend());
+    for (bool through : {false, true}) {
+        const char* m = through ? "through" : "blind";
+        pocketCase((std::string("rect ") + m).c_str(), box, sq, 0, 0, 0, 5, through, true);
+        pocketCase((std::string("hexagon ccw ") + m).c_str(), box, hexCcw, 0, 0, 0, 5, through, false);
+        pocketCase((std::string("L ccw ") + m).c_str(), box, ell, 0, 0, 0, 5, through, true);
+        pocketCase((std::string("L cw ") + m).c_str(), box, cw, 0, 0, 0, 5, through, true);
+        pocketCase((std::string("circle d8 ") + m).c_str(), box, {}, 8, 0, 0, 5, through, true);
+    }
+    const TopoDS_Shape stepped = firstSolid(BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeBox(gp_Pnt(20, 0, 0), gp_Pnt(40, 30, 5)).Shape()).Shape());
+    {
+        // PG5: the top face centroid of the stepped body is still (20,15,20)
+        pocketCase("PG5 stepped through", stepped, sq, 0, 0, 0, 5, true, true);
+    }
+    const std::vector<int> sides = sideFaces(box);
+    draftCase("draft 4 sides +5 neutral z=0", box, sides, 0, true);
+    draftCase("draft single +X +5 neutral z=0", box, {faceWhere(box, 1, 0, 0)}, 0, true);
+    draftCase("draft 4 sides +5 neutral z=10", box, sides, 10, true);
+    for (int n : {12, 48, 198}) {
+        const TopoDS_Shape p = ngon(n, 100, 20);
+        std::vector<int> s = sideFaces(p);
+        if (s.size() > 64) s.resize(64);
+        if (n == 198) s.resize(1);
+        draftCase(("draft " + std::to_string(n) + "-gon").c_str(), p, s, 0, false);
+    }
+    const int top = faceWhere(box, 0, 0, 1), px = faceWhere(box, 1, 0, 0);
+    offsetCase("offset top +2", box, {{top, 2}}, true);
+    offsetCase("offset top +2 and +X +3", box, {{top, 2}, {px, 3}}, true);
+    const TopoDS_Shape cyl = BRepPrimAPI_MakeCylinder(10, 20).Shape();
+    offsetCase("offset cylinder end +2", cyl, {{faceWhere(cyl, 0, 0, 1), 2}}, true);
+    offsetCase("offset stepped step-face +2", stepped, {{faceWhere(stepped, 0, 0, 1), 2}}, false);
+    for (int n : {198, 398}) {
+        const TopoDS_Shape p = ngon(n, 100, 20);
+        offsetCase(("offset " + std::to_string(n) + "-gon top +2").c_str(), p, {{faceWhere(p, 0, 0, 1), 2}}, false);
+    }
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "--g3-naming") {
+        g3();
+        return 0;
+    }
     s1();
     s2();
     s3();

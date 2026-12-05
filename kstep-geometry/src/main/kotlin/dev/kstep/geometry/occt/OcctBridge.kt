@@ -710,9 +710,50 @@ object OcctBridge {
     ): Long
 
     /**
+     * [nativePocketShapeTracked] plus the profile provenance of ADR-0109 in `outMap[0]` (layout of the derived
+     * generation maps). `queries` are `(0, kind, index)` triples, kind 0 = corner (profile point `index`), 1 = wall
+     * and 2 = floor (profile edge `index`; floor only for a blind pocket).
+     */
+    external fun nativePocketShapeNamed(
+        handle: Long,
+        faceIndex: Int,
+        profileUv: DoubleArray,
+        circleDiameter: Double,
+        circleU: Double,
+        circleV: Double,
+        depth: Double,
+        mode: Int,
+        queries: IntArray,
+        outHistory: Array<IntArray?>,
+        outMap: Array<IntArray?>,
+    ): Long
+
+    /** [nativeDraftShape] plus the one-to-one edge history of ADR-0109 in `outHistory[0]`. */
+    external fun nativeDraftShapeTracked(
+        handle: Long,
+        faces: IntArray,
+        angleDegrees: Double,
+        ox: Double,
+        oy: Double,
+        oz: Double,
+        nx: Double,
+        ny: Double,
+        nz: Double,
+        outHistory: Array<IntArray?>,
+    ): Long
+
+    /** [nativeThickenShape] plus the one-to-one edge history of ADR-0109 in `outHistory[0]`. */
+    external fun nativeThickenShapeTracked(
+        handle: Long,
+        faces: IntArray,
+        distance: Double,
+        outHistory: Array<IntArray?>,
+    ): Long
+
+    /**
      * Drafts the planar faces `faces` by `angleDegrees` (`BRepOffsetAPI_DraftAngle`) about the neutral plane through
      * (`ox`, `oy`, `oz`) perpendicular to the pull direction (`nx`, `ny`, `nz`). A positive angle narrows the
-     * material along the pull direction. No edge history (measured: every edge of the draft is a new edge, ADR-0040).
+     * material along the pull direction. For the edge history see [nativeDraftShapeTracked].
      */
     external fun nativeDraftShape(
         handle: Long,
@@ -728,7 +769,7 @@ object OcctBridge {
 
     /**
      * Pushes the planar faces `faces` outward by `distance` > 0 and extends their neighbours
-     * (`BRepOffset_MakeOffset::SetOffsetOnFace`). No edge history (ADR-0040).
+     * (`BRepOffset_MakeOffset::SetOffsetOnFace`). For the edge history see [nativeThickenShapeTracked].
      */
     external fun nativeThickenShape(
         handle: Long,

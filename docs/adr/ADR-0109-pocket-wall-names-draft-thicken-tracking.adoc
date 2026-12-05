@@ -1,0 +1,102 @@
+= ADR-0109: Pocket wall names; edge tracking through draft and thicken
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle G3). Covers parts of the follow-ups of ADR-0040 and ADR-0041.
+
+== Context
+
+A pocket was not a naming generator, and a draft or thicken ended every edge name. ADR-0040 had measured that
+`Modified` / `IsDeleted` report nothing for a draft. It had not measured `BRepOffsetAPI_DraftAngle::ModifiedShape` or
+the `Generated` / `Modified` / `IsDeleted` methods of `BRepOffset_MakeOffset`, both present in OCCT 7.9.3.
+
+== Spike
+
+`scripts/interop/verify-face-ops-naming.sh --spike` (`spike_face_ops_history.cpp --g3-naming`), OCCT 7.9.3, box
+40 x 30 x 20. Positions of every image are printed and were compared with the expected geometry.
+
+[cols="1,5"]
+|===
+| Gate | Result
+
+| PG1 | `prism.Generated(vertex)` is one edge, `Generated(edge)` one face, `LastShape(edge)` one edge for a rectangle,
+hexagon, concave L (counter-clockwise and clockwise) and circle. `MakePolygon` adds every point; `MakeFace` shares the
+TShapes with the wire (also for a clockwise polygon, so the index follows the profile point).
+| PG2 | Prism corner edge, itself or `cut.Modified`: exactly one edge per corner. Blind: z 15..20; through: z 0..20.
+| PG3 | `cut.Generated(lateral face)`: one edge at z = 20 (blind), two at z = 20 and z = 0 (through).
+| PG4 | The floor edge (`LastShape`, itself or `Modified`) is exactly one edge at z = 15.
+| PG5 | Box minus (20..40, 0..30, 0..5), through pocket across the step: wall 0 has section edges at z = 0, z = 5 and a
+vertical one on the step, so there is no single exit plane. Every corner still has one edge.
+| PG6 | Recording the profile sub-shapes does not change the result: same volume, counts and edge order.
+| DG1 | `draft.ModifiedShape(e)` maps 12 of 12 edges to distinct result edges (four sides +5 degrees about z = 0 and
+z = 10, single +X face, 12- and 48-gon prisms); the edge at (0,0) runs to (1.749773, 1.749773, 20). `Modified` and
+`Generated` report nothing. No exception.
+| TG1 | `offset.Generated(e)` maps every edge one-to-one (top +2; top +2 and +X +3; cylinder end +2 with the seam and
+the closed circles preserved as such; stepped body; 198- and 398-gon prisms). `Modified`, `IsDeleted` and identity
+report nothing. Vertical edges reach z = 22.
+| Time | all edge queries after the operation: draft 48-gon (144 edges) 0.03 ms; offset 198-gon 13 ms and 398-gon
+33 ms including the iteration over 1194 edges.
+|===
+
+All gates passed.
+
+== Decisions
+
+D1:: *A pocket is a generator* (`GeneratorKind.POCKET`). Its sources name the profile, the input of the operation,
+because the tool exists only natively: `PocketCorner(index)` and `PocketWall(index)` (profile edge from point `index` to
+`(index + 1) % n`; a circle has only wall 0 and no corner).
+
+D2:: *Corner order is public contract.* Polygon: the order of the points. Rectangle: 0 = (u-, v-), 1 = (u+, v-),
+2 = (u+, v+), 3 = (u-, v+) in the local frame of the face.
+
+D3:: *Roles.* Corner: `SIDE` (reused, the tool is a sweep). Wall: `SECTION`; `RIM_ENTRY`; `RIM_EXIT` (through only);
+`FLOOR` (blind only; new, appended to `GeneratedRole`).
+
+D4:: *Entry and exit.* An edge is an entry edge when its start, mid and end lie within `1e-6 * max(1, diagonal)` of the
+plane of the pocketed face (read before the cut). All other edges must lie at one depth, else `RIM_ENTRY` and
+`RIM_EXIT` raise an `EdgeNamingException` (as the hole rims do) and `SECTION` stays usable.
+
+D5:: *Strict.* A corner, entry or floor must be exactly one edge. Seam and degenerated edges do not count. Asking a
+blind pocket for `RIM_EXIT` is a naming error. Asking a through pocket for `FLOOR` is an `IllegalArgumentException`.
+Role, depth, profile and index mismatches are refused before any native call.
+
+D6:: *Draft and thicken are followed, but generate nothing* (like mirror and scale, ADR-0036). The draft history uses
+`ModifiedShape`, the thicken history identity, `Modified` and `Generated`. Only images in the edge map of the returned
+solid count. An edge with no image or several is lost (or deleted if OCCT says so); if two edges claim one image, both
+are lost. Nothing is guessed. `GeneratedEdges(featureIndex = draft or thicken)` stays refused.
+
+D7:: *Native.* `nativePocketShapeNamed`, `nativeDraftShapeTracked`, `nativeThickenShapeTracked` share the
+implementation of the unnamed entry points; history and map come from the same maker in the same critical section;
+a `Standard_Failure` of a single history query is caught under the lock; Java arrays are published and the shape is
+registered only after the lock is released. The existing `encodeEdgeHistory` is unchanged.
+
+== Limits and security
+
+At most 1024 sources and 4096 queries (Kotlin and native), maps and histories of at most 2,000,000 ints, 1024 profile
+points, pocket input of at most 400 faces, draft and thicken input of at most 200 faces. The native side validates the
+queries independently of Kotlin and registers nothing on a failure. The decoder validates every count and index and
+closes the shape on error. Messages contain indices, source descriptions (at most 64 characters) and at most 32
+candidates. No new dependency or OCCT toolkit.
+
+== Source compatibility
+
+`GeneratedRole.FLOOR` and the `DerivedGenerationSource` subtypes `PocketCorner` and `PocketWall` are new: exhaustive
+`when` expressions must handle them. kSTEP persists no feature history, so there is no migration.
+
+== Not in this wave
+
+* Edges named after a drafted or offset face, face names (`GeneratedFaces`, `TrackedFaces`).
+* The edges of the pocket floor from a corner, vertices.
+* Rotated or open pockets, pockets on curved faces, draft of non-planar faces, negative thickening.
+
+== Verification
+
+Box 40 x 30 x 20, centred 10 x 10 pocket on top. Rounding the four concave corners with r = 1 adds
+`4 (1 - pi/4) L`: blind 5 gives 23500 + 4.292 = 23504.292 (15 faces), depth 8 gives 23200 + 6.867 = 23206.867.
+Draft 5 degrees: inset 20 tan 5 = 1.749773 (30 tan 5 = 2.624660). Thicken top by 2, then rounding the vertical edges:
+26400 - 4 (1 - pi/4) 22 = 26381.115; by 5: 30000 - 4 (1 - pi/4) 25 = 29978.540.
+
+Tests: `PocketNamingPlanningTest`, `DerivedGenerationDecodeTest`, `NativeCodeContractTest` (no OCCT),
+`OcctPocketNamingTest`, `OcctDraftThickenTrackingTest`. `verify-face-ops-naming.sh --baseline` compares the STEP export
+of the example scripts with the previous commit.

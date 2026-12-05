@@ -139,4 +139,10 @@ class DerivedGenerationDecodeTest :
                 "OperandFaces(1"
             HoleWall.describe() shouldBe "HoleWall"
         }
+
+        "a pocket map (edge images only, face count always 0) decodes" {
+            val images = decodeDerivedGeneration(intArrayOf(2, 1, 3, 0, 2, 0, 4, 0), 2, 5, 6)
+            images.map { it.edges } shouldBe listOf(listOf(3), listOf(0, 4))
+            images.all { it.faces.isEmpty() } shouldBe true
+        }
     })

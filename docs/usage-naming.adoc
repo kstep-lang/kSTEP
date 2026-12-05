@@ -129,3 +129,41 @@ shell is refused before any native call, because there the generated copies are 
 `GeneratedEdges` still filters the result by geometry, but that filter is not persistent.
 `scripts/interop/verify-shell-inner-naming.sh` re-checks the example exports with OCCT and FreeCAD (`--spike` runs the
 measurements behind ADR-0041).
+
+== Pocket walls; following names through draft and thicken (Welle G3)
+
+A pocket is a generator. Its sources name the profile, so a name survives a change of the body, the profile size or the
+depth.
+
+[source,kotlin]
+----
+val corners = (0..3).map { PocketCorner(it) }
+val history = FeatureHistory()
+history.add(BoxFeature(40.0, 30.0, 20.0))
+history.add(
+    PocketFeature(0, SelectFaces(Faces.atMax(Direction3.Z), expected = 1),
+        PocketProfile.Rectangle(10.0, 10.0), PocketDepth.Blind(5.0)),
+)
+history.add(SelectedFilletFeature(1, GeneratedEdges(1, corners, GeneratedRole.SIDE, expected = 4), 1.0))
+// 23504.292, 15 faces
+----
+
+[cols="1,1,3"]
+|===
+| Source | Role | Edges
+
+| `PocketCorner(i)` | `SIDE` | from profile point `i` into the depth
+| `PocketWall(i)` | `SECTION` | all edges where wall `i` meets the body
+| | `RIM_ENTRY` | the edge in the pocketed face
+| | `RIM_EXIT` | through only: the edges where the wall leaves, if they lie in one plane parallel to that face
+| | `FLOOR` | blind only: the edge between the wall and the floor
+|===
+
+Wall `i` runs from point `i` to point `(i + 1) % n`. Polygon points keep their order; the corners of a rectangle are
+0 = (u-, v-), 1 = (u+, v-), 2 = (u+, v+), 3 = (u-, v+). A circle has wall 0 and no corner.
+
+`TrackedEdges` and `GeneratedEdges` of an earlier generator are followed through `DraftFeature` and `ThickenFeature`
+(also `OcctKernel.draftWithHistory` / `thickenWithHistory`). A draft or thicken is not a generator itself.
+
+Nothing is guessed: a stepped exit, an exit asked of a blind pocket, or an edge without a unique image ends in an
+`EdgeNamingException` (`KSTEP-S-011`); `SECTION` stays usable for a stepped exit. See ADR-0109.

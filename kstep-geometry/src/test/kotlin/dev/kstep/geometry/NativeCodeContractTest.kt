@@ -47,6 +47,18 @@ class NativeCodeContractTest :
             }
         }
 
+        "pocket query kinds and the G3 symbols match the native bridge source" {
+            val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
+
+            fun constant(name: String) = Regex("""constexpr int $name = ([0-9]+);""").find(cpp)!!.groupValues[1].toInt()
+            constant("kPocketKindCorner") shouldBe POCKET_KIND_CORNER
+            constant("kPocketKindWall") shouldBe POCKET_KIND_WALL
+            constant("kPocketKindFloor") shouldBe POCKET_KIND_FLOOR
+            listOf("nativePocketShapeNamed", "nativeDraftShapeTracked", "nativeThickenShapeTracked").forEach { name ->
+                cpp.contains("Java_dev_kstep_geometry_occt_OcctBridge_$name(") shouldBe true
+            }
+        }
+
         "sweep and loft constants and symbols match the native bridge source" {
             val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
 

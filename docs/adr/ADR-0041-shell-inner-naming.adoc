@@ -90,4 +90,5 @@ index, so `FeatureIndexRemap`, history and undo/redo needed no change (covered b
 
 * OUTWARD shell: a richer name, for example a direction-neutral `ShellOffsetEdges` (the generated copies are the outer skin).
 * `TrackedFaces` / `GeneratedFaces` (face names; needs an `encodeFaceHistory`).
-* Names for shells that follow a pocket or draft (their face and edge history is not recorded, ADR-0040).
+* Names for shells that follow a pocket or draft (their face and edge history is not recorded, ADR-0040). Covered in
+  part by ADR-0109: edges are followed through a draft or thicken and then a shell.

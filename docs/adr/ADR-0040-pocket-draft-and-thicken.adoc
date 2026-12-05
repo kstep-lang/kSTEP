@@ -208,6 +208,7 @@ or an internal void, an invalid result, an implausible volume change, a draft th
 
 * Names for the pocket walls / floor and the drafted or offset faces (`GeneratedFaces`, `TrackedFaces`): they are new faces
   and need an `encodeFaceHistory`; until then `GeneratedEdges` through these features is refused with a pointer here.
+* (Covered in part by ADR-0109: pocket wall names; edge tracking through draft and thicken.)
 * Rotating a pocket rectangle; pockets on curved faces; a pocket across several faces; open pockets and slots that reach
   the rim (P3).
 * Draft of non-planar faces (the cylinder case works for a pull parallel to the axis but is not generalised), variable

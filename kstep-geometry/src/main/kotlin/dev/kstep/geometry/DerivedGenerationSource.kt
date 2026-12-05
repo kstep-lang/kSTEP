@@ -18,6 +18,8 @@ import dev.kstep.geometry.select.FaceSelector
  * * hole: [HoleWall], [BooleanSection], [OperandFaces] with role [GeneratedRole.SECTION]; [HoleWall] also with
  *   [GeneratedRole.RIM_ENTRY] and [GeneratedRole.RIM_EXIT]
  * * shell (INWARD only, ADR-0041): [ShellInnerEdges], [ShellInnerFaces] with role [GeneratedRole.CAVITY]
+ * * pocket (ADR-0109): [PocketCorner] with role [GeneratedRole.SIDE]; [PocketWall] with [GeneratedRole.SECTION],
+ *   [GeneratedRole.RIM_ENTRY], [GeneratedRole.RIM_EXIT] (through only) and [GeneratedRole.FLOOR] (blind only)
  */
 sealed interface DerivedGenerationSource : GenerationSource
 
@@ -73,3 +75,35 @@ data class ShellInnerEdges(
 data class ShellInnerFaces(
     val selector: FaceSelector,
 ) : DerivedGenerationSource
+
+/**
+ * Profile point [index] of a pocket (ADR-0109). Role SIDE: the edge of the pocket that runs from that point into the
+ * depth. The order is the one of [PocketProfile.Polygon.points]; for a [PocketProfile.Rectangle] it is
+ * 0 = (u-, v-), 1 = (u+, v-), 2 = (u+, v+), 3 = (u-, v+) in the local frame of the face. A circle has no corner.
+ */
+data class PocketCorner(
+    val index: Int,
+) : DerivedGenerationSource {
+    init {
+        require(index in 0 until OcctKernel.MAX_POCKET_PROFILE_POINTS) {
+            "pocket corner index must be within 0 until ${OcctKernel.MAX_POCKET_PROFILE_POINTS}, got $index"
+        }
+    }
+}
+
+/**
+ * The pocket wall swept from profile edge [index], which runs from point [index] to point `(index + 1) % n` (points
+ * as for [PocketCorner]; a circle has only wall 0). Roles: SECTION (all edges where the wall meets the body),
+ * RIM_ENTRY (the one edge in the plane of the pocketed face), RIM_EXIT (through only: the remaining edges, which must
+ * all lie in one plane parallel to that face -- otherwise the name fails and SECTION stays usable) and FLOOR (blind
+ * only: the edge between the wall and the floor).
+ */
+data class PocketWall(
+    val index: Int,
+) : DerivedGenerationSource {
+    init {
+        require(index in 0 until OcctKernel.MAX_POCKET_PROFILE_POINTS) {
+            "pocket wall index must be within 0 until ${OcctKernel.MAX_POCKET_PROFILE_POINTS}, got $index"
+        }
+    }
+}

@@ -16,7 +16,12 @@ internal const val DERIVED_KIND_EDGE = 0
 internal const val DERIVED_KIND_FACE = 1
 
 /** Which family of operation a derived naming request targets. */
-internal enum class DerivedOperation { BLEND, BOOLEAN, HOLE, SHELL }
+internal enum class DerivedOperation { BLEND, BOOLEAN, HOLE, SHELL, POCKET }
+
+/** Kinds of the pocket query triples; hand-synchronized with `kPocketKindCorner/Wall/Floor`. */
+internal const val POCKET_KIND_CORNER = 0
+internal const val POCKET_KIND_WALL = 1
+internal const val POCKET_KIND_FLOOR = 2
 
 /**
  * The `(slot, kind, index)` triples sent to the native side, and the position (in the source list) of the
@@ -239,6 +244,120 @@ internal fun classifyRims(
         }
     }
     return rings.map { it.second }
+}
+
+/**
+ * Splits the [section] edges of one pocket wall (ADR-0109) into (entry, exit) edge indices. Entry edges lie (start,
+ * mid and end) within [tol] of the plane of the pocketed face through [planeOrigin] with the outward [normal]. All
+ * other edges are the exit rim and must lie at one single depth along `-normal`.
+ *
+ * Sampling three points is enough because the section of a pocket wall consists of lines and of conic arcs of the
+ * wall surface, and a wall is a plane or a cylinder along the pocket direction.
+ *
+ * @throws EdgeNamingException if the other edges are not in one plane parallel to the face (a stepped exit or a
+ *   cavity in the way): nothing is guessed, SECTION stays usable.
+ */
+internal fun classifyPocketWall(
+    section: List<EdgeInfo>,
+    planeOrigin: Point3,
+    normal: Direction3,
+    tol: Double,
+): Pair<List<Int>, List<Int>> {
+    val n = normal.unit()
+
+    fun depthOf(p: Point3) = -((p.x - planeOrigin.x) * n.x + (p.y - planeOrigin.y) * n.y + (p.z - planeOrigin.z) * n.z)
+
+    fun depths(e: EdgeInfo) = listOf(depthOf(e.start), depthOf(e.mid), depthOf(e.end))
+    val (entry, rest) = section.partition { e -> depths(e).all { abs(it) <= tol } }
+    val others = rest.flatMap { depths(it) }
+    if (others.isNotEmpty() && others.max() - others.min() > tol) {
+        throw EdgeNamingException(
+            "pocket exit is not one plane (stepped exit or a cavity); use SECTION",
+            null,
+            emptyList(),
+            emptyList(),
+            mapOf("section" to section.map { it.index }),
+            section,
+        )
+    }
+    return entry.map { it.index } to rest.map { it.index }
+}
+
+/** SIDE of a pocket corner and SECTION / RIM_ENTRY / RIM_EXIT / FLOOR of a pocket wall (ADR-0109), strictly. */
+internal fun pocketRoles(
+    owner: Int,
+    source: GenerationSource,
+    queries: DerivedQueries,
+    images: List<DerivedImages>,
+    edgeInfos: List<EdgeInfo>,
+    planeOrigin: Point3,
+    normal: Direction3,
+    through: Boolean,
+    tol: Double,
+): Pair<Map<GeneratedRole, List<Int>>, Map<GeneratedRole, EdgeNamingException>> {
+    val section = java.util.TreeSet<Int>()
+    val floor = java.util.TreeSet<Int>()
+    for (q in 0 until queries.count) {
+        if (queries.owner[q] != owner) continue
+        val usable = images[q].edges.filter { !edgeInfos[it].seam && !edgeInfos[it].degenerated }
+        if (queries.triples[3 * q + 1] == POCKET_KIND_FLOOR) floor.addAll(usable) else section.addAll(usable)
+    }
+
+    fun problem(
+        message: String,
+        found: List<Int>,
+    ) = EdgeNamingException(
+        "${source.describe()}: $message",
+        null,
+        listOf(source),
+        emptyList(),
+        mapOf(source.describe() to found),
+        found.take(EdgeSelection.MAX_LISTED_CANDIDATES).map { edgeInfos[it] },
+    )
+
+    val errors = LinkedHashMap<GeneratedRole, EdgeNamingException>()
+    val all = section.toList()
+    if (source is PocketCorner) {
+        if (all.size != 1) {
+            errors[GeneratedRole.SIDE] = problem("expected exactly one edge from this corner, got $all", all)
+        }
+        return mapOf(GeneratedRole.SIDE to all) to errors
+    }
+    var entry = emptyList<Int>()
+    var exit = emptyList<Int>()
+    try {
+        val split = classifyPocketWall(all.map { edgeInfos[it] }, planeOrigin, normal, tol)
+        entry = split.first
+        exit = split.second
+        if (entry.size != 1) {
+            errors[GeneratedRole.RIM_ENTRY] =
+                problem("expected exactly one edge in the plane of the pocketed face, got $entry", all)
+        }
+        if (through && exit.isEmpty()) {
+            errors[GeneratedRole.RIM_EXIT] = problem("no exit edge", all)
+        }
+    } catch (e: EdgeNamingException) {
+        // As for hole rims (ADR-0034): when the rims cannot be told apart both rim roles fail, SECTION stays.
+        errors[GeneratedRole.RIM_ENTRY] = problem(e.message.orEmpty(), all)
+        errors[GeneratedRole.RIM_EXIT] = problem(e.message.orEmpty(), all)
+    }
+    val floorEdges = floor.toList()
+    if (!through && floorEdges.size != 1) {
+        errors[GeneratedRole.FLOOR] = problem("expected exactly one floor edge, got $floorEdges", floorEdges)
+    }
+    val roles = LinkedHashMap<GeneratedRole, List<Int>>()
+    roles[GeneratedRole.SECTION] = all
+    roles[GeneratedRole.RIM_ENTRY] = entry
+    if (through) {
+        // A through pocket has no floor: the role does not exist (IllegalArgumentException when asked).
+        roles[GeneratedRole.RIM_EXIT] = exit
+    } else {
+        // Like a blind hole: asking a blind pocket for its exit is a naming error, not an empty list.
+        errors[GeneratedRole.RIM_EXIT] = problem("a blind pocket has no exit", all)
+        roles[GeneratedRole.RIM_EXIT] = emptyList()
+        roles[GeneratedRole.FLOOR] = floorEdges
+    }
+    return roles to errors
 }
 
 /** Unit-length check helper for hole directions. */

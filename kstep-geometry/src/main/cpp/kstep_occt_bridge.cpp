@@ -962,6 +962,149 @@ bool encodeDerivedGeneration(
     return true;
 }
 
+// ------------------------------------------------------------------------------------------
+// Welle G3 (ADR-0109): pocket wall / corner / floor provenance and one-to-one history of draft and thicken.
+// The pocket kinds are hand-synchronized with dev.kstep.geometry.POCKET_KIND_*.
+// ------------------------------------------------------------------------------------------
+constexpr int kPocketKindCorner = 0;
+constexpr int kPocketKindWall = 1;
+constexpr int kPocketKindFloor = 2;
+
+/** Reads the `(slot, kind, index)` triples of nativePocketShapeNamed (slot 0, kind 0..2). Runs before the lock. */
+bool readPocketQueries(JNIEnv* env, jintArray queries, const char* fnName, std::vector<DerivedQuery>& out) {
+    const std::string fn(fnName);
+    if (queries == nullptr) {
+        throwJava(env, "java/lang/NullPointerException", fn + ": queries must not be null");
+        return false;
+    }
+    const jsize len = env->GetArrayLength(queries);
+    if (len < 3 || len % 3 != 0 || len / 3 > kMaxDerivedQueries) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            fn + ": queries must hold between 1 and " + std::to_string(kMaxDerivedQueries) + " (slot, kind, index) triples");
+        return false;
+    }
+    std::vector<jint> raw(static_cast<size_t>(len));
+    env->GetIntArrayRegion(queries, 0, len, raw.data());
+    if (env->ExceptionCheck()) return false;
+    out.clear();
+    out.reserve(static_cast<size_t>(len / 3));
+    for (jsize i = 0; i < len; i += 3) {
+        if (raw[i] != 0 || raw[i + 1] < kPocketKindCorner || raw[i + 1] > kPocketKindFloor || raw[i + 2] < 0) {
+            throwJava(env, "java/lang/IllegalArgumentException", fn + ": malformed pocket query #" + std::to_string(i / 3));
+            return false;
+        }
+        out.push_back(DerivedQuery{raw[i], raw[i + 1], raw[i + 2]});
+    }
+    return true;
+}
+
+/** Appends the 0-based index of `shape` in `edges` to `images` if it is an edge of the result and not yet listed. */
+static void addResultEdge(const TopTools_IndexedMapOfShape& edges, const TopoDS_Shape& shape, std::vector<jint>& images) {
+    if (shape.IsNull() || shape.ShapeType() != TopAbs_EDGE) return;
+    const int idx = edges.FindIndex(shape);
+    if (idx <= 0) return;
+    const jint image = static_cast<jint>(idx - 1);
+    for (jint known : images) {
+        if (known == image) return;
+    }
+    images.push_back(image);
+}
+
+/**
+ * Per pocket query the edges of `result` that stem from the profile (ADR-0109). Corner: the prism edge swept from
+ * profile vertex `index`, itself or cut.Modified. Wall: cut.Generated(the prism face swept from profile edge
+ * `index`). Floor: the far copy of profile edge `index` (prism.LastShape), itself or cut.Modified. Same layout as
+ * encodeDerivedGeneration (face count always 0). `profileVertices` / `profileEdges` are the sub-shapes of the tool
+ * profile in profile order. MUST run while g_mutex is held. Returns false beyond kMaxHistoryInts.
+ */
+bool encodePocketGeneration(
+    BRepAlgoAPI_Cut& cut, BRepPrimAPI_MakePrism& prism, const std::vector<TopoDS_Shape>& profileVertices,
+    const std::vector<TopoDS_Shape>& profileEdges, const TopoDS_Shape& result, const std::vector<DerivedQuery>& queries,
+    std::vector<jint>& out) {
+    TopTools_IndexedMapOfShape resultEdges;
+    TopExp::MapShapes(result, TopAbs_EDGE, resultEdges);
+    auto addImages = [&](const TopoDS_Shape& edge, std::vector<jint>& images) {
+        addResultEdge(resultEdges, edge, images);
+        const TopTools_ListOfShape& modified = cut.Modified(edge);
+        for (TopTools_ListIteratorOfListOfShape it(modified); it.More(); it.Next()) addResultEdge(resultEdges, it.Value(), images);
+    };
+    out.clear();
+    out.push_back(static_cast<jint>(queries.size()));
+    for (const DerivedQuery& d : queries) {
+        std::vector<jint> images;
+        const size_t index = static_cast<size_t>(d.index);
+        if (d.kind == kPocketKindFloor) {
+            const TopoDS_Shape last = prism.LastShape(profileEdges.at(index));
+            if (!last.IsNull() && last.ShapeType() == TopAbs_EDGE) addImages(last, images);
+        } else {
+            const bool corner = d.kind != kPocketKindWall;  // floor was handled above
+            // Copied: the maker may reuse the list it returns for the next query.
+            const TopTools_ListOfShape swept = prism.Generated(corner ? profileVertices.at(index) : profileEdges.at(index));
+            for (TopTools_ListIteratorOfListOfShape it(swept); it.More(); it.Next()) {
+                if (corner) {
+                    if (it.Value().ShapeType() == TopAbs_EDGE) addImages(it.Value(), images);
+                } else if (it.Value().ShapeType() == TopAbs_FACE) {
+                    const TopTools_ListOfShape& section = cut.Generated(it.Value());
+                    for (TopTools_ListIteratorOfListOfShape s(section); s.More(); s.Next()) addResultEdge(resultEdges, s.Value(), images);
+                }
+            }
+        }
+        out.push_back(static_cast<jint>(images.size()));
+        for (jint image : images) out.push_back(image);
+        out.push_back(0);  // no face images
+        if (out.size() > kMaxHistoryInts) return false;
+    }
+    return true;
+}
+
+/**
+ * Edge history of an operation that is only trusted when it is strictly one-to-one (draft, thicken; ADR-0109).
+ * `imagesOf(edge, resultEdges, images)` collects the candidate images of one input edge and `deleted(edge)` says
+ * whether the algorithm reports it deleted. Exactly one image is KEPT (the very same edge) or MODIFIED; none is
+ * DELETED or LOST; several are LOST; and if two input edges claim the same image, all of them are LOST -- never
+ * guessed. Same layout as encodeEdgeHistory with one operand. MUST run while g_mutex is held; a Standard_Failure
+ * of a single query makes that edge LOST. Returns false beyond kMaxHistoryInts.
+ */
+template <typename ImagesOf, typename Deleted>
+bool encodeOneToOneHistory(
+    const TopoDS_Shape& input, const TopoDS_Shape& result, ImagesOf imagesOf, Deleted deleted, std::vector<jint>& out) {
+    TopTools_IndexedMapOfShape inputEdges, resultEdges;
+    TopExp::MapShapes(input, TopAbs_EDGE, inputEdges);
+    TopExp::MapShapes(result, TopAbs_EDGE, resultEdges);
+    if (static_cast<size_t>(inputEdges.Extent()) * 3 + 2 > kMaxHistoryInts) return false;
+    std::vector<std::vector<jint>> images(static_cast<size_t>(inputEdges.Extent()));
+    std::vector<int> uses(static_cast<size_t>(resultEdges.Extent()), 0);
+    std::vector<bool> gone(static_cast<size_t>(inputEdges.Extent()), false);
+    for (int i = 1; i <= inputEdges.Extent(); ++i) {
+        std::vector<jint>& own = images[static_cast<size_t>(i - 1)];
+        try {
+            imagesOf(inputEdges(i), resultEdges, own);
+            if (own.empty()) gone[static_cast<size_t>(i - 1)] = deleted(inputEdges(i));
+        } catch (const Standard_Failure&) {
+            own.clear();
+        }
+        for (jint image : own) ++uses[static_cast<size_t>(image)];
+    }
+    out.clear();
+    out.push_back(1);
+    out.push_back(static_cast<jint>(inputEdges.Extent()));
+    for (int i = 1; i <= inputEdges.Extent(); ++i) {
+        const std::vector<jint>& own = images[static_cast<size_t>(i - 1)];
+        const bool unique = own.size() == 1 && uses[static_cast<size_t>(own[0])] == 1;
+        if (unique) {
+            out.push_back(resultEdges(own[0] + 1).IsSame(inputEdges(i)) ? kFateKept : kFateModified);
+            out.push_back(1);
+            out.push_back(own[0]);
+        } else {
+            out.push_back(own.empty() && gone[static_cast<size_t>(i - 1)] ? kFateDeleted : kFateLost);
+            out.push_back(0);
+        }
+        if (out.size() > kMaxHistoryInts) return false;
+    }
+    return true;
+}
+
 /** One parsed sketch-region loop; samples are a polygon approximation used for orientation/axis checks. */
 struct RegionLoop {
     TopoDS_Wire wire;
@@ -6796,7 +6939,8 @@ static bool q2SelfIntersects(const std::vector<double>& uv) {
 
 static jlong pocketShapeImpl(
     JNIEnv* env, jlong handle, jint faceIndex, jdoubleArray profileUv, jdouble circleDiameter, jdouble circleU,
-    jdouble circleV, jdouble depth, jint mode, const char* fn, jobjectArray outHistory) {
+    jdouble circleV, jdouble depth, jint mode, const char* fn, jobjectArray outHistory,
+    const std::vector<DerivedQuery>* pocketQueries = nullptr, jobjectArray outMap = nullptr) {
     const std::string name(fn);
     if (mode != kPocketBlind && mode != kPocketThrough) {
         throwJava(env, "java/lang/IllegalArgumentException", name + ": mode must be 0 (blind) or 1 (through), got " + std::to_string(mode));
@@ -6857,10 +7001,24 @@ static jlong pocketShapeImpl(
         throwJava(env, "java/lang/IllegalArgumentException", name + ": face index must not be negative, got " + std::to_string(faceIndex));
         return 0;
     }
+    // Welle G3: a query names a point (corner) or an edge (wall, floor) of the profile, whose count is known here.
+    const size_t profileEdgeCount = circle ? 1 : uv.size() / 2;
+    const size_t profileVertexCount = circle ? 0 : uv.size() / 2;
+    if (pocketQueries != nullptr) {
+        for (size_t q = 0; q < pocketQueries->size(); ++q) {
+            const DerivedQuery& d = (*pocketQueries)[q];
+            const size_t limit = d.kind == kPocketKindCorner ? profileVertexCount : profileEdgeCount;
+            if (static_cast<size_t>(d.index) >= limit || (d.kind == kPocketKindFloor && mode != kPocketBlind)) {
+                throwJava(env, "java/lang/IllegalArgumentException", name + ": pocket query #" + std::to_string(q) + " does not fit the profile or depth");
+                return 0;
+            }
+        }
+    }
     try {
         OpFailure fail;
         bool unknownHandle = false;
         std::vector<jint> history;
+        std::vector<jint> map;
         TopoDS_Shape result;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
@@ -6907,11 +7065,15 @@ static jlong pocketShapeImpl(
                 }
                 if (fail.cls == nullptr) {
                     const TopoDS_Face target = TopoDS::Face(faces(faceIndex + 1));
-                    auto buildProfileFace = [&](double w, TopoDS_Face& out) -> bool {
+                    // Sub-shapes of the TOOL profile in profile order (only filled for a named pocket); read-only
+                    // bookkeeping, the build calls are the same with and without it.
+                    std::vector<TopoDS_Shape> profileVertices, profileEdges;
+                    auto buildProfileFace = [&](double w, TopoDS_Face& out, bool record = false) -> bool {
                         if (circle) {
                             gp_Circ c(gp_Ax2(q2At(frame, circleU, circleV, w), frame.n), circleDiameter / 2.0);
                             BRepBuilderAPI_MakeEdge e(c);
                             if (!e.IsDone()) return false;
+                            if (record) profileEdges.push_back(e.Edge());
                             BRepBuilderAPI_MakeWire wire(e.Edge());
                             if (!wire.IsDone()) return false;
                             BRepBuilderAPI_MakeFace f(wire.Wire(), Standard_True);
@@ -6920,9 +7082,18 @@ static jlong pocketShapeImpl(
                             return true;
                         }
                         BRepBuilderAPI_MakePolygon poly;
-                        for (size_t i = 0; i < uv.size() / 2; ++i) poly.Add(q2At(frame, uv[2 * i], uv[2 * i + 1], w));
+                        for (size_t i = 0; i < uv.size() / 2; ++i) {
+                            poly.Add(q2At(frame, uv[2 * i], uv[2 * i + 1], w));
+                            if (!record) continue;
+                            if (i > 0) {
+                                if (!poly.Added()) return false;  // MakePolygon skips coincident points silently
+                                profileEdges.push_back(poly.Edge());
+                            }
+                            profileVertices.push_back(i == 0 ? poly.FirstVertex() : poly.LastVertex());
+                        }
                         poly.Close();
                         if (!poly.IsDone()) return false;
+                        if (record) profileEdges.push_back(poly.Edge());
                         BRepBuilderAPI_MakeFace f(poly.Wire(), Standard_True);
                         if (!f.IsDone()) return false;
                         out = f.Face();
@@ -6967,8 +7138,12 @@ static jlong pocketShapeImpl(
                             }
                         }
                         TopoDS_Face toolFace;
-                        if (fail.cls == nullptr && !buildProfileFace(margin, toolFace)) {
+                        if (fail.cls == nullptr && !buildProfileFace(margin, toolFace, pocketQueries != nullptr)) {
                             failOp(fail, "java/lang/IllegalStateException", name + ": could not build the tool profile");
+                        }
+                        if (fail.cls == nullptr && pocketQueries != nullptr &&
+                            (profileEdges.size() != profileEdgeCount || profileVertices.size() != profileVertexCount)) {
+                            failOp(fail, "java/lang/IllegalStateException", name + ": the tool profile lost a point or an edge");
                         }
                         if (fail.cls == nullptr) {
                             const double length = mode == kPocketBlind ? depth + margin : extent + 2.0 * margin;
@@ -7010,6 +7185,9 @@ static jlong pocketShapeImpl(
                                             failOp(fail, "java/lang/IllegalStateException", name + ": implausible removed volume " + std::to_string(removed));
                                         } else if (outHistory != nullptr && !encodeEdgeHistory(cut, {shape}, result, history)) {
                                             failOp(fail, "java/lang/IllegalArgumentException", name + ": edge history exceeds the size limit");
+                                        } else if (pocketQueries != nullptr &&
+                                                   !encodePocketGeneration(cut, prism, profileVertices, profileEdges, result, *pocketQueries, map)) {
+                                            failOp(fail, "java/lang/IllegalArgumentException", name + ": generation map exceeds the size limit");
                                         }
                                     }
                                 }
@@ -7028,6 +7206,7 @@ static jlong pocketShapeImpl(
             return 0;
         }
         if (outHistory != nullptr && !publishHistory(env, outHistory, history)) return 0;
+        if (outMap != nullptr && !publishHistory(env, outMap, map)) return 0;
         return registerShape(std::move(result));
     } catch (const Standard_Failure& e) {
         throwJava(env, "java/lang/IllegalStateException", name + ": OCCT error: " + e.GetMessageString());
@@ -7052,6 +7231,18 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativePocketShapeTracked(
     jdouble circleU, jdouble circleV, jdouble depth, jint mode, jobjectArray outHistory) {
     if (!checkHistoryHolder(env, outHistory, "nativePocketShapeTracked")) return 0;
     return pocketShapeImpl(env, handle, faceIndex, profileUv, circleDiameter, circleU, circleV, depth, mode, "nativePocketShapeTracked", outHistory);
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativePocketShapeNamed(
+    JNIEnv* env, jobject /*self*/, jlong handle, jint faceIndex, jdoubleArray profileUv, jdouble circleDiameter,
+    jdouble circleU, jdouble circleV, jdouble depth, jint mode, jintArray queries, jobjectArray outHistory,
+    jobjectArray outMap) {
+    const char* fn = "nativePocketShapeNamed";
+    if (!checkHistoryHolder(env, outHistory, fn) || !checkHistoryHolder(env, outMap, fn)) return 0;
+    std::vector<DerivedQuery> parsed;
+    if (!readPocketQueries(env, queries, fn, parsed)) return 0;
+    return pocketShapeImpl(env, handle, faceIndex, profileUv, circleDiameter, circleU, circleV, depth, mode, fn, outHistory, &parsed, outMap);
 }
 
 /** Reads and validates a list of 0-based face indices; returns false with a pending Java exception. */
@@ -7080,11 +7271,10 @@ static const char* q2DraftStatusName(Draft_ErrorStatus s) {
     return "Unknown";
 }
 
-JNIEXPORT jlong JNICALL
-Java_dev_kstep_geometry_occt_OcctBridge_nativeDraftShape(
-    JNIEnv* env, jobject /*self*/, jlong handle, jintArray faces, jdouble angleDeg, jdouble ox, jdouble oy, jdouble oz,
-    jdouble nx, jdouble ny, jdouble nz) {
-    const std::string name("nativeDraftShape");
+static jlong draftShapeImpl(
+    JNIEnv* env, jlong handle, jintArray faces, jdouble angleDeg, jdouble ox, jdouble oy, jdouble oz, jdouble nx,
+    jdouble ny, jdouble nz, const char* fn, jobjectArray outHistory) {
+    const std::string name(fn);
     std::vector<jint> idx;
     if (!q2ReadFaces(env, faces, kMaxDraftFaces, name, idx)) return 0;
     if (!std::isfinite(angleDeg) || std::abs(angleDeg) < kMinDraftAngleDeg || !(std::abs(angleDeg) < kMaxDraftAngleDeg)) {
@@ -7115,6 +7305,7 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeDraftShape(
     try {
         OpFailure fail;
         bool unknownHandle = false;
+        std::vector<jint> history;
         TopoDS_Shape result;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
@@ -7207,6 +7398,18 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeDraftShape(
                                         failOp(fail, "java/lang/IllegalStateException", name + ": OCCT drafted the wrong way (volume change contradicts the angle sign)");
                                     }
                                 }
+                                if (fail.cls == nullptr && outHistory != nullptr) {
+                                    // ADR-0109 (spike DG1): Modified/Generated report nothing here, ModifiedShape does.
+                                    const bool encoded = encodeOneToOneHistory(
+                                        *shape, result,
+                                        [&](const TopoDS_Shape& edge, const TopTools_IndexedMapOfShape& out, std::vector<jint>& images) {
+                                            addResultEdge(out, draft.ModifiedShape(edge), images);
+                                        },
+                                        [](const TopoDS_Shape&) { return false; }, history);
+                                    if (!encoded) {
+                                        failOp(fail, "java/lang/IllegalArgumentException", name + ": edge history exceeds the size limit");
+                                    }
+                                }
                             }
                         }
                     }
@@ -7221,6 +7424,7 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeDraftShape(
             throwJava(env, fail.cls, fail.msg);
             return 0;
         }
+        if (outHistory != nullptr && !publishHistory(env, outHistory, history)) return 0;
         return registerShape(std::move(result));
     } catch (const Standard_Failure& e) {
         throwJava(env, "java/lang/IllegalStateException", name + ": OCCT error: " + e.GetMessageString());
@@ -7233,9 +7437,23 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeDraftShape(
 }
 
 JNIEXPORT jlong JNICALL
-Java_dev_kstep_geometry_occt_OcctBridge_nativeThickenShape(
-    JNIEnv* env, jobject /*self*/, jlong handle, jintArray faces, jdouble distance) {
-    const std::string name("nativeThickenShape");
+Java_dev_kstep_geometry_occt_OcctBridge_nativeDraftShape(
+    JNIEnv* env, jobject /*self*/, jlong handle, jintArray faces, jdouble angleDeg, jdouble ox, jdouble oy, jdouble oz,
+    jdouble nx, jdouble ny, jdouble nz) {
+    return draftShapeImpl(env, handle, faces, angleDeg, ox, oy, oz, nx, ny, nz, "nativeDraftShape", nullptr);
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeDraftShapeTracked(
+    JNIEnv* env, jobject /*self*/, jlong handle, jintArray faces, jdouble angleDeg, jdouble ox, jdouble oy, jdouble oz,
+    jdouble nx, jdouble ny, jdouble nz, jobjectArray outHistory) {
+    if (!checkHistoryHolder(env, outHistory, "nativeDraftShapeTracked")) return 0;
+    return draftShapeImpl(env, handle, faces, angleDeg, ox, oy, oz, nx, ny, nz, "nativeDraftShapeTracked", outHistory);
+}
+
+static jlong thickenShapeImpl(
+    JNIEnv* env, jlong handle, jintArray faces, jdouble distance, const char* fn, jobjectArray outHistory) {
+    const std::string name(fn);
     std::vector<jint> idx;
     if (!q2ReadFaces(env, faces, kMaxThickenFaces, name, idx)) return 0;
     if (!std::isfinite(distance) || distance < kMinDimension || distance > kMaxDimension) {
@@ -7255,6 +7473,7 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeThickenShape(
     try {
         OpFailure fail;
         bool unknownHandle = false;
+        std::vector<jint> history;
         TopoDS_Shape result;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
@@ -7314,6 +7533,21 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeThickenShape(
                             } else if (!(grown > 1e-12 * v0) || grown > total.Mass() * distance * (1.0 + 1e-3) + 1e-6) {
                                 failOp(fail, "java/lang/IllegalStateException", name + ": implausible volume change " + std::to_string(grown) + " (outward offset expected, at most area * distance)");
                             }
+                            if (fail.cls == nullptr && outHistory != nullptr) {
+                                // ADR-0109 (spike TG1): the offset reports edge images through Generated().
+                                const bool encoded = encodeOneToOneHistory(
+                                    *shape, result,
+                                    [&](const TopoDS_Shape& edge, const TopTools_IndexedMapOfShape& out, std::vector<jint>& images) {
+                                        addResultEdge(out, edge, images);
+                                        // Each list is consumed before the next query: the maker may reuse it.
+                                        for (TopTools_ListIteratorOfListOfShape it(offset.Modified(edge)); it.More(); it.Next()) addResultEdge(out, it.Value(), images);
+                                        for (TopTools_ListIteratorOfListOfShape it(offset.Generated(edge)); it.More(); it.Next()) addResultEdge(out, it.Value(), images);
+                                    },
+                                    [&](const TopoDS_Shape& edge) { return static_cast<bool>(offset.IsDeleted(edge)); }, history);
+                                if (!encoded) {
+                                    failOp(fail, "java/lang/IllegalArgumentException", name + ": edge history exceeds the size limit");
+                                }
+                            }
                         }
                     }
                 }
@@ -7327,6 +7561,7 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeThickenShape(
             throwJava(env, fail.cls, fail.msg);
             return 0;
         }
+        if (outHistory != nullptr && !publishHistory(env, outHistory, history)) return 0;
         return registerShape(std::move(result));
     } catch (const Standard_Failure& e) {
         throwJava(env, "java/lang/IllegalStateException", name + ": OCCT error: " + e.GetMessageString());
@@ -7338,5 +7573,17 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeThickenShape(
     return 0;
 }
 
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeThickenShape(
+    JNIEnv* env, jobject /*self*/, jlong handle, jintArray faces, jdouble distance) {
+    return thickenShapeImpl(env, handle, faces, distance, "nativeThickenShape", nullptr);
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeThickenShapeTracked(
+    JNIEnv* env, jobject /*self*/, jlong handle, jintArray faces, jdouble distance, jobjectArray outHistory) {
+    if (!checkHistoryHolder(env, outHistory, "nativeThickenShapeTracked")) return 0;
+    return thickenShapeImpl(env, handle, faces, distance, "nativeThickenShapeTracked", outHistory);
+}
 
 }  // extern "C"

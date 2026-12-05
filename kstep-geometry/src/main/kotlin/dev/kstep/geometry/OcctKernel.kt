@@ -1490,6 +1490,155 @@ object OcctKernel {
         return trackedResult(handle, holder, listOf(shape))
     }
 
+    /**
+     * [pocketWithHistory] plus a [GenerationMap] for [sources] ([PocketCorner], [PocketWall]; ADR-0109), both read
+     * from the maker of the same cut. The sources name the profile, so a name keeps its meaning when the body or the
+     * profile dimensions change. The solid is the one [pocket] returns, with the same edge and face indices.
+     *
+     * Role errors (an ambiguous exit, a corner with several images) are raised when that role is asked for.
+     *
+     * @throws IllegalArgumentException as [pocket], and for foreign, duplicate or more than [MAX_NAMING_SOURCES]
+     *   sources, a source index beyond the profile or a [PocketCorner] on a circle.
+     */
+    fun pocketNamed(
+        shape: OcctShape,
+        faceIndex: Int,
+        profile: PocketProfile,
+        depth: PocketDepth,
+        sources: List<GenerationSource>,
+    ): DerivedNamedShape {
+        requirePocketArguments(faceIndex, profile, depth)
+        requireDerivedSources(sources, DerivedOperation.POCKET)
+        requirePocketSourcesFit(profile, depth, sources, null)
+        requireAvailable()
+        requirePocketOperand(shape, faceIndex)
+        val args = PocketNativeArgs.of(profile, depth)
+        val queries = pocketQueries(depth, sources)
+        // Read before the cut: the entry plane of RIM_ENTRY / RIM_EXIT is the plane of the pocketed face.
+        val face = shape.faces[faceIndex]
+        val geometry =
+            PocketGeometry(
+                face.centroid,
+                checkNotNull(face.normal) { "planar face $faceIndex has no normal" },
+                depth is PocketDepth.Through,
+            )
+        val history = arrayOfNulls<IntArray>(1)
+        val map = arrayOfNulls<IntArray>(1)
+        val handle =
+            shape.withHandle { h ->
+                try {
+                    OcctBridge.nativePocketShapeNamed(
+                        h,
+                        faceIndex,
+                        args.uv,
+                        args.diameter,
+                        args.circleU,
+                        args.circleV,
+                        args.depth,
+                        args.mode,
+                        queries.triples,
+                        history,
+                        map,
+                    )
+                } catch (e: IllegalArgumentException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to cut the pocket ($profile, $depth)", e)
+                }
+            }
+        return derivedResult(
+            handle,
+            history,
+            map,
+            listOf(shape),
+            queries,
+            sources,
+            DerivedOperation.POCKET,
+            null,
+            geometry,
+        )
+    }
+
+    /** [pocketNamed] on the one planar face [face] resolves to. */
+    fun pocketNamed(
+        shape: OcctShape,
+        face: FaceSelector,
+        profile: PocketProfile,
+        depth: PocketDepth,
+        sources: List<GenerationSource>,
+        tolerance: SelectionTolerance = SelectionTolerance(),
+    ): DerivedNamedShape = pocketNamed(shape, selectFaces(shape, face, 1, tolerance).single(), profile, depth, sources)
+
+    /**
+     * The structural rules of the pocket sources, shared with the feature tracking plan: indices within the profile
+     * (a circle has no corner and only wall 0), FLOOR only for a blind and RIM_EXIT only for a through pocket, SIDE
+     * only for corners. [role] is null when no role has been chosen yet.
+     */
+    internal fun requirePocketSourcesFit(
+        profile: PocketProfile,
+        depth: PocketDepth,
+        sources: List<GenerationSource>,
+        role: GeneratedRole?,
+    ) {
+        val corners =
+            when (profile) {
+                is PocketProfile.Rectangle -> 4
+                is PocketProfile.Polygon -> profile.points.size
+                is PocketProfile.Circle -> 0
+            }
+        val walls = if (profile is PocketProfile.Circle) 1 else corners
+        sources.forEach { source ->
+            when (source) {
+                is PocketCorner ->
+                    require(source.index < corners) {
+                        "${source.describe()} does not exist: the pocket profile has $corners corners"
+                    }
+                is PocketWall ->
+                    require(source.index < walls) {
+                        "${source.describe()} does not exist: the pocket profile has $walls walls"
+                    }
+                else -> require(false) { "${source.describe()} does not fit a pocket" }
+            }
+        }
+        if (role == null) return
+        val fits =
+            when (role) {
+                GeneratedRole.SIDE -> sources.all { it is PocketCorner }
+                GeneratedRole.SECTION, GeneratedRole.RIM_ENTRY -> sources.all { it is PocketWall }
+                GeneratedRole.RIM_EXIT -> depth is PocketDepth.Through && sources.all { it is PocketWall }
+                GeneratedRole.FLOOR -> depth is PocketDepth.Blind && sources.all { it is PocketWall }
+                else -> false
+            }
+        require(fits) {
+            "a pocket does not support role $role for these sources and this depth: SIDE needs PocketCorner; " +
+                "SECTION, RIM_ENTRY, RIM_EXIT (through only) and FLOOR (blind only) need PocketWall"
+        }
+    }
+
+    private fun pocketQueries(
+        depth: PocketDepth,
+        sources: List<GenerationSource>,
+    ): DerivedQueries {
+        val b = DerivedQueryBuilder()
+        sources.forEachIndexed { i, source ->
+            when (source) {
+                is PocketCorner -> b.add(i, 0, POCKET_KIND_CORNER, source.index)
+                is PocketWall -> {
+                    b.add(i, 0, POCKET_KIND_WALL, source.index)
+                    if (depth is PocketDepth.Blind) b.add(i, 0, POCKET_KIND_FLOOR, source.index)
+                }
+                else -> error("unreachable: ${source.describe()} was validated")
+            }
+        }
+        return b.build()
+    }
+
+    private class PocketGeometry(
+        val planeOrigin: Point3,
+        val normal: Direction3,
+        val through: Boolean,
+    )
+
     /** The profile as the flat arrays the bridge takes: either a polygon `uv` or a circle. */
     private class PocketNativeArgs(
         val uv: DoubleArray,
@@ -1612,7 +1761,7 @@ object OcctKernel {
      * Drafts (tapers) the planar faces [faceIndices] of [shape] by [angleDegrees] about [neutral]
      * (`BRepOffsetAPI_DraftAngle`). A positive angle narrows the material along the pull direction of [neutral]
      * (the faces lean INTO the material), a negative angle widens it. The faces keep their size on the neutral plane.
-     * No edge history is offered: every edge of a draft is a new edge (ADR-0040).
+     * Every edge of the result is a new edge; use [draftWithHistory] to follow edges through it (ADR-0109).
      *
      * @throws IllegalArgumentException if [faceIndices] is empty, has more than [MAX_DRAFT_FACES] entries, a negative
      *   or duplicate index, an index beyond the faces of [shape], or a face that is not planar; if [angleDegrees] is
@@ -1662,6 +1811,36 @@ object OcctKernel {
         tolerance: SelectionTolerance = SelectionTolerance(),
     ): OcctShape = draft(shape, selectFaces(shape, faces, expected, tolerance), angleDegrees, neutral)
 
+    /**
+     * [draft] that also returns the [EdgeHistory] (ADR-0109): every edge is followed to its one image
+     * (`ModifiedShape`); an edge without a unique image is LOST, never guessed.
+     */
+    fun draftWithHistory(
+        shape: OcctShape,
+        faceIndices: Collection<Int>,
+        angleDegrees: Double,
+        neutral: NeutralPlane,
+    ): TrackedShape {
+        requireDraftArguments(faceIndices, angleDegrees, neutral)
+        requireAvailable()
+        requireFaceOperand(shape, faceIndices, "draft", MAX_DRAFT_INPUT_FACES)
+        val indices = faceIndices.toIntArray()
+        val o = neutral.origin
+        val d = neutral.pullDirection
+        val holder = arrayOfNulls<IntArray>(1)
+        val handle =
+            shape.withHandle { h ->
+                try {
+                    OcctBridge.nativeDraftShapeTracked(h, indices, angleDegrees, o.x, o.y, o.z, d.x, d.y, d.z, holder)
+                } catch (e: IllegalArgumentException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to draft shape (angle $angleDegrees degrees)", e)
+                }
+            }
+        return trackedResult(handle, holder, listOf(shape))
+    }
+
     /** The scalar rules of [draft], checked before any native call. */
     private fun requireDraftArguments(
         faceIndices: Collection<Int>,
@@ -1683,8 +1862,8 @@ object OcctKernel {
     /**
      * Pushes the planar faces [faceIndices] of [shape] outward by [distance] and extends their neighbours
      * (OCCT: `BRepOffset_MakeOffset` with a per-face offset). With a distance of 2 the top of a 40 x 30 x 20 box
-     * moves to z = 22 and the volume grows by 40 * 30 * 2. The distance is always positive. No edge history is
-     * offered: the algorithm rebuilds every face (ADR-0040).
+     * moves to z = 22 and the volume grows by 40 * 30 * 2. The distance is always positive. The algorithm rebuilds
+     * every face; use [thickenWithHistory] to follow edges through it (ADR-0109).
      *
      * @throws IllegalArgumentException if [faceIndices] is empty, has more than [MAX_THICKEN_FACES] entries, a negative
      *   or duplicate index, an index beyond the faces of [shape] or a face that is not planar; if [distance] is not
@@ -1699,11 +1878,7 @@ object OcctKernel {
         faceIndices: Collection<Int>,
         distance: Double,
     ): OcctShape {
-        require(distance.isFinite()) { "thicken distance must be finite, got $distance" }
-        require(distance in MIN_DIMENSION..MAX_DIMENSION) {
-            "thicken distance must be within [$MIN_DIMENSION, $MAX_DIMENSION], got $distance"
-        }
-        requireFaceIndexList(faceIndices, "thicken", MAX_THICKEN_FACES)
+        requireThickenArguments(faceIndices, distance)
         requireAvailable()
         requireFaceOperand(shape, faceIndices, "thicken", MAX_THICKEN_INPUT_FACES)
         val indices = faceIndices.toIntArray()
@@ -1718,6 +1893,45 @@ object OcctKernel {
                 }
             }
         return OcctShape(handle)
+    }
+
+    /**
+     * [thicken] that also returns the [EdgeHistory] (ADR-0109): every edge is followed to its one image
+     * (`BRepOffset_MakeOffset::Generated`); an edge without a unique image is LOST, never guessed.
+     */
+    fun thickenWithHistory(
+        shape: OcctShape,
+        faceIndices: Collection<Int>,
+        distance: Double,
+    ): TrackedShape {
+        requireThickenArguments(faceIndices, distance)
+        requireAvailable()
+        requireFaceOperand(shape, faceIndices, "thicken", MAX_THICKEN_INPUT_FACES)
+        val indices = faceIndices.toIntArray()
+        val holder = arrayOfNulls<IntArray>(1)
+        val handle =
+            shape.withHandle { h ->
+                try {
+                    OcctBridge.nativeThickenShapeTracked(h, indices, distance, holder)
+                } catch (e: IllegalArgumentException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to thicken shape (distance $distance)", e)
+                }
+            }
+        return trackedResult(handle, holder, listOf(shape))
+    }
+
+    /** The scalar rules of [thicken], checked before any native call. */
+    private fun requireThickenArguments(
+        faceIndices: Collection<Int>,
+        distance: Double,
+    ) {
+        require(distance.isFinite()) { "thicken distance must be finite, got $distance" }
+        require(distance in MIN_DIMENSION..MAX_DIMENSION) {
+            "thicken distance must be within [$MIN_DIMENSION, $MAX_DIMENSION], got $distance"
+        }
+        requireFaceIndexList(faceIndices, "thicken", MAX_THICKEN_FACES)
     }
 
     /** [thicken] on the faces [faces] resolves to (see [selectFaces]). */
@@ -2518,18 +2732,18 @@ object OcctKernel {
         sources.forEach { source ->
             require(source is DerivedGenerationSource) {
                 "${source.describe()} is a profile source; a ${operationName(operation)} takes only " +
-                    "BlendedEdges, OperandEdges, OperandFaces, BooleanSection, HoleWall, ShellInnerEdges or " +
-                    "ShellInnerFaces"
+                    "BlendedEdges, OperandEdges, OperandFaces, BooleanSection, HoleWall, ShellInnerEdges, " +
+                    "ShellInnerFaces, PocketCorner or PocketWall"
             }
             val fits =
                 when (source) {
                     BlendedEdges -> operation == DerivedOperation.BLEND
                     is OperandEdges -> operation == DerivedOperation.BLEND && source.operand == 0
                     is OperandFaces ->
-                        operation != DerivedOperation.BLEND &&
-                            operation != DerivedOperation.SHELL &&
+                        (operation == DerivedOperation.BOOLEAN || operation == DerivedOperation.HOLE) &&
                             source.operand in 0..1
-                    BooleanSection -> operation != DerivedOperation.BLEND && operation != DerivedOperation.SHELL
+                    BooleanSection -> operation == DerivedOperation.BOOLEAN || operation == DerivedOperation.HOLE
+                    is PocketCorner, is PocketWall -> operation == DerivedOperation.POCKET
                     HoleWall -> operation == DerivedOperation.HOLE
                     is ShellInnerEdges, is ShellInnerFaces -> operation == DerivedOperation.SHELL
                 }
@@ -2553,6 +2767,7 @@ object OcctKernel {
             DerivedOperation.BOOLEAN -> "boolean"
             DerivedOperation.HOLE -> "hole"
             DerivedOperation.SHELL -> "shell"
+            DerivedOperation.POCKET -> "pocket"
         }
 
     private fun blendQueries(
@@ -2703,6 +2918,7 @@ object OcctKernel {
         sources: List<GenerationSource>,
         operation: DerivedOperation,
         hole: HoleGeometry?,
+        pocket: PocketGeometry? = null,
     ): DerivedNamedShape {
         val shape = OcctShape(handle)
         try {
@@ -2711,7 +2927,7 @@ object OcctKernel {
             val topology = shape.topology
             val history = decodeEdgeHistory(rawHistory, operands.map { it.topology.edges }, topology.edges)
             val images = decodeDerivedGeneration(rawMap, queries.count, topology.edges, topology.faces)
-            val (derived, roleErrors) = derivedMap(sources, queries, images, shape, operation, hole)
+            val (derived, roleErrors) = derivedMap(sources, queries, images, shape, operation, hole, pocket)
             return DerivedNamedShape(shape, history, GenerationMap(emptyMap(), derived, roleErrors))
         } catch (e: Throwable) {
             shape.close()
@@ -2726,6 +2942,7 @@ object OcctKernel {
         shape: OcctShape,
         operation: DerivedOperation,
         hole: HoleGeometry?,
+        pocket: PocketGeometry?,
     ): Pair<
         Map<GenerationSource, Map<GeneratedRole, List<Int>>>,
         Map<GenerationSource, Map<GeneratedRole, EdgeNamingException>>,
@@ -2752,6 +2969,30 @@ object OcctKernel {
                         val (cavity, error) = cavityEdges(i, source, queries, images, shape)
                         if (error != null) roleErrors[source] = mapOf(GeneratedRole.CAVITY to error)
                         mapOf(GeneratedRole.CAVITY to cavity)
+                    }
+                    DerivedOperation.POCKET -> {
+                        val geometry = checkNotNull(pocket) { "a pocket source needs the pocket geometry" }
+                        val box = shape.boundingBox
+                        val diagonal =
+                            if (box == null) {
+                                1.0
+                            } else {
+                                hypot(hypot(box.maxX - box.minX, box.maxY - box.minY), box.maxZ - box.minZ)
+                            }
+                        val (roles, errors) =
+                            pocketRoles(
+                                i,
+                                source,
+                                queries,
+                                images,
+                                edgeInfos,
+                                geometry.planeOrigin,
+                                geometry.normal,
+                                geometry.through,
+                                1e-6 * maxOf(1.0, diagonal),
+                            )
+                        if (errors.isNotEmpty()) roleErrors[source] = errors
+                        roles
                     }
                     DerivedOperation.BLEND ->
                         mapOf(

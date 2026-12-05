@@ -1,0 +1,182 @@
+package dev.kstep.geometry
+
+import dev.kstep.geometry.feature.BoxFeature
+import dev.kstep.geometry.feature.FeatureHistory
+import dev.kstep.geometry.feature.FeatureRebuilder
+import dev.kstep.geometry.feature.FeatureSequence
+import dev.kstep.geometry.feature.GeneratedEdges
+import dev.kstep.geometry.feature.HoleFeature
+import dev.kstep.geometry.feature.PocketFeature
+import dev.kstep.geometry.feature.SelectFaces
+import dev.kstep.geometry.feature.SelectedFilletFeature
+import dev.kstep.geometry.feature.TranslateFeature
+import dev.kstep.geometry.feature.remapIndices
+import dev.kstep.geometry.select.Direction3
+import dev.kstep.geometry.select.EdgeInfo
+import dev.kstep.geometry.select.EdgeKind
+import dev.kstep.geometry.select.EdgeNamingException
+import dev.kstep.geometry.select.Faces
+import dev.kstep.geometry.select.Point3
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.ints.shouldBeLessThanOrEqual
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+
+/** Welle G3 (ADR-0109): the pocket source rules and the wall classification, all without OCCT. */
+class PocketNamingPlanningTest :
+    StringSpec({
+        val top = SelectFaces(Faces.atMax(Direction3.Z), expected = 1)
+        val rect = PocketProfile.Rectangle(10.0, 10.0)
+        val circle = PocketProfile.Circle(8.0)
+        val blind = PocketDepth.Blind(5.0)
+        val through = PocketDepth.Through
+        val box = BoxFeature(40.0, 30.0, 20.0)
+
+        fun features(
+            sources: List<GenerationSource>,
+            role: GeneratedRole,
+            profile: PocketProfile = rect,
+            depth: PocketDepth = blind,
+        ) = listOf(
+            box,
+            PocketFeature(0, top, profile, depth),
+            SelectedFilletFeature(1, GeneratedEdges(1, sources, role), 1.0),
+        )
+
+        fun validate(f: List<dev.kstep.geometry.feature.Feature>) =
+            FeatureRebuilder.validateStructure(FeatureSequence(f))
+
+        fun reject(
+            f: List<dev.kstep.geometry.feature.Feature>,
+            fragment: String,
+        ) {
+            shouldThrow<IllegalArgumentException> { validate(f) }.message!! shouldContain fragment
+        }
+
+        val corners = (0..3).map { PocketCorner(it) }
+        val wall = listOf<GenerationSource>(PocketWall(0))
+
+        "corners with SIDE and walls with every fitting role are accepted" {
+            validate(features(corners, GeneratedRole.SIDE))
+            for (role in listOf(GeneratedRole.SECTION, GeneratedRole.RIM_ENTRY, GeneratedRole.FLOOR)) {
+                validate(features(wall, role))
+            }
+            validate(features(wall, GeneratedRole.RIM_EXIT, depth = through))
+            validate(features(wall, GeneratedRole.RIM_ENTRY, profile = circle))
+        }
+
+        "indices beyond the profile, corners on a circle and impossible roles are refused" {
+            reject(features(listOf(PocketCorner(0)), GeneratedRole.SIDE, profile = circle), "0 corners")
+            reject(features(listOf(PocketCorner(4)), GeneratedRole.SIDE), "4 corners")
+            reject(features(listOf(PocketWall(4)), GeneratedRole.SECTION), "4 walls")
+            reject(features(listOf(PocketWall(1)), GeneratedRole.SECTION, profile = circle), "1 walls")
+            reject(features(wall, GeneratedRole.FLOOR, depth = through), "does not support role")
+            reject(features(wall, GeneratedRole.RIM_EXIT), "does not support role")
+            reject(features(corners, GeneratedRole.RIM_ENTRY), "does not support role")
+            reject(features(corners + PocketWall(0), GeneratedRole.SIDE), "does not support role")
+            reject(features(listOf(ProfileVertex(0)), GeneratedRole.SIDE), "derived feature")
+            reject(features(listOf(HoleWall), GeneratedRole.SECTION), "does not fit a pocket")
+            reject(features(listOf(BooleanSection), GeneratedRole.SECTION), "does not fit a pocket")
+            reject(
+                features(listOf(OperandFaces(0, Faces.atMax(Direction3.Z))), GeneratedRole.SECTION),
+                "does not fit a pocket",
+            )
+            reject(features(listOf(PocketWall(0), PocketWall(0)), GeneratedRole.SECTION), "duplicate")
+            reject(features((0..1024).map { PocketWall(it % 1024) }, GeneratedRole.SECTION), "at most")
+            shouldThrow<IllegalArgumentException> { PocketCorner(-1) }
+            shouldThrow<IllegalArgumentException> { PocketWall(OcctKernel.MAX_POCKET_PROFILE_POINTS) }
+        }
+
+        "pocket sources do not fit a hole" {
+            val f =
+                listOf(
+                    box,
+                    HoleFeature(0, 8.0, 6.0, 20.0, 15.0, 20.0),
+                    SelectedFilletFeature(1, GeneratedEdges(1, wall, GeneratedRole.SECTION), 1.0),
+                )
+            shouldThrow<IllegalArgumentException> { validate(f) }.message!! shouldContain "cannot be named by"
+        }
+
+        "pocket names are followed through a later step and survive removal and moves of unrelated features" {
+            validate(
+                listOf(
+                    box,
+                    PocketFeature(0, top, rect, blind),
+                    TranslateFeature(1, 1.0, 0.0, 0.0),
+                    SelectedFilletFeature(2, GeneratedEdges(1, corners, GeneratedRole.SIDE), 1.0),
+                ),
+            )
+            val consumer = SelectedFilletFeature(1, GeneratedEdges(1, corners, GeneratedRole.SIDE), 1.0)
+            val shifted = consumer.remapIndices { it + 1 } as SelectedFilletFeature
+            (shifted.edges as GeneratedEdges).sources shouldBe corners
+        }
+
+        "changing the profile to a circle while a corner is named is refused" {
+            val h = FeatureHistory(FeatureSequence(features(corners, GeneratedRole.SIDE)))
+            shouldThrow<RuntimeException> { h.update(1) { (it as PocketFeature).copy(profile = circle) } }
+            (h.current.features[1] as PocketFeature).profile shouldBe rect
+        }
+
+        "descriptions are short" {
+            for (source in listOf(PocketCorner(1023), PocketWall(1023))) {
+                source.describe().length shouldBeLessThanOrEqual 64
+            }
+            PocketCorner(3).describe() shouldBe "PocketCorner(3)"
+        }
+
+        fun line(
+            index: Int,
+            a: Point3,
+            b: Point3,
+        ) = EdgeInfo(
+            index,
+            EdgeKind.LINE,
+            1.0,
+            a,
+            b,
+            Point3((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2),
+            null,
+            null,
+            null,
+            false,
+            false,
+            emptyList(),
+        )
+
+        fun at(z: Double) = line(0, Point3(0.0, 0.0, z), Point3(1.0, 0.0, z))
+        val origin = Point3(20.0, 15.0, 20.0)
+
+        "classifyPocketWall splits entry and one exit plane, and refuses a stepped exit" {
+            val entry = at(20.0).copy(index = 0)
+            val exit = at(0.0).copy(index = 1)
+            classifyPocketWall(listOf(entry, exit), origin, Direction3.Z, 1e-5) shouldBe (listOf(0) to listOf(1))
+            val step = at(5.0).copy(index = 2)
+            shouldThrow<EdgeNamingException> {
+                classifyPocketWall(listOf(entry, exit, step), origin, Direction3.Z, 1e-5)
+            }.message!! shouldContain "not one plane"
+            val upright = line(3, Point3(0.0, 0.0, 5.0), Point3(0.0, 0.0, 0.0))
+            shouldThrow<EdgeNamingException> {
+                classifyPocketWall(listOf(entry, upright), origin, Direction3.Z, 1e-5)
+            }
+        }
+
+        "a corner with two images is a role error, not a pick" {
+            val queries = DerivedQueries(intArrayOf(0, POCKET_KIND_CORNER, 0), intArrayOf(0))
+            val edges = listOf(at(0.0).copy(index = 0), at(5.0).copy(index = 1))
+            val (roles, errors) =
+                pocketRoles(
+                    0,
+                    PocketCorner(0),
+                    queries,
+                    listOf(DerivedImages(listOf(0, 1), emptyList())),
+                    edges,
+                    origin,
+                    Direction3.Z,
+                    false,
+                    1e-5,
+                )
+            roles[GeneratedRole.SIDE] shouldBe listOf(0, 1)
+            errors[GeneratedRole.SIDE]!!.message!! shouldContain "exactly one edge"
+        }
+    })

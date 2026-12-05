@@ -381,7 +381,8 @@ object FeatureRebuilder {
             feature is SelectedChamferFeature ||
             feature is BooleanFeature ||
             feature is HoleFeature ||
-            feature is ShellFeature
+            feature is ShellFeature ||
+            feature is PocketFeature
 
     /** Builds a derived generator with edge history and the generation map of the sources its consumers name. */
     private fun buildDerivedNamed(
@@ -431,6 +432,14 @@ object FeatureRebuilder {
                     feature.dirX,
                     feature.dirY,
                     feature.dirZ,
+                    list,
+                )
+            is PocketFeature ->
+                OcctKernel.pocketNamed(
+                    built[feature.baseIndex],
+                    resolvePocketFace(feature.face, feature.baseIndex, built),
+                    feature.profile,
+                    feature.depth,
                     list,
                 )
             is ShellFeature ->
@@ -509,9 +518,19 @@ object FeatureRebuilder {
                     feature.profile,
                     feature.depth,
                 )
-            // Draft and thicken rebuild every edge (ADR-0040); the tracking plan refuses them before this is reached.
-            is DraftFeature, is ThickenFeature ->
-                error("feature[$index] (${feature::class.simpleName}) cannot be built with edge history")
+            is DraftFeature ->
+                OcctKernel.draftWithHistory(
+                    built[feature.baseIndex],
+                    resolveFaces(feature.faces, feature.baseIndex, built),
+                    feature.angleDegrees,
+                    feature.neutralPlane,
+                )
+            is ThickenFeature ->
+                OcctKernel.thickenWithHistory(
+                    built[feature.baseIndex],
+                    resolveFaces(feature.faces, feature.baseIndex, built),
+                    feature.distance,
+                )
             is BooleanFeature ->
                 OcctKernel.booleanWithHistory(feature.operation, built[feature.leftIndex], built[feature.rightIndex])
             is HoleFeature ->

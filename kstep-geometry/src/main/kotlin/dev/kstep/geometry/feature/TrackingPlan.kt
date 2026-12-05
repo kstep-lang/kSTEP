@@ -100,16 +100,15 @@ internal object TrackingPlanner {
                     "only an INWARD shell can name its inner wall (ADR-0041): an OUTWARD shell's generated copies " +
                         "are the new outer skin and the cavity keeps the original edges, so naming them is a " +
                         "follow-up; use INWARD"
-                } else if (source is PocketFeature || source is DraftFeature || source is ThickenFeature) {
-                    "pocket, draft and thicken create new faces and edges, but naming them is a follow-up " +
-                        "(ADR-0040); name the edge at its generator before the step -- " +
-                        "GeneratedEdges(featureIndex = <generator>) is followed through a pocket"
+                } else if (source is DraftFeature || source is ThickenFeature) {
+                    "draft/thicken modify edges one-to-one but generate none (ADR-0109); name the edge at its " +
+                        "generator before the step -- it is followed through"
                 } else if (source is MirrorFeature || source is ScaleFeature) {
                     "mirror/scale copy edges but generate none; name the edge at its generator before the step -- " +
                         "GeneratedEdges(featureIndex = <generator>) is followed through the mirror/scale step"
                 } else {
                     "it generates no named edges (only extrude/revolve of a profile or region, external features " +
-                        "that support naming, fillet, chamfer, boolean, hole and INWARD shell can be generators)"
+                        "that support naming, pocket, fillet, chamfer, boolean, hole and INWARD shell can be generators)"
                 }
             "feature[$consumer] GeneratedEdges.featureIndex $generator ($name) cannot be a generator: $why"
         }
@@ -125,7 +124,7 @@ internal object TrackingPlanner {
     }
 
     /** What a generator feature produces names for (ADR-0033 sweeps, ADR-0034 derived features). */
-    private enum class GeneratorKind { SWEEP, BLEND, BOOLEAN, HOLE, SHELL, NONE }
+    private enum class GeneratorKind { SWEEP, BLEND, BOOLEAN, HOLE, SHELL, POCKET, NONE }
 
     private fun generatorKind(feature: Feature): GeneratorKind =
         when (feature) {
@@ -141,9 +140,10 @@ internal object TrackingPlanner {
             // cavity, so it is not a generator (follow-up).
             is ShellFeature ->
                 if (feature.direction == ShellDirection.INWARD) GeneratorKind.SHELL else GeneratorKind.NONE
-            // Mirror/scale copy every edge one-to-one and generate none (ADR-0036).
-            // Pocket walls and draft/thicken faces are new faces; naming them is a follow-up (ADR-0040).
-            is MirrorFeature, is ScaleFeature, is PocketFeature, is DraftFeature, is ThickenFeature ->
+            // A pocket names its walls and corners from its profile (ADR-0109).
+            is PocketFeature -> GeneratorKind.POCKET
+            // Mirror/scale copy every edge one-to-one and generate none (ADR-0036); draft/thicken likewise (ADR-0109).
+            is MirrorFeature, is ScaleFeature, is DraftFeature, is ThickenFeature ->
                 GeneratorKind.NONE
             is BoxFeature,
             is CylinderFeature,
@@ -184,7 +184,17 @@ internal object TrackingPlanner {
         }
         require(reference.sources.all { it is DerivedGenerationSource }) {
             "$where is a derived feature: its sources must be BlendedEdges, OperandEdges, OperandFaces, " +
-                "BooleanSection, HoleWall, ShellInnerEdges or ShellInnerFaces, not profile sources"
+                "BooleanSection, HoleWall, ShellInnerEdges, ShellInnerFaces, PocketCorner or PocketWall, " +
+                "not profile sources"
+        }
+        if (kind == GeneratorKind.POCKET) {
+            val pocket = generatorFeature as PocketFeature
+            try {
+                OcctKernel.requirePocketSourcesFit(pocket.profile, pocket.depth, reference.sources, role)
+            } catch (e: IllegalArgumentException) {
+                throw IllegalArgumentException("$where: ${e.message}", e)
+            }
+            return
         }
         reference.sources.forEach { source ->
             val fits =
@@ -198,7 +208,7 @@ internal object TrackingPlanner {
                             source == HoleWall ||
                             (source is OperandFaces && source.operand in 0..1)
                     GeneratorKind.SHELL -> source is ShellInnerEdges || source is ShellInnerFaces
-                    GeneratorKind.SWEEP, GeneratorKind.NONE -> false
+                    GeneratorKind.SWEEP, GeneratorKind.POCKET, GeneratorKind.NONE -> false
                 }
             require(fits) { "$where cannot be named by ${source.describe()}" }
         }
@@ -246,8 +256,6 @@ internal object TrackingPlanner {
                 "feature[$i] (${derived::class.simpleName}) cannot be tracked through" +
                     if (derived is ShellFeature) {
                         ": an OUTWARD shell keeps the original edges as the inner edges of the cavity (ADR-0037)"
-                    } else if (derived is DraftFeature || derived is ThickenFeature) {
-                        ": a draft or thicken rebuilds every edge, so no edge history exists (ADR-0040)"
                     } else {
                         ""
                     }
@@ -289,9 +297,10 @@ internal object TrackingPlanner {
             is HoleFeature,
             // A pocket strictly inside a face keeps every original edge by identity (ADR-0040).
             is PocketFeature,
+            // Measured (ADR-0109): DraftAngle::ModifiedShape and BRepOffset_MakeOffset::Generated map edges one-to-one.
+            is DraftFeature,
+            is ThickenFeature,
             -> true
-            // Measured (ADR-0040): neither BRepOffsetAPI_DraftAngle nor BRepOffset_MakeOffset reports a usable edge history.
-            is DraftFeature, is ThickenFeature -> false
             // MakeThickSolid keeps every original edge by identity (ADR-0037). INWARD that is the outer skin; OUTWARD it
             // would silently follow the INNER cavity edges, so it is refused rather than guessed.
             is ShellFeature -> feature.direction == ShellDirection.INWARD

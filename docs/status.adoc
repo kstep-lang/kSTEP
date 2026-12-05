@@ -708,7 +708,11 @@ scan before either lands.
   pocket), `draft` of planar faces against a neutral plane and `thicken` of planar faces, as `OcctKernel` functions and as
   feature-history steps. Verified with `scripts/interop/verify-face-ops-2.sh` (OCCT and FreeCAD, pre-Q2 examples byte
   for byte). Not covered: names for pocket walls and drafted or offset faces, rotated or open pockets, pockets on curved
-  faces, draft of non-planar faces, negative thickening; tracking an edge through draft or thicken is refused.
+  faces, draft of non-planar faces, negative thickening; tracking an edge through draft or thicken was refused until
+  Welle G3 (ADR-0109).
+* Welle G3 (ADR-0109, unreleased): persistent names for pocket corners and walls (`PocketCorner`, `PocketWall`,
+  `OcctKernel.pocketNamed`) and edge tracking through draft and thicken. Verified on macOS arm64; spike and export
+  comparison in `scripts/interop/verify-face-ops-naming.sh`. Not covered: face names, rotated or open pockets.
 * Welle T (ADR-0041): persistent names for the inner wall of an INWARD shell (`ShellInnerEdges`, `ShellInnerFaces`,
   `GeneratedRole.CAVITY`), strict like the other naming waves. Verified with `scripts/interop/verify-shell-inner-naming.sh`.
   Not covered: the inner wall of an OUTWARD shell (its generated copies are the new outer skin; refused before any

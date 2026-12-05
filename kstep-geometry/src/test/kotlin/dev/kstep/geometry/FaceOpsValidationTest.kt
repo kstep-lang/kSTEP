@@ -200,7 +200,7 @@ class FaceOpsValidationTest :
             (h.current.features[1] as PocketFeature).depth shouldBe PocketDepth.Through
         }
 
-        "tracking through a pocket is planned, through a draft or thicken it is refused with the reason" {
+        "tracking is planned through a pocket, a draft and a thicken" {
             fun seq(middle: dev.kstep.geometry.feature.DerivedFeature) =
                 FeatureSequence(
                     listOf(
@@ -210,23 +210,12 @@ class FaceOpsValidationTest :
                     ),
                 )
             FeatureRebuilder.validateStructure(seq(PocketFeature(0, top, rect, PocketDepth.Blind(5.0))))
-            shouldThrow<IllegalArgumentException> {
-                FeatureRebuilder.validateStructure(seq(DraftFeature(0, top, 5.0, neutral)))
-            }.message!! shouldContain "ADR-0040"
-            shouldThrow<IllegalArgumentException> {
-                FeatureRebuilder.validateStructure(seq(ThickenFeature(0, top, 1.0)))
-            }.message!! shouldContain "ADR-0040"
+            FeatureRebuilder.validateStructure(seq(DraftFeature(0, top, 5.0, neutral)))
+            FeatureRebuilder.validateStructure(seq(ThickenFeature(0, top, 1.0)))
         }
 
-        "GeneratedEdges naming a pocket, draft or thicken as generator is refused with the follow-up hint" {
-            for (
-            middle in
-            listOf(
-                PocketFeature(0, top, rect, PocketDepth.Blind(5.0)),
-                DraftFeature(0, top, 5.0, neutral),
-                ThickenFeature(0, top, 1.0),
-            )
-            ) {
+        "GeneratedEdges naming a draft or thicken as generator is refused and the way out is named" {
+            for (middle in listOf(DraftFeature(0, top, 5.0, neutral), ThickenFeature(0, top, 1.0))) {
                 val seq =
                     FeatureSequence(
                         listOf(
@@ -235,12 +224,8 @@ class FaceOpsValidationTest :
                             SelectedFilletFeature(1, GeneratedEdges(1, listOf(ProfileVertex(0))), 1.0),
                         ),
                     )
-                shouldThrow<IllegalArgumentException> {
-                    FeatureRebuilder.validateStructure(
-                        seq,
-                    )
-                }.message!! shouldContain
-                    "follow-up"
+                shouldThrow<IllegalArgumentException> { FeatureRebuilder.validateStructure(seq) }
+                    .message!! shouldContain "modify edges one-to-one but generate none (ADR-0109)"
             }
         }
     })

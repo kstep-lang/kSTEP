@@ -94,6 +94,9 @@ enum class GeneratedRole {
 
     /** Derived (ADR-0041): the inner copy, in the cavity of an INWARD shell, of the input edge or face a source names. */
     CAVITY,
+
+    /** Derived (ADR-0109): the edge between a wall of a blind pocket and its floor. */
+    FLOOR,
 }
 
 /** Convenience builders for lists of [GenerationSource]s. */
@@ -143,4 +146,6 @@ internal fun GenerationSource.describe(): String =
         BlendedEdges -> "BlendedEdges"
         BooleanSection -> "BooleanSection"
         HoleWall -> "HoleWall"
+        is PocketCorner -> "PocketCorner($index)"
+        is PocketWall -> "PocketWall($index)"
     }
