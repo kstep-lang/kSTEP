@@ -4,6 +4,7 @@ import dev.kstep.geometry.GenerationSource
 import dev.kstep.geometry.NamedShape
 import dev.kstep.geometry.OcctShape
 import dev.kstep.geometry.RevolveAxis
+import dev.kstep.geometry.RevolveAxisSpec
 import dev.kstep.geometry.feature.ExternalRootFeature
 
 /** Named numeric parameters handed to a [SketchDefinition]; unknown names fail loudly. */
@@ -32,7 +33,7 @@ sealed interface SketchOperation {
     /** Revolve about [axis] by [angleDegrees]. */
     data class Revolve(
         val angleDegrees: Double = 360.0,
-        val axis: RevolveAxis = RevolveAxis.Y,
+        val axis: RevolveAxisSpec = RevolveAxis.Y,
     ) : SketchOperation
 }
 

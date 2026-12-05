@@ -28,6 +28,117 @@ class OcctGeometryOperationsNativeHostileInputTest :
 
         fun cause(block: () -> Any?): Throwable? = shouldThrow<InvocationTargetException> { block() }.cause
 
+        "hostile inputs to the cone, sphere and revolve-about-line functions never crash".config(enabled = available) {
+            val d = DoubleArray::class.java
+            val i = IntArray::class.java
+            val maps = Array<IntArray?>::class.java
+
+            fun rejected(block: () -> Any?) {
+                val c = cause(block)
+                (c is IllegalArgumentException || c is IllegalStateException || c is NullPointerException) shouldBe true
+            }
+            val cone = method("nativeMakeCone", *Array(9) { dbl })
+            val good = arrayOf<Any>(1.0, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+            val badCone =
+                listOf(
+                    mapOf(0 to Double.NaN),
+                    mapOf(1 to Double.POSITIVE_INFINITY),
+                    mapOf(0 to -1.0),
+                    mapOf(0 to 2.0),
+                    mapOf(0 to 0.0, 1 to 0.0),
+                    mapOf(2 to 0.0),
+                    mapOf(2 to 1e7),
+                    mapOf(3 to 1e300),
+                    mapOf(8 to 0.0),
+                    mapOf(6 to Double.NaN),
+                )
+            badCone.forEach { change ->
+                val args = good.copyOf().also { a -> change.forEach { (k, v) -> a[k] = v } }
+                rejected { cone.invoke(OcctBridge, *args) }
+            }
+            val sphere = method("nativeMakeSphere", dbl, dbl, dbl, dbl)
+            listOf(0.0, -1.0, Double.NaN, 6e6, 1e300).forEach { r ->
+                rejected { sphere.invoke(OcctBridge, r, 0.0, 0.0, 0.0) }
+            }
+            rejected { sphere.invoke(OcctBridge, 1.0, 1e300, 0.0, 0.0) }
+
+            val square = doubleArrayOf(1.0, 0.0, 2.0, 0.0, 2.0, 1.0, 1.0, 1.0)
+            val profile = method("nativeRevolveProfileLine", d, dbl, dbl, dbl, dbl, dbl)
+            val profileNamed = method("nativeRevolveProfileLineNamed", d, dbl, dbl, dbl, dbl, dbl, d, d, maps)
+            val region = method("nativeRevolveRegionLine", i, i, d, dbl, dbl, dbl, dbl, dbl)
+            val regionNamed = method("nativeRevolveRegionLineNamed", i, i, d, dbl, dbl, dbl, dbl, dbl, d, d, maps)
+            val sizes = intArrayOf(1)
+            val kinds = intArrayOf(2)
+            val circle = doubleArrayOf(10.0, 0.0, 2.0, 0.0, 0.0, 0.0)
+            // originX, originY, dirX, dirY
+            val lines =
+                listOf(
+                    listOf(0.0, 0.0, 0.0, 0.0),
+                    listOf(0.0, 0.0, Double.NaN, 1.0),
+                    listOf(0.0, 0.0, 0.0, Double.POSITIVE_INFINITY),
+                    listOf(0.0, 0.0, Double.MAX_VALUE, Double.MAX_VALUE),
+                    listOf(1e300, 0.0, 0.0, 1.0),
+                    listOf(Double.NaN, 0.0, 0.0, 1.0),
+                )
+            lines.forEach { (ox, oy, dx, dy) ->
+                rejected { profile.invoke(OcctBridge, square, 360.0, ox, oy, dx, dy) }
+                rejected {
+                    profileNamed.invoke(
+                        OcctBridge,
+                        square,
+                        360.0,
+                        ox,
+                        oy,
+                        dx,
+                        dy,
+                        DoubleArray(0),
+                        DoubleArray(0),
+                        arrayOfNulls<IntArray>(1),
+                    )
+                }
+                rejected { region.invoke(OcctBridge, sizes, kinds, circle, 360.0, ox, oy, dx, dy) }
+                rejected {
+                    regionNamed.invoke(
+                        OcctBridge,
+                        sizes,
+                        kinds,
+                        circle,
+                        360.0,
+                        ox,
+                        oy,
+                        dx,
+                        dy,
+                        DoubleArray(0),
+                        DoubleArray(0),
+                        arrayOfNulls<IntArray>(1),
+                    )
+                }
+            }
+            // crossing profile and region, bad angle, bad arrays
+            rejected { profile.invoke(OcctBridge, square, 360.0, 1.5, 0.0, 0.0, 1.0) }
+            rejected { region.invoke(OcctBridge, sizes, kinds, circle, 360.0, 10.0, 0.0, 0.0, 1.0) }
+            rejected { profile.invoke(OcctBridge, square, Double.NaN, 0.0, 0.0, 0.0, 1.0) }
+            rejected { region.invoke(OcctBridge, sizes, kinds, circle, 400.0, 0.0, 0.0, 0.0, 1.0) }
+            rejected { profile.invoke(OcctBridge, DoubleArray(7), 360.0, 0.0, 0.0, 0.0, 1.0) }
+            rejected { profile.invoke(OcctBridge, null, 360.0, 0.0, 0.0, 0.0, 1.0) }
+            rejected { region.invoke(OcctBridge, null, kinds, circle, 360.0, 0.0, 0.0, 0.0, 1.0) }
+            rejected {
+                profileNamed.invoke(OcctBridge, square, 360.0, 0.0, 0.0, 0.0, 1.0, null, null, null)
+            }
+
+            // the coordinate-axis functions still refuse an unknown axis with their old message
+            val oldProfile = method("nativeRevolveProfile", d, dbl, int)
+            cause { oldProfile.invoke(OcctBridge, square, 360.0, 2) }!!.message shouldBe
+                "nativeRevolveProfile: axis must be 0 (X) or 1 (Y), got 2"
+            val oldRegion = method("nativeRevolveRegion", i, i, d, dbl, int)
+            cause { oldRegion.invoke(OcctBridge, sizes, kinds, circle, 360.0, 2) }!!.message shouldBe
+                "nativeRevolveRegion: axis must be 0 (X) or 1 (Y), got 2"
+
+            val box = OcctBridge.nativeMakeBox(1.0, 1.0, 1.0)
+            (box != 0L) shouldBe true
+            OcctBridge.nativeReleaseShape(box)
+        }
+
         "hostile inputs to every new native function yield documented exceptions, never a crash".config(
             enabled = available,
         ) {

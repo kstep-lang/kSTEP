@@ -178,7 +178,9 @@
   results, `OcctEmptyResultException` for empty ones), `hole` (cylinder cut),
   `revolveProfile` (about X or Y) and `chamfer`; the feature history gained
   `CylinderFeature`, `RevolveFeature`, `TranslateFeature`, `BooleanFeature`,
-  `HoleFeature`, `ChamferFeature` and the `DerivedFeature` interface. See
+  `HoleFeature`, `ChamferFeature` and the `DerivedFeature` interface. Since ADR-0107 there are also `makeCone`,
+  `makeSphere` (with `ConeFeature` and `SphereFeature`) and `RevolveAxisLine`, a revolve axis anywhere in the
+  profile plane. See
   docs/adr/ADR-0029-geometry-operations.adoc for the measured limits, the
   single-solid rule and the exception mapping.
   (Welle L, ADR-0031) Edges are chosen by geometry instead of index: `Edges.parallelTo(...)`/`atMax`/`atMin`/

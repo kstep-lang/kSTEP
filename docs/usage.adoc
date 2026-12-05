@@ -1286,3 +1286,20 @@ notes you click in the sidebar of an open workspace.
 `--version` also prints `occt:` and `planegcs:` status lines, and when OCCT cannot be loaded a hint is printed to stderr
 (Ubuntu: `sudo apt install libocct-data-exchange-dev libocct-modeling-algorithms-dev`; macOS: `brew install opencascade`).
 The archive needs OCCT 7.9.x at the location it was built against.
+
+== Cone, sphere and revolving about a line
+
+[source,kotlin]
+----
+val cone = OcctKernel.makeCone(radius1 = 10.0, radius2 = 5.0, height = 12.0)   // volume 700*pi; radius2 = 0.0 is a point
+val ball = OcctKernel.makeSphere(radius = 5.0, x = 20.0)
+val ring = OcctKernel.revolveProfile(
+    listOf(ProfilePoint(10.0, 0.0), ProfilePoint(12.0, 0.0), ProfilePoint(12.0, 2.0), ProfilePoint(10.0, 2.0)),
+    axis = RevolveAxisLine(originX = 0.0, originY = 0.0, dirX = 1.0, dirY = 1.0),   // the line y = x
+)
+----
+
+The axis line lies in the XY plane of the profile; the sense of rotation follows the right-hand rule about its direction.
+The profile must stay on one side of it (points on the line are fine). Only full cones and spheres are built; a cone is at most 1000 times as high as its larger radius
+and a sphere radius is at most 5e6.
+See ADR-0107.

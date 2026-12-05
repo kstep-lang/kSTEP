@@ -160,6 +160,77 @@ object OcctBridge {
         axis: Int,
     ): Long
 
+    /** Cone or truncated cone, radius1 at the base centre, radius2 at height along the direction (ADR-0107). */
+    external fun nativeMakeCone(
+        radius1: Double,
+        radius2: Double,
+        height: Double,
+        ox: Double,
+        oy: Double,
+        oz: Double,
+        dx: Double,
+        dy: Double,
+        dz: Double,
+    ): Long
+
+    /** Full sphere around `(ox, oy, oz)` (ADR-0107). */
+    external fun nativeMakeSphere(
+        radius: Double,
+        ox: Double,
+        oy: Double,
+        oz: Double,
+    ): Long
+
+    /** [nativeRevolveProfile] about an arbitrary line in the XY plane (ADR-0107). */
+    external fun nativeRevolveProfileLine(
+        profileXy: DoubleArray,
+        angleDegrees: Double,
+        originX: Double,
+        originY: Double,
+        dirX: Double,
+        dirY: Double,
+    ): Long
+
+    /** [nativeRevolveProfileLine] plus the generation map in `outMap[0]`. */
+    external fun nativeRevolveProfileLineNamed(
+        profileXy: DoubleArray,
+        angleDegrees: Double,
+        originX: Double,
+        originY: Double,
+        dirX: Double,
+        dirY: Double,
+        vertexXy: DoubleArray,
+        segQuery: DoubleArray,
+        outMap: Array<IntArray?>,
+    ): Long
+
+    /** [nativeRevolveRegion] about an arbitrary line in the XY plane (ADR-0107). */
+    external fun nativeRevolveRegionLine(
+        loopSizes: IntArray,
+        segKinds: IntArray,
+        segData: DoubleArray,
+        angleDegrees: Double,
+        originX: Double,
+        originY: Double,
+        dirX: Double,
+        dirY: Double,
+    ): Long
+
+    /** [nativeRevolveRegionLine] plus the generation map in `outMap[0]`. */
+    external fun nativeRevolveRegionLineNamed(
+        loopSizes: IntArray,
+        segKinds: IntArray,
+        segData: DoubleArray,
+        angleDegrees: Double,
+        originX: Double,
+        originY: Double,
+        dirX: Double,
+        dirY: Double,
+        vertexXy: DoubleArray,
+        segQuery: DoubleArray,
+        outMap: Array<IntArray?>,
+    ): Long
+
     /**
      * Chamfers (symmetric distance) the given edges, 0-based into the same
      * `TopExp::MapShapes(TopAbs_EDGE)` ordering [nativeFilletEdges] uses.

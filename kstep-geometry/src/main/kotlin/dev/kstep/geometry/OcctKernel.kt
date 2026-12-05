@@ -143,6 +143,15 @@ object OcctKernel {
     /** Minimum length of a direction vector (cylinder / hole axis). */
     const val MIN_DIRECTION_LENGTH: Double = 1e-9
 
+    /** A point closer than this to a [RevolveAxisLine] counts as on the line (ADR-0107). */
+    const val REVOLVE_AXIS_SIDE_TOLERANCE: Double = 1e-9
+
+    /** A cone's height may be at most this times its larger radius (meshing bound, ADR-0107). */
+    const val MAX_CONE_SLENDERNESS: Double = 1000.0
+
+    /** Largest radius of [makeSphere] (meshing bound, ADR-0107). */
+    const val MAX_SPHERE_RADIUS: Double = 5e6
+
     /** Maximum triangle count [OcctShape.triangulate] returns. Mirrors `kMaxTriangles` in
      *  kstep_occt_bridge.cpp (hand-synchronized pair, the same pattern ADR-0007's
      *  `NativeConstraintKind` already uses -- see that ADR's Decision section). Measured (OCCT
@@ -441,6 +450,87 @@ object OcctKernel {
                 throw e
             } catch (e: RuntimeException) {
                 throw OcctGeometryException("OCCT failed to construct cylinder (r=$radius, h=$height)", e)
+            }
+        return OcctShape(handle)
+    }
+
+    /**
+     * Builds a cone or truncated cone (OCCT `BRepPrimAPI_MakeCone`): the base circle of radius [radius1] is centred
+     * at `(x, y, z)`, the circle of radius [radius2] lies [height] away along `(dirX, dirY, dirZ)` (default +Z; need
+     * not be normalized). One of the radii may be exactly `0.0` (a pointed cone). Always a full solid.
+     *
+     * @throws IllegalArgumentException if a radius is neither `0.0` nor within `(MIN_DIMENSION, MAX_DIMENSION]`, both
+     *   radii are zero or differ by less than [MIN_DIMENSION] (use [makeCylinder]), the height exceeds
+     *   [MAX_CONE_SLENDERNESS] times the larger radius, or height, position or direction are invalid as for
+     *   [makeCylinder].
+     * @throws OcctUnavailableException if the native bridge is not available.
+     * @throws OcctGeometryException if OCCT itself rejects the request.
+     */
+    fun makeCone(
+        radius1: Double,
+        radius2: Double,
+        height: Double,
+        x: Double = 0.0,
+        y: Double = 0.0,
+        z: Double = 0.0,
+        dirX: Double = 0.0,
+        dirY: Double = 0.0,
+        dirZ: Double = 1.0,
+    ): OcctShape {
+        if (radius1 != 0.0) validateDimension("radius1", radius1)
+        if (radius2 != 0.0) validateDimension("radius2", radius2)
+        require(radius1 != 0.0 || radius2 != 0.0) { "radius1 and radius2 must not both be zero" }
+        require(abs(radius1 - radius2) >= MIN_DIMENSION) {
+            "radius1 and radius2 must differ by at least $MIN_DIMENSION, got $radius1 and $radius2; use makeCylinder"
+        }
+        validateDimension("height", height)
+        require(height <= MAX_CONE_SLENDERNESS * maxOf(radius1, radius2)) {
+            "height must be at most $MAX_CONE_SLENDERNESS times the larger radius, got height $height with radii " +
+                "$radius1 and $radius2"
+        }
+        requireCoordinate("x", x)
+        requireCoordinate("y", y)
+        requireCoordinate("z", z)
+        requireDirection(dirX, dirY, dirZ)
+        requireAvailable()
+        val handle =
+            try {
+                OcctBridge.nativeMakeCone(radius1, radius2, height, x, y, z, dirX, dirY, dirZ)
+            } catch (e: IllegalArgumentException) {
+                throw e
+            } catch (e: RuntimeException) {
+                throw OcctGeometryException("OCCT failed to construct cone (r1=$radius1, r2=$radius2, h=$height)", e)
+            }
+        return OcctShape(handle)
+    }
+
+    /**
+     * Builds a full sphere (OCCT `BRepPrimAPI_MakeSphere`) of [radius] centred at `(x, y, z)`.
+     *
+     * @throws IllegalArgumentException if the radius is outside `(MIN_DIMENSION, MAX_SPHERE_RADIUS]` or the centre is not
+     *   finite or beyond [MAX_ABS_COORDINATE].
+     * @throws OcctUnavailableException if the native bridge is not available.
+     * @throws OcctGeometryException if OCCT itself rejects the request.
+     */
+    fun makeSphere(
+        radius: Double,
+        x: Double = 0.0,
+        y: Double = 0.0,
+        z: Double = 0.0,
+    ): OcctShape {
+        validateDimension("radius", radius)
+        require(radius <= MAX_SPHERE_RADIUS) { "radius must be at most $MAX_SPHERE_RADIUS, got $radius" }
+        requireCoordinate("x", x)
+        requireCoordinate("y", y)
+        requireCoordinate("z", z)
+        requireAvailable()
+        val handle =
+            try {
+                OcctBridge.nativeMakeSphere(radius, x, y, z)
+            } catch (e: IllegalArgumentException) {
+                throw e
+            } catch (e: RuntimeException) {
+                throw OcctGeometryException("OCCT failed to construct sphere (r=$radius)", e)
             }
         return OcctShape(handle)
     }
@@ -940,13 +1030,28 @@ object OcctKernel {
     fun revolveProfile(
         profile: List<ProfilePoint>,
         angleDegrees: Double = 360.0,
-        axis: RevolveAxis = RevolveAxis.Y,
+        axis: RevolveAxisSpec = RevolveAxis.Y,
     ): OcctShape {
         requireRevolveProfileArguments(profile, angleDegrees, axis)
         requireAvailable()
         val handle =
             try {
-                OcctBridge.nativeRevolveProfile(toXyArray(profile), angleDegrees, axis.nativeCode)
+                when (axis) {
+                    is RevolveAxis -> {
+                        OcctBridge.nativeRevolveProfile(toXyArray(profile), angleDegrees, axis.nativeCode)
+                    }
+
+                    is RevolveAxisLine -> {
+                        OcctBridge.nativeRevolveProfileLine(
+                            toXyArray(profile),
+                            angleDegrees,
+                            axis.originX,
+                            axis.originY,
+                            axis.dirX,
+                            axis.dirY,
+                        )
+                    }
+                }
             } catch (e: IllegalArgumentException) {
                 throw e
             } catch (e: RuntimeException) {
@@ -1824,20 +1929,37 @@ object OcctKernel {
     fun revolveRegion(
         region: ProfileRegion,
         angleDegrees: Double = 360.0,
-        axis: RevolveAxis = RevolveAxis.Y,
+        axis: RevolveAxisSpec = RevolveAxis.Y,
     ): OcctShape {
         requireRevolveRegionArguments(region, angleDegrees, axis)
         requireAvailable()
         val encoded = RegionValidation.encode(RegionValidation.normalized(region))
         val handle =
             try {
-                OcctBridge.nativeRevolveRegion(
-                    encoded.loopSizes,
-                    encoded.kinds,
-                    encoded.data,
-                    angleDegrees,
-                    axis.nativeCode,
-                )
+                when (axis) {
+                    is RevolveAxis -> {
+                        OcctBridge.nativeRevolveRegion(
+                            encoded.loopSizes,
+                            encoded.kinds,
+                            encoded.data,
+                            angleDegrees,
+                            axis.nativeCode,
+                        )
+                    }
+
+                    is RevolveAxisLine -> {
+                        OcctBridge.nativeRevolveRegionLine(
+                            encoded.loopSizes,
+                            encoded.kinds,
+                            encoded.data,
+                            angleDegrees,
+                            axis.originX,
+                            axis.originY,
+                            axis.dirX,
+                            axis.dirY,
+                        )
+                    }
+                }
             } catch (e: IllegalArgumentException) {
                 throw e
             } catch (e: RuntimeException) {
@@ -1888,7 +2010,7 @@ object OcctKernel {
     fun revolveRegions(
         regions: List<ProfileRegion>,
         angleDegrees: Double = 360.0,
-        axis: RevolveAxis = RevolveAxis.Y,
+        axis: RevolveAxisSpec = RevolveAxis.Y,
     ): OcctShape {
         RegionValidation.validateDisjoint(regions)
         return combineRegions(regions) { revolveRegion(it, angleDegrees, axis) }
@@ -1964,7 +2086,7 @@ object OcctKernel {
     fun revolveProfileNamed(
         profile: List<ProfilePoint>,
         angleDegrees: Double = 360.0,
-        axis: RevolveAxis = RevolveAxis.Y,
+        axis: RevolveAxisSpec = RevolveAxis.Y,
         sources: List<GenerationSource>,
     ): NamedShape {
         requireRevolveProfileArguments(profile, angleDegrees, axis)
@@ -1973,14 +2095,32 @@ object OcctKernel {
         val holder = arrayOfNulls<IntArray>(1)
         val handle =
             nativeSweep("revolve profile of ${profile.size} points by $angleDegrees degrees") {
-                OcctBridge.nativeRevolveProfileNamed(
-                    toXyArray(profile),
-                    angleDegrees,
-                    axis.nativeCode,
-                    queries.vertexXy,
-                    queries.segQuery,
-                    holder,
-                )
+                when (axis) {
+                    is RevolveAxis -> {
+                        OcctBridge.nativeRevolveProfileNamed(
+                            toXyArray(profile),
+                            angleDegrees,
+                            axis.nativeCode,
+                            queries.vertexXy,
+                            queries.segQuery,
+                            holder,
+                        )
+                    }
+
+                    is RevolveAxisLine -> {
+                        OcctBridge.nativeRevolveProfileLineNamed(
+                            toXyArray(profile),
+                            angleDegrees,
+                            axis.originX,
+                            axis.originY,
+                            axis.dirX,
+                            axis.dirY,
+                            queries.vertexXy,
+                            queries.segQuery,
+                            holder,
+                        )
+                    }
+                }
             }
         return namedResult(handle, holder, queries)
     }
@@ -2020,7 +2160,7 @@ object OcctKernel {
     fun revolveRegionNamed(
         region: ProfileRegion,
         angleDegrees: Double = 360.0,
-        axis: RevolveAxis = RevolveAxis.Y,
+        axis: RevolveAxisSpec = RevolveAxis.Y,
         sources: List<GenerationSource>,
     ): NamedShape {
         requireRevolveRegionArguments(region, angleDegrees, axis)
@@ -2030,16 +2170,36 @@ object OcctKernel {
         val holder = arrayOfNulls<IntArray>(1)
         val handle =
             nativeSweep("revolve a region by $angleDegrees degrees") {
-                OcctBridge.nativeRevolveRegionNamed(
-                    encoded.loopSizes,
-                    encoded.kinds,
-                    encoded.data,
-                    angleDegrees,
-                    axis.nativeCode,
-                    queries.vertexXy,
-                    queries.segQuery,
-                    holder,
-                )
+                when (axis) {
+                    is RevolveAxis -> {
+                        OcctBridge.nativeRevolveRegionNamed(
+                            encoded.loopSizes,
+                            encoded.kinds,
+                            encoded.data,
+                            angleDegrees,
+                            axis.nativeCode,
+                            queries.vertexXy,
+                            queries.segQuery,
+                            holder,
+                        )
+                    }
+
+                    is RevolveAxisLine -> {
+                        OcctBridge.nativeRevolveRegionLineNamed(
+                            encoded.loopSizes,
+                            encoded.kinds,
+                            encoded.data,
+                            angleDegrees,
+                            axis.originX,
+                            axis.originY,
+                            axis.dirX,
+                            axis.dirY,
+                            queries.vertexXy,
+                            queries.segQuery,
+                            holder,
+                        )
+                    }
+                }
             }
         return namedResult(handle, holder, queries)
     }
@@ -2653,29 +2813,76 @@ object OcctKernel {
     private fun requireRevolveProfileArguments(
         profile: List<ProfilePoint>,
         angleDegrees: Double,
-        axis: RevolveAxis,
+        axis: RevolveAxisSpec,
     ) {
         validateProfile(profile, MAX_REVOLVE_PROFILE_POINTS)
         requireRevolveAngle(angleDegrees)
-        val radial: (ProfilePoint) -> Double = if (axis == RevolveAxis.Y) { p -> p.x } else { p -> p.y }
-        require(profile.none { radial(it) > 0.0 } || profile.none { radial(it) < 0.0 }) {
-            "profile crosses the rotation axis ${axis.name}: all " +
-                "${if (axis == RevolveAxis.Y) "x" else "y"} coordinates must have the same sign"
+        when (axis) {
+            is RevolveAxis -> {
+                val radial: (ProfilePoint) -> Double = if (axis == RevolveAxis.Y) { p -> p.x } else { p -> p.y }
+                require(profile.none { radial(it) > 0.0 } || profile.none { radial(it) < 0.0 }) {
+                    "profile crosses the rotation axis ${axis.name}: all " +
+                        "${if (axis == RevolveAxis.Y) "x" else "y"} coordinates must have the same sign"
+                }
+            }
+
+            is RevolveAxisLine -> {
+                requireOneSideOfLine("profile", profile, axis)
+            }
         }
     }
 
     private fun requireRevolveRegionArguments(
         region: ProfileRegion,
         angleDegrees: Double,
-        axis: RevolveAxis,
+        axis: RevolveAxisSpec,
     ) {
         RegionValidation.validate(region)
         requireRevolveAngle(angleDegrees)
-        val radial: (ProfilePoint) -> Double = if (axis == RevolveAxis.Y) { p -> p.x } else { p -> p.y }
         val samples = (listOf(region.outer) + region.holes).flatMap { RegionValidation.polygon(it) }
-        require(samples.none { radial(it) > 1e-9 } || samples.none { radial(it) < -1e-9 }) {
-            "region crosses the rotation axis ${axis.name}: all " +
-                "${if (axis == RevolveAxis.Y) "x" else "y"} coordinates must have the same sign"
+        when (axis) {
+            is RevolveAxis -> {
+                val radial: (ProfilePoint) -> Double = if (axis == RevolveAxis.Y) { p -> p.x } else { p -> p.y }
+                require(samples.none { radial(it) > 1e-9 } || samples.none { radial(it) < -1e-9 }) {
+                    "region crosses the rotation axis ${axis.name}: all " +
+                        "${if (axis == RevolveAxis.Y) "x" else "y"} coordinates must have the same sign"
+                }
+            }
+
+            is RevolveAxisLine -> {
+                requireOneSideOfLine("region", samples, axis)
+            }
+        }
+    }
+
+    private fun requireOneSideOfLine(
+        what: String,
+        points: List<ProfilePoint>,
+        axis: RevolveAxisLine,
+    ) {
+        requireCoordinate("axis originX", axis.originX)
+        requireCoordinate("axis originY", axis.originY)
+        val length = kotlin.math.hypot(axis.dirX, axis.dirY)
+        require(axis.dirX.isFinite() && axis.dirY.isFinite() && length.isFinite()) {
+            "axis direction must be finite, got (${axis.dirX}, ${axis.dirY})"
+        }
+        require(length >= MIN_DIRECTION_LENGTH) {
+            "axis direction length must be at least $MIN_DIRECTION_LENGTH, got (${axis.dirX}, ${axis.dirY})"
+        }
+        val ux = axis.dirX / length
+        val uy = axis.dirY / length
+        var positive = false
+        var negative = false
+        points.forEach { p ->
+            val side = (p.x - axis.originX) * uy - (p.y - axis.originY) * ux
+            require(abs(side) <= MAX_ABS_COORDINATE) {
+                "$what must stay within $MAX_ABS_COORDINATE of the rotation axis line, got distance ${abs(side)}"
+            }
+            if (side > REVOLVE_AXIS_SIDE_TOLERANCE) positive = true
+            if (side < -REVOLVE_AXIS_SIDE_TOLERANCE) negative = true
+        }
+        require(!(positive && negative)) {
+            "$what crosses the rotation axis line (all points must be on one side)"
         }
     }
 

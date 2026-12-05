@@ -7,7 +7,7 @@ package dev.kstep.geometry
  */
 enum class RevolveAxis(
     internal val nativeCode: Int,
-) {
+) : RevolveAxisSpec {
     /** Rotate about the X axis (profile y is the radius). */
     X(0),
 

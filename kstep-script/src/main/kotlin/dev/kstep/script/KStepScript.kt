@@ -95,6 +95,8 @@ object KStepScriptCompilationConfiguration : ScriptCompilationConfiguration({
         // and thicken(...). Checked by grep on the sources and the generated AP242 types: no `pocket`, `draft`,
         // `thicken`, `PocketProfile`, `PocketDepth` or `NeutralPlane` exists elsewhere (the AP242 `Draughting*` entities
         // are different names).
+        // Welle G1 (ADR-0107) adds RevolveAxisSpec and RevolveAxisLine; checked by grep: neither name exists in the
+        // generated AP242 types or any other default import.
         "dev.kstep.geometry.*",
         // Welle L (ADR-0031): Edges, Faces, Direction3, Point3, EdgeKind, FaceKind, EdgeSelector,
         // SelectionTolerance, EdgeSelectionException -- geometric edge selection for fillet/chamfer.

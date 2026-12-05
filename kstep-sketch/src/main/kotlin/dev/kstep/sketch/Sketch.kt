@@ -30,6 +30,7 @@ import dev.kstep.geometry.ProfilePoint
 import dev.kstep.geometry.ProfileRegion
 import dev.kstep.geometry.ProfileSegment
 import dev.kstep.geometry.RevolveAxis
+import dev.kstep.geometry.RevolveAxisSpec
 import dev.kstep.geometry.SegmentAt
 import dev.kstep.geometry.feature.ExtrudeRegionFeature
 import dev.kstep.geometry.feature.ExtrudeRegionsFeature
@@ -515,7 +516,7 @@ class SolvedSketch internal constructor(
     /** Revolves the profile about [axis]; see [OcctKernel.revolveRegion]; several contours as in [extrude]. */
     fun revolve(
         angleDegrees: Double = 360.0,
-        axis: RevolveAxis = RevolveAxis.Y,
+        axis: RevolveAxisSpec = RevolveAxis.Y,
     ): OcctShape {
         val regions = toRegions()
         return if (regions.size == 1) {
@@ -545,7 +546,7 @@ class SolvedSketch internal constructor(
     /** [revolve] with a generation map; see [extrudeNamed]. */
     fun revolveNamed(
         angleDegrees: Double = 360.0,
-        axis: RevolveAxis = RevolveAxis.Y,
+        axis: RevolveAxisSpec = RevolveAxis.Y,
         sources: List<GenerationSource>,
     ): NamedShape {
         val (region, translated, back) = prepareNamed(sources)
@@ -682,7 +683,7 @@ class SolvedSketch internal constructor(
     /** The revolution as a feature-history step. */
     fun revolveFeature(
         angleDegrees: Double = 360.0,
-        axis: RevolveAxis = RevolveAxis.Y,
+        axis: RevolveAxisSpec = RevolveAxis.Y,
     ): Feature {
         val regions = toRegions()
         return if (regions.size == 1) {

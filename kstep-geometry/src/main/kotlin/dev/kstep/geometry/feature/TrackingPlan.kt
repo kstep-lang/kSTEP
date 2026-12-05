@@ -147,6 +147,8 @@ internal object TrackingPlanner {
                 GeneratorKind.NONE
             is BoxFeature,
             is CylinderFeature,
+            is ConeFeature,
+            is SphereFeature,
             is TranslateFeature,
             is ExtrudeRegionsFeature,
             is RevolveRegionsFeature,

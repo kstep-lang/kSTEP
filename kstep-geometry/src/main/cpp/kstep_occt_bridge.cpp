@@ -81,9 +81,11 @@
 #include <BRepOffset_MakeOffset.hxx>
 #include <Draft_ErrorStatus.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
+#include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
@@ -425,6 +427,11 @@ constexpr double kMinRevolveAngleDeg = 1e-4;
 constexpr double kMaxRevolveAngleDeg = 360.0;
 constexpr int kMaxRevolveProfilePoints = 512;  // 360 deg revolve of 512 points: 44 ms, 26 774 triangles
 constexpr double kMinDirectionLength = 1e-9;
+// Welle G1 (ADR-0107): a profile point closer than this to an arbitrary revolve axis line counts as ON the axis.
+constexpr double kRevolveAxisSideTolerance = 1e-9;
+// A slender conical face makes OCCT's mesher explode (r 1->2 over height 1e7: tens of GB); see ADR-0107.
+constexpr double kMaxConeSlenderness = 1000.0;
+constexpr double kMaxSphereRadius = 5e6;
 constexpr double kOrthonormalTolerance = 1e-9;
 
 // ------------------------------------------------------------------------------------------
@@ -1294,12 +1301,75 @@ int encodeGeneration(
     return 0;
 }
 
+// Welle G1 (ADR-0107): a revolve axis line in the profile's XY plane, direction normalised.
+struct RevolveLine2d {
+    double ox, oy, dx, dy;
+};
+
+// Validates BEFORE any gp_Dir is built (a null vector would raise Standard_ConstructionError). Returns false with a
+// pending IllegalArgumentException.
+static bool readRevolveLine(
+    JNIEnv* env, double ox, double oy, double dx, double dy, const std::string& fn, RevolveLine2d& out) {
+    if (!std::isfinite(ox) || !std::isfinite(oy) || std::abs(ox) > kMaxAbsCoordinate ||
+        std::abs(oy) > kMaxAbsCoordinate) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            fn + ": axis origin must be finite and within +/-" + std::to_string(kMaxAbsCoordinate));
+        return false;
+    }
+    const double length = std::hypot(dx, dy);
+    if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(length) || length < kMinDirectionLength) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            fn + ": axis direction must be finite with length >= " + std::to_string(kMinDirectionLength));
+        return false;
+    }
+    out = RevolveLine2d{ox, oy, dx / length, dy / length};
+    return true;
+}
+
+// Signed distance of (x, y) from the axis line.
+static inline double sideOf(const RevolveLine2d& line, double x, double y) {
+    return (x - line.ox) * line.dy - (y - line.oy) * line.dx;
+}
+
+static gp_Ax1 toAx1(const RevolveLine2d& line) {
+    return gp_Ax1(gp_Pnt(line.ox, line.oy, 0.0), gp_Dir(line.dx, line.dy, 0.0));
+}
+
+// All points on one side of the line (on the line is fine) and within the largest allowed rotation radius.
+static bool checkLineSides(
+    JNIEnv* env, const RevolveLine2d& line, const std::vector<std::pair<double, double>>& points,
+    const std::string& fn, const char* what) {
+    bool anyPositive = false;
+    bool anyNegative = false;
+    for (const auto& p : points) {
+        const double s = sideOf(line, p.first, p.second);
+        if (!(std::abs(s) <= kMaxAbsCoordinate)) {
+            throwJava(
+                env, "java/lang/IllegalArgumentException",
+                fn + ": " + what + " must stay within " + std::to_string(kMaxAbsCoordinate) + " of the axis line");
+            return false;
+        }
+        if (s > kRevolveAxisSideTolerance) anyPositive = true;
+        if (s < -kRevolveAxisSideTolerance) anyNegative = true;
+    }
+    if (anyPositive && anyNegative) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            fn + ": " + what + " crosses the rotation axis line (all points must be on one side)");
+        return false;
+    }
+    return true;
+}
+
 /**
  * The ONE construction path of every extrude/revolve of a planar face (plain and named): builds the sweep and, if
  * `q` is set, the generation map. Returns false with a pending Java exception.
  */
 bool buildSweep(
-    JNIEnv* env, const TopoDS_Face& face, bool revolve, double height, double angleDeg, int axis, const NamingQuery* q,
+    JNIEnv* env, const TopoDS_Face& face, bool revolve, double height, double angleDeg, const gp_Ax1& rotationAxis,
+    const NamingQuery* q,
     TopoDS_Shape& result, std::vector<jint>& map) {
     std::string error;
     int status = 0;
@@ -1313,7 +1383,6 @@ bool buildSweep(
         result = TopoDS_Shape(maker.Shape());
         if (q != nullptr) status = encodeGeneration(maker, face, *q, result, map, error);
     } else {
-        gp_Ax1 rotationAxis(gp::Origin(), axis == 1 ? gp::DY() : gp::DX());
         // Full revolution uses the angle-less overload (a closed solid); passing 2*pi can leave seam artefacts.
         const bool full = std::abs(angleDeg - 360.0) <= 1e-9;
         if (full) {
@@ -2983,7 +3052,7 @@ static jlong extrudeProfileImpl(
         // same reason as nativeMakeBox above (registerShape takes a `TopoDS_Shape&&`).
         TopoDS_Shape result;
         std::vector<jint> map;
-        if (!buildSweep(env, face, false, height, 0.0, 0, query, result, map)) {
+        if (!buildSweep(env, face, false, height, 0.0, gp::OX(), query, result, map)) {
             return 0;
         }
 
@@ -3669,6 +3738,107 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeCylinder(
     return 0;
 }
 
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeCone(
+    JNIEnv* env, jobject /*self*/, jdouble radius1, jdouble radius2, jdouble height, jdouble ox, jdouble oy,
+    jdouble oz, jdouble dx, jdouble dy, jdouble dz) {
+    auto badDimension = [](double v) { return !std::isfinite(v) || v <= kMinDimension || v > kMaxDimension; };
+    auto badRadius = [&](double v) { return v != 0.0 && badDimension(v); };
+    if (badRadius(radius1) || badRadius(radius2) || badDimension(height) ||
+        !(std::abs(radius1 - radius2) >= kMinDimension)) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            "nativeMakeCone: each radius must be 0 or within (" + std::to_string(kMinDimension) + ", " +
+                std::to_string(kMaxDimension) + "], the radii must differ and the height must be in range, got r1=" +
+                std::to_string(radius1) + ", r2=" + std::to_string(radius2) + ", height=" + std::to_string(height));
+        return 0;
+    }
+    if (!(height <= kMaxConeSlenderness * std::max(radius1, radius2))) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            "nativeMakeCone: height must be at most " + std::to_string(kMaxConeSlenderness) + " times the larger radius");
+        return 0;
+    }
+    for (double c : {ox, oy, oz}) {
+        if (!std::isfinite(c) || std::abs(c) > kMaxAbsCoordinate) {
+            throwJava(
+                env, "java/lang/IllegalArgumentException",
+                "nativeMakeCone: origin must be finite and within +/-" + std::to_string(kMaxAbsCoordinate));
+            return 0;
+        }
+    }
+    // Must be checked BEFORE gp_Dir, which throws Standard_ConstructionError on a null vector.
+    if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(dz) ||
+        std::sqrt(dx * dx + dy * dy + dz * dz) < kMinDirectionLength) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            "nativeMakeCone: direction must be finite with length >= " + std::to_string(kMinDirectionLength));
+        return 0;
+    }
+    try {
+        gp_Ax2 axis(gp_Pnt(ox, oy, oz), gp_Dir(dx, dy, dz));
+        // "+ 0.0" turns -0.0 into 0.0.
+        BRepPrimAPI_MakeCone maker(axis, radius1 + 0.0, radius2 + 0.0, height);
+        maker.Build();
+        if (!maker.IsDone()) {
+            throwJava(env, "java/lang/IllegalStateException", "BRepPrimAPI_MakeCone did not complete");
+            return 0;
+        }
+        TopoDS_Shape result(maker.Shape());
+        if (!postCheckSolid(env, result, "nativeMakeCone", "java/lang/IllegalStateException")) {
+            return 0;
+        }
+        return registerShape(std::move(result));
+    } catch (const Standard_Failure& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("OCCT error building cone: ") + e.GetMessageString());
+    } catch (const std::exception& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("Native error building cone: ") + e.what());
+    } catch (...) {
+        throwJava(env, "java/lang/IllegalStateException", "Unknown native error building cone");
+    }
+    return 0;
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeSphere(
+    JNIEnv* env, jobject /*self*/, jdouble radius, jdouble ox, jdouble oy, jdouble oz) {
+    if (!std::isfinite(radius) || radius <= kMinDimension || radius > kMaxSphereRadius) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            "nativeMakeSphere: radius must be finite and within (" + std::to_string(kMinDimension) + ", " +
+                std::to_string(kMaxSphereRadius) + "], got " + std::to_string(radius));
+        return 0;
+    }
+    for (double c : {ox, oy, oz}) {
+        if (!std::isfinite(c) || std::abs(c) > kMaxAbsCoordinate) {
+            throwJava(
+                env, "java/lang/IllegalArgumentException",
+                "nativeMakeSphere: centre must be finite and within +/-" + std::to_string(kMaxAbsCoordinate));
+            return 0;
+        }
+    }
+    try {
+        BRepPrimAPI_MakeSphere maker(gp_Pnt(ox, oy, oz), radius);
+        maker.Build();
+        if (!maker.IsDone()) {
+            throwJava(env, "java/lang/IllegalStateException", "BRepPrimAPI_MakeSphere did not complete");
+            return 0;
+        }
+        TopoDS_Shape result(maker.Shape());
+        if (!postCheckSolid(env, result, "nativeMakeSphere", "java/lang/IllegalStateException")) {
+            return 0;
+        }
+        return registerShape(std::move(result));
+    } catch (const Standard_Failure& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("OCCT error building sphere: ") + e.GetMessageString());
+    } catch (const std::exception& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("Native error building sphere: ") + e.what());
+    } catch (...) {
+        throwJava(env, "java/lang/IllegalStateException", "Unknown native error building sphere");
+    }
+    return 0;
+}
+
 static jlong booleanOpImpl(
     JNIEnv* env, jint op, jlong left, jlong right, jobjectArray outHistory,
     const std::vector<DerivedQuery>* queries = nullptr, jobjectArray outMap = nullptr) {
@@ -3878,20 +4048,23 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeBooleanOpNamed(
     return booleanOpImpl(env, op, left, right, outHistory, &parsed, outMap);
 }
 
+// `line` == nullptr: the coordinate axis `axis` (0 = X, 1 = Y); otherwise the arbitrary line (ADR-0107), `axis` ignored.
 static jlong revolveProfileImpl(
-    JNIEnv* env, jdoubleArray profileXy, jdouble angleDeg, jint axis, const NamingQuery* query, jobjectArray outMap) {
+    JNIEnv* env, jdoubleArray profileXy, jdouble angleDeg, jint axis, const RevolveLine2d* line,
+    const NamingQuery* query, jobjectArray outMap) {
+    const std::string fn = line != nullptr ? "nativeRevolveProfileLine" : "nativeRevolveProfile";
     std::vector<double> xy;
-    if (!readProfileXy(env, profileXy, kMaxRevolveProfilePoints, "nativeRevolveProfile", xy)) {
+    if (!readProfileXy(env, profileXy, kMaxRevolveProfilePoints, fn.c_str(), xy)) {
         return 0;
     }
     if (!std::isfinite(angleDeg) || angleDeg < kMinRevolveAngleDeg || angleDeg > kMaxRevolveAngleDeg) {
         throwJava(
             env, "java/lang/IllegalArgumentException",
-            "nativeRevolveProfile: angle must be finite and within [" + std::to_string(kMinRevolveAngleDeg) + ", " +
+            fn + ": angle must be finite and within [" + std::to_string(kMinRevolveAngleDeg) + ", " +
                 std::to_string(kMaxRevolveAngleDeg) + "] degrees, got " + std::to_string(angleDeg));
         return 0;
     }
-    if (axis != 0 && axis != 1) {
+    if (line == nullptr && axis != 0 && axis != 1) {
         throwJava(
             env, "java/lang/IllegalArgumentException",
             "nativeRevolveProfile: axis must be 0 (X) or 1 (Y), got " + std::to_string(axis));
@@ -3903,7 +4076,7 @@ static jlong revolveProfileImpl(
     const size_t offset = axis == 1 ? 0 : 1;
     bool anyPositive = false;
     bool anyNegative = false;
-    for (size_t i = 0; i + 1 < xy.size(); i += 2) {
+    for (size_t i = 0; line == nullptr && i + 1 < xy.size(); i += 2) {
         double c = xy[i + offset];
         if (c > 0.0) anyPositive = true;
         if (c < 0.0) anyNegative = true;
@@ -3915,19 +4088,28 @@ static jlong revolveProfileImpl(
                 " coordinates must have the same sign)");
         return 0;
     }
+    if (line != nullptr) {
+        std::vector<std::pair<double, double>> points;
+        for (size_t i = 0; i + 1 < xy.size(); i += 2) points.emplace_back(xy[i], xy[i + 1]);
+        if (!checkLineSides(env, *line, points, fn, "profile")) {
+            return 0;
+        }
+    }
 
     try {
         TopoDS_Face face;
-        if (!buildProfileFace(env, xy, "nativeRevolveProfile", face)) {
+        if (!buildProfileFace(env, xy, fn.c_str(), face)) {
             return 0;
         }
         TopoDS_Shape result;
         std::vector<jint> map;
-        if (!buildSweep(env, face, true, 0.0, angleDeg, axis, query, result, map)) {
+        const gp_Ax1 rotationAxis =
+            line != nullptr ? toAx1(*line) : gp_Ax1(gp::Origin(), axis == 1 ? gp::DY() : gp::DX());
+        if (!buildSweep(env, face, true, 0.0, angleDeg, rotationAxis, query, result, map)) {
             return 0;
         }
         // A degenerate profile is an input error (like extrude), hence IllegalArgumentException.
-        if (!postCheckSolid(env, result, "nativeRevolveProfile", "java/lang/IllegalArgumentException")) {
+        if (!postCheckSolid(env, result, fn.c_str(), "java/lang/IllegalArgumentException")) {
             return 0;
         }
         if (outMap != nullptr && !publishHistory(env, outMap, map)) {
@@ -3948,7 +4130,7 @@ static jlong revolveProfileImpl(
 JNIEXPORT jlong JNICALL
 Java_dev_kstep_geometry_occt_OcctBridge_nativeRevolveProfile(
     JNIEnv* env, jobject /*self*/, jdoubleArray profileXy, jdouble angleDeg, jint axis) {
-    return revolveProfileImpl(env, profileXy, angleDeg, axis, nullptr, nullptr);
+    return revolveProfileImpl(env, profileXy, angleDeg, axis, nullptr, nullptr, nullptr);
 }
 
 JNIEXPORT jlong JNICALL
@@ -3962,7 +4144,36 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeRevolveProfileNamed(
     if (!readNamingQuery(env, vertexXy, segQuery, "nativeRevolveProfileNamed", query)) {
         return 0;
     }
-    return revolveProfileImpl(env, profileXy, angleDeg, axis, &query, outMap);
+    return revolveProfileImpl(env, profileXy, angleDeg, axis, nullptr, &query, outMap);
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeRevolveProfileLine(
+    JNIEnv* env, jobject /*self*/, jdoubleArray profileXy, jdouble angleDeg, jdouble ox, jdouble oy, jdouble dx,
+    jdouble dy) {
+    RevolveLine2d line;
+    if (!readRevolveLine(env, ox, oy, dx, dy, "nativeRevolveProfileLine", line)) {
+        return 0;
+    }
+    return revolveProfileImpl(env, profileXy, angleDeg, 0, &line, nullptr, nullptr);
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeRevolveProfileLineNamed(
+    JNIEnv* env, jobject /*self*/, jdoubleArray profileXy, jdouble angleDeg, jdouble ox, jdouble oy, jdouble dx,
+    jdouble dy, jdoubleArray vertexXy, jdoubleArray segQuery, jobjectArray outMap) {
+    if (!checkHistoryHolder(env, outMap, "nativeRevolveProfileLineNamed")) {
+        return 0;
+    }
+    NamingQuery query;
+    if (!readNamingQuery(env, vertexXy, segQuery, "nativeRevolveProfileLineNamed", query)) {
+        return 0;
+    }
+    RevolveLine2d line;
+    if (!readRevolveLine(env, ox, oy, dx, dy, "nativeRevolveProfileLineNamed", line)) {
+        return 0;
+    }
+    return revolveProfileImpl(env, profileXy, angleDeg, 0, &line, &query, outMap);
 }
 
 static jlong chamferEdgesImpl(
@@ -5290,7 +5501,7 @@ static jlong extrudeRegionImpl(
         }
         TopoDS_Shape result;
         std::vector<jint> map;
-        if (!buildSweep(env, face, false, height, 0.0, 0, query, result, map)) {
+        if (!buildSweep(env, face, false, height, 0.0, gp::OX(), query, result, map)) {
             return 0;
         }
         if (!postCheckSolid(env, result, "nativeExtrudeRegion", "java/lang/IllegalArgumentException")) {
@@ -5332,15 +5543,16 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeExtrudeRegionNamed(
 
 static jlong revolveRegionImpl(
     JNIEnv* env, jintArray loopSizes, jintArray segKinds, jdoubleArray segData, jdouble angleDeg, jint axis,
-    const NamingQuery* query, jobjectArray outMap) {
+    const RevolveLine2d* line, const NamingQuery* query, jobjectArray outMap) {
+    const std::string fn = line != nullptr ? "nativeRevolveRegionLine" : "nativeRevolveRegion";
     if (!std::isfinite(angleDeg) || angleDeg < kMinRevolveAngleDeg || angleDeg > kMaxRevolveAngleDeg) {
         throwJava(
             env, "java/lang/IllegalArgumentException",
-            "nativeRevolveRegion: angle must be finite and within [" + std::to_string(kMinRevolveAngleDeg) + ", " +
+            fn + ": angle must be finite and within [" + std::to_string(kMinRevolveAngleDeg) + ", " +
                 std::to_string(kMaxRevolveAngleDeg) + "] degrees, got " + std::to_string(angleDeg));
         return 0;
     }
-    if (axis != 0 && axis != 1) {
+    if (line == nullptr && axis != 0 && axis != 1) {
         throwJava(
             env, "java/lang/IllegalArgumentException",
             "nativeRevolveRegion: axis must be 0 (X) or 1 (Y), got " + std::to_string(axis));
@@ -5349,12 +5561,13 @@ static jlong revolveRegionImpl(
     try {
         TopoDS_Face face;
         std::vector<gp_Pnt> samples;
-        if (!buildRegionFace(env, loopSizes, segKinds, segData, "nativeRevolveRegion", face, samples)) {
+        if (!buildRegionFace(env, loopSizes, segKinds, segData, fn.c_str(), face, samples)) {
             return 0;
         }
         bool anyPositive = false;
         bool anyNegative = false;
         for (const gp_Pnt& p : samples) {
+            if (line != nullptr) break;
             double c = axis == 1 ? p.X() : p.Y();
             if (c > 1e-9) anyPositive = true;
             if (c < -1e-9) anyNegative = true;
@@ -5366,12 +5579,21 @@ static jlong revolveRegionImpl(
                     " coordinates must have the same sign)");
             return 0;
         }
+        if (line != nullptr) {
+            std::vector<std::pair<double, double>> points;
+            for (const gp_Pnt& p : samples) points.emplace_back(p.X(), p.Y());
+            if (!checkLineSides(env, *line, points, fn, "region")) {
+                return 0;
+            }
+        }
         TopoDS_Shape result;
         std::vector<jint> map;
-        if (!buildSweep(env, face, true, 0.0, angleDeg, axis, query, result, map)) {
+        const gp_Ax1 rotationAxis =
+            line != nullptr ? toAx1(*line) : gp_Ax1(gp::Origin(), axis == 1 ? gp::DY() : gp::DX());
+        if (!buildSweep(env, face, true, 0.0, angleDeg, rotationAxis, query, result, map)) {
             return 0;
         }
-        if (!postCheckSolid(env, result, "nativeRevolveRegion", "java/lang/IllegalArgumentException")) {
+        if (!postCheckSolid(env, result, fn.c_str(), "java/lang/IllegalArgumentException")) {
             return 0;
         }
         if (outMap != nullptr && !publishHistory(env, outMap, map)) {
@@ -5392,7 +5614,7 @@ JNIEXPORT jlong JNICALL
 Java_dev_kstep_geometry_occt_OcctBridge_nativeRevolveRegion(
     JNIEnv* env, jobject /*self*/, jintArray loopSizes, jintArray segKinds, jdoubleArray segData, jdouble angleDeg,
     jint axis) {
-    return revolveRegionImpl(env, loopSizes, segKinds, segData, angleDeg, axis, nullptr, nullptr);
+    return revolveRegionImpl(env, loopSizes, segKinds, segData, angleDeg, axis, nullptr, nullptr, nullptr);
 }
 
 JNIEXPORT jlong JNICALL
@@ -5406,7 +5628,37 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeRevolveRegionNamed(
     if (!readNamingQuery(env, vertexXy, segQuery, "nativeRevolveRegionNamed", query)) {
         return 0;
     }
-    return revolveRegionImpl(env, loopSizes, segKinds, segData, angleDeg, axis, &query, outMap);
+    return revolveRegionImpl(env, loopSizes, segKinds, segData, angleDeg, axis, nullptr, &query, outMap);
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeRevolveRegionLine(
+    JNIEnv* env, jobject /*self*/, jintArray loopSizes, jintArray segKinds, jdoubleArray segData, jdouble angleDeg,
+    jdouble ox, jdouble oy, jdouble dx, jdouble dy) {
+    RevolveLine2d line;
+    if (!readRevolveLine(env, ox, oy, dx, dy, "nativeRevolveRegionLine", line)) {
+        return 0;
+    }
+    return revolveRegionImpl(env, loopSizes, segKinds, segData, angleDeg, 0, &line, nullptr, nullptr);
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeRevolveRegionLineNamed(
+    JNIEnv* env, jobject /*self*/, jintArray loopSizes, jintArray segKinds, jdoubleArray segData, jdouble angleDeg,
+    jdouble ox, jdouble oy, jdouble dx, jdouble dy, jdoubleArray vertexXy, jdoubleArray segQuery,
+    jobjectArray outMap) {
+    if (!checkHistoryHolder(env, outMap, "nativeRevolveRegionLineNamed")) {
+        return 0;
+    }
+    NamingQuery query;
+    if (!readNamingQuery(env, vertexXy, segQuery, "nativeRevolveRegionLineNamed", query)) {
+        return 0;
+    }
+    RevolveLine2d line;
+    if (!readRevolveLine(env, ox, oy, dx, dy, "nativeRevolveRegionLineNamed", line)) {
+        return 0;
+    }
+    return revolveRegionImpl(env, loopSizes, segKinds, segData, angleDeg, 0, &line, &query, outMap);
 }
 
 /** Number of shapes currently registered (test-only: handle hygiene). */

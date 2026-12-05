@@ -1,0 +1,69 @@
+= ADR-0107: Cone, sphere and revolve about a line in the profile plane
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle G1). Closes two points ADR-0029 left open.
+
+== Context
+
+ADR-0029 added the cylinder and a revolve about the X or Y axis through the origin. Cones, spheres and any other
+revolve axis were not possible.
+
+== Decision
+
+* `OcctKernel.makeCone(radius1, radius2, height, x, y, z, dirX, dirY, dirZ)` (`BRepPrimAPI_MakeCone`). Each radius is
+  exactly 0 or within `(MIN_DIMENSION, MAX_DIMENSION]`; not both 0; the radii differ by at least `MIN_DIMENSION`
+  (equal radii are a cylinder). The height is at most `MAX_CONE_SLENDERNESS = 1000`
+  times the larger radius.
+* `OcctKernel.makeSphere(radius, x, y, z)` (`BRepPrimAPI_MakeSphere`), radius at most
+  `MAX_SPHERE_RADIUS = 5e6`.
+* Only full solids: no partial angles, no hemisphere.
+* `sealed interface RevolveAxisSpec` with `enum RevolveAxis { X, Y }` and `data class RevolveAxisLine(originX, originY,
+  dirX, dirY)`. Every revolve `axis` parameter and property has the interface type. Source compatible for callers; code
+  reading `feature.axis` as `RevolveAxis` must be adapted. The two forms of the same line are not equal.
+* The line lies in the XY plane of the profile; the sense of rotation is right-handed about its direction. A truly
+  spatial axis is not offered; revolve and place the result with `transformed` instead.
+* The profile (for regions: the sampled boundary) lies on one side of the line. `REVOLVE_AXIS_SIDE_TOLERANCE = 1e-9`
+  (hand-synchronized with `kRevolveAxisSideTolerance`) absorbs rounding for points on an oblique line. No point is
+  further than `MAX_ABS_COORDINATE` from the line.
+* The coordinate-axis path keeps its native functions, checks and messages. The line path has its own functions and
+  both share `buildSweep`, which now takes a `gp_Ax1`. Every native function re-validates its arguments.
+* Features: `ConeFeature`, `SphereFeature`; revolve features carry any `RevolveAxisSpec`.
+* Naming: a revolve about a line names edges like a coordinate-axis revolve. Cones and spheres generate no names, like
+  the cylinder; their edges are chosen with selectors.
+* Sphere poles and cone apexes are degenerated edges, the meridians are seams. Selectors ignore both; a fillet or
+  chamfer addressed to them by index fails with an exception.
+
+== Measurements
+
+Measured 2026-12-05 on macOS arm64, OCCT 7.9.3, default mesh tolerance.
+
+[cols="3,1,1"]
+|===
+| Case | Triangles | Meshing
+
+| sphere r = 1e6 / 5e6 / 1e7 | 10 108 / 50 424 / 100 520 | 29 ms / 338 ms / 1.3 s
+| cone, height = 1000 x larger radius | about 7 000 | below 50 ms
+| cone r 1e3 to 0, height 1e7 (ratio 1e4) | 52 753 | 1.5 s
+| cone r 1 to 0, height 1e5 (ratio 1e5) | 57 657 | 3.7 s
+| cone r 1 to 2 or 100 to 0, height 1e7 | not finished | stopped after 12 s
+| cone r 1e-6 to 0, height 1e7 | not finished | 88 GB peak memory, failed after 230 s
+| 512-point profile / 512-segment region, 360 deg about an oblique line | 26 784 (profile) | 75 ms
+| circle region about the line y = x | 1 352 | 3 ms
+| all edges of a truncated cone filleted | 848 | 2 ms
+|===
+
+Both new limits follow from these numbers; they are mirrored natively and pinned by `NativeCodeContractTest`.
+
+== Rejected alternatives
+
+* Separate features per axis kind (`RevolveAboutLineFeature` ...): duplicates every exhaustive branch.
+* A spatial (3D) revolve axis: the profile plane would no longer contain it and the one-side rule would not apply.
+
+== Consequences
+
+* Two new limits (cone slenderness, sphere radius), no new dependency (OCCT only).
+* Known and not covered: conical faces created in other ways (STEP import, draft, revolve) are not bounded by the
+  slenderness limit.
+* Open: sweep, loft, partial cones and spheres, multi-body booleans.

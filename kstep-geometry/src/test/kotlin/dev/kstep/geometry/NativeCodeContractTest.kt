@@ -17,6 +17,36 @@ class NativeCodeContractTest :
             RevolveAxis.Y.nativeCode shouldBe 1
         }
 
+        "the revolve axis side tolerance matches the native bridge source" {
+            val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
+            val value = Regex("""constexpr double kRevolveAxisSideTolerance = ([0-9.eE+-]+);""").find(cpp)!!
+            value.groupValues[1].toDouble() shouldBe OcctKernel.REVOLVE_AXIS_SIDE_TOLERANCE
+
+            fun constant(name: String) =
+                Regex("""constexpr double $name = ([0-9.eE+-]+);""").find(cpp)!!.groupValues[1].toDouble()
+            constant("kMaxConeSlenderness") shouldBe OcctKernel.MAX_CONE_SLENDERNESS
+            constant("kMaxSphereRadius") shouldBe OcctKernel.MAX_SPHERE_RADIUS
+        }
+
+        "cone, sphere and revolve-about-line symbols exist on both sides" {
+            val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
+            val declared =
+                dev.kstep.geometry.occt.OcctBridge::class.java.declaredMethods
+                    .map { it.name }
+                    .toSet()
+            listOf(
+                "nativeMakeCone",
+                "nativeMakeSphere",
+                "nativeRevolveProfileLine",
+                "nativeRevolveProfileLineNamed",
+                "nativeRevolveRegionLine",
+                "nativeRevolveRegionLineNamed",
+            ).forEach { name ->
+                (name in declared) shouldBe true
+                cpp.contains("Java_dev_kstep_geometry_occt_OcctBridge_$name(") shouldBe true
+            }
+        }
+
         "derived naming constants match the native bridge source" {
             val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
 

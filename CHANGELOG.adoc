@@ -9,7 +9,13 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Cones and truncated cones (`OcctKernel.makeCone`, `ConeFeature`) and spheres (`OcctKernel.makeSphere`, `SphereFeature`). A cone is at most 1000 times as high as its larger radius, a sphere radius at most 5e6. See ADR-0107.
+* Revolve about an arbitrary line in the profile plane (`RevolveAxisLine`) in the kernel, sketches and the feature history, including persistent edge names. See ADR-0107.
 * kSTEP Desktop and `kstep-viewer` draw the transparency of STEP part and occurrence colours, like `kstep render`. A manually transparent part takes the lower of the two opacities; a nearly invisible part is shown at 5 % (25 % while selected) and the inspector names its STEP opacity. See ADR-0106.
+
+=== Changed
+
+* The type of every revolve `axis` parameter and property is now `RevolveAxisSpec`. Callers passing `RevolveAxis` keep compiling; code that reads `feature.axis` as `RevolveAxis` must be adapted.
 
 === Fixed
 

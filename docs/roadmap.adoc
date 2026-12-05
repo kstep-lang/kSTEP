@@ -283,7 +283,8 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   history are still open).
   **(Welle J, done)** Booleans, cylinder, hole, revolve, chamfer and rigid
   transforms on the OCCT bridge — see ADR-0029; open: multi-body results,
-  cone/sphere, arbitrary revolve axes, sweep/loft. **(Welle P, done)** Mirror and
+  sweep/loft. **(Welle G1, done)** Cone and truncated cone, sphere, and revolving about an arbitrary line in the
+  profile plane -- see ADR-0107; open: partial cones and spheres. **(Welle P, done)** Mirror and
   uniform scale as shape operations, bodies combined with `OcctKernel.compound` — see ADR-0036.
   **(Welle Q, done)** Face and vertex selection, `nearest(point)` and shell — see ADR-0037.
   **(Welle Q2, done, v0.4.0)** Pocket or hole from a face, draft and per-face thickening — see ADR-0040;

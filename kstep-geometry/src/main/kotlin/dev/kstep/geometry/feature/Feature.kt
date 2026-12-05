@@ -9,6 +9,7 @@ import dev.kstep.geometry.PocketProfile
 import dev.kstep.geometry.ProfilePoint
 import dev.kstep.geometry.ProfileRegion
 import dev.kstep.geometry.RevolveAxis
+import dev.kstep.geometry.RevolveAxisSpec
 import dev.kstep.geometry.ShellDirection
 import dev.kstep.geometry.select.EdgeSelector
 import dev.kstep.geometry.select.FaceSelector
@@ -19,7 +20,8 @@ import dev.kstep.geometry.select.SelectionTolerance
  * by [FeatureRebuilder.rebuild] against the existing, unchanged `OcctKernel` API.
  *
  * Two kinds of case: root features that build a shape from scalars ([BoxFeature],
- * [ExtrudeFeature], [CylinderFeature], [RevolveFeature]) and [DerivedFeature]s that consume one or
+ * [ExtrudeFeature], [CylinderFeature],
+ * [ConeFeature], [SphereFeature], [RevolveFeature]) and [DerivedFeature]s that consume one or
  * more EARLIER shapes of the same sequence, referenced by index ([FilletFeature],
  * [ChamferFeature], [TranslateFeature], [MirrorFeature], [ScaleFeature], [ShellFeature], [PocketFeature],
  * [DraftFeature], [ThickenFeature], [BooleanFeature], [HoleFeature]). The split exists so
@@ -75,6 +77,27 @@ sealed interface DerivedFeature : Feature {
     val baseIndices: List<Int>
 }
 
+/** Replays [dev.kstep.geometry.OcctKernel.makeCone] (ADR-0107). A root feature without persistent names. */
+data class ConeFeature(
+    val radius1: Double,
+    val radius2: Double,
+    val height: Double,
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+    val z: Double = 0.0,
+    val dirX: Double = 0.0,
+    val dirY: Double = 0.0,
+    val dirZ: Double = 1.0,
+) : Feature
+
+/** Replays [dev.kstep.geometry.OcctKernel.makeSphere] (ADR-0107). A root feature without persistent names. */
+data class SphereFeature(
+    val radius: Double,
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+    val z: Double = 0.0,
+) : Feature
+
 /** Replays [dev.kstep.geometry.OcctKernel.makeCylinder]. */
 data class CylinderFeature(
     val radius: Double,
@@ -91,7 +114,7 @@ data class CylinderFeature(
 data class RevolveFeature(
     val profile: List<ProfilePoint>,
     val angleDegrees: Double = 360.0,
-    val axis: RevolveAxis = RevolveAxis.Y,
+    val axis: RevolveAxisSpec = RevolveAxis.Y,
 ) : Feature
 
 /** Replays [dev.kstep.geometry.OcctKernel.translate] on the shape of feature [baseIndex]. */
@@ -178,7 +201,7 @@ data class ExtrudeRegionFeature(
 data class RevolveRegionFeature(
     val region: ProfileRegion,
     val angleDegrees: Double = 360.0,
-    val axis: RevolveAxis = RevolveAxis.Y,
+    val axis: RevolveAxisSpec = RevolveAxis.Y,
 ) : Feature
 
 /** Replays [dev.kstep.geometry.OcctKernel.extrudeRegions] (Welle M, ADR-0032): several disjoint regions as separate bodies. */
@@ -191,7 +214,7 @@ data class ExtrudeRegionsFeature(
 data class RevolveRegionsFeature(
     val regions: List<ProfileRegion>,
     val angleDegrees: Double = 360.0,
-    val axis: RevolveAxis = RevolveAxis.Y,
+    val axis: RevolveAxisSpec = RevolveAxis.Y,
 ) : Feature
 
 /**
