@@ -25,6 +25,7 @@ internal fun resolveProfileSources(
             is SegmentAt -> addSegmentAt(b, source)
             is RegionVertex, is RegionEdge ->
                 throw IllegalArgumentException("${source.describe()} names a region; use a region sweep")
+            is MultiRegionVertex, is MultiRegionEdge -> throw multiRegionNotSupported(source)
             is ExternalGenerationSource -> throw externalNotSupported(source)
             is DerivedGenerationSource -> throw derivedNotSupported(source)
         }
@@ -84,11 +85,137 @@ internal fun resolveRegionSources(
             is SegmentAt -> addSegmentAt(b, source)
             is ProfileVertex, is ProfileEdge ->
                 throw IllegalArgumentException("${source.describe()} names a polygon profile; use a profile sweep")
+            is MultiRegionVertex, is MultiRegionEdge -> throw multiRegionNotSupported(source)
             is ExternalGenerationSource -> throw externalNotSupported(source)
             is DerivedGenerationSource -> throw derivedNotSupported(source)
         }
     }
     return b.build()
+}
+
+private fun multiRegionNotSupported(source: GenerationSource) =
+    IllegalArgumentException(
+        "${source.describe()} names one of several regions; this sweep has a single profile " +
+            "(use extrudeRegionsNamed / revolveRegionsNamed with two or more regions)",
+    )
+
+/** How the sources of a multi-body sweep are distributed over its regions (ADR-0110). */
+internal class RegionAssignment(
+    /** Per region: the single-region sources to build it with. */
+    val perRegion: List<List<GenerationSource>>,
+    /** Per region: single-region source back to the source the caller gave. */
+    val back: List<Map<GenerationSource, GenerationSource>>,
+)
+
+/** Tolerance of the coordinate assignment of [PointAt] / [SegmentAt] to a region (the sketch name tolerance). */
+private const val REGION_MATCH_TOLERANCE = 1e-6
+
+/**
+ * Assigns every source to exactly one of [regions] (ADR-0110), pure and before any native call.
+ * [MultiRegionVertex] / [MultiRegionEdge] name their region by position; [PointAt] / [SegmentAt] are matched by
+ * coordinates against the corners / segment end points of all regions and must hit exactly one region.
+ *
+ * With a single region the multi-region sources are refused too: there is no silent "region 0".
+ *
+ * @throws IllegalArgumentException for foreign, duplicate, out-of-range, unmatched, ambiguous or too many sources.
+ */
+internal fun assignMultiRegionSources(
+    regions: List<ProfileRegion>,
+    sources: List<GenerationSource>,
+): RegionAssignment {
+    require(sources.isNotEmpty()) { "at least one generation source is required" }
+    require(sources.size <= OcctKernel.MAX_NAMING_SOURCES) {
+        "at most ${OcctKernel.MAX_NAMING_SOURCES} generation sources are allowed, got ${sources.size}"
+    }
+    val loops = regions.map { region -> listOf(region.outer) + region.holes }
+    val perRegion = List(regions.size) { ArrayList<GenerationSource>() }
+    val back = List(regions.size) { LinkedHashMap<GenerationSource, GenerationSource>() }
+    val seen = HashSet<GenerationSource>()
+
+    fun near(
+        p: ProfilePoint,
+        x: Double,
+        y: Double,
+    ) = kotlin.math.abs(p.x - x) <= REGION_MATCH_TOLERANCE && kotlin.math.abs(p.y - y) <= REGION_MATCH_TOLERANCE
+
+    fun requireIndices(
+        source: GenerationSource,
+        region: Int,
+        loop: Int,
+        segment: Int,
+    ) {
+        require(regions.size > 1) { multiRegionNotSupported(source).message!! }
+        require(region in regions.indices) { "${source.describe()}: region is out of range 0..${regions.size - 1}" }
+        require(loop in loops[region].indices) {
+            "${source.describe()}: loop is out of range 0..${loops[region].size - 1}"
+        }
+        val count = loops[region][loop].segments.size
+        require(segment in 0 until count) { "${source.describe()}: segment is out of range 0..${count - 1}" }
+    }
+
+    fun only(
+        source: GenerationSource,
+        what: String,
+        matches: (ProfileSegment) -> Boolean,
+    ): Int {
+        val hits = regions.indices.filter { r -> loops[r].any { loop -> loop.segments.any(matches) } }
+        require(hits.isNotEmpty()) { "${source.describe()} matches no $what of any region" }
+        require(hits.size == 1) { "${source.describe()} is ambiguous: it matches a $what of the regions $hits" }
+        return hits.single()
+    }
+    sources.forEach { source ->
+        require(seen.add(source)) { "duplicate generation source ${source.describe()}" }
+        val region: Int
+        val translated: GenerationSource
+        when (source) {
+            is MultiRegionVertex -> {
+                requireIndices(source, source.region, source.loop, source.segment)
+                require(loops[source.region][source.loop].segments[source.segment] !is ProfileSegment.Circle) {
+                    "${source.describe()}: a circle has no corner vertex"
+                }
+                region = source.region
+                translated = RegionVertex(source.loop, source.segment)
+            }
+            is MultiRegionEdge -> {
+                requireIndices(source, source.region, source.loop, source.segment)
+                region = source.region
+                translated = RegionEdge(source.loop, source.segment)
+            }
+            is PointAt -> {
+                require(source.x.isFinite() && source.y.isFinite()) { "${source.describe()} must be finite" }
+                region =
+                    only(source, "corner") {
+                        it !is ProfileSegment.Circle && near(it.startPoint(), source.x, source.y)
+                    }
+                translated = source
+            }
+            is SegmentAt -> {
+                require(listOf(source.startX, source.startY, source.endX, source.endY).all { it.isFinite() }) {
+                    "${source.describe()} must be finite"
+                }
+                region =
+                    only(source, "segment") {
+                        val s = it.startPoint()
+                        val e = it.endPoint()
+                        (near(s, source.startX, source.startY) && near(e, source.endX, source.endY)) ||
+                            (near(s, source.endX, source.endY) && near(e, source.startX, source.startY))
+                    }
+                translated = source
+            }
+            is RegionVertex, is RegionEdge ->
+                throw IllegalArgumentException(
+                    "${source.describe()}: several regions: say which one, MultiRegionVertex(region, loop, segment) " +
+                        "or MultiRegionEdge(region, loop, segment)",
+                )
+            is ProfileVertex, is ProfileEdge ->
+                throw IllegalArgumentException("${source.describe()} names a polygon profile; use a profile sweep")
+            is ExternalGenerationSource -> throw externalNotSupported(source)
+            is DerivedGenerationSource -> throw derivedNotSupported(source)
+        }
+        perRegion[region].add(translated)
+        back[region][translated] = source
+    }
+    return RegionAssignment(perRegion, back)
 }
 
 private fun derivedNotSupported(source: GenerationSource) =

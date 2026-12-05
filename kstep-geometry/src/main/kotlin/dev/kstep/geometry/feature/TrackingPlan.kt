@@ -6,12 +6,19 @@ import dev.kstep.geometry.DerivedGenerationSource
 import dev.kstep.geometry.GeneratedRole
 import dev.kstep.geometry.GenerationSource
 import dev.kstep.geometry.HoleWall
+import dev.kstep.geometry.MultiRegionEdge
+import dev.kstep.geometry.MultiRegionVertex
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.OperandEdges
 import dev.kstep.geometry.OperandFaces
+import dev.kstep.geometry.PointAt
+import dev.kstep.geometry.RegionValidation
+import dev.kstep.geometry.SegmentAt
 import dev.kstep.geometry.ShellDirection
 import dev.kstep.geometry.ShellInnerEdges
 import dev.kstep.geometry.ShellInnerFaces
+import dev.kstep.geometry.ShellOffsetEdges
+import dev.kstep.geometry.ShellOffsetFaces
 import dev.kstep.geometry.describe
 import dev.kstep.geometry.select.SelectorTree
 
@@ -83,6 +90,8 @@ internal object TrackingPlanner {
                 is OperandFaces -> SelectorTree.validate(it.selector)
                 is ShellInnerEdges -> SelectorTree.validate(it.selector)
                 is ShellInnerFaces -> SelectorTree.validate(it.selector)
+                is ShellOffsetEdges -> SelectorTree.validate(it.selector)
+                is ShellOffsetFaces -> SelectorTree.validate(it.selector)
                 else -> Unit
             }
         }
@@ -94,13 +103,7 @@ internal object TrackingPlanner {
         require(kind != GeneratorKind.NONE) {
             val name = source::class.simpleName
             val why =
-                if (source is ExtrudeRegionsFeature || source is RevolveRegionsFeature) {
-                    "multi-body regions cannot name generated edges yet (ADR-0033)"
-                } else if (source is ShellFeature) {
-                    "only an INWARD shell can name its inner wall (ADR-0041): an OUTWARD shell's generated copies " +
-                        "are the new outer skin and the cavity keeps the original edges, so naming them is a " +
-                        "follow-up; use INWARD"
-                } else if (source is DraftFeature || source is ThickenFeature) {
+                if (source is DraftFeature || source is ThickenFeature) {
                     "draft/thicken modify edges one-to-one but generate none (ADR-0109); name the edge at its " +
                         "generator before the step -- it is followed through"
                 } else if (source is MirrorFeature || source is ScaleFeature) {
@@ -108,7 +111,7 @@ internal object TrackingPlanner {
                         "GeneratedEdges(featureIndex = <generator>) is followed through the mirror/scale step"
                 } else {
                     "it generates no named edges (only extrude/revolve of a profile or region, external features " +
-                        "that support naming, pocket, fillet, chamfer, boolean, hole and INWARD shell can be generators)"
+                        "that support naming, pocket, fillet, chamfer, boolean, hole and shell can be generators)"
                 }
             "feature[$consumer] GeneratedEdges.featureIndex $generator ($name) cannot be a generator: $why"
         }
@@ -128,7 +131,10 @@ internal object TrackingPlanner {
 
     private fun generatorKind(feature: Feature): GeneratorKind =
         when (feature) {
-            is ExtrudeFeature, is RevolveFeature, is ExtrudeRegionFeature, is RevolveRegionFeature ->
+            is ExtrudeFeature, is RevolveFeature, is ExtrudeRegionFeature, is RevolveRegionFeature,
+            // Multi-body sweeps name their edges per region (ADR-0110).
+            is ExtrudeRegionsFeature, is RevolveRegionsFeature,
+            ->
                 GeneratorKind.SWEEP
             is ExternalRootFeature ->
                 if (feature.supportsGeneratedNaming) GeneratorKind.SWEEP else GeneratorKind.NONE
@@ -136,10 +142,9 @@ internal object TrackingPlanner {
                 GeneratorKind.BLEND
             is BooleanFeature -> GeneratorKind.BOOLEAN
             is HoleFeature -> GeneratorKind.HOLE
-            // An INWARD shell names its inner wall (ADR-0041); an OUTWARD one keeps the original edges inside the
-            // cavity, so it is not a generator (follow-up).
-            is ShellFeature ->
-                if (feature.direction == ShellDirection.INWARD) GeneratorKind.SHELL else GeneratorKind.NONE
+            // A shell names its offset copy (ADR-0041, ADR-0110); which sources fit which direction is checked in
+            // requireSourcesFit. Tracking THROUGH an OUTWARD shell stays refused (supportsHistory).
+            is ShellFeature -> GeneratorKind.SHELL
             // A pocket names its walls and corners from its profile (ADR-0109).
             is PocketFeature -> GeneratorKind.POCKET
             // Mirror/scale copy every edge one-to-one and generate none (ADR-0036); draft/thicken likewise (ADR-0109).
@@ -150,8 +155,6 @@ internal object TrackingPlanner {
             is ConeFeature,
             is SphereFeature,
             is TranslateFeature,
-            is ExtrudeRegionsFeature,
-            is RevolveRegionsFeature,
             // Naming the edges of a sweep or loft is a follow-up (ADR-0108).
             is SweepRegionFeature,
             is LoftFeature,
@@ -180,11 +183,13 @@ internal object TrackingPlanner {
             require(role == GeneratedRole.SIDE || role == GeneratedRole.START || role == GeneratedRole.END) {
                 "$where is a sweep: role $role only fits derived features (sweeps have SIDE, START and END images)"
             }
+            requireRegionSourcesFit(where, generatorFeature, reference.sources)
             return
         }
         require(reference.sources.all { it is DerivedGenerationSource }) {
             "$where is a derived feature: its sources must be BlendedEdges, OperandEdges, OperandFaces, " +
-                "BooleanSection, HoleWall, ShellInnerEdges, ShellInnerFaces, PocketCorner or PocketWall, " +
+                "BooleanSection, HoleWall, ShellInnerEdges, ShellInnerFaces, ShellOffsetEdges, ShellOffsetFaces, " +
+                "PocketCorner or PocketWall, " +
                 "not profile sources"
         }
         if (kind == GeneratorKind.POCKET) {
@@ -194,6 +199,10 @@ internal object TrackingPlanner {
             } catch (e: IllegalArgumentException) {
                 throw IllegalArgumentException("$where: ${e.message}", e)
             }
+            return
+        }
+        if (kind == GeneratorKind.SHELL) {
+            requireShellSourcesFit(where, generatorFeature as ShellFeature, reference)
             return
         }
         reference.sources.forEach { source ->
@@ -207,8 +216,7 @@ internal object TrackingPlanner {
                         source == BooleanSection ||
                             source == HoleWall ||
                             (source is OperandFaces && source.operand in 0..1)
-                    GeneratorKind.SHELL -> source is ShellInnerEdges || source is ShellInnerFaces
-                    GeneratorKind.SWEEP, GeneratorKind.POCKET, GeneratorKind.NONE -> false
+                    GeneratorKind.SWEEP, GeneratorKind.SHELL, GeneratorKind.POCKET, GeneratorKind.NONE -> false
                 }
             require(fits) { "$where cannot be named by ${source.describe()}" }
         }
@@ -216,7 +224,6 @@ internal object TrackingPlanner {
             when (kind) {
                 GeneratorKind.BLEND -> role == GeneratedRole.BOUNDARY
                 GeneratorKind.BOOLEAN -> role == GeneratedRole.SECTION
-                GeneratorKind.SHELL -> role == GeneratedRole.CAVITY
                 GeneratorKind.HOLE ->
                     role == GeneratedRole.SECTION ||
                         (
@@ -230,10 +237,97 @@ internal object TrackingPlanner {
                 when (kind) {
                     GeneratorKind.BLEND -> "BOUNDARY"
                     GeneratorKind.BOOLEAN -> "SECTION"
-                    GeneratorKind.SHELL -> "CAVITY"
                     else -> "SECTION, or RIM_ENTRY / RIM_EXIT with exactly the source HoleWall"
                 }
             "$where does not support role $role; expected $expected"
+        }
+    }
+
+    /**
+     * The region rows of the matrix (ADR-0110): a multi-body sweep takes [MultiRegionVertex] / [MultiRegionEdge]
+     * (indices checked against the feature's regions) or [PointAt] / [SegmentAt]; every other sweep refuses the
+     * multi-region sources.
+     */
+    private fun requireRegionSourcesFit(
+        where: String,
+        generator: Feature,
+        sources: List<GenerationSource>,
+    ) {
+        val regions =
+            when (generator) {
+                is ExtrudeRegionsFeature -> generator.regions
+                is RevolveRegionsFeature -> generator.regions
+                else -> null
+            }
+        if (regions == null || regions.size == 1) {
+            sources.firstOrNull { it is MultiRegionVertex || it is MultiRegionEdge }?.let {
+                throw IllegalArgumentException(
+                    "$where has a single profile and cannot be named by ${it.describe()}",
+                )
+            }
+            if (regions == null) return
+        }
+        require(regions.size <= RegionValidation.MAX_REGIONS) {
+            "$where has more than ${RegionValidation.MAX_REGIONS} regions"
+        }
+
+        fun fits(
+            source: GenerationSource,
+            region: Int,
+            loop: Int,
+            segment: Int,
+        ) {
+            require(region in regions.indices) {
+                "$where: ${source.describe()}: region is out of range 0..${regions.size - 1}"
+            }
+            val loops = listOf(regions[region].outer) + regions[region].holes
+            require(loop in loops.indices && segment in loops[loop].segments.indices) {
+                "$where: ${source.describe()}: loop or segment is out of range"
+            }
+        }
+        sources.forEach { source ->
+            when (source) {
+                is MultiRegionVertex -> fits(source, source.region, source.loop, source.segment)
+                is MultiRegionEdge -> fits(source, source.region, source.loop, source.segment)
+                is PointAt, is SegmentAt -> Unit
+                else ->
+                    require(regions.size == 1) {
+                        "$where has several regions: say which one, MultiRegionVertex(region, loop, segment) or " +
+                            "MultiRegionEdge; ${source.describe()} does not"
+                    }
+            }
+        }
+    }
+
+    /**
+     * The shell rows of the matrix (ADR-0041, ADR-0110): [ShellInnerEdges] / [ShellInnerFaces] with CAVITY on an
+     * INWARD shell, or [ShellOffsetEdges] / [ShellOffsetFaces] with OFFSET on a shell of either direction; one
+     * reference uses one family only.
+     */
+    private fun requireShellSourcesFit(
+        where: String,
+        shell: ShellFeature,
+        reference: GeneratedEdges,
+    ) {
+        reference.sources.forEach { source ->
+            val inner = source is ShellInnerEdges || source is ShellInnerFaces
+            require(inner || source is ShellOffsetEdges || source is ShellOffsetFaces) {
+                "$where cannot be named by ${source.describe()}"
+            }
+            require(!inner || shell.direction == ShellDirection.INWARD) {
+                "$where: only an INWARD shell can name its inner wall (ADR-0041): an OUTWARD shell's generated " +
+                    "copies are the new outer skin and the cavity keeps the original edges; name the outer skin " +
+                    "with ShellOffsetEdges/ShellOffsetFaces and role OFFSET (ADR-0110)"
+            }
+        }
+        val innerCount = reference.sources.count { it is ShellInnerEdges || it is ShellInnerFaces }
+        require(innerCount == 0 || innerCount == reference.sources.size) {
+            "$where: ShellInner* and ShellOffset* sources cannot be mixed in one reference (they have different roles)"
+        }
+        val expected = if (innerCount == 0) GeneratedRole.OFFSET else GeneratedRole.CAVITY
+        require(reference.role == expected) {
+            "$where does not support role ${reference.role}; expected CAVITY (ShellInner*) or OFFSET (ShellOffset*), " +
+                "here $expected"
         }
     }
 

@@ -35,6 +35,24 @@ data class RegionEdge(
 ) : GenerationSource
 
 /**
+ * Start point of segment [segment] of loop [loop] of region [region] -- the position in the list given to
+ * `extrudeRegions` / `revolveRegions` or an `ExtrudeRegionsFeature` / `RevolveRegionsFeature` -- as given
+ * (ADR-0110). Only valid with several regions. Image: a SIDE edge.
+ */
+data class MultiRegionVertex(
+    val region: Int,
+    val loop: Int = 0,
+    val segment: Int,
+) : GenerationSource
+
+/** Segment [segment] of loop [loop] of region [region], as given (ADR-0110). Images: the START and END copies. */
+data class MultiRegionEdge(
+    val region: Int,
+    val loop: Int = 0,
+    val segment: Int,
+) : GenerationSource
+
+/**
  * The profile vertex at ([x], [y]), matched with a tolerance of 1e-6 (or the vertex tolerance). For
  * resolvers such as sketches that know coordinates but no index. Image: a SIDE edge.
  */
@@ -97,6 +115,12 @@ enum class GeneratedRole {
 
     /** Derived (ADR-0109): the edge between a wall of a blind pocket and its floor. */
     FLOOR,
+
+    /**
+     * Derived (ADR-0110): the generated offset copy, made by a shell in either direction, of the input edge or face a
+     * source names (INWARD: the cavity wall; OUTWARD: the new outer skin).
+     */
+    OFFSET,
 }
 
 /** Convenience builders for lists of [GenerationSource]s. */
@@ -128,6 +152,8 @@ internal fun GenerationSource.describe(): String =
         is ProfileEdge -> "ProfileEdge($index)"
         is RegionVertex -> "RegionVertex(loop=$loop, segment=$segment)"
         is RegionEdge -> "RegionEdge(loop=$loop, segment=$segment)"
+        is MultiRegionVertex -> "MultiRegionVertex(region=$region, loop=$loop, segment=$segment)"
+        is MultiRegionEdge -> "MultiRegionEdge(region=$region, loop=$loop, segment=$segment)"
         is PointAt -> "PointAt($x, $y)"
         is SegmentAt -> "SegmentAt($startX, $startY -> $endX, $endY)"
         is ExternalGenerationSource -> description
@@ -143,6 +169,10 @@ internal fun GenerationSource.describe(): String =
             "ShellInnerEdges(${dev.kstep.geometry.select.EdgeSelection.describe(selector)})".take(64)
         is ShellInnerFaces ->
             "ShellInnerFaces(${dev.kstep.geometry.select.EdgeSelection.describe(selector)})".take(64)
+        is ShellOffsetEdges ->
+            "ShellOffsetEdges(${dev.kstep.geometry.select.EdgeSelection.describe(selector)})".take(64)
+        is ShellOffsetFaces ->
+            "ShellOffsetFaces(${dev.kstep.geometry.select.EdgeSelection.describe(selector)})".take(64)
         BlendedEdges -> "BlendedEdges"
         BooleanSection -> "BooleanSection"
         HoleWall -> "HoleWall"

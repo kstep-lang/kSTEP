@@ -61,6 +61,36 @@ class GenerationMap internal constructor(
         }
     }
 
+    /** A copy whose edge index `i` reads `indexMap[i]` (ADR-0110: a part of a compound). Sweep maps only. */
+    internal fun remapped(indexMap: IntArray): GenerationMap {
+        check(derived.isEmpty() && roleErrors.isEmpty()) { "only a sweep generation map can be remapped" }
+
+        fun move(list: List<Int>) =
+            list.map { i ->
+                check(i in indexMap.indices) { "generation index $i has no image in the compound" }
+                indexMap[i]
+            }
+        return GenerationMap(
+            bySource.mapValues { (_, v) -> GeneratedImages(v.vertexLike, move(v.side), move(v.start), move(v.end)) },
+        )
+    }
+
+    internal companion object {
+        /** The union of sweep maps with disjoint sources (the parts of a compound). */
+        fun merge(parts: List<GenerationMap>): GenerationMap {
+            val out = LinkedHashMap<GenerationSource, GeneratedImages>()
+            parts.forEach { part ->
+                check(
+                    part.derived.isEmpty() && part.roleErrors.isEmpty(),
+                ) { "only sweep generation maps can be merged" }
+                part.bySource.forEach { (source, images) ->
+                    check(out.put(source, images) == null) { "source ${source.describe()} occurs in two parts" }
+                }
+            }
+            return GenerationMap(out)
+        }
+    }
+
     /** A copy keyed by the replacement sources of [mapping]; every source of this map must have a replacement. */
     fun rekeyed(mapping: Map<GenerationSource, GenerationSource>): GenerationMap {
         val out = LinkedHashMap<GenerationSource, GeneratedImages>()
@@ -286,4 +316,46 @@ internal fun decodeDerivedGeneration(
     }
     check(pos == raw.size) { "malformed derived generation map: ${raw.size - pos} trailing ints" }
     return out
+}
+
+/**
+ * Decodes the native compound edge map `[partCount, (edgeCount, compoundIndex...)*]` (ADR-0110). Pure and OCCT-free:
+ * the part count, every edge count and index are validated, the mapping must be injective and cover every edge of the
+ * compound.
+ *
+ * @throws IllegalStateException on any inconsistency.
+ */
+internal fun decodeCompoundEdgeMap(
+    raw: IntArray,
+    partEdgeCounts: IntArray,
+    compoundEdges: Int,
+): List<IntArray> {
+    check(compoundEdges in 0..OcctKernel.MAX_HISTORY_INTS) { "implausible compound edge count $compoundEdges" }
+    check(
+        partEdgeCounts.all { it in 0..compoundEdges } && partEdgeCounts.sumOf { it.toLong() } == compoundEdges.toLong(),
+    ) {
+        "the parts have ${partEdgeCounts.sumOf { it.toLong() }} edges, the compound has $compoundEdges"
+    }
+    val expected = 1L + partEdgeCounts.size + compoundEdges
+    check(raw.size.toLong() == expected && expected <= OcctKernel.MAX_HISTORY_INTS) {
+        "malformed compound edge map: ${raw.size} ints, expected $expected"
+    }
+    check(raw[0] == partEdgeCounts.size) {
+        "compound edge map has ${raw[0]} parts, expected ${partEdgeCounts.size}"
+    }
+    var pos = 1
+    val used = BooleanArray(compoundEdges)
+    return partEdgeCounts.map { count ->
+        check(raw[pos] == count) { "malformed compound edge map: a part has ${raw[pos]} edges, expected $count" }
+        pos++
+        IntArray(count) {
+            val index = raw[pos++]
+            check(index in 0 until compoundEdges) {
+                "malformed compound edge map: index $index outside [0, $compoundEdges)"
+            }
+            check(!used[index]) { "malformed compound edge map: index $index is used twice" }
+            used[index] = true
+            index
+        }
+    }
 }

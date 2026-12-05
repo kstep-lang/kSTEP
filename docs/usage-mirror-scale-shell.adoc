@@ -70,7 +70,7 @@ val edgesThere = OcctKernel.selectEdges(box, Edges.atVertex(Vertices.nearest(100
   (`hello-face-selection-empty.kstep.kts`, `hello-nearest-ambiguous.kstep.kts`); a wall that is too thick is
   `KSTEP-S-003` (`hello-shell-invalid.kstep.kts`).
 * Names for the inner wall of an INWARD shell: `ShellInnerEdges` / `ShellInnerFaces` (ADR-0041, see `usage-naming.adoc`). Not
-  covered: names for an OUTWARD shell. Pocket, draft and thickening: next section.
+  covered at that time: names for an OUTWARD shell (added in Welle G4, see xref:usage-naming.adoc[Naming]). Pocket, draft and thickening: next section.
 
 `scripts/interop/verify-face-ops.sh` re-checks the five example exports with OCCT and FreeCAD (`--spike` also runs the
 standalone shell spike). This wave adds the OCCT toolkit `TKOffset` (`libocct-modeling-algorithms-dev` on Ubuntu, part of

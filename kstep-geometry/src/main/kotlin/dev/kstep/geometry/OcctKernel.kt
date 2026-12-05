@@ -1306,9 +1306,15 @@ object OcctKernel {
      * opened faces, and an opened face, have no inner image and fail the name instead of being guessed. The solid is
      * the one [shell] returns, with the same edge and face indices.
      *
-     * @throws IllegalArgumentException as [shellWithHistory] (so for [ShellDirection.OUTWARD]: there the generated
-     *   copies are the new outer skin and the cavity keeps the original edges), and for foreign, duplicate,
-     *   mismatching or more than [MAX_NAMING_SOURCES] sources.
+     * Since ADR-0110 [ShellOffsetEdges] / [ShellOffsetFaces] (role [GeneratedRole.OFFSET]) name the generated offset
+     * copy in either direction; for [ShellDirection.OUTWARD] it is the new outer skin and only these sources are
+     * accepted. The [DerivedNamedShape.history] of an OUTWARD shell reports EVERY edge as [EdgeFate.Lost]: the native
+     * history would map the original edges onto the cavity edges (ADR-0037), so it is discarded and a caller that
+     * tracks through it gets a strict error instead of a wrong edge.
+     *
+     * @throws IllegalArgumentException for [ShellInnerEdges] / [ShellInnerFaces] with [ShellDirection.OUTWARD] (there
+     *   the cavity keeps the original edges), and for foreign, duplicate, mismatching or more than
+     *   [MAX_NAMING_SOURCES] sources.
      * @throws dev.kstep.geometry.select.EdgeNamingException if a source selector matches nothing on [shape].
      */
     fun shellNamed(
@@ -1318,12 +1324,15 @@ object OcctKernel {
         direction: ShellDirection = ShellDirection.INWARD,
         sources: List<GenerationSource>,
     ): DerivedNamedShape {
-        require(direction == ShellDirection.INWARD) {
-            "inner walls cannot be named through an OUTWARD shell: the generated copies are the new outer skin and " +
-                "the cavity keeps the original edges (ADR-0037/0041); use INWARD"
-        }
         requireShellArguments(openFaceIndices, thickness)
         requireDerivedSources(sources, DerivedOperation.SHELL)
+        require(
+            direction == ShellDirection.INWARD || sources.none { it is ShellInnerEdges || it is ShellInnerFaces },
+        ) {
+            "inner walls cannot be named through an OUTWARD shell: the generated copies are the new outer skin and " +
+                "the cavity keeps the original edges (ADR-0037/0041); use INWARD, or use " +
+                "ShellOffsetEdges/ShellOffsetFaces (ADR-0110)"
+        }
         requireAvailable()
         requireShellOperand(shape, thickness)
         val queries = shellQueries(shape, sources)
@@ -1348,7 +1357,15 @@ object OcctKernel {
                     throw OcctGeometryException("OCCT failed to shell shape (thickness $thickness, $direction)", e)
                 }
             }
-        return derivedResult(handle, history, map, listOf(shape), queries, sources, DerivedOperation.SHELL, null)
+        val named = derivedResult(handle, history, map, listOf(shape), queries, sources, DerivedOperation.SHELL, null)
+        if (direction == ShellDirection.INWARD) return named
+        // ADR-0110 D-B4: the native history of an OUTWARD shell follows the original edges into the cavity.
+        return try {
+            DerivedNamedShape(named.shape, allLost(shape.topology.edges), named.generation)
+        } catch (e: Throwable) {
+            named.close()
+            throw e
+        }
     }
 
     /** The scalar rules of [shell], checked before any native call. */
@@ -2343,6 +2360,114 @@ object OcctKernel {
         return combineRegions(regions) { revolveRegion(it, angleDegrees, axis) }
     }
 
+    /**
+     * [extrudeRegions] with a generation map (ADR-0110): [MultiRegionVertex] / [MultiRegionEdge] name a region by its
+     * position in [regions], [PointAt] / [SegmentAt] are matched by coordinates and must hit exactly one region. The
+     * shape and its edge indices are those of [extrudeRegions]. The result of two or more regions is a multi-body
+     * shape: fillet and the other single-solid operations still reject it, so use the names behind a step that gives
+     * one solid (for example a union). A single region accepts only [PointAt] / [SegmentAt] here and is built as
+     * [extrudeRegionNamed].
+     *
+     * @throws IllegalArgumentException as [extrudeRegions], and for foreign, duplicate, out-of-range, unmatched,
+     *   ambiguous or more than [MAX_NAMING_SOURCES] sources.
+     * @throws OcctUnavailableException if the native bridge is not available.
+     * @throws OcctGeometryException if OCCT itself fails.
+     */
+    fun extrudeRegionsNamed(
+        regions: List<ProfileRegion>,
+        height: Double,
+        sources: List<GenerationSource>,
+    ): NamedShape {
+        RegionValidation.validateDisjoint(regions)
+        requireExtrudeHeight(height)
+        val assignment = assignMultiRegionSources(regions, sources)
+        return combineRegionsNamed(
+            regions,
+            assignment,
+            { region, list -> extrudeRegionNamed(region, height, list) },
+            { extrudeRegion(it, height) },
+        )
+    }
+
+    /** [revolveRegions] with a generation map; see [extrudeRegionsNamed]. */
+    fun revolveRegionsNamed(
+        regions: List<ProfileRegion>,
+        angleDegrees: Double = 360.0,
+        axis: RevolveAxisSpec = RevolveAxis.Y,
+        sources: List<GenerationSource>,
+    ): NamedShape {
+        RegionValidation.validateDisjoint(regions)
+        regions.forEach { requireRevolveRegionArguments(it, angleDegrees, axis) }
+        val assignment = assignMultiRegionSources(regions, sources)
+        return combineRegionsNamed(
+            regions,
+            assignment,
+            { region, list -> revolveRegionNamed(region, angleDegrees, axis, list) },
+            { revolveRegion(it, angleDegrees, axis) },
+        )
+    }
+
+    /** The named twin of [combineRegions]: same parts, same compound, plus the edge map of the Copy history. */
+    private fun combineRegionsNamed(
+        regions: List<ProfileRegion>,
+        assignment: RegionAssignment,
+        buildNamed: (ProfileRegion, List<GenerationSource>) -> NamedShape,
+        buildPlain: (ProfileRegion) -> OcctShape,
+    ): NamedShape {
+        if (regions.size == 1) {
+            val named = buildNamed(regions[0], assignment.perRegion[0])
+            return try {
+                named.rekeyed(assignment.back[0])
+            } catch (e: Throwable) {
+                named.close()
+                throw e
+            }
+        }
+        val parts = ArrayList<OcctShape>(regions.size)
+        val maps = ArrayList<GenerationMap?>(regions.size)
+        try {
+            regions.forEachIndexed { i, region ->
+                val list = assignment.perRegion[i]
+                if (list.isEmpty()) {
+                    parts.add(buildPlain(region))
+                    maps.add(null)
+                } else {
+                    val named = buildNamed(region, list)
+                    parts.add(named.shape)
+                    maps.add(named.generation)
+                }
+            }
+            requireAvailable()
+            val handles = LongArray(parts.size)
+            parts.forEachIndexed { i, part -> part.withHandle { handles[i] = it } }
+            val holder = arrayOfNulls<IntArray>(1)
+            val handle =
+                try {
+                    OcctBridge.nativeMakeCompoundMapped(handles, holder)
+                } catch (e: IllegalArgumentException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to combine ${parts.size} bodies", e)
+                }
+            val compound = OcctShape(handle)
+            try {
+                val raw = checkNotNull(holder[0]) { "native bridge returned no compound edge map" }
+                val counts = IntArray(parts.size) { parts[it].topology.edges }
+                val edgeMap = decodeCompoundEdgeMap(raw, counts, compound.topology.edges)
+                val merged =
+                    GenerationMap.merge(
+                        maps.mapIndexedNotNull { i, map -> map?.remapped(edgeMap[i])?.rekeyed(assignment.back[i]) },
+                    )
+                return NamedShape(compound, merged)
+            } catch (e: Throwable) {
+                compound.close()
+                throw e
+            }
+        } finally {
+            parts.forEach { it.close() }
+        }
+    }
+
     private fun combineRegions(
         regions: List<ProfileRegion>,
         build: (ProfileRegion) -> OcctShape,
@@ -2455,7 +2580,7 @@ object OcctKernel {
     /**
      * [extrudeRegion] with a generation map ([RegionVertex] -> SIDE, [RegionEdge] -> START / END). The sources
      * refer to the region AS GIVEN; the orientation normalisation is undone by coordinate matching. Several
-     * separate regions (multi-body) cannot be named yet, see ADR-0033.
+     * separate regions (multi-body): see [extrudeRegionsNamed].
      */
     fun extrudeRegionNamed(
         region: ProfileRegion,
@@ -2733,7 +2858,7 @@ object OcctKernel {
             require(source is DerivedGenerationSource) {
                 "${source.describe()} is a profile source; a ${operationName(operation)} takes only " +
                     "BlendedEdges, OperandEdges, OperandFaces, BooleanSection, HoleWall, ShellInnerEdges, " +
-                    "ShellInnerFaces, PocketCorner or PocketWall"
+                    "ShellInnerFaces, ShellOffsetEdges, ShellOffsetFaces, PocketCorner or PocketWall"
             }
             val fits =
                 when (source) {
@@ -2745,7 +2870,8 @@ object OcctKernel {
                     BooleanSection -> operation == DerivedOperation.BOOLEAN || operation == DerivedOperation.HOLE
                     is PocketCorner, is PocketWall -> operation == DerivedOperation.POCKET
                     HoleWall -> operation == DerivedOperation.HOLE
-                    is ShellInnerEdges, is ShellInnerFaces -> operation == DerivedOperation.SHELL
+                    is ShellInnerEdges, is ShellInnerFaces, is ShellOffsetEdges, is ShellOffsetFaces ->
+                        operation == DerivedOperation.SHELL
                 }
             require(fits) { "${source.describe()} does not fit a ${operationName(operation)}" }
         }
@@ -2757,6 +2883,8 @@ object OcctKernel {
             is OperandFaces -> SelectorTree.validate(source.selector)
             is ShellInnerEdges -> SelectorTree.validate(source.selector)
             is ShellInnerFaces -> SelectorTree.validate(source.selector)
+            is ShellOffsetEdges -> SelectorTree.validate(source.selector)
+            is ShellOffsetFaces -> SelectorTree.validate(source.selector)
             else -> Unit
         }
     }
@@ -2828,6 +2956,10 @@ object OcctKernel {
                 is ShellInnerEdges ->
                     resolveSourceEdges(shape, source, source.selector).forEach { b.add(i, 0, DERIVED_KIND_EDGE, it) }
                 is ShellInnerFaces ->
+                    resolveSourceFaces(shape, source, source.selector).forEach { b.add(i, 0, DERIVED_KIND_FACE, it) }
+                is ShellOffsetEdges ->
+                    resolveSourceEdges(shape, source, source.selector).forEach { b.add(i, 0, DERIVED_KIND_EDGE, it) }
+                is ShellOffsetFaces ->
                     resolveSourceFaces(shape, source, source.selector).forEach { b.add(i, 0, DERIVED_KIND_FACE, it) }
                 else -> error("unreachable: ${source.describe()} was validated")
             }
@@ -2909,6 +3041,9 @@ object OcctKernel {
         return faces
     }
 
+    /** An [EdgeHistory] that follows none of the [edgeCount] operand edges (ADR-0110 D-B4, OUTWARD shell). */
+    private fun allLost(edgeCount: Int): EdgeHistory = EdgeHistory(listOf(List(edgeCount) { EdgeFate.Lost }))
+
     private fun derivedResult(
         handle: Long,
         historyHolder: Array<IntArray?>,
@@ -2966,9 +3101,11 @@ object OcctKernel {
             out[source] =
                 when (operation) {
                     DerivedOperation.SHELL -> {
-                        val (cavity, error) = cavityEdges(i, source, queries, images, shape)
-                        if (error != null) roleErrors[source] = mapOf(GeneratedRole.CAVITY to error)
-                        mapOf(GeneratedRole.CAVITY to cavity)
+                        val offsetFamily = source is ShellOffsetEdges || source is ShellOffsetFaces
+                        val role = if (offsetFamily) GeneratedRole.OFFSET else GeneratedRole.CAVITY
+                        val (copies, error) = offsetCopyEdges(i, source, role, queries, images, shape)
+                        if (error != null) roleErrors[source] = mapOf(role to error)
+                        mapOf(role to copies)
                     }
                     DerivedOperation.POCKET -> {
                         val geometry = checkNotNull(pocket) { "a pocket source needs the pocket geometry" }
@@ -3051,19 +3188,26 @@ object OcctKernel {
     }
 
     /**
-     * The inner copy of every input edge or face source number [owner] named (ADR-0041), strictly: an input with no
-     * usable image (an edge that borders only opened faces, an opened face) or with several is an error for the whole
-     * role, never a silent gap. Seam and degenerated images do not count.
+     * The generated offset copy of every input edge or face source number [owner] named (ADR-0041, ADR-0110), strictly:
+     * an input with no usable image (an edge that borders only opened faces, an opened face) or with several is an
+     * error for the whole role, never a silent gap. Seam and degenerated images do not count. [role] is CAVITY (the
+     * ADR-0041 sources, "inner" wording) or OFFSET (direction-neutral wording).
      */
-    private fun cavityEdges(
+    private fun offsetCopyEdges(
         owner: Int,
         source: GenerationSource,
+        role: GeneratedRole,
         queries: DerivedQueries,
         images: List<DerivedImages>,
         shape: OcctShape,
     ): Pair<List<Int>, EdgeNamingException?> {
         val edgeInfos = shape.edges
         val faceInfos = shape.faces
+        val inner = role == GeneratedRole.CAVITY
+        val noEdgeImage = if (inner) "no inner image" else "no offset copy"
+        val manyEdgeImages = if (inner) "inner images" else "offset copies"
+        val noFaceImage = if (inner) "inner copy" else "offset copy"
+        val manyFaceImages = if (inner) "inner copies" else "offset copies"
         val cavity = java.util.TreeSet<Int>()
         val perInput = LinkedHashMap<String, List<Int>>()
         var problem: String? = null
@@ -3081,18 +3225,18 @@ object OcctKernel {
                 if (usable.isNotEmpty()) anyImage = true
                 if (problem == null && usable.isEmpty()) {
                     problem =
-                        "input edge $input has no inner image (it borders only opened faces, or OCCT reported none)"
+                        "input edge $input has $noEdgeImage (it borders only opened faces, or OCCT reported none)"
                 } else if (problem == null && usable.size > 1) {
-                    problem = "ambiguous: input edge $input has ${usable.size} inner images $usable"
+                    problem = "ambiguous: input edge $input has ${usable.size} $manyEdgeImages $usable"
                 }
                 cavity.addAll(usable)
             } else {
                 perInput["input face $input"] = image.faces
                 if (image.faces.isNotEmpty()) anyImage = true
                 if (problem == null && image.faces.isEmpty()) {
-                    problem = "input face $input was opened (it became the rim face) or has no inner copy"
+                    problem = "input face $input was opened (it became the rim face) or has no $noFaceImage"
                 } else if (problem == null && image.faces.size > 1) {
-                    problem = "ambiguous: input face $input has ${image.faces.size} inner copies ${image.faces}"
+                    problem = "ambiguous: input face $input has ${image.faces.size} $manyFaceImages ${image.faces}"
                 } else if (image.faces.size == 1) {
                     faceInfos[image.faces[0]]
                         .edgeIndices
@@ -3112,7 +3256,7 @@ object OcctKernel {
         val detail = EdgeNamingException.detail(perInput, candidates)
         return emptyList<Int>() to
             EdgeNamingException(
-                "${source.describe()} (role CAVITY): $problem\n$detail",
+                "${source.describe()} (role $role): $problem\n$detail",
                 null,
                 listOf(source),
                 emptyList(),

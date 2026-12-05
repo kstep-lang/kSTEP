@@ -17,7 +17,9 @@ import dev.kstep.geometry.select.FaceSelector
  * * boolean: [BooleanSection], [OperandFaces] with role [GeneratedRole.SECTION]
  * * hole: [HoleWall], [BooleanSection], [OperandFaces] with role [GeneratedRole.SECTION]; [HoleWall] also with
  *   [GeneratedRole.RIM_ENTRY] and [GeneratedRole.RIM_EXIT]
- * * shell (INWARD only, ADR-0041): [ShellInnerEdges], [ShellInnerFaces] with role [GeneratedRole.CAVITY]
+ * * INWARD shell (ADR-0041): [ShellInnerEdges], [ShellInnerFaces] with role [GeneratedRole.CAVITY]
+ * * shell, either direction (ADR-0110): [ShellOffsetEdges], [ShellOffsetFaces] with role [GeneratedRole.OFFSET];
+ *   one reference never mixes the two families
  * * pocket (ADR-0109): [PocketCorner] with role [GeneratedRole.SIDE]; [PocketWall] with [GeneratedRole.SECTION],
  *   [GeneratedRole.RIM_ENTRY], [GeneratedRole.RIM_EXIT] (through only) and [GeneratedRole.FLOOR] (blind only)
  */
@@ -73,6 +75,24 @@ data class ShellInnerEdges(
  * (it becomes the rim face) and fails the name instead of being guessed.
  */
 data class ShellInnerFaces(
+    val selector: FaceSelector,
+) : DerivedGenerationSource
+
+/**
+ * Shell, either direction (ADR-0110): the edges [selector] picks on the INPUT of the shell. Role OFFSET: the
+ * generated offset copy of each of them. For an INWARD shell that is the cavity wall (the same edges as
+ * [ShellInnerEdges] with CAVITY); for an OUTWARD shell it is the new outer skin. An input edge that borders only
+ * opened faces has no offset copy and fails the name instead of being guessed.
+ */
+data class ShellOffsetEdges(
+    val selector: EdgeSelector,
+) : DerivedGenerationSource
+
+/**
+ * Like [ShellOffsetEdges] for faces: role OFFSET is every edge that bounds the offset copy of each named input face.
+ * An opened face has no offset copy and fails the name.
+ */
+data class ShellOffsetFaces(
     val selector: FaceSelector,
 ) : DerivedGenerationSource
 

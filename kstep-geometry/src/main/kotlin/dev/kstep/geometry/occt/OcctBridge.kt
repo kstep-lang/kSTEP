@@ -547,6 +547,16 @@ object OcctBridge {
      */
     external fun nativeMakeCompound(handles: LongArray): Long
 
+    /**
+     * [nativeMakeCompound] (one shared native implementation) that also publishes into `outMap[0]`
+     * `[partCount, (edgeCount, compoundEdgeIndex...)*]`: where each part edge ended up in the compound, read from
+     * the Copy history (ADR-0110).
+     */
+    external fun nativeMakeCompoundMapped(
+        handles: LongArray,
+        outMap: Array<IntArray?>,
+    ): Long
+
     /** Face counts per `GeomAbs_SurfaceType` ordinal 0..10 (Plane .. OtherSurface), ADR-0038. */
     external fun nativeShapeSurfaceTypeCounts(handle: Long): IntArray
 

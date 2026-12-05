@@ -122,6 +122,7 @@
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
+#include <TopoDS_Solid.hxx>
 #include <TopoDS_Wire.hxx>
 #include <gp.hxx>
 #include <gp_Ax1.hxx>
@@ -679,6 +680,26 @@ int countSolids(const TopoDS_Shape& shape) {
 TopoDS_Shape unwrapSingleSolid(const TopoDS_Shape& shape) {
     TopExp_Explorer ex(shape, TopAbs_SOLID);
     return ex.More() ? TopoDS_Shape(ex.Current()) : shape;
+}
+
+/**
+ * ADR-0110 (measured, spike O9): MakeThickSolidByJoin with a POSITIVE offset (OUTWARD shell) returns a solid flagged
+ * REVERSED. Its volume is correct, but BRepFilletAPI_MakeFillet / MakeChamfer ignore the flag and build an invalid,
+ * negative solid. For the blend algorithms only, a REVERSED solid is re-wrapped as a FORWARD solid holding the same
+ * shells with their composed orientation: the same TShapes, so every edge index, history and Generated() lookup is
+ * unchanged. The registered shape itself is not touched. Callers hold g_mutex.
+ */
+TopoDS_Shape blendOperand(const TopoDS_Shape& shape) {
+    if (shape.ShapeType() != TopAbs_SOLID || shape.Orientation() != TopAbs_REVERSED) {
+        return shape;
+    }
+    BRep_Builder builder;
+    TopoDS_Solid forward;
+    builder.MakeSolid(forward);
+    for (TopExp_Explorer ex(shape, TopAbs_SHELL); ex.More(); ex.Next()) {
+        builder.Add(forward, ex.Current());
+    }
+    return forward;
 }
 
 /** Number of TopAbs_SHELL sub-shapes (pure read; callers hold g_mutex if `shape` is registry-owned). */
@@ -3359,7 +3380,8 @@ static jlong filletEdgesImpl(
                         badQuery = firstBadDerivedQuery(*queries, {shape}) >= 0;
                     }
                     if (!badIndex && !badQuery) {
-                        BRepFilletAPI_MakeFillet filletMaker(*shape);
+                        const TopoDS_Shape operand = blendOperand(*shape);
+                        BRepFilletAPI_MakeFillet filletMaker(operand);
                         for (jsize i = 0; i < indexCount; ++i) {
                             // 0-based (Kotlin/caller-facing) -> OCCT's 1-based
                             // TopTools_IndexedMapOfShape indexing.
@@ -3372,11 +3394,11 @@ static jlong filletEdgesImpl(
                             // Shares TShapes with the registered operand: check under g_mutex.
                             check = runSolidChecks(result);
                             if (outHistory != nullptr) {
-                                historyTooLarge = !encodeEdgeHistory(filletMaker, {shape}, result, history);
+                                historyTooLarge = !encodeEdgeHistory(filletMaker, {&operand}, result, history);
                             }
                             // Named: the generation map comes from the SAME maker as the history, under the lock.
                             if (queries != nullptr && !historyTooLarge) {
-                                historyTooLarge = !encodeDerivedGeneration(filletMaker, {shape}, result, *queries, map);
+                                historyTooLarge = !encodeDerivedGeneration(filletMaker, {&operand}, result, *queries, map);
                             }
                         }
                     }
@@ -4401,7 +4423,8 @@ static jlong chamferEdgesImpl(
                         badQuery = firstBadDerivedQuery(*queries, {shape}) >= 0;
                     }
                     if (!badIndex && !badQuery) {
-                        BRepFilletAPI_MakeChamfer chamferMaker(*shape);
+                        const TopoDS_Shape operand = blendOperand(*shape);
+                        BRepFilletAPI_MakeChamfer chamferMaker(operand);
                         for (jsize i = 0; i < indexCount; ++i) {
                             chamferMaker.Add(distance, TopoDS::Edge(edges(indices[i] + 1)));
                         }
@@ -4412,10 +4435,10 @@ static jlong chamferEdgesImpl(
                             // Shares TShapes with the registered operand: check under g_mutex.
                             check = runSolidChecks(result);
                             if (outHistory != nullptr) {
-                                historyTooLarge = !encodeEdgeHistory(chamferMaker, {shape}, result, history);
+                                historyTooLarge = !encodeEdgeHistory(chamferMaker, {&operand}, result, history);
                             }
                             if (queries != nullptr && !historyTooLarge) {
-                                historyTooLarge = !encodeDerivedGeneration(chamferMaker, {shape}, result, *queries, map);
+                                historyTooLarge = !encodeDerivedGeneration(chamferMaker, {&operand}, result, *queries, map);
                             }
                         }
                     }
@@ -6203,18 +6226,22 @@ constexpr jsize kMaxSolidSummaries = 1024;
  * Combines 1..32 registered single-solid shapes into ONE compound of independent copies. The parts must
  * be pairwise separated by more than Precision::Confusion() -- touching or overlapping solids are
  * rejected (IllegalArgumentException), so the compound is a set of disjoint bodies.
+ *
+ * With `outMap` (ADR-0110) it also publishes `[partCount, (nEdges_k, compoundIndex...)*]`: for every edge i of part k
+ * (indexing of `TopExp::MapShapes(part, TopAbs_EDGE)`) the 0-based index of its copy in the compound, taken from the
+ * Copy history (never from offset arithmetic). The mapping must be total, injective and cover every compound edge.
  */
-JNIEXPORT jlong JNICALL
-Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeCompound(JNIEnv* env, jobject /*self*/, jlongArray handles) {
+static jlong makeCompoundImpl(JNIEnv* env, jlongArray handles, jobjectArray outMap, const char* fnName) {
+    const std::string name(fnName);
     if (handles == nullptr) {
-        throwJava(env, "java/lang/NullPointerException", "nativeMakeCompound: handles must not be null");
+        throwJava(env, "java/lang/NullPointerException", name + ": handles must not be null");
         return 0;
     }
     jsize n = env->GetArrayLength(handles);
     if (n < 1 || n > kMaxCompoundParts) {
         throwJava(
             env, "java/lang/IllegalArgumentException",
-            "nativeMakeCompound: between 1 and " + std::to_string(kMaxCompoundParts) + " parts are required, got " +
+            name + ": between 1 and " + std::to_string(kMaxCompoundParts) + " parts are required, got " +
                 std::to_string(n));
         return 0;
     }
@@ -6229,6 +6256,10 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeCompound(JNIEnv* env, jobject 
         bool allFound = true;
         jlong missing = 0;
         bool notSingle = false;
+        bool mapTooLarge = false;
+        // Per part: the copy of each of its edges, in the part's own edge order (ADR-0110).
+        std::vector<std::vector<TopoDS_Shape>> edgeCopies;
+        size_t mapSize = 1;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             for (jlong id : ids) {
@@ -6246,6 +6277,21 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeCompound(JNIEnv* env, jobject 
                 // generation mutates TShapes under g_mutex).
                 BRepBuilderAPI_Copy copier(unwrapSingleSolid(*shape), Standard_True, Standard_False);
                 copies.push_back(copier.Shape());
+                if (outMap != nullptr) {
+                    TopTools_IndexedMapOfShape partEdges;
+                    TopExp::MapShapes(*shape, TopAbs_EDGE, partEdges);
+                    mapSize += 1 + static_cast<size_t>(partEdges.Extent());
+                    if (mapSize > kMaxHistoryInts) {
+                        mapTooLarge = true;
+                        break;
+                    }
+                    std::vector<TopoDS_Shape> images;
+                    images.reserve(static_cast<size_t>(partEdges.Extent()));
+                    for (int e = 1; e <= partEdges.Extent(); ++e) {
+                        images.push_back(copier.ModifiedShape(partEdges(e)));
+                    }
+                    edgeCopies.push_back(std::move(images));
+                }
             }
         }
         if (!allFound) {
@@ -6253,7 +6299,11 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeCompound(JNIEnv* env, jobject 
             return 0;
         }
         if (notSingle) {
-            throwJava(env, "java/lang/IllegalArgumentException", "nativeMakeCompound: every part must be exactly one solid");
+            throwJava(env, "java/lang/IllegalArgumentException", name + ": every part must be exactly one solid");
+            return 0;
+        }
+        if (mapTooLarge) {
+            throwJava(env, "java/lang/IllegalArgumentException", name + ": the edge map exceeds the size limit");
             return 0;
         }
         // Pairwise separation: bounding boxes first, exact distance only for boxes that overlap.
@@ -6271,7 +6321,7 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeCompound(JNIEnv* env, jobject 
                 if (!dist.IsDone() || dist.Value() <= Precision::Confusion()) {
                     throwJava(
                         env, "java/lang/IllegalArgumentException",
-                        "nativeMakeCompound: solids " + std::to_string(i) + " and " + std::to_string(j) +
+                        name + ": solids " + std::to_string(i) + " and " + std::to_string(j) +
                             " touch or overlap");
                     return 0;
                 }
@@ -6285,11 +6335,43 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeCompound(JNIEnv* env, jobject 
         }
         TopoDS_Shape result(compound);
         if (countSolids(result) != static_cast<int>(n)) {
-            throwJava(env, "java/lang/IllegalStateException", "nativeMakeCompound: unexpected solid count");
+            throwJava(env, "java/lang/IllegalStateException", name + ": unexpected solid count");
             return 0;
         }
-        if (!postCheckSolid(env, result, "nativeMakeCompound", "java/lang/IllegalArgumentException")) {
+        if (!postCheckSolid(env, result, fnName, "java/lang/IllegalArgumentException")) {
             return 0;
+        }
+        if (outMap != nullptr) {
+            // `result` is not registered yet and shares no TShape with a registered shape: no lock needed.
+            TopTools_IndexedMapOfShape compoundEdges;
+            TopExp::MapShapes(result, TopAbs_EDGE, compoundEdges);
+            std::vector<bool> used(static_cast<size_t>(compoundEdges.Extent()), false);
+            std::vector<jint> map;
+            map.reserve(mapSize);
+            map.push_back(static_cast<jint>(n));
+            size_t total = 0;
+            bool consistent = edgeCopies.size() == static_cast<size_t>(n);
+            for (const auto& part : edgeCopies) {
+                map.push_back(static_cast<jint>(part.size()));
+                for (const TopoDS_Shape& image : part) {
+                    const int idx = compoundEdges.FindIndex(image);
+                    if (idx <= 0 || used[static_cast<size_t>(idx - 1)]) {
+                        consistent = false;
+                        break;
+                    }
+                    used[static_cast<size_t>(idx - 1)] = true;
+                    map.push_back(static_cast<jint>(idx - 1));
+                    ++total;
+                }
+                if (!consistent) break;
+            }
+            if (!consistent || total != static_cast<size_t>(compoundEdges.Extent())) {
+                throwJava(env, "java/lang/IllegalStateException", name + ": the edge copies do not match the compound one-to-one");
+                return 0;
+            }
+            if (!publishHistory(env, outMap, map)) {
+                return 0;
+            }
         }
         return registerShape(std::move(result));
     } catch (const Standard_Failure& e) {
@@ -6300,6 +6382,20 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeCompound(JNIEnv* env, jobject 
         throwJava(env, "java/lang/IllegalStateException", "Unknown native error building compound");
     }
     return 0;
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeCompound(JNIEnv* env, jobject /*self*/, jlongArray handles) {
+    return makeCompoundImpl(env, handles, nullptr, "nativeMakeCompound");
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeCompoundMapped(
+    JNIEnv* env, jobject /*self*/, jlongArray handles, jobjectArray outMap) {
+    if (!checkHistoryHolder(env, outMap, "nativeMakeCompoundMapped")) {
+        return 0;
+    }
+    return makeCompoundImpl(env, handles, outMap, "nativeMakeCompoundMapped");
 }
 
 /** Per-solid summary of a shape: [volume, faceCount] for each solid, at most 1024 solids. */

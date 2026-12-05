@@ -472,14 +472,14 @@ class OcctGeneratedNamingTest :
             feature.label shouldBe "named"
         }
 
-        "multi-body sketches cannot name edges yet".config(enabled = both) {
+        "a multi-body sketch refuses index sources".config(enabled = both) {
             val two =
                 sketchFeature(emptyMap(), SketchOperation.Extrude(10.0), label = "two") { _ ->
                     rectangle(0.0, 0.0, 10.0, 10.0)
                     rectangle(30.0, 0.0, 10.0, 10.0)
                 }
-            shouldThrow<SketchException> { two.buildNamedShape(listOf(SketchCorner("p0"))) }.message!! shouldContain
-                "single contour"
+            shouldThrow<SketchException> { two.buildNamedShape(listOf(RegionVertex(0, 0))) }.message!! shouldContain
+                "SketchCorner"
         }
 
         "path through an operation: GeneratedEdges hits exactly the outer corners although the pocket adds look-alikes"

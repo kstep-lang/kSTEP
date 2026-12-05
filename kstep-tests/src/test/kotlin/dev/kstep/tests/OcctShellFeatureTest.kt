@@ -177,7 +177,7 @@ class OcctShellFeatureTest :
             e.message!! shouldContain "half the smallest extent"
         }
 
-        "GeneratedEdges naming an OUTWARD shell is refused with the follow-up hint".config(enabled = occt) {
+        "a profile source on an OUTWARD shell is refused and the shell sources are named".config(enabled = occt) {
             val seq =
                 FeatureSequence(
                     listOf(
@@ -187,7 +187,7 @@ class OcctShellFeatureTest :
                     ),
                 )
             shouldThrow<IllegalArgumentException> { FeatureRebuilder.validateStructure(seq) }.message!! shouldContain
-                "follow-up"
+                "ShellOffsetEdges"
         }
 
         "a profile source on an INWARD shell is refused: only ShellInnerEdges / ShellInnerFaces name its inner wall"

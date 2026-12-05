@@ -1,0 +1,95 @@
+= ADR-0110: Persistent names for multi-body sweeps and the outer skin of an OUTWARD shell (Welle G4)
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle G4, unreleased). Builds on ADR-0032 (multi-body), ADR-0033 (sweep naming),
+ADR-0037 (shell) and ADR-0041 (shell naming). All numbers come from `scripts/interop/spike_g4_naming.cpp`
+(OCCT 7.9.3, macOS arm64; reproduce with `scripts/interop/verify-g4-naming.sh --spike`).
+
+== Context
+
+Two gaps were listed as follow-ups: a sweep of several regions (`ExtrudeRegionsFeature`, `RevolveRegionsFeature`, a
+sketch with several contours) could not name edges, and the new outer skin of an OUTWARD shell had no names.
+
+== Measurements
+
+[cols="1,6",options="header"]
+|===
+| Spike | Result
+| M1, M3 | `BRepBuilderAPI_Copy` + `BRep_Builder` (the construction of `nativeMakeCompound`): `ModifiedShape` + `FindIndex`
+is total and injective (2 bodies: 24/24; 3 bodies with a hole and an island: 48/48)
+| M2 | the edge map of a registered part and of its unwrapped solid are indexed identically
+| M4 | union of the two-body compound with a plate 40x20x4: one solid, 18 faces, V = 4400; each of the 8 vertical boss edges
+has exactly one `Modified` image (z 4..10, L = 6). Rounding them (r = 1): 26 faces in the spike (raw fuse, see below), V = 4389.6991; boss height 16:
+V = 5579.3982
+| M5 | revolve of two regions: total and injective, also with an edge on the axis
+| O1-O3 | OUTWARD box 40x30x20, top open, wall 2: all 12 input edges have exactly one `Generated` edge (also the 4 edges of
+the opened face); the 4 vertical ones are at x in {-2, 42}, y in {-2, 32}, z -2..20, L = 22
+| O4 | top and front open: the edge between the two opened faces has no image; all others exactly one
+| O5 | `Generated(face)`: one face per closed face, none per opened face
+| O6 | cylinder: circles r = 11; the seam image is a seam and is filtered
+| O7, O8 | rounded box (arcs r = 5) and the concave edge of an L prism: still one image per edge
+| O9 | *the OUTWARD result of `MakeThickSolidByJoin` is a solid flagged REVERSED.* Its volume is positive, but
+`BRepFilletAPI_MakeFillet` on it returns an invalid solid with negative volume (-6630.3). Re-wrapping the same shells in
+a FORWARD solid gives the hand values: 8893.1150 (height 20), 11844.5310 (height 30), 15 faces, valid
+| O10 | INWARD: `Generated` gives the same images as ADR-0041
+|===
+
+Hand values. OUTWARD: 44*34*22 - 40*30*20 = 8912; four convex rounds r = 1 on L = 22 remove 4 (1 - pi/4) 22 = 18.884962,
+so V = 8893.1150. Multi-body: 3200 + 2*100*6 = 4400 and 8 (1 - pi/4) 6 = 10.300888 removed, so V = 4389.6991.
+Face count after the union fillet: the product merges coplanar faces after a boolean, so the union has 16 faces and the
+filleted result 24 (asserted by the tests). The spike fuses without that step and therefore reports 18 and 26.
+
+== Decisions: OUTWARD shell
+
+D-B1:: New sources `ShellOffsetEdges` / `ShellOffsetFaces` and the role `GeneratedRole.OFFSET` (appended last). They work
+in both directions: INWARD the cavity wall, OUTWARD the new outer skin.
+D-B2:: `ShellInnerEdges` / `ShellInnerFaces` with `CAVITY` stay INWARD-only. `shellWithHistory(OUTWARD)` and tracking
+through an OUTWARD shell stay refused. One reference never mixes the two families.
+D-B3:: Strict per input, as ADR-0041: no usable image or several images fail the role.
+D-B4:: The history of `shellNamed(OUTWARD)` reports every edge as `Lost`: the native history would follow the original
+edges into the cavity.
+D-B5:: One maker (`shellShapeImpl`); the shell itself is unchanged, so unnamed exports stay byte-identical.
+D-B6:: The sources carry no feature index; remapping is unchanged.
+D-B7:: Because of O9, fillet and chamfer re-wrap a REVERSED operand solid as a FORWARD solid with the same shells
+(`blendOperand`). TShapes and therefore edge indices, history and `Generated` lookups are unchanged. Before this change a
+fillet on an OUTWARD shell failed the validity check. Other operations on such a solid were not measured.
+
+== Decisions: multi-body sweeps
+
+D-A1:: The unnamed path is unchanged. The named path builds each region as before and combines them with
+`nativeMakeCompoundMapped`, which shares the implementation of `nativeMakeCompound`.
+D-A2:: No offset arithmetic: the edge map comes from the Copy history, and must be total, injective and onto, natively and
+again in `decodeCompoundEdgeMap`.
+D-A3:: `PointAt` / `SegmentAt` (and sketch names) are assigned by coordinates to exactly one region; the new index sources
+`MultiRegionVertex` / `MultiRegionEdge` name the region by its position. `RegionVertex` on several regions and
+`MultiRegion*` on one region are refused.
+D-A4:: In sketches only names count: the region order that a sketch derives is not a stable name, so index sources are
+refused on a sketch with several contours. `SolvedSketch.extrudeFeature()` freezes the region order of its snapshot.
+D-A5:: Strict as ADR-0033. A fillet directly on a multi-body shape stays unsupported; use the names behind a step that
+gives one solid, typically a union.
+D-A6:: At most 32 regions and 1024 sources, payload at most 2 000 000 ints, all checked before native calls.
+D-A7:: Parts are closed in `finally`; the compound is closed if decoding fails.
+D-A8:: No feature index in the sources; remapping is unchanged.
+
+== Security
+
+[cols="1,4",options="header"]
+|===
+| Topic | Measure
+| DoS | region, source and payload limits; selector trees validated iteratively; coordinate matching bounded by sources x segments
+| Hostile input | `decodeCompoundEdgeMap` checks length, counts, range and uniqueness; the bridge checks handles and sizes itself
+| Leaks | parts and compound closed on every path; live-shape tests
+| Locking | no JNI throw and no `registerShape` under `g_mutex`
+| Licence | no new dependency, no new OCCT library
+|===
+
+== Not covered
+
+* Names for sweep, loft, cone and sphere; face names.
+* Tracking through an OUTWARD shell.
+* Fillet, chamfer, shell or pocket directly on a multi-body shape.
+* Region-index names in sketches.
+* Boolean, hole, pocket, draft or thicken on the REVERSED solid of an OUTWARD shell (not measured).
+* Linux was not run for this change (CI after push).

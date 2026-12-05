@@ -22,6 +22,8 @@ import dev.kstep.constraints.VerticalConstraint
 import dev.kstep.geometry.ExternalGenerationSource
 import dev.kstep.geometry.GenerationSource
 import dev.kstep.geometry.LoftSection
+import dev.kstep.geometry.MultiRegionEdge
+import dev.kstep.geometry.MultiRegionVertex
 import dev.kstep.geometry.NamedShape
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.OcctShape
@@ -30,6 +32,8 @@ import dev.kstep.geometry.ProfileLoop
 import dev.kstep.geometry.ProfilePoint
 import dev.kstep.geometry.ProfileRegion
 import dev.kstep.geometry.ProfileSegment
+import dev.kstep.geometry.RegionEdge
+import dev.kstep.geometry.RegionVertex
 import dev.kstep.geometry.RevolveAxis
 import dev.kstep.geometry.RevolveAxisSpec
 import dev.kstep.geometry.SegmentAt
@@ -554,20 +558,31 @@ class SolvedSketch internal constructor(
     }
 
     /**
-     * [extrude] for a single-contour profile that also reports the edges generated from [sources] (ADR-0033):
+     * [extrude] that also reports the edges generated from [sources] (ADR-0033):
      * [SketchCorner] and [SketchEdgeOf] by point name, or any region-level source ([dev.kstep.geometry.RegionVertex],
      * [dev.kstep.geometry.PointAt], ...). The returned map is keyed by the sources AS GIVEN.
      *
+     * With several separate contours (ADR-0110) the shape is multi-body and names are assigned by coordinates:
+     * [SketchCorner], [SketchEdgeOf], [dev.kstep.geometry.PointAt] and [dev.kstep.geometry.SegmentAt] work;
+     * index sources ([dev.kstep.geometry.RegionVertex], [dev.kstep.geometry.MultiRegionVertex], ...) are refused,
+     * because the order of the regions of a sketch is not a stable name.
+     *
      * @throws SketchException with [SketchErrorKind.INVALID_INPUT] (and the available point names in `details`)
      *   for an unknown or duplicate point name, a point that is not a corner of the profile, a missing edge, or
-     *   a sketch with several separate contours (not supported yet).
+     *   an index source on a sketch with several separate contours.
      */
     fun extrudeNamed(
         height: Double,
         sources: List<GenerationSource>,
     ): NamedShape {
-        val (region, translated, back) = prepareNamed(sources)
-        return OcctKernel.extrudeRegionNamed(region, height, translated).rekeyed(back)
+        val (regions, translated, back) = prepareNamed(sources)
+        val named =
+            if (regions.size == 1) {
+                OcctKernel.extrudeRegionNamed(regions[0], height, translated)
+            } else {
+                OcctKernel.extrudeRegionsNamed(regions, height, translated)
+            }
+        return named.rekeyed(back)
     }
 
     /** [revolve] with a generation map; see [extrudeNamed]. */
@@ -576,27 +591,25 @@ class SolvedSketch internal constructor(
         axis: RevolveAxisSpec = RevolveAxis.Y,
         sources: List<GenerationSource>,
     ): NamedShape {
-        val (region, translated, back) = prepareNamed(sources)
-        return OcctKernel.revolveRegionNamed(region, angleDegrees, axis, translated).rekeyed(back)
+        val (regions, translated, back) = prepareNamed(sources)
+        val named =
+            if (regions.size == 1) {
+                OcctKernel.revolveRegionNamed(regions[0], angleDegrees, axis, translated)
+            } else {
+                OcctKernel.revolveRegionsNamed(regions, angleDegrees, axis, translated)
+            }
+        return named.rekeyed(back)
     }
 
     private data class NamedPlan(
-        val region: ProfileRegion,
+        val regions: List<ProfileRegion>,
         val translated: List<GenerationSource>,
         val back: Map<GenerationSource, GenerationSource>,
     )
 
     private fun prepareNamed(sources: List<GenerationSource>): NamedPlan {
         val regions = toRegions()
-        if (regions.size != 1) {
-            throw SketchException(
-                SketchErrorKind.INVALID_INPUT,
-                "naming generated edges needs a single contour; this sketch has ${regions.size} separate outer " +
-                    "contours (multi-body naming is not supported yet, see ADR-0033)",
-            )
-        }
-        val region = regions[0]
-        val segments = (listOf(region.outer) + region.holes).flatMap { it.segments }
+        val segments = regions.flatMap { listOf(it.outer) + it.holes }.flatMap { it.segments }
         val corners = segments.filterNot { it is ProfileSegment.Circle }.map { cornerOf(it) }
 
         fun near(
@@ -655,6 +668,9 @@ class SolvedSketch internal constructor(
                         }
                         SegmentAt(a.x, a.y, b.x, b.y)
                     }
+                    is MultiRegionVertex, is MultiRegionEdge -> throw indexSource(source, regions.size)
+                    is RegionVertex, is RegionEdge ->
+                        if (regions.size == 1) source else throw indexSource(source, regions.size)
                     is ExternalGenerationSource ->
                         throw SketchException(
                             SketchErrorKind.INVALID_INPUT,
@@ -674,8 +690,17 @@ class SolvedSketch internal constructor(
                 )
             }
         }
-        return NamedPlan(region, translated, back)
+        return NamedPlan(regions, translated, back)
     }
+
+    private fun indexSource(
+        source: GenerationSource,
+        contours: Int,
+    ) = SketchException(
+        SketchErrorKind.INVALID_INPUT,
+        "$source names the profile by index; the region order of a sketch is not a stable name and this sketch " +
+            "has $contours contour(s): use SketchCorner/SketchEdgeOf",
+    )
 
     private fun cornerOf(seg: ProfileSegment): ProfilePoint = segmentStart(seg)
 

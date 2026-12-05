@@ -11,6 +11,10 @@ import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.OcctShape
 import dev.kstep.geometry.OperandEdges
 import dev.kstep.geometry.OperandFaces
+import dev.kstep.geometry.ShellInnerEdges
+import dev.kstep.geometry.ShellInnerFaces
+import dev.kstep.geometry.ShellOffsetEdges
+import dev.kstep.geometry.ShellOffsetFaces
 import dev.kstep.geometry.TrackedShape
 import dev.kstep.geometry.describe
 import dev.kstep.geometry.resolveGeneratedImages
@@ -182,6 +186,10 @@ object FeatureRebuilder {
                         when (it) {
                             is OperandEdges -> SelectorTree.validate(it.selector)
                             is OperandFaces -> SelectorTree.validate(it.selector)
+                            is ShellInnerEdges -> SelectorTree.validate(it.selector)
+                            is ShellInnerFaces -> SelectorTree.validate(it.selector)
+                            is ShellOffsetEdges -> SelectorTree.validate(it.selector)
+                            is ShellOffsetFaces -> SelectorTree.validate(it.selector)
                             else -> Unit
                         }
                     }
@@ -369,6 +377,9 @@ object FeatureRebuilder {
             is ExtrudeRegionFeature -> OcctKernel.extrudeRegionNamed(feature.region, feature.height, list)
             is RevolveRegionFeature ->
                 OcctKernel.revolveRegionNamed(feature.region, feature.angleDegrees, feature.axis, list)
+            is ExtrudeRegionsFeature -> OcctKernel.extrudeRegionsNamed(feature.regions, feature.height, list)
+            is RevolveRegionsFeature ->
+                OcctKernel.revolveRegionsNamed(feature.regions, feature.angleDegrees, feature.axis, list)
             is ExternalRootFeature -> guardExternal(feature) { feature.buildNamedShape(list) }
             else -> error("feature[$index] (${feature::class.simpleName}) cannot be built with a generation map")
         }

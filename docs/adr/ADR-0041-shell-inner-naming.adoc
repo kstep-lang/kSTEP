@@ -88,6 +88,7 @@ index, so `FeatureIndexRemap`, history and undo/redo needed no change (covered b
 
 == Not in this wave / follow-ups
 
+* (Names for the generated copies of an OUTWARD shell are implemented in ADR-0110.)
 * OUTWARD shell: a richer name, for example a direction-neutral `ShellOffsetEdges` (the generated copies are the outer skin).
 * `TrackedFaces` / `GeneratedFaces` (face names; needs an `encodeFaceHistory`).
 * Names for shells that follow a pocket or draft (their face and edge history is not recorded, ADR-0040). Covered in

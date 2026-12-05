@@ -106,7 +106,7 @@ class ShellValidationTest :
             g.current.features shouldBe listOf(box, BoxFeature(1.0, 1.0, 1.0), ShellFeature(0, top, 2.0))
         }
 
-        "GeneratedEdges naming an OUTWARD shell is refused with the follow-up hint" {
+        "a profile source on an OUTWARD shell is refused and the shell sources are named" {
             val seq =
                 FeatureSequence(
                     listOf(
@@ -116,7 +116,7 @@ class ShellValidationTest :
                     ),
                 )
             shouldThrow<IllegalArgumentException> { FeatureRebuilder.validateStructure(seq) }.message!! shouldContain
-                "follow-up"
+                "ShellOffsetEdges"
         }
 
         "tracking through an INWARD shell is planned, through an OUTWARD shell it is refused with the reason" {

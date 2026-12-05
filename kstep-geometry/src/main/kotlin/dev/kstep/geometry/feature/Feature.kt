@@ -275,7 +275,9 @@ data class TrackedEdges(
  * `BlendedEdges`, `OperandEdges`, role `BOUNDARY`), a boolean (`BooleanSection`, `OperandFaces`, role `SECTION`) or a hole
  * (additionally `HoleWall` with the roles `SECTION`, `RIM_ENTRY`, `RIM_EXIT`). The combination of generator, sources and
  * role is checked before any native call. Since Welle T (ADR-0041) an INWARD shell is a generator too: sources
- * `ShellInnerEdges` / `ShellInnerFaces`, role `CAVITY` (the inner copy of the named INPUT edge or face). Since Welle G3 (ADR-0109) a pocket is a generator too
+ * `ShellInnerEdges` / `ShellInnerFaces`, role `CAVITY` (the inner copy of the named INPUT edge or face). Since Welle G4
+ * (ADR-0110) a shell of either direction is a generator for `ShellOffsetEdges` / `ShellOffsetFaces`, role `OFFSET`
+ * (OUTWARD: the new outer skin). Since Welle G3 (ADR-0109) a pocket is a generator too
  * (`PocketCorner` / `PocketWall`), and names are followed through draft and thicken. The signature is unchanged, so `SelectEdges`, `TrackedEdges` and the index
  * API keep working.
  *

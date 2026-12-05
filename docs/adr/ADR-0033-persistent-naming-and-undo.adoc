@@ -113,6 +113,7 @@ candidate list capped at 32; no secrets are involved.
 * Derived generators (fillet/chamfer boundary edges, boolean section edges, hole rim): implemented in ADR-0034
   (Welle N2); the remaining items are listed there.
 * A persisted history or a serialised feature format.
+* (Multi-body generators, listed below, are implemented in ADR-0110.)
 * Naming of vertices and faces as a target; naming across edits that change the source topology (a point removed
   from a sketch).
 * Box and cylinder as generators (they have no profile); naming through `TranslateFeature` as the generator (use

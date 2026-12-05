@@ -9,6 +9,8 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Persistent names for the offset copy of a shell in either direction (`ShellOffsetEdges`, `ShellOffsetFaces`, role `GeneratedRole.OFFSET`), above all the new outer skin of an OUTWARD shell. See ADR-0110.
+* Persistent names for multi-body sweeps (`OcctKernel.extrudeRegionsNamed`, `OcctKernel.revolveRegionsNamed`, `MultiRegionVertex`, `MultiRegionEdge`) and sketch names on sketches with several contours. See ADR-0110.
 * Cones and truncated cones (`OcctKernel.makeCone`, `ConeFeature`) and spheres (`OcctKernel.makeSphere`, `SphereFeature`). A cone is at most 1000 times as high as its larger radius, a sphere radius at most 5e6. See ADR-0107.
 * Revolve about an arbitrary line in the profile plane (`RevolveAxisLine`) in the kernel, sketches and the feature history, including persistent edge names. See ADR-0107.
 * Sweep a profile region along a planar path of lines and arcs (`OcctKernel.sweepRegion`, `SweepPath`, `SweepRegionFeature`) and loft through sections parallel to XY (`OcctKernel.loft`, `LoftSection`, `LoftFeature`); sketches gain `sweep`, `sweepFeature`, `SketchOperation.Sweep` and `toLoftSection`. Limits include a smallest feature size of 1e-3 and at most 256 lateral faces; no persistent edge names. See ADR-0108.
@@ -18,12 +20,15 @@ minor versions may contain breaking changes.
 
 === Changed
 
+* A `ShellFeature` with `ShellDirection.OUTWARD` is now a generator for `ShellOffset*`; `OcctKernel.shellNamed(OUTWARD)` accepts them and reports every edge of its history as `Lost`.
+* `ExtrudeRegionsFeature` and `RevolveRegionsFeature` are generators for `GeneratedEdges`; a sketch with several contours no longer refuses names (it still refuses index sources).
 * The type of every revolve `axis` parameter and property is now `RevolveAxisSpec`. Callers passing `RevolveAxis` keep compiling; code that reads `feature.axis` as `RevolveAxis` must be adapted.
 * `GeneratedRole.FLOOR` and the `DerivedGenerationSource` subtypes `PocketCorner` and `PocketWall` are new.
 * The sealed types `Feature` and `SketchOperation` have new subtypes; exhaustive `when` expressions in your code must handle them.
 
 === Fixed
 
+* Fillet and chamfer on the result of an OUTWARD shell failed because OCCT returns that solid flagged REVERSED. See ADR-0110.
 * kSTEP Desktop: the opacity control in the toolbar looks like a slider (thin track, round handle) instead of two rows of dots.
 
 == 0.7.0 — 2026-12-04 (pre-release)

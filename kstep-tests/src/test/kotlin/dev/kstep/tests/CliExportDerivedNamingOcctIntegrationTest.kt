@@ -60,6 +60,9 @@ class CliExportDerivedNamingOcctIntegrationTest :
             // Welle T (ADR-0041): 7152 + 4 (1 - pi/4) 1^2 18 = 7167.451; after the rebuild 9792 + 4 (1 - pi/4) 28 = 9816.035.
             Triple("export-shell-inner-fillet", 7167.451, 15),
             Triple("export-shell-inner-fillet-rebuild", 9816.035, 15),
+            // Welle G4 (ADR-0110): 8912 - 4 (1 - pi/4) 22 = 8893.115.
+            Triple("export-shell-outward-fillet", 8893.115, 15),
+            Triple("export-multibody-sketch-fillet", 4389.699, 24),
         ).forEach { (name, volume, faces) ->
             "kstep export of $name re-imports with V = $volume and $faces faces".config(enabled = occt) {
                 val part = exportAndImport(name)
@@ -94,5 +97,17 @@ class CliExportDerivedNamingOcctIntegrationTest :
             output shouldContain "ShellInnerEdges"
             output shouldNotContain "\tat "
             File(workDir, "never-shell.step").exists() shouldBe false
+        }
+
+        "an outward shell edge without an offset copy exits non-zero with KSTEP-S-011".config(enabled = occt) {
+            val script = copyFixture("hello-shell-outward-unresolved.kstep.kts")
+            val result = runner.run("export", script.name, "--out", "never-outward.step")
+            (result.exitCode != 0) shouldBe true
+            val output = result.stdout + result.stderr
+            output shouldContain "KSTEP-S-011"
+            output shouldContain "no offset copy"
+            output shouldContain "ShellOffsetEdges"
+            output shouldNotContain "\tat "
+            File(workDir, "never-outward.step").exists() shouldBe false
         }
     })

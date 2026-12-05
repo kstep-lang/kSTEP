@@ -687,7 +687,7 @@ scan before either lands.
   re-checks their example exports with OCCT and FreeCAD. Not covered at v0.3.0: tangency at arc ends, names for
   multi-body sketches and for the inner wall of a shell, a persisted history, non-uniform scale, pocket or hole from a
   face, draft and thickening (the inner wall of an INWARD shell, pocket, draft and thickening followed in v0.4.0, see
-  below).
+  below; multi-body names and the OUTWARD shell in Welle G4).
 * Welle S (ADR-0039): colours and layers in the STEP export. `shape(..., colour, layer)`, `style(...)` and
   `styleFaces(...)` annotate a part or single faces; a styled part is written through `STEPCAFControl_Writer` and the style
   entities are merged into the Part 21 file, an unstyled part keeps the old writer and stays byte-identical (three
@@ -713,10 +713,12 @@ scan before either lands.
 * Welle G3 (ADR-0109, unreleased): persistent names for pocket corners and walls (`PocketCorner`, `PocketWall`,
   `OcctKernel.pocketNamed`) and edge tracking through draft and thicken. Verified on macOS arm64; spike and export
   comparison in `scripts/interop/verify-face-ops-naming.sh`. Not covered: face names, rotated or open pockets.
+* Welle G4 (ADR-0110, unreleased): persistent names for multi-body sweeps and sketches and for the outer skin of an
+  OUTWARD shell; fillet and chamfer now work on an OUTWARD shell. Verified on macOS arm64
+  (`scripts/interop/verify-g4-naming.sh`). Not covered: tracking through an OUTWARD shell, face names.
 * Welle T (ADR-0041): persistent names for the inner wall of an INWARD shell (`ShellInnerEdges`, `ShellInnerFaces`,
   `GeneratedRole.CAVITY`), strict like the other naming waves. Verified with `scripts/interop/verify-shell-inner-naming.sh`.
-  Not covered: the inner wall of an OUTWARD shell (its generated copies are the new outer skin; refused before any
-  native call).
+  Not covered at that time: the generated copies of an OUTWARD shell (see Welle G4).
 * Welle U (ADR-0042): transparency and edge colours in the STEP export. `StepColour.rgba(...)`, `hex("#RRGGBBAA")` and
   `styleEdges(...)`; an opaque colour is written by the unchanged path (byte-identical goldens), a translucent one as
   `SURFACE_STYLE_TRANSPARENT`; the style merge allows `CURVE_STYLE` only on edges. `kstep import` reports `alpha` and

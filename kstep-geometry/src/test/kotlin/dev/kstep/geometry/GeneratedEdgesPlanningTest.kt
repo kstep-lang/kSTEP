@@ -5,6 +5,7 @@ import dev.kstep.geometry.feature.BoxFeature
 import dev.kstep.geometry.feature.CylinderFeature
 import dev.kstep.geometry.feature.ExternalRootFeature
 import dev.kstep.geometry.feature.ExtrudeFeature
+import dev.kstep.geometry.feature.ExtrudeRegionFeature
 import dev.kstep.geometry.feature.ExtrudeRegionsFeature
 import dev.kstep.geometry.feature.FeatureRebuilder
 import dev.kstep.geometry.feature.FeatureSequence
@@ -48,7 +49,7 @@ class GeneratedEdgesPlanningTest :
             reject(listOf(extrude, SelectedFilletFeature(0, GeneratedEdges(-1, v), 1.0)), "featureIndex -1")
         }
 
-        "a box, a cylinder, a translate and a multi-body region cannot be generators" {
+        "a box, a cylinder and a translate cannot be generators" {
             reject(listOf(BoxFeature(1.0, 1.0, 1.0), SelectedFilletFeature(0, GeneratedEdges(0, v), 1.0)), "BoxFeature")
             reject(
                 listOf(CylinderFeature(1.0, 1.0), SelectedFilletFeature(0, GeneratedEdges(0, v), 1.0)),
@@ -62,11 +63,37 @@ class GeneratedEdgesPlanningTest :
                 ),
                 "TranslateFeature",
             )
-            val region = ProfileRegion(ProfileLoop(listOf(ProfileSegment.Circle(ProfilePoint(0.0, 0.0), 1.0))))
+        }
+
+        "a multi-body sweep accepts MultiRegion* and PointAt and refuses index sources of a single region" {
+            fun square(x: Double): ProfileRegion {
+                val q =
+                    listOf(
+                        ProfilePoint(x, 0.0),
+                        ProfilePoint(x + 1.0, 0.0),
+                        ProfilePoint(x + 1.0, 1.0),
+                        ProfilePoint(x, 1.0),
+                    )
+                return ProfileRegion(ProfileLoop(List(4) { ProfileSegment.Line(q[it], q[(it + 1) % 4]) }))
+            }
+            val multi = ExtrudeRegionsFeature(listOf(square(0.0), square(5.0)), 1.0)
+
+            fun consumer(
+                source: GenerationSource,
+                role: GeneratedRole = GeneratedRole.SIDE,
+            ) = SelectedFilletFeature(0, GeneratedEdges(0, listOf(source), role), 0.1)
+            FeatureRebuilder.validateStructure(FeatureSequence(listOf(multi, consumer(MultiRegionVertex(1, 0, 3)))))
+            FeatureRebuilder.validateStructure(FeatureSequence(listOf(multi, consumer(PointAt(5.0, 0.0)))))
+            reject(listOf(multi, consumer(RegionVertex(0, 0))), "MultiRegionVertex")
+            reject(listOf(multi, consumer(ProfileVertex(0))), "several regions")
+            reject(listOf(multi, consumer(MultiRegionVertex(2, 0, 0))), "region is out of range")
+            reject(listOf(multi, consumer(MultiRegionVertex(0, 0, 4))), "out of range")
+            reject(listOf(multi, consumer(MultiRegionVertex(0, 0, 0), GeneratedRole.BOUNDARY)), "is a sweep")
             reject(
-                listOf(ExtrudeRegionsFeature(listOf(region), 1.0), SelectedFilletFeature(0, GeneratedEdges(0, v), 1.0)),
-                "multi-body",
+                listOf(ExtrudeRegionFeature(square(0.0), 1.0), consumer(MultiRegionVertex(0, 0, 0))),
+                "single profile",
             )
+            reject(listOf(extrude, consumer(MultiRegionEdge(0, 0, 0), GeneratedRole.START)), "single profile")
         }
 
         "an external feature without naming support is rejected" {
