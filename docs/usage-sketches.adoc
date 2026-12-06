@@ -41,6 +41,27 @@ and several separate outer contours become several bodies (`toRegions()`). Tange
 each other are not supported. `scripts/interop/verify-sketch-extensions.sh` re-checks the examples. See
 docs/adr/ADR-0032-sketch-extensions.adoc and, for naming the edges of a sketch, xref:usage-naming.adoc[Usage: naming].
 
+Since Welle G6 (ADR-0113) a point can be placed by its coordinates and a line by its direction:
+`coordinateX(p, value)`, `coordinateY(p, value)` and `angle(a, b, degrees)` / `angle(line, degrees)`. The angle is a
+direction, counter-clockwise from +x within (-180, 180]; 0 and 180 differ, unlike the angle between two lines. The two
+points must start at different coordinates (`INVALID_INPUT` otherwise). A coordinate on a `fixed` point, a duplicate
+coordinate, or a direction of 0/90 degrees together with `horizontal`/`vertical` on the same pair when the start
+lies on the axis, is reported as `OVER_CONSTRAINED`; the first case names "(point is fixed)". A contradicting pair
+started off-axis is caught after solving and reported as `SOLVER_FAILED`. The solver reaches the requested direction from either side
+of the start, but give the start roughly the right way round anyway.
+
+[source,kotlin]
+----
+sketch {
+    val a = point(1.0, 1.0)
+    val b = point(30.0, 2.0)
+    coordinateX(a, 0.0)
+    coordinateY(a, 0.0)
+    angle(a, b, 0.0)
+    distance(a, b, 40.0)
+}
+----
+
 == Sweeping and lofting sketches (ADR-0108)
 
 `solved.sweep(path)` and `solved.sweepFeature(path)` need a single contour; `SketchOperation.Sweep(path)` re-solves the

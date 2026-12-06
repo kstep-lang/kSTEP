@@ -103,6 +103,18 @@ internal object DofAnalysis {
                 val vy = y(constraint.b2) - y(constraint.a2)
                 doubleArrayOf(wrapAngle(atan2(vy, vx) - atan2(uy, ux) - constraint.radians))
             }
+            is DirectionData -> {
+                val dx = x(constraint.b) - x(constraint.a)
+                val dy = y(constraint.b) - y(constraint.a)
+                // Collapsed points: report the maximal violation instead of atan2(0, 0) = 0 (never NaN).
+                if (dx * dx + dy * dy <= ZERO_ROW) {
+                    doubleArrayOf(PI)
+                } else {
+                    doubleArrayOf(wrapAngle(atan2(dy, dx) - constraint.radians))
+                }
+            }
+            is CoordinateXData -> doubleArrayOf(x(constraint.p) - constraint.value)
+            is CoordinateYData -> doubleArrayOf(y(constraint.p) - constraint.value)
         }
     }
 
@@ -312,6 +324,25 @@ internal object DofAnalysis {
                     )
                 }
             }
+            is DirectionData -> {
+                val dx = x(constraint.b) - x(constraint.a)
+                val dy = y(constraint.b) - y(constraint.a)
+                val r2 = dx * dx + dy * dy
+                if (r2 <= ZERO_ROW) {
+                    listOf(row())
+                } else {
+                    listOf(
+                        row(
+                            ix(constraint.b) to -dy / r2,
+                            iy(constraint.b) to dx / r2,
+                            ix(constraint.a) to dy / r2,
+                            iy(constraint.a) to -dx / r2,
+                        ),
+                    )
+                }
+            }
+            is CoordinateXData -> listOf(row(ix(constraint.p) to 1.0))
+            is CoordinateYData -> listOf(row(iy(constraint.p) to 1.0))
         }
     }
 

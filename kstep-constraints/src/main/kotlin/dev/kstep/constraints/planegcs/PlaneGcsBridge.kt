@@ -94,6 +94,9 @@ object PlaneGcsBridge {
      * | 10   | line tangent to circle          | `[l1, l2, centre]`        | `[r]`    | `0.0` |
      * | 11   | circle tangent to circle        | `[c1, c2]`                | `[r1, r2]` | `0.0` external, `1.0` internal |
      * | 12   | angle between two lines (rad)   | `[a1, a2, b1, b2]`        | -        | angle in `[-pi, pi]` |
+     * | 13   | direction p1 -> p2 (rad, ccw from +x) | `[p1, p2]`          | -        | angle in `[-pi, pi]`; start coordinates must differ |
+     * | 14   | x coordinate = value            | `[p]`                     | -        | finite, `abs <= 1e9` |
+     * | 15   | y coordinate = value            | `[p]`                     | -        | finite, `abs <= 1e9` |
      *
      * Every scalar start value must be finite, `> 0` and `<= 1e9`; unused scalar slots must be exactly `-1`.
      *

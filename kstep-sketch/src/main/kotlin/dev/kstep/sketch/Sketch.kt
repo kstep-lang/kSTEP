@@ -3,6 +3,8 @@ package dev.kstep.sketch
 import dev.kstep.constraints.AngleConstraint
 import dev.kstep.constraints.CoincidenceConstraint
 import dev.kstep.constraints.ConstraintSolverException
+import dev.kstep.constraints.CoordinateXConstraint
+import dev.kstep.constraints.CoordinateYConstraint
 import dev.kstep.constraints.DistanceConstraint
 import dev.kstep.constraints.EqualScalarConstraint
 import dev.kstep.constraints.HorizontalConstraint
@@ -12,6 +14,7 @@ import dev.kstep.constraints.PlaneGcsSolver
 import dev.kstep.constraints.PlaneGcsUnavailableException
 import dev.kstep.constraints.PointOnCircleConstraint
 import dev.kstep.constraints.PointOnLineConstraint
+import dev.kstep.constraints.PointToPointAngleConstraint
 import dev.kstep.constraints.RadiusConstraint
 import dev.kstep.constraints.SketchConstraint
 import dev.kstep.constraints.SketchPoint
@@ -56,6 +59,9 @@ import kotlin.math.max
 import kotlin.math.sin
 
 private val logger = KotlinLogging.logger {}
+
+/** Absolute tolerance in radians for angle residuals; independent of the length scale. */
+private const val ANGLE_TOLERANCE_RAD = 1e-6
 
 /**
  * A constraint sketch ready to be solved: points, line/arc/circle geometry and constraints, built
@@ -151,6 +157,13 @@ class Sketch internal constructor(
                 is EqualRadiusData -> scalars[c.a].fixed && scalars[c.b].fixed
                 else -> false
             }
+        val fixedPoint =
+            when (c) {
+                is CoordinateXData -> points[c.p].fixed
+                is CoordinateYData -> points[c.p].fixed
+                else -> false
+            }
+        if (fixedPoint) return "${c.label} (point is fixed)"
         return if (fixedRadius) "${c.label} (radius is fixed; use fixedRadius = false)" else c.label
     }
 
@@ -190,6 +203,7 @@ class Sketch internal constructor(
                 is PointOnCircleData -> check(c.p, c.center, c.label)
                 is TangentCirclesData -> check(c.c1, c.c2, c.label)
                 is TangentLineData -> check(c.from, c.to, c.label)
+                is DirectionData -> check(c.a, c.b, c.label)
                 else -> Unit
             }
         }
@@ -254,14 +268,24 @@ class Sketch internal constructor(
                 1.0,
                 max(
                     coords.maxOfOrNull { abs(it) } ?: 0.0,
-                    constraints.filterIsInstance<DistanceData>().maxOfOrNull { it.distance } ?: 0.0,
+                    max(
+                        constraints.filterIsInstance<DistanceData>().maxOfOrNull { it.distance } ?: 0.0,
+                        constraints.maxOfOrNull {
+                            when (it) {
+                                is CoordinateXData -> abs(it.value)
+                                is CoordinateYData -> abs(it.value)
+                                else -> 0.0
+                            }
+                        } ?: 0.0,
+                    ),
                 ),
             )
         val tolerance = 1e-6 * scale
         val violations =
             constraints.mapNotNull { c ->
                 val worst = DofAnalysis.residual(c, coords, points.size).maxOf { abs(it) }
-                if (worst > tolerance) "${c.label} (off by $worst)" else null
+                val limit = if (c is AngleData || c is DirectionData) ANGLE_TOLERANCE_RAD else tolerance
+                if (worst > limit) "${c.label} (off by $worst)" else null
             }
         if (violations.isNotEmpty()) {
             throw SketchException(
@@ -287,6 +311,9 @@ class Sketch internal constructor(
             is TangentLineData -> TangentLineCircleConstraint(from, to, center, scalar)
             is TangentCirclesData -> TangentCircleCircleConstraint(c1, s1, c2, s2, internal)
             is AngleData -> AngleConstraint(a1, b1, a2, b2, radians)
+            is DirectionData -> PointToPointAngleConstraint(a, b, radians)
+            is CoordinateXData -> CoordinateXConstraint(p, value)
+            is CoordinateYData -> CoordinateYConstraint(p, value)
         }
 
     internal fun pointName(index: Int) = points[index].name

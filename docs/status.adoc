@@ -713,6 +713,9 @@ scan before either lands.
 * Welle G3 (ADR-0109, unreleased): persistent names for pocket corners and walls (`PocketCorner`, `PocketWall`,
   `OcctKernel.pocketNamed`) and edge tracking through draft and thicken. Verified on macOS arm64; spike and export
   comparison in `scripts/interop/verify-face-ops-naming.sh`. Not covered: face names.
+* Welle G6 (ADR-0113, unreleased): sketch constraints `angle(a, b, degrees)` (direction, PlaneGCS P2PAngle) and
+  `coordinateX`/`coordinateY`, native kinds 13-15. Verified on macOS arm64 (spike measurements in the ADR). Not covered:
+  tangency at arc ends, the interactive solver, PlaneGCS's diagnosis API, distances to axes.
 * Welle G5b (ADR-0112, unreleased): draft of cylindrical faces parallel to the pull direction and `recess`
   (`RecessFeature`), edges followed one-to-one. Verified on macOS arm64; spike via `verify-face-ops-naming.sh --spike-g5b`.
   Not covered: draft of cones and free-form faces, recess of curved faces, recess that changes the topology.

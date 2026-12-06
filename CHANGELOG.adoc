@@ -9,6 +9,7 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Sketch constraints `angle(a, b, degrees)` / `angle(line, degrees)` (direction against +x, PlaneGCS P2PAngle) and `coordinateX`/`coordinateY` (PlaneGCS CoordinateX/Y); `kstep-constraints` gains `PointToPointAngleConstraint`, `CoordinateXConstraint`, `CoordinateYConstraint`. See ADR-0113.
 * Draft of cylindrical faces whose axis is parallel to the pull direction (convex mantles and hole walls), with refusal of radii near zero, incomplete tangent chains and too little clearance. See ADR-0112.
 * `recess` (`OcctKernel.recess`, `RecessFeature`): push planar faces inward, keeping the topology; edges are followed one-to-one. See ADR-0112.
 * Rotated pocket rectangles (`PocketProfile.Rectangle.rotationDegrees`) and open pockets over the face boundary (`PocketBoundary.OPEN`, `PocketFeature.boundary`), including persistent names for open pockets where unambiguous (no `RIM_EXIT`). See ADR-0111.
@@ -23,6 +24,7 @@ minor versions may contain breaking changes.
 
 === Changed
 
+* The sealed type `SketchConstraint` has three new subtypes; exhaustive `when` expressions must handle them.
 * `PocketProfile.Rectangle` has a fifth property, `rotationDegrees` (source compatible; shown by `toString()`).
 * A `ShellFeature` with `ShellDirection.OUTWARD` is now a generator for `ShellOffset*`; `OcctKernel.shellNamed(OUTWARD)` accepts them and reports every edge of its history as `Lost`.
 * `ExtrudeRegionsFeature` and `RevolveRegionsFeature` are generators for `GeneratedEdges`; a sketch with several contours no longer refuses names (it still refuses index sources).

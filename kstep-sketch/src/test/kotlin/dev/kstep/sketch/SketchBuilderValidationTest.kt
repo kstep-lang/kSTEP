@@ -207,4 +207,52 @@ class SketchBuilderValidationTest :
         "the exception message of a limit error names the limit" {
             shouldThrow<SketchException> { sketch { repeat(65) { point(0.0, 0.0) } } }.message!! shouldContain "64"
         }
+
+        "angle(a, b) and coordinate constraints validate their input" {
+            kindOf {
+                sketch {
+                    val a = point(0.0, 0.0)
+                    angle(a, a, 10.0)
+                }
+            } shouldBe SketchErrorKind.INVALID_INPUT
+            kindOf {
+                sketch {
+                    val a = point(1.0, 1.0)
+                    val b = point(1.0, 1.0)
+                    angle(a, b, 10.0)
+                }
+            } shouldBe SketchErrorKind.INVALID_INPUT
+            for (bad in listOf(Double.NaN, 180.0001, -180.0, Double.POSITIVE_INFINITY)) {
+                kindOf {
+                    sketch {
+                        val a = point(0.0, 0.0)
+                        val b = point(1.0, 0.0)
+                        angle(a, b, bad)
+                    }
+                } shouldBe SketchErrorKind.INVALID_INPUT
+            }
+            // 180 is allowed
+            sketch {
+                val a = point(0.0, 0.0)
+                val b = point(1.0, 0.0)
+                angle(a, b, 180.0)
+            }
+            for (bad in listOf(Double.NaN, 1e7 + 1, Double.NEGATIVE_INFINITY)) {
+                kindOf { sketch { coordinateX(point(0.0, 0.0), bad) } } shouldBe SketchErrorKind.INVALID_INPUT
+                kindOf { sketch { coordinateY(point(0.0, 0.0), bad) } } shouldBe SketchErrorKind.INVALID_INPUT
+            }
+        }
+
+        "a foreign point in angle or coordinate constraints is rejected" {
+            var foreign: SketchPointRef? = null
+            sketch { foreign = point(0.0, 0.0) }
+            kindOf {
+                sketch {
+                    val a = point(1.0, 1.0)
+                    angle(a, foreign!!, 10.0)
+                }
+            } shouldBe SketchErrorKind.INVALID_INPUT
+            kindOf { sketch { coordinateX(foreign!!, 1.0) } } shouldBe SketchErrorKind.INVALID_INPUT
+            kindOf { sketch { coordinateY(foreign!!, 1.0) } } shouldBe SketchErrorKind.INVALID_INPUT
+        }
     })

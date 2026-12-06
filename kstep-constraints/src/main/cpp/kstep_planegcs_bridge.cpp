@@ -183,6 +183,10 @@ constexpr jint kKindPointOnCircle = 9;
 constexpr jint kKindTangentLineCircle = 10;
 constexpr jint kKindTangentCircleCircle = 11;
 constexpr jint kKindL2LAngle = 12;
+// Kinds 13-15: see docs/adr/ADR-0113-sketch-direction-angle-and-coordinates.adoc.
+constexpr jint kKindP2PAngle = 13;
+constexpr jint kKindCoordinateX = 14;
+constexpr jint kKindCoordinateY = 15;
 
 // Scalar (non-coordinate) unknowns, e.g. circle/arc radii -- see docs/adr/ADR-0032. Two scalar-index
 // slots are reserved per constraint, the unused ones must be exactly -1.
@@ -190,6 +194,8 @@ constexpr jsize kScalarSlotsPerConstraint = 2;
 constexpr jsize kMaxScalars = 128;
 constexpr jdouble kMaxScalarValue = 1e9;
 constexpr double kPi = 3.14159265358979323846;
+// Equals PlaneGcsSolver.MAX_ABS_COORDINATE; bound for the target of CoordinateX/Y.
+constexpr jdouble kMaxAbsCoordinateParam = 1e9;
 
 // Fixed number of point-index slots reserved per constraint in constraintPoints, regardless of a
 // given kind's actual arity -- see PlaneGcsBridge.nativeSolveConstraints's KDoc and
@@ -392,6 +398,7 @@ static jint solveCore(
                 case kKindP2PCoincident:
                 case kKindHorizontal:
                 case kKindVertical:
+                case kKindP2PAngle:
                     arity = 2;
                     break;
                 case kKindPointOnLine:
@@ -401,6 +408,10 @@ static jint solveCore(
                 case kKindPerpendicular:
                 case kKindL2LAngle:
                     arity = 4;
+                    break;
+                case kKindCoordinateX:
+                case kKindCoordinateY:
+                    arity = 1;
                     break;
                 case kKindRadius:
                     arity = 0;
@@ -588,9 +599,10 @@ static jint solveCore(
                 }
             }
 
-            if (kind == kKindPointOnCircle || kind == kKindTangentCircleCircle) {
-                // Both divide by the distance between slots 0 and 1 in their gradient; identical start
-                // coordinates would make that NaN for the whole solve.
+            if (kind == kKindPointOnCircle || kind == kKindTangentCircleCircle || kind == kKindP2PAngle) {
+                // All divide by the distance between slots 0 and 1 in their gradient (P2PAngle: atan2(0,0)
+                // is apparently satisfied and grad divides by r2); identical start coordinates would
+                // make that NaN for the whole solve.
                 if (coordsGuard.elements()[2 * slotValues[0]] == coordsGuard.elements()[2 * slotValues[1]] &&
                     coordsGuard.elements()[2 * slotValues[0] + 1] == coordsGuard.elements()[2 * slotValues[1] + 1]) {
                     throwJava(
@@ -652,6 +664,24 @@ static jint solveCore(
                         "java/lang/IllegalArgumentException",
                         "constraintParams[" + std::to_string(i) + "] must be a finite angle in [-pi, pi], got " +
                             std::to_string(param));
+                    return -1;
+                }
+            } else if (kind == kKindP2PAngle) {
+                if (!std::isfinite(param) || param < -kPi || param > kPi) {
+                    throwJava(
+                        env,
+                        "java/lang/IllegalArgumentException",
+                        "constraintParams[" + std::to_string(i) + "] must be a finite direction angle in " +
+                            "[-pi, pi], got " + std::to_string(param));
+                    return -1;
+                }
+            } else if (kind == kKindCoordinateX || kind == kKindCoordinateY) {
+                if (!std::isfinite(param) || std::fabs(param) > kMaxAbsCoordinateParam) {
+                    throwJava(
+                        env,
+                        "java/lang/IllegalArgumentException",
+                        "constraintParams[" + std::to_string(i) + "] must be finite with |value| <= 1e9 for a " +
+                            "coordinate constraint, got " + std::to_string(param));
                     return -1;
                 }
             } else if (param != kUnusedParam) {
@@ -836,6 +866,24 @@ static jint solveCore(
                     // Four-Point overload; the angle pointer targets the stable `distances` vector.
                     system.addConstraintL2LAngle(
                         points[a1], points[a2], points[b1], points[b2], &distances[i], tagId);
+                    break;
+                }
+                case kKindP2PAngle: {
+                    jint a = pointsGuard.elements()[base];
+                    jint b = pointsGuard.elements()[base + 1];
+                    // Six-argument form on purpose: the five-argument overload (GCS.cpp:665-668) discards
+                    // tagId and passes 0. incrAngle = 0.0.
+                    system.addConstraintP2PAngle(points[a], points[b], &distances[i], 0.0, tagId);
+                    break;
+                }
+                case kKindCoordinateX: {
+                    jint p = pointsGuard.elements()[base];
+                    system.addConstraintCoordinateX(points[p], &distances[i], tagId);
+                    break;
+                }
+                case kKindCoordinateY: {
+                    jint p = pointsGuard.elements()[base];
+                    system.addConstraintCoordinateY(points[p], &distances[i], tagId);
                     break;
                 }
                 case kKindRadius: {

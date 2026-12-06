@@ -1,0 +1,118 @@
+= ADR-0113: Sketch direction angle and coordinate constraints (Welle G6)
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle G6, unreleased). Extends ADR-0032 (sketch extensions, kinds 7-12), ADR-0014 and ADR-0007.
+
+== Context
+
+The sketch layer could fix the angle between two lines (`angle(l1, l2, degrees)`, PlaneGCS `L2LAngle`) but not the
+direction of a line against the x axis, and it could not place a point by its coordinates without making it `fixed`.
+PlaneGCS already provides `P2PAngle` (direction of p1 -> p2) and `CoordinateX`/`CoordinateY` (point coordinate equals a
+value). ADR-0032 listed them as remaining.
+
+Facts from the vendored source (`third_party/planegcs`, unchanged by this wave):
+
+* `ConstraintP2PAngle` is `atan2` of the vector p1 -> p2 rotated by the target angle: a *direction*, counter-clockwise
+  from +x, in (-pi, pi]. 0 and pi differ. No rescale from the start values.
+* The five-argument overload `addConstraintP2PAngle(p1, p2, angle, tagId, driving)` discards `tagId` and passes 0
+  (`GCS.cpp:665-668`); the bridge therefore uses the six-argument form with `incrAngle = 0.0`.
+* With p1 == p2 the error is `atan2(0, 0) = 0` for every target angle (apparently satisfied) and the gradient divides
+  by `r2 = 0`.
+* `CoordinateX/Y` are `addConstraintEqual(p.x | p.y, value)`.
+
+== Measurements
+
+macOS arm64, vendored PlaneGCS, `nativeSolveSystem` called directly (one deterministic run each; the solver has no
+randomness). `a` is fixed at the origin, `b` free, distance 10 unless noted.
+
+[cols="3,2,3"]
+|===
+| Case | Status | Result
+
+| S1 direction 30 degrees, start (5, 5) | SUCCESS | (8.66025404, 5)
+| S1 direction -30 degrees | SUCCESS | (8.66025404, -5)
+| S1 direction 150 degrees | SUCCESS | (-8.66025404, 5)
+| S1 direction 180 degrees | SUCCESS | (-10, 2e-14)
+| S1 direction -179.9 degrees | SUCCESS | (-9.99998477, -0.0174532837)
+| S1 direction 90 degrees | SUCCESS | (6e-16, 10)
+| S1 direction 30 degrees, start (-5, -5) (opposite side) | SUCCESS | (8.66025404, 5): reaches the ray, not the line
+| S2 coordinateX 7, coordinateY -3, start (0, 0) | SUCCESS | (7, -3)
+| S2 same, start (1e6, 1e6) | SUCCESS | (7, -3)
+| S3 identical start coordinates for P2PAngle | rejected natively with `IllegalArgumentException` | not measured with the check disabled (a native rebuild was not worth it); the S4f/S5 collapses below show the hazard
+| S4a coordinateX 5 twice | CONVERGED | (5, 0)
+| S4b coordinateX 5 and coordinateX 7 | FAILED | (0, 0), no usable result
+| S4c/S4d coordinateX on a fixed point (only fixed points) | rejected: no unknowns | --
+| S4e direction 0 with horizontal (consistent) | SUCCESS | (5.05, 0)
+| S4f direction 0 with vertical (contradiction) | SUCCESS (!) | (7.5e-11, 1.4e-24): `b` collapsed onto `a`, reported as success
+| S5 coincident with direction, both points free | CONVERGED | all points at the origin (collapse)
+|===
+
+PlaneGCS therefore reports contradictions unreliably: S4f is a false success. The diagnosis stays in the sketch layer
+(`DofAnalysis`, plus the residual check after solving); the raw layer only documents the measured behaviour.
+
+== Decision
+
+=== Native kinds
+
+Appended at the end, in the format of ADR-0032:
+
+[cols="1,3,2,2,2"]
+|===
+| Kind | Meaning | Points | Scalars | Parameter
+| 13 | direction p1 -> p2 (`P2PAngle`, six-argument form) | `[p1, p2]`, different start coordinates | -- | radians in `[-pi, pi]`
+| 14 | x coordinate equals value (`CoordinateX`) | `[p]` | -- | finite, `abs <= 1e9`
+| 15 | y coordinate equals value (`CoordinateY`) | `[p]` | -- | finite, `abs <= 1e9`
+|===
+
+The three copies of the table (C++ constants, `NativeConstraintKind`, KDoc on `PlaneGcsBridge`) stay synchronised;
+`NativeConstraintKindSyncTest` guards them. The legacy entry point (`nativeSolveConstraints`, kinds 0-6 only) rejects
+13-15 through the existing `kind > kKindPerpendicular` check. A library built before this wave rejects the new kinds with
+`IllegalArgumentException` ("not a recognized kind"); no version check is needed.
+
+Entartung is rejected twice, in `PlaneGcsSolver.validate` and natively: same index, identical start coordinates
+(P2PAngle), angle outside `[-pi, pi]`, non-finite or too large coordinate values.
+
+=== Sketch layer
+
+* `SketchBuilder.angle(a, b, degrees)` and `angle(line, degrees)` fix a *direction* within (-180, 180]; `coordinateX(p,
+  value)` and `coordinateY(p, value)` fix a coordinate (`abs <= 1e7`, like point coordinates). The overloads sit beside
+  `angle(l1, l2, degrees)`.
+* `DofAnalysis` holds the residual and Jacobian rows. The direction residual of collapsed points is `pi`, never NaN
+  (`verifyResiduals` compares with `>`, which a NaN would pass silently). The coordinate scale of the residual check
+  includes `abs(value)`.
+* A coordinate constraint on a fixed point has a zero Jacobian row and is reported as redundant with the suffix
+  "(point is fixed)", like a radius on a fixed-radius circle.
+* A direction of 0 or 90 degrees together with `horizontal`/`vertical` on the same pair is reported as over-constrained
+  when the start lies on that axis, because the rows are then parallel; this follows the existing policy for redundant
+  constraints. A contradicting pair started off-axis is caught after solving by the residual check instead
+  (`SOLVER_FAILED`), never as a silent collapse.
+
+== Security
+
+* JNI: every new kind, slot and parameter is validated again natively before a `GCS::System` is built (finite, range,
+  `-1` sentinels, distinct start coordinates). The NaN sweep of the result is unchanged. Parameters live only in the
+  immutable `distances` and `params` vectors; no `push_back` after pointers are taken.
+* Denial of service: no new loops; `MAX_POINTS`, `MAX_CONSTRAINTS` and `MAX_ITERATIONS` are unchanged, and each new
+  constraint adds one native residual row, fewer than a coincidence adds, so no new measurement is needed.
+* No cryptography, network or logging is involved; messages name only indices, names and values. PlaneGCS is unchanged,
+  no new dependency.
+
+== Source compatibility
+
+`SketchConstraint` is a sealed interface with three new subtypes (`PointToPointAngleConstraint`,
+`CoordinateXConstraint`, `CoordinateYConstraint`); an exhaustive `when` over it must handle them. `NativeConstraintKind`
+has three new entries.
+
+== Not in this wave
+
+Tangency at arc ends, an interactive/incremental solver, PlaneGCS's own diagnosis API, distances to axes.
+
+== Verification
+
+macOS arm64: `clean check` with `-Pkstep.occt.require=true -Pkstep.planegcs.require=true --no-build-cache`; see
+docs/status.adoc. New tests: `PlaneGcsSolverG6ValidationTest`, `PlaneGcsDirectionCoordinateConstraintTest`,
+`PlaneGcsSketchDirectionCoordinateTest`, additions to `PlaneGcsSystemHostileInputTest`, `DofAnalysisScalarTest`,
+`DofAnalysisTest`, `SketchBuilderValidationTest`, and the export example `export-sketch-direction-coordinates.kstep.kts`
+(volume 3464.102, 5 faces) in `CliExportSketchExtensionsIntegrationTest`.

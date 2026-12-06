@@ -525,6 +525,29 @@ object PlaneGcsSolver {
                     "constraints[$index].radians must be a finite angle in [-pi, pi], got ${constraint.radians}"
                 }
             }
+            is PointToPointAngleConstraint -> {
+                requireInRange(index, constraint.from, "from", points)
+                requireInRange(index, constraint.to, "to", points)
+                require(constraint.from != constraint.to) {
+                    "constraints[$index] references the same point twice (index ${constraint.from})"
+                }
+                requireDistinctCoordinates(index, "PointToPointAngleConstraint", constraint.from, constraint.to, points)
+                require(constraint.radians.isFinite() && constraint.radians in -Math.PI..Math.PI) {
+                    "constraints[$index].radians must be a finite angle in [-pi, pi], got ${constraint.radians}"
+                }
+            }
+            is CoordinateXConstraint -> {
+                requireInRange(index, constraint.point, "point", points)
+                require(constraint.x.isFinite() && kotlin.math.abs(constraint.x) <= MAX_ABS_COORDINATE) {
+                    "constraints[$index].x must be finite and within MAX_ABS_COORDINATE, got ${constraint.x}"
+                }
+            }
+            is CoordinateYConstraint -> {
+                requireInRange(index, constraint.point, "point", points)
+                require(constraint.y.isFinite() && kotlin.math.abs(constraint.y) <= MAX_ABS_COORDINATE) {
+                    "constraints[$index].y must be finite and within MAX_ABS_COORDINATE, got ${constraint.y}"
+                }
+            }
         }
     }
 
@@ -648,6 +671,9 @@ object PlaneGcsSolver {
             is TangentLineCircleConstraint -> NativeConstraintKind.TANGENT_LINE_CIRCLE
             is TangentCircleCircleConstraint -> NativeConstraintKind.TANGENT_CIRCLE_CIRCLE
             is AngleConstraint -> NativeConstraintKind.L2L_ANGLE
+            is PointToPointAngleConstraint -> NativeConstraintKind.P2P_ANGLE
+            is CoordinateXConstraint -> NativeConstraintKind.COORDINATE_X
+            is CoordinateYConstraint -> NativeConstraintKind.COORDINATE_Y
         }
 
     private fun SketchConstraint.pointIndices(): IntArray =
@@ -665,6 +691,9 @@ object PlaneGcsSolver {
             is TangentLineCircleConstraint -> intArrayOf(lineFrom, lineTo, center)
             is TangentCircleCircleConstraint -> intArrayOf(centerA, centerB)
             is AngleConstraint -> intArrayOf(lineAFrom, lineATo, lineBFrom, lineBTo)
+            is PointToPointAngleConstraint -> intArrayOf(from, to)
+            is CoordinateXConstraint -> intArrayOf(point)
+            is CoordinateYConstraint -> intArrayOf(point)
         }
 
     private fun SketchConstraint.scalarIndices(): IntArray =
@@ -692,6 +721,9 @@ object PlaneGcsSolver {
             is TangentLineCircleConstraint -> NativeConstraintKind.UNUSED_PARAM
             is TangentCircleCircleConstraint -> if (internal) 1.0 else 0.0
             is AngleConstraint -> radians
+            is PointToPointAngleConstraint -> radians
+            is CoordinateXConstraint -> x
+            is CoordinateYConstraint -> y
         }
 
     private fun encodeConstraints(constraints: List<SketchConstraint>): EncodedConstraints {

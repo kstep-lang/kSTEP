@@ -207,7 +207,10 @@
   `PointOnLineConstraint` (C-Welle 2, see
   docs/adr/ADR-0007-planegcs-additional-constraint-types.adoc),
   `ParallelConstraint`, `PerpendicularConstraint` (C-Welle 2c, see
-  docs/adr/ADR-0014-planegcs-parallel-and-perpendicular.adoc) -- through a
+  docs/adr/ADR-0014-planegcs-parallel-and-perpendicular.adoc), and since
+  Welle G6 `PointToPointAngleConstraint` (a direction), `CoordinateXConstraint`
+  and `CoordinateYConstraint` (native kinds 13-15, see
+  docs/adr/ADR-0113-sketch-direction-angle-and-coordinates.adoc) -- through a
   real, vendored PlaneGCS solver core, returning each point's solved
   position and a `SolveStatus` (`SUCCESS`/`CONVERGED`/`FAILED`/
   `SUCCESSFUL_SOLUTION_INVALID`). `PlaneGcsSolver.solveDistances(...)`
@@ -239,7 +242,7 @@
   `SketchErrorKind` (`KSTEP-S-010` in scripts); a missing PlaneGCS bridge is `SketchSolverUnavailableException`
   (`KSTEP-S-009`). Since ADR-0032 a circle or arc can be created with `fixedRadius = false`, which makes its radius a solver
   unknown set by `radius`/`diameter`/`equalRadius`/`tangent`; `angle(l1, l2, degrees)` fixes the angle between two
-  lines; `sketchFeature(parameters, SketchOperation.Extrude(h)) { p -> ... }` makes the sketch a re-solving step of a
+  lines; since ADR-0113 `angle(a, b, degrees)`/`angle(line, degrees)` fixes a direction against +x and `coordinateX`/`coordinateY` a coordinate; `sketchFeature(parameters, SketchOperation.Extrude(h)) { p -> ... }` makes the sketch a re-solving step of a
   feature history; several separate outer contours extrude to several bodies in one shape. Needs the PlaneGCS bridge to solve and the OCCT bridge to extrude; contains no
   native code itself, so the release zip carries it without native resources. See
   docs/adr/ADR-0031-sketch-dsl-and-edge-selection.adoc.

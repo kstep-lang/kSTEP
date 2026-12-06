@@ -47,6 +47,19 @@ class DofAnalysisScalarTest :
 
         "angle differentiates correctly" { checkJacobian(AngleData(0, 1, 2, 3, 0.4, "angle")) }
 
+        "direction and coordinate constraints differentiate correctly" {
+            checkJacobian(DirectionData(0, 1, 0.4, "dir"))
+            checkJacobian(CoordinateXData(2, 1.0, "cx"))
+            checkJacobian(CoordinateYData(3, -2.0, "cy"))
+        }
+
+        "the direction residual is finite (never NaN) for collapsed points" {
+            val collapsed = doubleArrayOf(1.0, 1.0, 1.0, 1.0)
+            val r = DofAnalysis.residual(DirectionData(0, 1, 0.4, "dir"), collapsed, 2)
+            r.single().isFinite() shouldBe true
+            r.single() shouldBe (Math.PI plusOrMinus 1e-12)
+        }
+
         "a free radius leaves one degree of freedom and names the radius" {
             val s =
                 sketch {

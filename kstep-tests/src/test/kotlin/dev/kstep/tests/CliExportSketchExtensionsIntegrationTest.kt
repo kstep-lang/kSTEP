@@ -61,6 +61,7 @@ class CliExportSketchExtensionsIntegrationTest :
             Triple("export-sketch-radius-unknown", 7434.513, 8),
             Triple("export-sketch-tangent-circle", 6869.027, 7),
             Triple("export-sketch-feature-rebuild", 11717.257, 7),
+            Triple("export-sketch-direction-coordinates", 3464.102, 5),
         ).forEach { (name, volume, faces) ->
             "kstep export of $name re-imports with V = $volume and $faces faces".config(enabled = both) {
                 val part = exportAndImport(name)

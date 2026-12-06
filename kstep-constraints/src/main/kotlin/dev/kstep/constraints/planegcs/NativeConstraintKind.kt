@@ -37,6 +37,9 @@ internal enum class NativeConstraintKind(
     TANGENT_LINE_CIRCLE(nativeValue = 10, arity = 3, scalarArity = 1),
     TANGENT_CIRCLE_CIRCLE(nativeValue = 11, arity = 2, scalarArity = 2),
     L2L_ANGLE(nativeValue = 12, arity = 4),
+    P2P_ANGLE(nativeValue = 13, arity = 2),
+    COORDINATE_X(nativeValue = 14, arity = 1),
+    COORDINATE_Y(nativeValue = 15, arity = 1),
     ;
 
     internal companion object {

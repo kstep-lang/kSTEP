@@ -246,6 +246,71 @@ class SketchBuilder internal constructor() {
     }
 
     /**
+     * Fixes the direction from [a] to [b] to [degrees], measured counter-clockwise from +x, within
+     * (-180, 180]. This is a direction, not a line: 0 and 180 differ. The two points must start at different
+     * coordinates. Combined with [horizontal]/[vertical] on the same pair the sketch is reported as
+     * over-constrained.
+     */
+    fun angle(
+        a: SketchPointRef,
+        b: SketchPointRef,
+        degrees: Double,
+    ) {
+        distinctPair(a, b)
+        require(degrees.isFinite() && degrees > -180.0 && degrees <= 180.0) {
+            fail(SketchErrorKind.INVALID_INPUT, "angle must be finite and within (-180, 180] degrees, got $degrees")
+        }
+        val pa = points[a.index]
+        val pb = points[b.index]
+        require(pa.x != pb.x || pa.y != pb.y) {
+            fail(SketchErrorKind.INVALID_INPUT, "angle needs distinct start coordinates for ${pa.name} and ${pb.name}")
+        }
+        addConstraint(
+            DirectionData(
+                a.index,
+                b.index,
+                Math.toRadians(degrees),
+                "angle(${nameOf(a.index)}-${nameOf(b.index)})=$degrees",
+            ),
+        )
+    }
+
+    /** Fixes the direction of [line] (from -> to) to [degrees]; see [angle]. */
+    fun angle(
+        line: SketchLineRef,
+        degrees: Double,
+    ) = angle(line.from, line.to, degrees)
+
+    /** Fixes the x coordinate of [p] to [value] (`abs(value) <= 1e7`). */
+    fun coordinateX(
+        p: SketchPointRef,
+        value: Double,
+    ) {
+        own(p)
+        requireCoordinate(value, "coordinateX")
+        addConstraint(CoordinateXData(p.index, value, "coordinateX(${nameOf(p.index)})=$value"))
+    }
+
+    /** Fixes the y coordinate of [p] to [value] (`abs(value) <= 1e7`). */
+    fun coordinateY(
+        p: SketchPointRef,
+        value: Double,
+    ) {
+        own(p)
+        requireCoordinate(value, "coordinateY")
+        addConstraint(CoordinateYData(p.index, value, "coordinateY(${nameOf(p.index)})=$value"))
+    }
+
+    private fun requireCoordinate(
+        value: Double,
+        what: String,
+    ) {
+        require(value.isFinite() && abs(value) <= MAX_ABS_COORDINATE) {
+            fail(SketchErrorKind.INVALID_INPUT, "$what must be finite and within +/-$MAX_ABS_COORDINATE, got $value")
+        }
+    }
+
+    /**
      * Adds a rectangle with its origin corner at ([x], [y]) -- four points, four lines, horizontal
      * and vertical constraints and the two dimensions [width] and [height]. With [fixCorner] the
      * origin corner is held, which makes the rectangle fully constrained.

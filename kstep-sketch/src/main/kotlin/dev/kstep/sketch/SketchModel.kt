@@ -133,3 +133,23 @@ internal data class AngleData(
     val radians: Double,
     override val label: String,
 ) : SketchConstraintData
+
+/** Direction a -> b fixed to [radians], counter-clockwise from +x (PlaneGCS P2PAngle). */
+internal data class DirectionData(
+    val a: Int,
+    val b: Int,
+    val radians: Double,
+    override val label: String,
+) : SketchConstraintData
+
+internal data class CoordinateXData(
+    val p: Int,
+    val value: Double,
+    override val label: String,
+) : SketchConstraintData
+
+internal data class CoordinateYData(
+    val p: Int,
+    val value: Double,
+    override val label: String,
+) : SketchConstraintData

@@ -170,4 +170,98 @@ class DofAnalysisTest :
                 }
             }
         }
+
+        "coordinateX and coordinateY remove one degree of freedom each" {
+            val one =
+                sketch {
+                    val p = point(1.0, 1.0)
+                    coordinateX(p, 5.0)
+                }.analyzeStart()
+            one.degreesOfFreedom shouldBe 1
+            one.movablePoints shouldBe listOf(0)
+            val both =
+                sketch {
+                    val p = point(1.0, 1.0)
+                    coordinateX(p, 5.0)
+                    coordinateY(p, 2.0)
+                }.analyzeStart()
+            both.degreesOfFreedom shouldBe 0
+        }
+
+        "a direction removes one degree of freedom, a distance the other" {
+            val dir =
+                sketch {
+                    val a = point(0.0, 0.0, fixed = true)
+                    val b = point(5.0, 5.0)
+                    angle(a, b, 30.0)
+                }.analyzeStart()
+            dir.degreesOfFreedom shouldBe 1
+            val both =
+                sketch {
+                    val a = point(0.0, 0.0, fixed = true)
+                    val b = point(5.0, 5.0)
+                    angle(a, b, 30.0)
+                    distance(a, b, 10.0)
+                }.analyzeStart()
+            both.degreesOfFreedom shouldBe 0
+        }
+
+        "duplicate and contradicting coordinates are redundant" {
+            val same =
+                sketch {
+                    val p = point(1.0, 1.0)
+                    coordinateX(p, 5.0)
+                    coordinateX(p, 5.0)
+                }.analyzeStart()
+            same.redundantConstraints shouldBe listOf(1)
+            val differ =
+                sketch {
+                    val p = point(1.0, 1.0)
+                    coordinateX(p, 5.0)
+                    coordinateX(p, 7.0)
+                }.analyzeStart()
+            differ.redundantConstraints shouldBe listOf(1)
+        }
+
+        "a direction together with horizontal or vertical on the same pair is redundant" {
+            val horizontal =
+                sketch {
+                    val a = point(0.0, 0.0, fixed = true)
+                    val b = point(5.0, 0.0)
+                    angle(a, b, 0.0)
+                    horizontal(a, b)
+                }.analyzeStart()
+            horizontal.redundantConstraints.size shouldBe 1
+            val vertical =
+                sketch {
+                    val a = point(0.0, 0.0, fixed = true)
+                    val b = point(0.0, 5.0)
+                    angle(a, b, 90.0)
+                    vertical(a, b)
+                }.analyzeStart()
+            vertical.redundantConstraints.size shouldBe 1
+        }
+
+        "coordinateX with a vertical line to a fixed point is redundant" {
+            val s =
+                sketch {
+                    val p = point(5.0, 1.0)
+                    val q = point(5.0, 9.0, fixed = true)
+                    coordinateX(p, 5.0)
+                    vertical(p, q)
+                }.analyzeStart()
+            s.redundantConstraints.size shouldBe 1
+        }
+
+        "a coordinate on a fixed point is redundant and says so" {
+            val s =
+                sketch {
+                    val p = point(5.0, 1.0, fixed = true)
+                    coordinateX(p, 5.0)
+                }
+            s.analyzeStart().redundantConstraints shouldBe listOf(0)
+            val e = shouldThrow<SketchException> { s.solve() }
+            e.kind shouldBe SketchErrorKind.OVER_CONSTRAINED
+            e.details.single() shouldContain "(point is fixed)"
+        }
     })
