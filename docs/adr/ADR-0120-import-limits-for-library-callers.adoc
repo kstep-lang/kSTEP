@@ -1,0 +1,63 @@
+= ADR-0120: Opt-in import limits for library callers (Welle G12)
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle G12, unreleased). Closes the open point "a time/memory bound for library callers of
+the importer" of ADR-0038 and the roadmap, as far as it can be closed in-process (see "Not covered").
+
+== Context
+
+`StepImporter` is bounded by fixed limits (`StepImportLimits`) and, in the `kstep import` command, by a supervised
+worker process with a wall-clock kill and `-Xmx2g` (ADR-0038). A program that calls `StepImporter` as a library had no
+way to ask for tighter limits or for a deadline. The importer contract is "never throws for bad input": every failure
+is a `StepImportResult.Failure` with a stable `StepImportErrorKind`.
+
+== Decision
+
+* *`StepImportOptions(maxBytes, maxEntities, timeout)`*, an ordinary class (value semantics through
+  `equals`/`hashCode`, so it can evolve without breaking `copy`/`componentN`). The defaults are the fixed limits and no
+  deadline. Limits can only be tightened: a larger value than the fixed limit throws `IllegalArgumentException` in the
+  constructor (a programming error, not bad input).
+* *Two new overloads*, `StepImporter.read(rawPath, options)` and `StepImporter.read(content, options)`. The existing
+  overloads and `kstep import` are unchanged and do not use the options path (no size check in Kotlin, no entity count,
+  no deadline).
+* *Enforcement points:* size before any O(n) work (before the prescan, so also without OCCT); entity count in the
+  Kotlin prescan (instance definitions `#n=` outside strings and comments, abort when the count exceeds the limit);
+  cooperative deadline in the prescan (every 64 KiB), before and directly after the native read, in the assembly
+  expansion (every 256 frames), per part in the build loop and before the enrichment. The native default limit of 1 000
+  000 entities remains as a backstop.
+* *Error kinds are reused, no new constant:* `FILE_TOO_LARGE` (`KSTEP-I-006`) for the size, `LIMIT_EXCEEDED`
+  (`KSTEP-I-010`) for the entity count and the deadline, like the timeout of the CLI worker. The JSON error contract of
+  the CLI is unchanged.
+* *No heap option.* The JVM cannot bound the heap per call and Kotlin cannot reach OCCT's native memory. `maxBytes` and
+  `maxEntities` bound memory only indirectly.
+* `StepPrescan` (a data class on Maven Central) gets no new field.
+
+== Not covered
+
+The native XCAF transfer (`nativeReadStepXcaf`) cannot be interrupted. A deadline that expires during it is detected only
+when the transfer returns; the call can therefore overrun the timeout by the duration of the native transfer, which the
+pre-transfer structural limits (ADR-0038) bound but do not time. A call waiting for the process-wide native lock is not
+deadline-aware either. There is no per-call heap bound in-process; only the supervised `kstep import` worker (ADR-0038:
+wall-clock kill, -Xmx2g, private temp dir) gives a hard time and memory guarantee.
+
+== Rejected alternative: abandoning the native call in a thread
+
+Running the native read in its own thread and abandoning it at the deadline would leave the process-wide native lock held,
+so every later OCCT call would block; the abandoned call would keep using CPU and memory, and its handle would have to be
+released late. Rejected.
+
+== Open point
+
+`StepImporter.read(content)` (no options) still reports a content over 50 MB as `READ_FAILED` (or
+`GEOMETRY_UNAVAILABLE` without OCCT), not `FILE_TOO_LARGE`. That would be a sensible correction but a behaviour change;
+it is left for a later wave.
+
+== Consequences
+
+* New library API: `StepImportOptions`, two `StepImporter.read` overloads. Nothing existing changes; there is no
+  persistence or schema, so no migration.
+* Security review points: the size check precedes all O(n) work; the entity counter stops at the first excess; the
+  deadline is checked at a fixed byte interval, so it cannot make the prescan quadratic; digit runs after `#` are skipped,
+  not collected; messages contain only numbers from the options. SSRF and cryptography are not affected.

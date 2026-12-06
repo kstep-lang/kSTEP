@@ -142,8 +142,31 @@ started from the same Java runtime and class path as the command itself. The com
 The wall-clock bound can be lowered, not raised: `-Dkstep.import.timeoutMillis=<ms>` (for example through `JAVA_OPTS`) or
 the environment variable `KSTEP_IMPORT_TIMEOUT_MILLIS`; values of 60000 and above are ignored. The second JVM start adds
 about 0.1 s to every `kstep import` (see ADR-0038). The bounds apply only to the `kstep import` command: a program that
-calls `StepImporter` or `OcctKernel.readStep` as a library runs the native reader in its own process, without a time or
-memory bound, and a native read in progress cannot be cancelled there (ADR-0038).
+calls `StepImporter` or `OcctKernel.readStep` as a library runs the native reader in its own process, without a hard time
+or memory bound, and a native read in progress cannot be cancelled there (ADR-0038). Library callers can tighten the
+limits, see below.
+
+=== Limits for library callers
+
+`StepImportOptions` (ADR-0120) lets a library caller set a smaller maximum size, a smaller maximum entity count and a
+time limit for one call:
+
+[source,kotlin]
+----
+val result = StepImporter.read(
+    "part.step",
+    StepImportOptions(maxBytes = 5_000_000, maxEntities = 100_000, timeout = Duration.ofSeconds(10)),
+)
+----
+
+A file over `maxBytes` is `file_too_large` (`KSTEP-I-006`); more entity instances than `maxEntities`, or an expired
+time limit, is `limit_exceeded` (`KSTEP-I-010`). Values above the fixed limits are rejected with an
+`IllegalArgumentException`. The existing `read` overloads are unchanged.
+
+The time limit is cooperative: it is checked in the Kotlin parts of the import and before and after the native transfer,
+which cannot be interrupted. A call can therefore overrun the limit by the duration of the native transfer (the
+structural limits of ADR-0038 bound it, but do not time it). There is no in-process heap limit; for a hard time and
+memory guarantee use `kstep import`.
 
 NOTE: `KSTEP-I-001` is also the code of the DSL violation `INVERSE_BOUND_VIOLATED` in `kstep-core`. The two never appear in
 the same document (`kstep import --validate` reports counts only), so the numbers were not changed (ADR-0038).

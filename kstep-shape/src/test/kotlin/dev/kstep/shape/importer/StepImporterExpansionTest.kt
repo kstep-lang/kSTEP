@@ -8,6 +8,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The Kotlin-side expansion guards of [StepImporter.expand] (depth, occurrence cap, non-rigid placements),
@@ -314,5 +315,24 @@ class StepImporterExpansionTest :
             val a = g.assembly("A", root = true)
             g.use(a, p)
             expand(g).occurrences.single().color shouldBe null
+        }
+
+        "an expired deadline makes expand throw LimitExceeded with the time message".config(timeout = 30.seconds) {
+            fun flat(count: Int): Graph {
+                val g = Graph()
+                val part = g.part()
+                val asm = g.assembly("Flat", root = true)
+                repeat(count) { g.use(asm, part) }
+                return g
+            }
+            var calls = 0
+            val clock = { if (calls++ == 0) 0L else 1_000_000L }
+            val expired = ImportDeadline.startOrNull(java.time.Duration.ofNanos(1), clock)!!
+            val e =
+                shouldThrow<StepImporter.LimitExceeded> {
+                    StepImporter.expand(flat(600).nodes, deadline = expired) { _, _ -> null }
+                }
+            e.message shouldContain "time limit"
+            StepImporter.expand(flat(5).nodes) { _, _ -> null }.occurrences.size shouldBe 5
         }
     })

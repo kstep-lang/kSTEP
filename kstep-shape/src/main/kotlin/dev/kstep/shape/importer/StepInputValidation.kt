@@ -64,6 +64,7 @@ data class StepPrescan(
 object StepInputValidation {
     private const val HEADER_WINDOW = 64 * 1024
     private const val MAX_TEXT_CHARS = 256
+    private const val DEADLINE_CHECK_INTERVAL = 64 * 1024
 
     /**
      * Keywords whose presence means the file references other files. `DOCUMENT_FILE` and
@@ -168,7 +169,20 @@ object StepInputValidation {
      * @throws StepInputException [StepImportErrorKind.NOT_STEP] or
      *   [StepImportErrorKind.EXTERNAL_REFERENCE_REJECTED].
      */
-    fun prescan(content: ByteArray): StepPrescan {
+    fun prescan(content: ByteArray): StepPrescan = prescan(content, Int.MAX_VALUE, null)
+
+    /**
+     * As [prescan], additionally enforcing [maxEntities] (instance definitions `#n=` outside strings and comments;
+     * ignored when `Int.MAX_VALUE`) and a cooperative [deadline] (ADR-0120).
+     *
+     * @throws StepInputException [StepImportErrorKind.LIMIT_EXCEEDED] when more than [maxEntities] are defined.
+     * @throws StepImporter.LimitExceeded when the deadline passed.
+     */
+    internal fun prescan(
+        content: ByteArray,
+        maxEntities: Int,
+        deadline: ImportDeadline?,
+    ): StepPrescan {
         var start = 0
         if (content.size >= 3 &&
             content[0] == 0xEF.toByte() &&
@@ -190,9 +204,34 @@ object StepInputValidation {
         var i = start
         val n = content.size
         val sb = StringBuilder()
+        val countEntities = maxEntities != Int.MAX_VALUE
+        var entities = 0
+        var nextDeadlineCheck = start + DEADLINE_CHECK_INTERVAL
         while (i < n) {
+            if (deadline != null && i >= nextDeadlineCheck) {
+                deadline.check()
+                nextDeadlineCheck = i + DEADLINE_CHECK_INTERVAL
+            }
             val c = content[i].toInt() and 0xFF
             when {
+                countEntities && c == '#'.code -> {
+                    // `#<digits> =` defines an instance; references (`#12` without `=`) do not count.
+                    var j = i + 1
+                    val digitsStart = j
+                    while (j < n && content[j] >= '0'.code.toByte() && content[j] <= '9'.code.toByte()) j++
+                    val hasDigits = j > digitsStart
+                    while (j < n && isWhitespace(content[j])) j++
+                    if (hasDigits && j < n && content[j] == '='.code.toByte()) {
+                        entities++
+                        if (entities > maxEntities) {
+                            throw StepInputException(
+                                StepImportErrorKind.LIMIT_EXCEEDED,
+                                "more than $maxEntities entity instances",
+                            )
+                        }
+                    }
+                    i = maxOf(i + 1, j)
+                }
                 c == '\''.code -> {
                     i++
                     while (i < n && content[i] != '\''.code.toByte()) i++

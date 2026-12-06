@@ -4,7 +4,8 @@ package dev.kstep.geometry
  * Hard limits for reading a STEP file back (ADR-0030, Welle K). The file-size and entity-count limits
  * are checked before the transfer; the part, node and face limits can only be evaluated on the
  * transferred document, so OCCT has already built the B-Reps when they fire (bounded by the file-size
- * and entity-count limits; the library has no time or memory limit, only the `kstep import` CLI command runs the
+ * and entity-count limits; the library has no fixed time or memory limit; library callers can tighten size, entity count and time
+ * via `StepImportOptions` (ADR-0120), with no in-process heap bound, and only the `kstep import` CLI command runs the
  * import in a killable worker subprocess with a wall-clock and heap bound, see ADR-0038). The native entries mirror the `limits` array of
  * [dev.kstep.geometry.occt.OcctBridge.nativeReadStepXcaf] (hand-synchronized pair, same pattern as
  * ADR-0007/ADR-0029); the expansion limits are Kotlin-side only.

@@ -95,12 +95,64 @@ object StepImporter {
         content: ByteArray,
         maxDepth: Int,
         maxOccurrences: Int,
+    ): StepImportResult = readImpl(content, maxDepth, maxOccurrences, null, null)
+
+    /** As [read] with a path, with opt-in limits (ADR-0120). Never throws for bad input. */
+    fun read(
+        rawPath: String,
+        options: StepImportOptions,
+    ): StepImportResult =
+        try {
+            read(StepInputValidation.readValidated(rawPath, options.maxBytes), options)
+        } catch (e: StepInputException) {
+            StepImportResult.Failure(e.kind, e.message.orEmpty())
+        }
+
+    /** As [read] with the raw bytes, with opt-in limits (ADR-0120). Never throws for bad input. */
+    fun read(
+        content: ByteArray,
+        options: StepImportOptions,
+    ): StepImportResult = read(content, options, System::nanoTime)
+
+    /** Test seam: [read] with an injected clock (nanoseconds). */
+    internal fun read(
+        content: ByteArray,
+        options: StepImportOptions,
+        nanoTime: () -> Long,
+    ): StepImportResult {
+        if (content.size > options.maxBytes) {
+            return StepImportResult.Failure(
+                StepImportErrorKind.FILE_TOO_LARGE,
+                "content is larger than ${options.maxBytes} bytes",
+            )
+        }
+        return readImpl(
+            content,
+            StepImportLimits.MAX_ASSEMBLY_DEPTH,
+            StepImportLimits.MAX_EXPANDED_OCCURRENCES,
+            options,
+            ImportDeadline.startOrNull(options.timeout, nanoTime),
+        )
+    }
+
+    private fun readImpl(
+        content: ByteArray,
+        maxDepth: Int,
+        maxOccurrences: Int,
+        options: StepImportOptions?,
+        deadline: ImportDeadline?,
     ): StepImportResult {
         val prescan =
             try {
-                StepInputValidation.prescan(content)
+                if (options == null) {
+                    StepInputValidation.prescan(content)
+                } else {
+                    StepInputValidation.prescan(content, options.maxEntities, deadline)
+                }
             } catch (e: StepInputException) {
                 return StepImportResult.Failure(e.kind, e.message.orEmpty())
+            } catch (e: LimitExceeded) {
+                return StepImportResult.Failure(StepImportErrorKind.LIMIT_EXCEEDED, e.message.orEmpty())
             }
         val availability = OcctKernel.availability()
         if (availability !is OcctAvailability.Available) {
@@ -112,7 +164,11 @@ object StepImporter {
         }
         val owned = mutableListOf<OcctShape>()
         return try {
-            OcctKernel.readStep(content).use { doc -> build(content, prescan, doc, owned, maxDepth, maxOccurrences) }
+            deadline?.check()
+            OcctKernel.readStep(content).use { doc ->
+                deadline?.check()
+                build(content, prescan, doc, owned, maxDepth, maxOccurrences, deadline)
+            }
         } catch (e: LimitExceeded) {
             owned.forEach { it.close() }
             StepImportResult.Failure(StepImportErrorKind.LIMIT_EXCEEDED, e.message.orEmpty())
@@ -176,6 +232,7 @@ object StepImporter {
         owned: MutableList<OcctShape>,
         maxDepth: Int,
         maxOccurrences: Int,
+        deadline: ImportDeadline? = null,
     ): StepImportResult {
         val nodes = doc.nodes
         val warnings = mutableListOf<String>()
@@ -185,6 +242,7 @@ object StepImporter {
                 "the file contains no geometry OCCT could read (structure-only import is not supported yet)",
             )
         }
+        deadline?.check()
         val enrichment = enrich(content, warnings)
 
         val denseIndex = denseIndices(nodes)
@@ -197,6 +255,7 @@ object StepImporter {
             colorsByNode[node.index]?.firstOrNull { it.target == XcafStyleTarget.INSTANCE }?.color
         val parts = mutableListOf<ImportedPart>()
         for (node in nodes.filter { it.kind == XcafNodeKind.PART }) {
+            deadline?.check()
             var shape: OcctShape? = null
             if (node.hasShape) {
                 shape = doc.partShape(node.index)
@@ -282,6 +341,7 @@ object StepImporter {
                 maxOccurrences,
                 instanceColorOf = { instanceColourOf(it) },
                 partColorOf = { parts[it].color },
+                deadline = deadline,
             ) { partIndex, global -> globalBox(parts[partIndex].shape, global, owned) }
         val occurrences = expansion.occurrences
         if (expansion.nonRigidSeen) {
@@ -393,6 +453,7 @@ object StepImporter {
         maxOccurrences: Int = StepImportLimits.MAX_EXPANDED_OCCURRENCES,
         instanceColorOf: (XcafNode) -> RgbColor? = { null },
         partColorOf: (partIndex: Int) -> RgbColor? = { null },
+        deadline: ImportDeadline? = null,
         boxOf: (partIndex: Int, global: ImportedPlacement) -> BoundingBox?,
     ): Expansion {
         val denseIndex = denseIndices(nodes)
@@ -402,7 +463,9 @@ object StepImporter {
         val stack = ArrayDeque<Frame>()
         for (root in rootNodes.asReversed()) stack.addFirst(Frame(root.index, emptyList(), emptyList(), 0))
         var nonRigidSeen = false
+        var frames = 0
         while (stack.isNotEmpty()) {
+            if (deadline != null && (++frames and 0xFF) == 0) deadline.check()
             val frame = stack.removeFirst()
             if (frame.depth > maxDepth) {
                 throw LimitExceeded("assembly nesting deeper than $maxDepth levels (cycle or deep nesting)")

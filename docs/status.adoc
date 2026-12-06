@@ -731,6 +731,12 @@ scan before either lands.
   existing opacity path. A new JNI function `nativeShapeTrianglesWithFaceCounts` returns the triangles per face from the
   same meshing run; the other two triangle functions are unchanged. Verified on macOS arm64 (CI is the binding proof).
   Not covered: imported face colours in the preview, face colours in STL/3MF parts, edge colours and layers in the preview.
+* Welle G12 (ADR-0120, unreleased): opt-in import limits for library callers. `StepImportOptions(maxBytes, maxEntities,
+  timeout)` and two new `StepImporter.read` overloads; size is checked before any scan, the entity count in the Kotlin
+  prescan, the deadline cooperatively (prescan, expansion, build loop, before and after the native read). Errors reuse
+  `FILE_TOO_LARGE` and `LIMIT_EXCEEDED`; existing overloads and `kstep import` are unchanged; no native change. Verified
+  on macOS arm64 with OCCT required (CI is the binding proof). Not covered: interrupting the native transfer (a timeout
+  can overrun by its duration), a heap bound in-process.
 * Welle G10a (ADR-0117, unreleased): a stored feature history. `FeatureHistoryFormat.encode`/`decode` write and read a
   `FeatureSequence` as version-1 JSON (hand-written codec on the JSON tree API, deterministic text, bit-exact doubles,
   hostile-input limits), `ExternalFeatureCodec` carries external features, `SketchFeatureCodec` stores sketches as
