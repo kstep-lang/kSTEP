@@ -1142,6 +1142,21 @@ steps it stops, the counter shows "N+ matches", and Replace all is refused. An e
 In the replacement the dollar sign is only special with regex on: `$0` is the whole match, `$1` to `$9` the groups, `$$` a dollar
 sign; a group that does not exist disables Replace. A selection copied into the field is escaped while regex is on.
 
+=== Feature list (Desktop)
+
+File > Open Feature History... opens a stored feature history (a `.json` file written by `FeatureHistoryFormat.encode`,
+ADR-0117) in the Features panel beside the assembly tree. The panel is a list of the features with their kind and main
+parameters (`box  40 x 30 x 20`, `fillet  r 2 . 3 edges <- #1`), a detail area with the full parameters of the selected
+row, and a footer such as `3 features . not rebuilt`.
+
+Nothing is rebuilt when the file opens. The Rebuild button replays the history with the geometry kernel; a failure marks
+the first failing feature with a "!" and dims the features after it ("not reached"). A rebuild is all or nothing, so the
+features before the failure are only shown as consistent with it, not checked one by one.
+
+Limits of this version: the panel shows a saved file, not the model on screen (there is no link to a script and no
+highlight); Rebuild needs the native OCCT bridge and is disabled without it; a history with sketch or other external
+features cannot be shown (the file reports it as such); there is no editing, reordering or roll-back.
+
 === The Help menu (Desktop)
 
 The Help menu has Keyboard Shortcuts and, below a separator, About kSTEP Desktop, on every system. On macOS the

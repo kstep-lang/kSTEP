@@ -96,6 +96,11 @@ import dev.kstep.desktop.export.ExportState
 import dev.kstep.desktop.export.ExportText
 import dev.kstep.desktop.export.Overwrite
 import dev.kstep.desktop.export.ScriptExportPreference
+import dev.kstep.desktop.feature.FeatureText
+import dev.kstep.desktop.feature.FeatureTreeModel
+import dev.kstep.desktop.feature.FeatureTreeState
+import dev.kstep.desktop.feature.RebuildOutcome
+import dev.kstep.desktop.feature.rebuildOutcome
 import dev.kstep.desktop.mcp.AgentNoticeKind
 import dev.kstep.desktop.mcp.DesktopMcpServerManager
 import dev.kstep.desktop.mcp.McpActionHost
@@ -180,7 +185,10 @@ import dev.kstep.desktop.status.PreviewOriginLabel
 import dev.kstep.desktop.status.StatusSegment
 import dev.kstep.desktop.status.StatusSegments
 import dev.kstep.desktop.status.previewOriginLabel
+import dev.kstep.geometry.OcctAvailability
+import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.TriangleMesh
+import dev.kstep.geometry.feature.FeatureSequence
 import dev.kstep.render.raster.RasterAlpha
 import dev.kstep.viewer.camera.ViewerCameraState
 import dev.kstep.viewer.ui.CanvasHighlight
@@ -203,6 +211,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.FileDialog
 import java.awt.Frame
 import java.nio.file.Path
+import kotlin.coroutines.cancellation.CancellationException
 
 internal val DIM = Color(0xFF8A8A8A)
 internal val WARN = Color(0xFFF9A825)
@@ -388,6 +397,71 @@ fun FrameWindowScope.DesktopApp(
     var shownTree by remember { mutableStateOf<AssemblyTree?>(null) }
     var shownOpenCount by remember { mutableStateOf(openCount) }
     var treeVisible by remember { mutableStateOf(true) }
+    // Features panel (ADR-0118): a stored feature history shown as a list; the rebuild runs only on a click.
+    var featureTree by remember { mutableStateOf<FeatureTreeState>(FeatureTreeState.Empty) }
+    var featureSequence by remember { mutableStateOf<FeatureSequence?>(null) }
+    var featureSelected by remember { mutableStateOf(-1) }
+    var featureRebuilding by remember { mutableStateOf(false) }
+    var featureNotice by remember { mutableStateOf<String?>(null) }
+    var featureGeneration by remember { mutableStateOf(0) }
+    // the native bridge is only touched once a history is shown, never at start-up
+    val featuresShown = featureTree !is FeatureTreeState.Empty
+    var occtAvailable by remember { mutableStateOf(true) }
+    LaunchedEffect(featuresShown) {
+        occtAvailable =
+            !featuresShown ||
+            withContext(Dispatchers.IO) { OcctKernel.availability() is OcctAvailability.Available }
+    }
+    val openFeatureHistory: () -> Unit = {
+        val chosen = chooseFeatureHistory(window)
+        if (chosen != null) {
+            scope.launch {
+                val load = withContext(Dispatchers.IO) { FeatureTreeModel.loadFileWithSequence(chosen) }
+                featureGeneration++
+                featureRebuilding = false
+                featureNotice = null
+                featureTree = load.state
+                featureSequence = load.sequence
+                featureSelected = -1
+            }
+        }
+    }
+    val closeFeatures: () -> Unit = {
+        featureGeneration++
+        featureRebuilding = false
+        featureNotice = null
+        featureTree = FeatureTreeState.Empty
+        featureSequence = null
+        featureSelected = -1
+    }
+    val rebuildFeatures: () -> Unit = {
+        val sequence = featureSequence
+        if (sequence != null && !featureRebuilding) {
+            val generation = featureGeneration
+            featureRebuilding = true
+            featureNotice = null
+            scope.launch {
+                val outcome =
+                    try {
+                        rebuildOutcome(sequence)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        RebuildOutcome.Failed(-1, FeatureText.clean(e.message ?: e::class.simpleName.orEmpty()))
+                    }
+                // a result for a file that was replaced or closed in the meantime is discarded
+                if (generation == featureGeneration) {
+                    featureRebuilding = false
+                    if (outcome is RebuildOutcome.Unavailable) {
+                        featureNotice = FeatureTreeModel.unavailableNotice(outcome)
+                    } else {
+                        featureTree = FeatureTreeModel.withRebuild(featureTree, outcome)
+                        if (outcome is RebuildOutcome.Failed) featureSelected = outcome.featureIndex.coerceAtLeast(0)
+                    }
+                }
+            }
+        }
+    }
     // Visibility (ADR-0055): lives here, per session. A re-run of the same file keeps it (vanished parts are dropped),
     // another file starts clean. Derived arrays are built once per change, never per frame or per hover.
     val visibilityHolder = remember { mutableStateOf(VisibilityState()) }
@@ -1208,6 +1282,7 @@ fun FrameWindowScope.DesktopApp(
             FileAction.EXPORT -> openExport()
             FileAction.CONVERT -> convertHost.open(convertHost.prefill(state.file, openRoot))
             FileAction.QUIT -> onQuit()
+            FileAction.OPEN_FEATURE_HISTORY -> openFeatureHistory()
         }
     }
     FileMenuBar(
@@ -1495,6 +1570,43 @@ fun FrameWindowScope.DesktopApp(
                                     }
                                 }
                             }
+                            Box(Modifier.width(TREE_DIVIDER_DP.dp).fillMaxHeight().background(DIM.copy(alpha = 0.5f)))
+                        }
+                        val featureRoom =
+                            viewerWidth - (if (showTree) TREE_WIDTH + TREE_DIVIDER_DP.dp else 0.dp)
+                        val showFeatures =
+                            featureTree !is FeatureTreeState.Empty &&
+                                featureRoom >= TREE_WIDTH + TREE_DIVIDER_DP.dp + MIN_PANE_DP.dp
+                        val featuresHidden = featureTree !is FeatureTreeState.Empty && !showFeatures
+                        LaunchedEffect(featuresHidden, featureGeneration) {
+                            if (featuresHidden) transientNotice = "Window too narrow for the feature list"
+                        }
+                        if (showFeatures) {
+                            val rebuildReason =
+                                when {
+                                    featureRebuilding -> "Rebuilding…"
+                                    (featureTree as? FeatureTreeState.Loaded)?.structureError != null ->
+                                        "Structure invalid"
+                                    featureSequence == null ||
+                                        (featureTree as? FeatureTreeState.Loaded)?.rows.isNullOrEmpty() ->
+                                        "No features to rebuild"
+                                    !occtAvailable -> "Geometry kernel not available"
+                                    else -> null
+                                }
+                            FeaturePanel(
+                                state = featureTree,
+                                selectedIndex = featureSelected,
+                                onSelect = { featureSelected = it },
+                                rebuildEnabled = rebuildReason == null,
+                                rebuildDisabledReason = rebuildReason,
+                                rebuilding = featureRebuilding,
+                                notice = featureNotice,
+                                onRebuild = rebuildFeatures,
+                                onClose = closeFeatures,
+                                dark = dark,
+                                background = MaterialTheme.colorScheme.background,
+                                modifier = Modifier.fillMaxHeight(),
+                            )
                             Box(Modifier.width(TREE_DIVIDER_DP.dp).fillMaxHeight().background(DIM.copy(alpha = 0.5f)))
                         }
                         Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -1937,6 +2049,15 @@ internal fun chooseFolderDialog(
     } else {
         null
     }
+}
+
+/** A native file dialog for a stored feature history (`*.json`, ADR-0117); the content decides, not the name. */
+private fun chooseFeatureHistory(parent: Frame): Path? {
+    val dialog = FileDialog(parent, "Open a feature history", FileDialog.LOAD)
+    dialog.setFilenameFilter { _, name -> name.endsWith(".json", ignoreCase = true) }
+    dialog.isVisible = true
+    val name = dialog.file ?: return null
+    return Path.of(dialog.directory ?: "", name)
 }
 
 /** A native file dialog for a `*.kstep.kts` script; `null` if cancelled. */

@@ -17,6 +17,11 @@ class MenuIconsTest :
             (iconOf(FileAction.CONVERT) == iconOf(FileAction.EXPORT)) shouldBe false
         }
 
+        "Open Feature History has its own icon and no shortcut" {
+            iconOf(FileAction.OPEN_FEATURE_HISTORY) shouldBe MenuIconId.OPEN_FEATURE_HISTORY
+            FileAction.OPEN_FEATURE_HISTORY.shortcut shouldBe null
+        }
+
         "icons are pairwise different" {
             val ids =
                 FileAction.entries.map { iconOf(it) } + EditAction.entries.map { iconOf(it) } +

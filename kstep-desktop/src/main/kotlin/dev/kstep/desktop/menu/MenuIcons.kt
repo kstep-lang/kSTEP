@@ -40,6 +40,7 @@ enum class MenuIconId {
     KEYBOARD,
     INFO,
     TREE,
+    OPEN_FEATURE_HISTORY,
 }
 
 /** The icon of a File action. Exhaustive: a new [FileAction] does not compile without an icon. */
@@ -52,6 +53,7 @@ fun iconOf(action: FileAction): MenuIconId =
         FileAction.EXPORT -> MenuIconId.EXPORT
         FileAction.CONVERT -> MenuIconId.CONVERT
         FileAction.QUIT -> MenuIconId.QUIT
+        FileAction.OPEN_FEATURE_HISTORY -> MenuIconId.OPEN_FEATURE_HISTORY
     }
 
 /** The icon of an Edit action. Exhaustive. */

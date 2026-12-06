@@ -19,7 +19,18 @@ class FileMenuTest :
 
         "macOS has no Quit entry" {
             shape(MenuOs.MAC) shouldBe
-                listOf("Open…", "Open Folder…", "<recent>", "-", "Close Workspace", "-", "Save", "Export…", "Convert…")
+                listOf(
+                    "Open…",
+                    "Open Folder…",
+                    "<recent>",
+                    "-",
+                    "Close Workspace",
+                    "-",
+                    "Save",
+                    "Export…",
+                    "Convert…",
+                    "Open Feature History…",
+                )
         }
 
         "Windows and Linux end with a separator and Quit" {
@@ -34,6 +45,7 @@ class FileMenuTest :
                     "Save",
                     "Export…",
                     "Convert…",
+                    "Open Feature History…",
                     "-",
                     "Quit",
                 )
@@ -43,7 +55,7 @@ class FileMenuTest :
 
         "the ellipsis is the real character exactly where the menu opens a dialog" {
             FileAction.entries.filter { '…' in it.label }.map { it.label } shouldBe
-                listOf("Open…", "Open Folder…", "Export…", "Convert…")
+                listOf("Open…", "Open Folder…", "Export…", "Convert…", "Open Feature History…")
             FileAction.entries.none { "..." in it.label } shouldBe true
         }
 

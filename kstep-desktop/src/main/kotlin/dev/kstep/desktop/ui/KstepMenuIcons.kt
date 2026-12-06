@@ -113,6 +113,24 @@ internal object KstepMenuIcons {
                     },
                 )
             MenuIconId.OPEN_FOLDER -> listOf({ folder() })
+            // A short list: three rows, each with a small marker and a line.
+            MenuIconId.OPEN_FEATURE_HISTORY ->
+                listOf(
+                    {
+                        moveTo(2.5f, 3.5f)
+                        horizontalLineTo(3.5f)
+                        moveTo(6.5f, 3.5f)
+                        horizontalLineTo(13.5f)
+                        moveTo(2.5f, 7.5f)
+                        horizontalLineTo(3.5f)
+                        moveTo(6.5f, 7.5f)
+                        horizontalLineTo(13.5f)
+                        moveTo(2.5f, 11.5f)
+                        horizontalLineTo(3.5f)
+                        moveTo(6.5f, 11.5f)
+                        horizontalLineTo(13.5f)
+                    },
+                )
             // A clock: a circle of radius 6 around (7.5, 7.5) and two hands.
             MenuIconId.OPEN_RECENT ->
                 listOf(

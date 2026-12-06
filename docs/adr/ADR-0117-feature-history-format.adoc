@@ -121,5 +121,5 @@ must never be read by guessing; an unknown version is `UNSUPPORTED_VERSION`.
 
 == Not covered
 
-A feature-tree UI (Welle G10b), file I/O and CLI, script or MCP wiring (the caller holds the text), storing the history
+A feature-tree UI (the Features panel of Welle G10b is described in ADR-0118), file I/O and CLI, script or MCP wiring (the caller holds the text), storing the history
 inside a STEP file (AP242), frozen sketches, migration between format versions, a JSON Schema document, streaming.

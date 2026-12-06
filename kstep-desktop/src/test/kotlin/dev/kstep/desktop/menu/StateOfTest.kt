@@ -54,7 +54,12 @@ class StateOfTest :
 
         "Open, Open Folder and Quit are always enabled" {
             for (ctx in contexts) {
-                for (a in listOf(FileAction.OPEN, FileAction.OPEN_FOLDER, FileAction.QUIT)) {
+                for (a in listOf(
+                    FileAction.OPEN,
+                    FileAction.OPEN_FOLDER,
+                    FileAction.QUIT,
+                    FileAction.OPEN_FEATURE_HISTORY,
+                )) {
                     stateOf(a, ctx) shouldBe ActionState(true, null)
                 }
             }

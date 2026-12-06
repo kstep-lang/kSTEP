@@ -74,6 +74,7 @@ enum class FileAction(
     EXPORT("Export…", Shortcut(letter('E'))),
     CONVERT("Convert…", null),
     QUIT("Quit", null),
+    OPEN_FEATURE_HISTORY("Open Feature History…", null),
 }
 
 /** The entries of the Edit menu (ADR-0074, ADR-0075). */
@@ -275,7 +276,7 @@ fun stateOf(
     ctx: MenuContext,
 ): ActionState =
     when (action) {
-        FileAction.OPEN, FileAction.OPEN_FOLDER, FileAction.QUIT -> ENABLED
+        FileAction.OPEN, FileAction.OPEN_FOLDER, FileAction.QUIT, FileAction.OPEN_FEATURE_HISTORY -> ENABLED
         FileAction.CLOSE_WORKSPACE -> if (ctx.knowledgeOpen) ENABLED else disabled(MenuReasons.NO_FOLDER_OPEN)
         FileAction.SAVE -> if (ctx.scriptOpen) ENABLED else disabled(MenuReasons.OPEN_SCRIPT_FIRST)
         FileAction.EXPORT ->
@@ -495,6 +496,7 @@ fun fileMenu(
         add(MenuEntry.Action(FileAction.SAVE))
         add(MenuEntry.Action(FileAction.EXPORT))
         add(MenuEntry.Action(FileAction.CONVERT))
+        add(MenuEntry.Action(FileAction.OPEN_FEATURE_HISTORY))
         // On macOS Quit lives in the application menu (Cmd+Q, handled by the quit handler).
         if (os != MenuOs.MAC) {
             add(MenuEntry.Separator)

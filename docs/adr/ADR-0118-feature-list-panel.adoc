@@ -1,0 +1,51 @@
+= ADR-0118: The Features panel (Welle G10b)
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle G10b, unreleased). Builds on ADR-0117 (stored feature history) and ADR-0054 (assembly
+tree panel). Desktop only; no change to `kstep-geometry`.
+
+== Context
+
+A feature history can be written and read (ADR-0117) but nothing shows it. The desktop has no "current history": scripts
+are evaluated in the worker subprocess and no history, undo or save of histories exists in the desktop process.
+
+== Decision
+
+* *A list, not a tree.* A history is a sequence; references to earlier features are shown as a suffix (`<- #2, #4`).
+* *It shows a saved file.* File > Open Feature History... (no shortcut) reads a `.json` file. The roadmap wording
+  "feature tree of the current history" becomes "feature list of a saved history". The file filter is `.json`; the
+  content decides (`UNSUPPORTED_FORMAT`).
+* *Four row states, two visible signs.* `NOT_CHECKED`, `OK` (no sign), `FAILED` ("!" in a circle, a shape and not only a
+  colour) and `NOT_REACHED` (dimmed).
+* *Structure on load, geometry on a click.* Loading runs the hardened decoder and `validateStructure` (pure Kotlin).
+  The geometric rebuild runs only when the user presses Rebuild, on `Dispatchers.Default`, with `use {}` around the
+  result.
+* *A rebuild is all or nothing.* "OK" before a failed index means "consistent with the failed rebuild", not "checked".
+  The footer and tooltip use that wording.
+* *A detail area* shows the unshortened parameters and the failure message instead of a highlight in the model.
+* *Logic in a ViewModel* (`dev.kstep.desktop.feature`): no Compose, AWT or script-compiler import. The composable only
+  draws.
+
+== Risk: the rebuild runs in the UI process
+
+ADR-0051 and Welle R keep hostile input and geometry work in a worker subprocess. This panel calls the OCCT bridge in
+the desktop JVM, for the first time. A native crash would end the desktop with the script in the editor. The input is
+the hardened decoder's output and the call needs a click, but the deviation is deliberate and a known limit: a hanging
+operation cannot be cancelled (the button stays "Rebuilding..."). Welle G10c should move the rebuild into the worker
+with a timeout.
+
+== Consequences
+
+* New `FileAction.OPEN_FEATURE_HISTORY` (last enum member), `MenuIconId.OPEN_FEATURE_HISTORY` and a painter.
+* Display texts and rebuild messages are cleaned of control characters and capped (200 characters). Files above 16 MiB
+  are refused before reading; the decoder limits (4 MiB of characters) apply as before.
+* If the window is too narrow, the panel is hidden and the status line says so.
+* A result of a rebuild that arrives after another file was opened or the panel was closed is discarded.
+
+== Not covered
+
+Model highlight, roll-back (rebuild to feature N), automatic rebuild, wiring `FeatureHistory` or undo in the desktop,
+sketch definitions (histories with sketches report `UNREGISTERED_EXTERNAL`), editing, reordering, a new file format.
+Planned as Welle G10c.
