@@ -1,0 +1,98 @@
+= ADR-0115: Interactive drag solver for sketches (Welle G8)
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle G8, unreleased). Extends ADR-0032 and ADR-0113.
+
+== Context
+
+`Sketch.solve()` always starts from the builder's start coordinates. An editor needs the opposite: take the last
+solution, move one point towards the mouse, keep every constraint, report what happened. No sketch editor exists in
+this repository (only `kstep-sketch` imports `dev.kstep.sketch`), so this wave delivers the library function only.
+
+PlaneGCS here has no weights or soft constraints. A plain "pin both coordinates of the dragged point" fails for every
+point with fewer than two local degrees of freedom: `solve()` aborts with `OVER_CONSTRAINED` when the analysis finds a
+redundant row, and one of the two pin rows is always redundant for a point on a circle, on a line or in a dimensioned
+corner.
+
+== Decision
+
+Option A (chosen): temporary hard pins, but only on the freedom the point really has.
+
+Option B (rejected): always pin both coordinates and report conflicts as errors. Simpler, but every point on a line or
+circle would be undraggable.
+
+=== Mobility
+
+`DofAnalysis.pointMobility` takes the (P,P) block of the null-space projector of the constraint Jacobian at the
+previous solution: a symmetric 2x2 matrix with eigenvalues in [0, 1]. The rank is the number of eigenvalues above
+1e-6 (0, 1 or 2); for rank 1 the eigenvector of the larger eigenvalue is the direction the point can slide along.
+`analyze()` and the new function share one extracted basis builder, so `analyze()` is bit-identical to before.
+
+=== Rule
+
+* rank 0: `BLOCKED`, no solver call, the same `SolvedSketch` instance.
+* rank 2: pin `CoordinateX` and `CoordinateY` to the target (`REACHED`).
+* rank 1: pin only the coordinate with the larger component of the direction (a tie goes to x). The other coordinate is
+  determined by the constraints (`CONSTRAINED`). Pinning the dominant coordinate avoids the vertical tangent, where
+  Newton becomes singular.
+* The solve starts from the PREVIOUS solution (all points and radii), so the configuration stays on its branch. The pre
+  analysis of the ORIGINAL constraints at the previous coordinates still runs and keeps the `OVER_CONSTRAINED` abort; the
+  pin rows are non-redundant by construction and are not part of it. `verifyRadii` and `verifyResiduals` (with the pins)
+  run as in `solve()`; the new degrees of freedom are analysed with the original constraints.
+* If the full solve ends in `SOLVER_FAILED`, a bisection on the path `c(t) = c0 + t (target - c0)` follows: 16 steps,
+  each a full solve from the previous solution, at most 17 solves per drag. A feasible t > 0 gives `LIMITED`, none gives
+  `BLOCKED`. This is a heuristic: it finds a feasible position along the straight path, not necessarily the globally
+  farthest one; the end is accurate to about `|target - start| / 2^16`.
+
+=== API
+
+`SolvedSketch.drag(ref, x, y, maxIterations)` returns `DragResult(solved, status, requested, achieved, shortfall,
+reason)`. Neither the `Sketch` nor the `SolvedSketch` is mutated (the coordinate array is copied). Invalid input
+(foreign or fixed point, non-finite or above 1e7 target, `maxIterations` out of range) is `INVALID_INPUT`; a sketch with
+more than 126 constraints is `LIMIT_EXCEEDED` (a drag adds up to two); `SketchSolverUnavailableException` propagates.
+Radii cannot be dragged; circle and arc rim points are ordinary points. `BLOCKED` is a reported result, not an exception.
+No new `SketchErrorKind`.
+
+== Measurements
+
+macOS arm64, vendored PlaneGCS (circle: fixed centre (0,0), radius 5, the dragged point starts at (5,0)).
+
+[cols="3,3"]
+|===
+| Case | Result
+
+| rectangle with only H/V edges, drag the top-right corner to (7, 4) | corners (0,0) (7,0) (7,4) (0,4), `REACHED`, DOF 2 unchanged
+| same with the width dimensioned, drag to (50, 9) | x stays 10, y = 9, `CONSTRAINED`, shortfall 40
+| circle, drag to y = 3 | (4, 3), not (-4, 3)
+| circle, drag to y = 4.99 | (0.316, 4.99)
+| circle, drag to y = 8 | `LIMITED`, (1.7e-5, 5.0) after at most 17 solves, about 1.7 ms
+| circle, drag to y = 5.0001 | `LIMITED`, y = 4.99995 (accuracy about 1e-4)
+| fixed length 10, free angle, drag B to y = 6 / y = -6 | (8, 6) / (8, -6)
+| point held by two distances to fixed points | `BLOCKED`, same instance
+| 50 alternating drags of a corner | no drift beyond 1e-6
+| chain of 60 points, drag the tip | well below one second
+|===
+
+Not measured as separate spikes: whether starting with the dragged point already moved to the target is more
+branch-stable (the previous solution is used throughout and gave the near branch in every case above), and the
+difference between "not converged" and "residual violation" for an unreachable pin: both surface as `SOLVER_FAILED` and
+the bisection catches exactly that kind.
+
+== Security
+
+No native change: no new kind, wire format or JNI input, `NativeConstraintKindSyncTest` untouched. Denial of service is
+bounded by at most 17 solves of at most `maxIterations` each and the unchanged `MAX_CONSTRAINTS`/`MAX_POINTS` limits.
+Messages name only point names.
+
+== Not in this wave
+
+A UI, script, MCP or CLI wiring, drag of radii, soft or weighted constraints, PlaneGCS's diagnosis API, a global search for
+the farthest feasible position.
+
+== Verification
+
+macOS arm64: `clean check` with `-Pkstep.occt.require=true -Pkstep.planegcs.require=true --no-build-cache`; see
+docs/status.adoc. Tests: `PlaneGcsSketchDragTest` (solver), `DofAnalysisMobilityTest` and `SketchDragValidationTest`
+(plain Kotlin).

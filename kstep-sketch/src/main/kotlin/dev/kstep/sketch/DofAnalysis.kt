@@ -27,6 +27,16 @@ internal class DofResult(
 }
 
 /**
+ * Mobility of one point: [rank] free directions (0, 1 or 2); for rank 1 the unit direction ([dx], [dy])
+ * the point can slide along at the analysed configuration.
+ */
+internal class PointMobility(
+    val rank: Int,
+    val dx: Double,
+    val dy: Double,
+)
+
+/**
  * Degrees-of-freedom analysis of a 2D constraint system in plain Kotlin, independent of PlaneGCS.
  *
  * The unknowns are the coordinates of the non-fixed points; every constraint contributes analytic
@@ -40,6 +50,9 @@ internal object DofAnalysis {
     private const val DEPENDENCE_TOLERANCE = 1e-7
     private const val ZERO_ROW = 1e-12
     private const val MOVABLE_TOLERANCE = 1e-6
+
+    /** Eigenvalue of the null-space block of a point above which it counts as a free direction. */
+    private const val MOBILITY_TOLERANCE = 1e-6
 
     private fun perpendicularOf(c: TangentLineArcEndData) = PerpendicularData(c.center, c.shared, c.from, c.to, c.label)
 
@@ -372,16 +385,20 @@ internal object DofAnalysis {
         }
     }
 
-    /**
-     * Analyses [constraints] over the points described by [coords] (x,y interleaved) and [fixed].
-     * The Jacobian is evaluated at [coords].
-     */
-    fun analyze(
+    /** Row basis of the constraint Jacobian plus the bookkeeping that maps state slots to its columns. */
+    private class Basis(
+        val column: IntArray,
+        val unknowns: Int,
+        val rows: List<DoubleArray>,
+        val redundant: List<Int>,
+    )
+
+    private fun buildBasis(
         coords: DoubleArray,
         fixed: BooleanArray,
         constraints: List<SketchConstraintData>,
-        fixedScalars: BooleanArray = BooleanArray(0),
-    ): DofResult {
+        fixedScalars: BooleanArray,
+    ): Basis {
         val pointCount = fixed.size
         val scalarCount = fixedScalars.size
         require(coords.size == pointCount * 2 + scalarCount) {
@@ -429,8 +446,65 @@ internal object DofAnalysis {
             }
             if (dependent) redundant.add(index)
         }
-        val moving = movable(basis, column, pointCount, scalarCount, unknowns)
-        return DofResult(unknowns, basis.size, redundant, moving.first, moving.second)
+        return Basis(column, unknowns, basis, redundant)
+    }
+
+    /**
+     * Analyses [constraints] over the points described by [coords] (x,y interleaved) and [fixed].
+     * The Jacobian is evaluated at [coords].
+     */
+    fun analyze(
+        coords: DoubleArray,
+        fixed: BooleanArray,
+        constraints: List<SketchConstraintData>,
+        fixedScalars: BooleanArray = BooleanArray(0),
+    ): DofResult {
+        val b = buildBasis(coords, fixed, constraints, fixedScalars)
+        val moving = movable(b.rows, b.column, fixed.size, fixedScalars.size, b.unknowns)
+        return DofResult(b.unknowns, b.rows.size, b.redundant, moving.first, moving.second)
+    }
+
+    /**
+     * How freely point [p] can move at [coords] (ADR-0115): [PointMobility.rank] 0, 1 or 2 and, for rank 1,
+     * the unit direction of the motion. It is derived from the (P,P) block of the null-space projector of
+     * the constraint Jacobian, a symmetric 2x2 matrix with eigenvalues in [0, 1].
+     */
+    fun pointMobility(
+        coords: DoubleArray,
+        fixed: BooleanArray,
+        constraints: List<SketchConstraintData>,
+        fixedScalars: BooleanArray,
+        p: Int,
+    ): PointMobility {
+        val b = buildBasis(coords, fixed, constraints, fixedScalars)
+        val cx = b.column[2 * p]
+        if (cx < 0) return PointMobility(0, 0.0, 0.0)
+        var sxx = 0.0
+        var sxy = 0.0
+        var syy = 0.0
+        for (row in b.rows) {
+            sxx += row[cx] * row[cx]
+            sxy += row[cx] * row[cx + 1]
+            syy += row[cx + 1] * row[cx + 1]
+        }
+        val gxx = 1.0 - sxx
+        val gxy = -sxy
+        val gyy = 1.0 - syy
+        val mean = (gxx + gyy) / 2.0
+        val radius = hypot((gxx - gyy) / 2.0, gxy)
+        val large = mean + radius
+        val small = mean - radius
+        val rank = (if (large > MOBILITY_TOLERANCE) 1 else 0) + (if (small > MOBILITY_TOLERANCE) 1 else 0)
+        if (rank != 1) return PointMobility(rank, 0.0, 0.0)
+        // Eigenvector of the larger eigenvalue: (gxy, large - gxx) or (large - gyy, gxy), whichever is longer.
+        var dx = large - gyy
+        var dy = gxy
+        if (hypot(dx, dy) < hypot(gxy, large - gxx)) {
+            dx = gxy
+            dy = large - gxx
+        }
+        val len = hypot(dx, dy)
+        return if (len < ZERO_ROW) PointMobility(1, 1.0, 0.0) else PointMobility(1, dx / len, dy / len)
     }
 
     /** Null-space of the constraint rows, projected back to the points that have a component in it. */

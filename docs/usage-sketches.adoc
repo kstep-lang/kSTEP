@@ -93,6 +93,40 @@ sketch {
 }
 ----
 
+== Dragging a point (ADR-0115)
+
+`solved.drag(point, x, y)` moves one point of a solved sketch towards a target while every constraint keeps holding. It
+returns a `DragResult`; the original `SolvedSketch` and the `Sketch` are never changed, so drags can be chained through
+`result.solved`:
+
+[source,kotlin]
+----
+val result = solved.drag(corner, 50.0, 9.0)
+when (result.status) {
+    DragStatus.REACHED -> Unit                    // the point sits at the target
+    DragStatus.CONSTRAINED -> println(result.reason) // it slid along its constraints
+    DragStatus.LIMITED -> println(result.shortfall)  // stopped short of an unreachable target
+    DragStatus.BLOCKED -> Unit                    // nothing moved
+}
+val next = result.solved.drag(other, 1.0, 2.0)
+----
+
+[cols="1,3"]
+|===
+| Status | Meaning
+
+| `REACHED` | The point had two free directions; both coordinates were pinned to the target.
+| `CONSTRAINED` | The point could only slide (for example on a circle or a dimensioned edge): one coordinate follows the target, the other follows the constraints.
+| `LIMITED` | The target is not reachable; the point stopped at a feasible position on the path towards it (bounded bisection).
+| `BLOCKED` | The point has no freedom, or not even a first step was feasible. `result.solved` is then the same instance.
+|===
+
+Limits: radii cannot be dragged; a fixed point is rejected (`INVALID_INPUT`); a drag costs at most 17 solves; a sketch
+that already has the maximum number of constraints cannot be dragged (`LIMIT_EXCEEDED`); a singular current position
+(for example collinear points under a perpendicular constraint) fails with `OVER_CONSTRAINED`, as `solve()` does. The
+`LIMITED` position is found along the straight path to the target and is a heuristic, not the globally farthest
+feasible point. There is no UI, script, MCP or CLI wiring yet.
+
 == Sweeping and lofting sketches (ADR-0108)
 
 `solved.sweep(path)` and `solved.sweepFeature(path)` need a single contour; `SketchOperation.Sweep(path)` re-solves the

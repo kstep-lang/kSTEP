@@ -55,6 +55,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
 
@@ -180,7 +181,12 @@ class Sketch internal constructor(
         }
     }
 
-    private fun checkDistancesSeparated() {
+    /** [at] holds the positions to check (x,y interleaved); `null` means the builder's start coordinates. */
+    private fun checkDistancesSeparated(at: DoubleArray? = null) {
+        fun xOf(i: Int) = if (at == null) points[i].x else at[2 * i]
+
+        fun yOf(i: Int) = if (at == null) points[i].y else at[2 * i + 1]
+
         fun check(
             i: Int,
             j: Int,
@@ -188,11 +194,12 @@ class Sketch internal constructor(
         ) {
             val a = points[i]
             val b = points[j]
-            if (a.x == b.x && a.y == b.y) {
+            if (xOf(i) == xOf(j) && yOf(i) == yOf(j)) {
                 throw SketchException(
                     SketchErrorKind.INVALID_INPUT,
-                    "the start coordinates of ${a.name} and ${b.name} coincide, but they carry a distance, circle " +
-                        "or tangent constraint; give them distinct start positions",
+                    "the ${if (at == null) "start " else ""}coordinates of ${a.name} and ${b.name} coincide, " +
+                        "but they carry a distance, circle or tangent constraint; give them distinct " +
+                        (if (at == null) "start positions" else "positions"),
                     listOf(label),
                 )
             }
@@ -230,9 +237,10 @@ class Sketch internal constructor(
         start: DoubleArray,
         fixed: BooleanArray,
         maxIterations: Int,
+        active: List<SketchConstraintData> = constraints,
     ): DoubleArray {
         val gcsPoints = points.indices.map { SketchPoint(start[2 * it], start[2 * it + 1], fixed[it]) }
-        val gcsConstraints = constraints.map { it.toSolverConstraint() }
+        val gcsConstraints = active.map { it.toSolverConstraint() }
         val gcsScalars = scalars.indices.map { SketchScalar(start[2 * points.size + it], scalars[it].fixed) }
         val result =
             try {
@@ -271,15 +279,18 @@ class Sketch internal constructor(
         return coords
     }
 
-    private fun verifyResiduals(coords: DoubleArray) {
+    private fun verifyResiduals(
+        coords: DoubleArray,
+        active: List<SketchConstraintData> = constraints,
+    ) {
         val scale =
             max(
                 1.0,
                 max(
                     coords.maxOfOrNull { abs(it) } ?: 0.0,
                     max(
-                        constraints.filterIsInstance<DistanceData>().maxOfOrNull { it.distance } ?: 0.0,
-                        constraints.maxOfOrNull {
+                        active.filterIsInstance<DistanceData>().maxOfOrNull { it.distance } ?: 0.0,
+                        active.maxOfOrNull {
                             when (it) {
                                 is CoordinateXData -> abs(it.value)
                                 is CoordinateYData -> abs(it.value)
@@ -291,7 +302,7 @@ class Sketch internal constructor(
             )
         val tolerance = 1e-6 * scale
         val violations =
-            constraints.mapNotNull { c ->
+            active.mapNotNull { c ->
                 val worst = DofAnalysis.residual(c, coords, points.size).maxOf { abs(it) }
                 val limit = if (c is AngleData || c is DirectionData) ANGLE_TOLERANCE_RAD else tolerance
                 if (worst > limit) "${c.label} (off by $worst)" else null
@@ -327,7 +338,144 @@ class Sketch internal constructor(
             is CoordinateYData -> CoordinateYConstraint(p, value)
         }
 
+    /** Outcome of [drag]: the new coordinates plus how the drag ended. */
+    internal class DragOutcome(
+        val coords: DoubleArray,
+        val degreesOfFreedom: Int,
+        val status: DragStatus,
+        val reason: String?,
+    )
+
+    /**
+     * Drags point [index] towards ([x], [y]) starting from the previous solution [prev] (ADR-0115). Never mutates
+     * this sketch or [prev]. The caller has checked that the point belongs to this sketch.
+     */
+    internal fun drag(
+        prev: DoubleArray,
+        index: Int,
+        x: Double,
+        y: Double,
+        maxIterations: Int,
+    ): DragOutcome {
+        val name = points[index].name
+        if (maxIterations !in 1..PlaneGcsSolver.MAX_ITERATIONS) {
+            throw SketchException(
+                SketchErrorKind.INVALID_INPUT,
+                "maxIterations must be within 1..${PlaneGcsSolver.MAX_ITERATIONS}, got $maxIterations",
+            )
+        }
+        val limit = SketchBuilder.MAX_ABS_COORDINATE
+        if (!x.isFinite() || !y.isFinite() || abs(x) > limit || abs(y) > limit) {
+            throw SketchException(
+                SketchErrorKind.INVALID_INPUT,
+                "the drag target must be finite and within +/-$limit, got ($x, $y)",
+            )
+        }
+        if (points[index].fixed) {
+            throw SketchException(SketchErrorKind.INVALID_INPUT, "point $name is fixed and cannot be dragged")
+        }
+        if (constraints.size + 2 > PlaneGcsSolver.MAX_CONSTRAINTS) {
+            throw SketchException(
+                SketchErrorKind.LIMIT_EXCEEDED,
+                "a sketch with ${constraints.size} constraints cannot be dragged: a drag adds up to 2 temporary " +
+                    "constraints and the solver accepts at most ${PlaneGcsSolver.MAX_CONSTRAINTS}",
+            )
+        }
+        val fixed = BooleanArray(points.size) { points[it].fixed }
+        val fixedScalars = BooleanArray(scalars.size) { scalars[it].fixed }
+        checkDistancesSeparated(prev)
+        val pre = DofAnalysis.analyze(prev, fixed, constraints, fixedScalars)
+        if (pre.redundantConstraints.isNotEmpty()) {
+            throw SketchException(
+                SketchErrorKind.OVER_CONSTRAINED,
+                "the sketch is over-constrained at its current position: ${pre.redundantConstraints.size} " +
+                    "constraint(s) are redundant or contradictory",
+                pre.redundantConstraints.map { redundancyLabel(constraints[it]) },
+                pre.degreesOfFreedom,
+            )
+        }
+        val mobility = DofAnalysis.pointMobility(prev, fixed, constraints, fixedScalars, index)
+        if (mobility.rank == 0) {
+            return DragOutcome(prev, pre.degreesOfFreedom, DragStatus.BLOCKED, "point $name has no remaining freedom")
+        }
+        // Which coordinates are pinned: both for a free point, the dominant one when it can only slide.
+        val pinX = mobility.rank == 2 || abs(mobility.dx) >= abs(mobility.dy)
+        val pinY = mobility.rank == 2 || !pinX
+        val x0 = prev[2 * index]
+        val y0 = prev[2 * index + 1]
+
+        fun attempt(t: Double): DoubleArray? {
+            val pins = ArrayList<SketchConstraintData>(constraints)
+            if (pinX) pins.add(CoordinateXData(index, x0 + t * (x - x0), "drag pin x"))
+            if (pinY) pins.add(CoordinateYData(index, y0 + t * (y - y0), "drag pin y"))
+            return try {
+                val solved = runSolver(prev, fixed, maxIterations, pins)
+                verifyRadii(solved)
+                verifyResiduals(solved, pins)
+                solved
+            } catch (e: SketchException) {
+                if (e.kind == SketchErrorKind.SOLVER_FAILED) null else throw e
+            }
+        }
+
+        fun finish(
+            coords: DoubleArray,
+            status: DragStatus,
+            reason: String?,
+        ): DragOutcome {
+            val post = DofAnalysis.analyze(coords, fixed, constraints, fixedScalars)
+            return DragOutcome(coords, post.degreesOfFreedom, status, reason)
+        }
+        attempt(1.0)?.let {
+            return if (mobility.rank == 2) {
+                finish(it, DragStatus.REACHED, null)
+            } else {
+                finish(
+                    it,
+                    DragStatus.CONSTRAINED,
+                    "point $name can only slide along its constraints; one coordinate follows the target",
+                )
+            }
+        }
+        var lo = 0.0
+        var hi = 1.0
+        var best: DoubleArray? = null
+        repeat(DRAG_BISECTION_STEPS) {
+            val mid = (lo + hi) / 2.0
+            val c = attempt(mid)
+            if (c != null) {
+                lo = mid
+                best = c
+            } else {
+                hi = mid
+            }
+        }
+        val found = best
+        if (found == null) {
+            return DragOutcome(
+                prev,
+                pre.degreesOfFreedom,
+                DragStatus.BLOCKED,
+                "point $name cannot move towards the target: not even a first step is feasible",
+            )
+        }
+        return finish(found, DragStatus.LIMITED, "target unreachable; point $name stopped at t=$lo of the way to it")
+    }
+
     internal fun pointName(index: Int) = points[index].name
+
+    /** Mobility of point [index] at [coords] (no solver involved); used by [drag] and tests. */
+    internal fun mobilityAt(
+        coords: DoubleArray,
+        index: Int,
+    ): PointMobility =
+        DofAnalysis.pointMobility(
+            coords,
+            BooleanArray(points.size) { points[it].fixed },
+            constraints,
+            BooleanArray(scalars.size) { scalars[it].fixed },
+            index,
+        )
 
     /** Degrees-of-freedom analysis at the START coordinates (no solver involved); used by tests and diagnostics. */
     internal fun analyzeStart(): DofResult {
@@ -496,10 +644,16 @@ class Sketch internal constructor(
         if (a < 0.0) a += 2.0 * PI
         return a
     }
+
+    private companion object {
+        /** Bisection steps of a drag whose target is unreachable (ADR-0115); at most 1 + this many solves per drag. */
+        const val DRAG_BISECTION_STEPS = 16
+    }
 }
 
 /**
- * The result of [Sketch.solve]: solved coordinates plus the profile region they form.
+ * The result of [Sketch.solve]: solved coordinates plus the profile region they form. Immutable; [drag] returns a
+ * new instance.
  *
  * Shapes returned by [extrude] and [revolve] are owned by the caller (close them, or hand them to
  * `shape(...)` in a script, which closes registered shapes itself).
@@ -527,6 +681,48 @@ class SolvedSketch internal constructor(
             )
         }
         return coords[2 * sketch.pointCount + ref.scalar]
+    }
+
+    /**
+     * Drags point [ref] towards ([x], [y]) and returns a NEW solution plus a [DragResult] (ADR-0115); this
+     * solution and the sketch are never changed. The drag starts from this solution (so the configuration
+     * stays on its branch) and pins only the freedom the point really has: both coordinates for a free point,
+     * the dominant one for a point that can only slide along its constraints, nothing for a fully held point
+     * ([DragStatus.BLOCKED], the result then wraps THIS instance). A target the constraints cannot reach ends
+     * in [DragStatus.LIMITED] at a feasible position found by a bounded bisection (at most 17 solves).
+     * Radii cannot be dragged; a sketch at the constraint limit cannot be dragged.
+     *
+     * @throws SketchException [SketchErrorKind.INVALID_INPUT] for a foreign or fixed point, a non-finite or
+     *   too large target, or a bad [maxIterations]; [SketchErrorKind.LIMIT_EXCEEDED]; [SketchErrorKind.OVER_CONSTRAINED]
+     *   if the current position is singular.
+     * @throws SketchSolverUnavailableException if the native PlaneGCS bridge is unavailable and a solve is needed.
+     */
+    fun drag(
+        ref: SketchPointRef,
+        x: Double,
+        y: Double,
+        maxIterations: Int = PlaneGcsSolver.DEFAULT_MAX_ITERATIONS,
+    ): DragResult {
+        if (!sketch.ownsPoint(ref)) {
+            throw SketchException(SketchErrorKind.INVALID_INPUT, "a point reference belongs to a different sketch")
+        }
+        val outcome = sketch.drag(coords, ref.index, x, y, maxIterations)
+        val solved =
+            if (outcome.status == DragStatus.BLOCKED) {
+                this
+            } else {
+                SolvedSketch(sketch, outcome.coords, outcome.degreesOfFreedom)
+            }
+        val achieved = solved.point(ref)
+        val requested = ProfilePoint(x, y)
+        return DragResult(
+            solved,
+            outcome.status,
+            requested,
+            achieved,
+            hypot(x - achieved.x, y - achieved.y),
+            outcome.reason,
+        )
     }
 
     /**

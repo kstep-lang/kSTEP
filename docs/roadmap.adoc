@@ -311,7 +311,7 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   `docs/adr/ADR-0014-planegcs-parallel-and-perpendicular.adoc`. `L2LAngle`
   arrived with Welle M as the sketch constraint `angle(l1, l2, degrees)`
   (ADR-0032). **(Welle G6, done)** `P2PAngle` and `CoordinateX`/`CoordinateY` as `angle(a, b, degrees)` and `coordinateX/Y` -- see ADR-0113.
-  An incremental/interactive solver,
+  **(Welle G8, done)** An interactive drag solver for sketch points (`SolvedSketch.drag`, library API only) -- see ADR-0115.
   PlaneGCS's own diagnosis API, AP242 mapping of sketches,
   multi-platform support beyond Linux x86-64 and macOS arm64, and a WASM path remain later items
   (the `kstep-sketch` module itself arrived with Welle L). Additional

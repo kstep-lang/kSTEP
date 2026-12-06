@@ -233,7 +233,7 @@
 
 | `kstep-sketch`
 | Constraint-sketch DSL -- Welle L (`dev.kstep.sketch`)
-| Working: `sketch { ... }` builds points, lines, arcs and circles with `horizontal`/`vertical`/`distance`/
+| Working: `SolvedSketch.drag(point, x, y)` moves a point interactively (Welle G8, ADR-0115, library only); `sketch { ... }` builds points, lines, arcs and circles with `horizontal`/`vertical`/`distance`/
   `length`/`coincident`/`pointOnLine`/`parallel`/`perpendicular`, plus the sugar `rectangle(...)` and `offset(...)`;
   `Sketch.solve()` runs a degrees-of-freedom analysis in plain Kotlin (redundant or contradictory constraints are
   named before the solver is called), solves through `kstep-constraints` (PlaneGCS), checks the result against every
