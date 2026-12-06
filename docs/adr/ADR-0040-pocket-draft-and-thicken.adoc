@@ -3,6 +3,8 @@
 
 == Status
 
+Superseded in part by ADR-0112 (draft of cylinders, inward offset).
+
 Accepted, implemented (kSTEP Welle Q2). Builds on ADR-0037 (face selection, shell), ADR-0034 (edge history) and ADR-0036
 (shape operations). Every number below comes from `scripts/interop/spike_face_ops_history.cpp` (OCCT 7.9.3, macOS arm64).
 

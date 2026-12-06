@@ -1,0 +1,107 @@
+= ADR-0112: Draft of cylindrical faces and recess (Welle G5b)
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle G5b, unreleased). Completes two follow-ups of ADR-0040. All numbers come from
+`scripts/interop/spike_face_ops_history.cpp --g5b` (OCCT 7.9.3, macOS arm64; reproduce with
+`scripts/interop/verify-face-ops-naming.sh --spike-g5b`, one process per case, three identical runs, no crash of OCCT).
+Box = 40 x 30 x 20; cylinder = radius 10, height 20; pull direction +Z; neutral plane z = 0 unless stated.
+
+== Measurements: draft
+
+[cols="1,6",options="header"]
+|===
+| Spike | Result
+| DC1 | cylinder mantle +5 / -5: V = 5247.8946 / 7446.7245, equal to the cone frustum. +26.5: 2100.35. **+30 and +44 (radius would become negative): V = 1820.51 / 1960.54, reported valid by `BRepCheck_Analyzer` AND `BRepAlgoAPI_Check`**
+| DC2 | neutral z = 10: V = 6299.2164 for both signs
+| DC3 | cylinder axis 10 degrees off the pull direction: `AddDone` false
+| DC4 | hole d 8: +5 / -5: V = 22490.8001 / 23370.3321 (positive removes material, as for planar faces); neutral z = 10: 22978.6593; +44: invalid for both checkers
+| DC4w | hole 0.5 mm from a wall, -1: fine; **-5: the hole leaves the body, V = 23370.33, valid for both checkers**
+| DC4two | two holes with a 0.5 mm web, -5: **they overlap, V = 22740.66, valid for both checkers**
+| DC5 | box with vertical edges rounded (r 4): any selection (one plane, one cylinder, the planes, the cylinders, all eight) drafts the WHOLE tangent chain: always V = 21459.9128 (exact value of the all-sides formula)
+| DC6 | D-shaped prism: the arc alone drafts the arc and its two tangent planes (V = 6273.99), with the back face 5964.86
+| DC7 | cone mantle: OCCT drafts it (not supported, see C1); sphere: `AddDone` false
+| DC8 | r = 0.01: +0.001 degrees leaves the body unchanged, 0.02 / 0.0286 work, **0.05 (negative radius) is reported valid**; end radius 1e-3 / 1e-6 work, 0 fails in `Build`
+| DC9 | `ModifiedShape` maps every edge (circles, seam included) to exactly one edge
+| DC10 | 53 / 200 faces: draft 1.3 / 3.1 ms, `BRepAlgoAPI_Check` 11 / 65 ms
+|===
+
+== Measurements: recess
+
+[cols="1,6",options="header"]
+|===
+| Spike | Result
+| RC1 | top -2: 21600; -19: 1200; -19.999: 1.2; -1e-3: 23998.8. **-19.9999999 and -20: a solid with 2 faces and V = 0**, `BRepCheck` valid, `BRepAlgoAPI_Check` invalid; -25: null shape; -1e-7: `IsDone` false
+| RC2 | top and +X (-2, -3): 19980; (-2, -2): 20520
+| RC3 | all six faces -1: 19152; -15: 2 faces, V = 0; -16: `IsDone` false; -14.999: null shape
+| RC4 | box with a blind pocket of depth 5, top -2: 21300 (topology kept); -5: 18000, -6: 16800 (correct, but faces vanish)
+| RC5 | cylinder cap -2: 5654.8668; mantle -2: 4021.24 (not supported)
+| RC6 | stepped body: low face -3 and high face -3 / -10 correct. **High face -17 (below the neighbouring step): V = 6000 instead of 4800, valid, passes both checkers and the containment cut**
+| RC7 | box drafted by +5, top -2: 19675.2767 (prismatoid formula)
+| RC8 | top face bounded by fillets: null shape
+| RC9 | history as for thicken: one image per edge where the topology is kept
+| RC10 | 200 / 400 faces: offset 129 / 413 ms, `BRepAlgoAPI_Check` 52 / 167 ms, containment cut 77 / 237 ms, slab check 81 / 280 ms
+| RC11 | hole or cavity under the face: garbage (V < 0) when it touches the new face, otherwise a correct result with another topology
+|===
+
+== Decisions
+
+C1:: *Surface types.* Planar faces (unchanged code path) and cylinders with `|axis . pull| >= 1 - 1e-9`, convex or
+concave. Cones, spheres, tori, free-form and tilted cylinders are refused with `IllegalArgumentException`. The existing
+`draft` is widened; no opt-in API: every call that succeeded before gives the same result, only previously refused input
+becomes valid.
+
+C2:: *Apex rule.* With `h` the largest distance of the body (Kotlin) or the face (native) from the neutral plane,
+`h tan|angle| < radius - 1e-3` is required for both signs, before OCCT is called. Conservative on purpose: it also refuses
+angles that would only widen.
+
+C3:: *Tangent chain.* If a cylindrical face is selected, every face tangentially connected to the selection must be selected
+too; the message lists the missing indices. kSTEP never widens a selection. A selection of planar faces only keeps its
+previous behaviour, including that OCCT silently drafts a tangent chain (DC5): changing it would change existing results.
+
+C4:: *Clearance.* With a cylindrical face selected, two faces that share no vertex must be further apart than both can move
+(`delta = h tan|angle|`, 0 for an unselected face) plus 1e-3. Without this rule DC4w and DC4two return broken solids that
+no OCCT checker reports. Conservative: it also refuses harmless cases, for example small corner radii with a large angle.
+
+C5:: *Curved path only:* `BRepAlgoAPI_Check` and the bound `|V1 - V0| <= 2 sum(area) h tan|angle|`. The sign rule (D1 of
+ADR-0040) holds for concave walls as well (DC4). A purely planar draft runs exactly the previous code.
+
+R1:: *A new operation, `recess`,* instead of a negative `thicken`: `thicken` keeps its contract, messages and code path
+(ADR-0040 T1). `OcctKernel.recess` / `recessWithHistory`, script function `recess`, `RecessFeature`. Planar faces only.
+
+R2:: *Reach rule, before OCCT.* `depth < extent - margin` along the inward normal (`margin = max(1e-3, 1e-3 diag)`), and no
+face that shares no vertex with a selected face may touch the volume `face x [0, depth]`. Both say "recess depth reaches
+through ...".
+
+R3:: *Result checks.* One solid, one shell, valid, `0 < V0 - V1 <= area depth`; **the same number of faces, edges and
+vertices** (RC6); `BRepAlgoAPI_Check`; nothing added (`result - original` has no volume); nothing left in the volume below
+the selected faces. Conservative: a recess that merges or removes faces is refused even where OCCT is correct (RC4 -5, -6).
+
+R4:: *Limits.* 200 input faces, 64 faces per call (RC10: below one second in total for a single face at 200 faces). The
+reach rule and the slab check grow with the number of selected faces; 64 faces at 200 input faces were not measured.
+
+N1:: *Tracking.* One image per edge (DG1 / TG1); an edge without a unique image is LOST, nothing is guessed. Recess generates
+no edges: `GeneratedEdges(featureIndex = <recess>)` is refused.
+
+== Error codes
+
+No new codes: refused arguments are `IllegalArgumentException`, failures of OCCT or of the result checks are
+`OcctGeometryException` (`KSTEP-S-003`); ambiguous selections stay `KSTEP-S-011`.
+
+== Source compatibility
+
+`RecessFeature` is a new `DerivedFeature` subtype: an exhaustive `when` over features must handle it. No migration is
+needed (kSTEP does not persist feature histories).
+
+== Not in this wave
+
+Draft of cones, spheres and free-form faces, tilted cylinders, variable angles, recess of curved faces, recess that changes
+the topology, face names. Whether planar-only drafts and thicken can produce self-intersecting solids like DC4w has not
+been examined.
+
+== Verification
+
+macOS arm64 only: `OcctDraftCurvedFeatureTest`, `OcctRecessFeatureTest`, `OcctDraftThickenTrackingTest`,
+`FaceOpsValidationTest`; the exports of the existing examples are compared with
+`scripts/interop/verify-face-ops-naming.sh --baseline`. Linux was not run locally.

@@ -44,6 +44,11 @@
 #include <gp_Pln.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Vec.hxx>
+#include <TopTools_ListOfShape.hxx>
+#include <BRepAlgoAPI_Check.hxx>
+#include <BRepFilletAPI_MakeFillet.hxx>
+#include <BRepPrimAPI_MakeCone.hxx>
+#include <BRepPrimAPI_MakeSphere.hxx>
 
 #include <chrono>
 #include <cmath>
@@ -927,7 +932,264 @@ static void g5a(const std::string& only) {
     }
 }
 
+// ---------------- Welle G5b (ADR-0112): draft of curved faces and inward offset ("recess") ----------------
+static void full(const std::string& label, const TopoDS_Shape& res, double opMs) {
+    auto t0 = std::chrono::steady_clock::now();
+    const bool valid = BRepCheck_Analyzer(res).IsValid();
+    const double tc = ms(t0);
+    t0 = std::chrono::steady_clock::now();
+    const bool noSelf = BRepAlgoAPI_Check(res, Standard_True, Standard_True).IsValid();
+    const double ta = ms(t0);
+    Bnd_Box b;
+    BRepBndLib::AddOptimal(res, b, Standard_False, Standard_False);
+    double x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0;
+    if (!b.IsVoid()) b.Get(x0, y0, z0, x1, y1, z1);
+    std::printf("[%s] V=%.7f F=%d solids=%d shells=%d check=%d(%.1fms) boolCheck=%d(%.1fms) op=%.1fms bbox x[%.8g,%.8g] y[%.8g,%.8g] z[%.8g,%.8g]\n",
+                label.c_str(), volume(res), count(res, TopAbs_FACE), explore(res, TopAbs_SOLID), explore(res, TopAbs_SHELL), valid ? 1 : 0, tc,
+                noSelf ? 1 : 0, ta, opMs, x0, x1, y0, y1, z0, z1);
+}
+static std::vector<int> facesOfType(const TopoDS_Shape& s, GeomAbs_SurfaceType t) {
+    std::vector<int> out;
+    const TopTools_IndexedMapOfShape fs = mapOf(s, TopAbs_FACE);
+    for (int i = 1; i <= fs.Extent(); ++i)
+        if (BRepAdaptor_Surface(TopoDS::Face(fs(i))).GetType() == t) out.push_back(i);
+    return out;
+}
+static std::vector<int> both(std::vector<int> a, const std::vector<int>& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+static void draftG5b(const std::string& label, const TopoDS_Shape& in, const std::vector<int>& faces, double deg, double neutralZ,
+                     gp_Dir pull = gp_Dir(0, 0, 1), bool print = false) {
+    try {
+        auto t0 = std::chrono::steady_clock::now();
+        BRepOffsetAPI_DraftAngle da(in);
+        const gp_Pln neutral(gp_Pnt(0, 0, neutralZ), pull);
+        for (int i : faces) {
+            da.Add(faceAt(in, i), pull, deg * M_PI / 180, neutral);
+            if (!da.AddDone()) {
+                std::printf("[%s] AddDone false face %d status %d\n", label.c_str(), i - 1, static_cast<int>(da.Status()));
+                return;
+            }
+        }
+        da.Build();
+        if (!da.IsDone()) { std::printf("[%s] IsDone false status %d\n", label.c_str(), static_cast<int>(da.Status())); return; }
+        const double op = ms(t0);
+        const TopoDS_Shape res = firstSolid(da.Shape());
+        full(label, res, op);
+        const TopTools_IndexedMapOfShape re = mapOf(res, TopAbs_EDGE), ie = mapOf(in, TopAbs_EDGE);
+        std::vector<std::vector<int>> images(ie.Extent());
+        int threw = 0;
+        for (int i = 1; i <= ie.Extent(); ++i) {
+            try {
+                const TopoDS_Shape m = da.ModifiedShape(ie(i));
+                if (!m.IsNull() && m.ShapeType() == TopAbs_EDGE && re.FindIndex(m) > 0) images[i - 1].push_back(re.FindIndex(m));
+            } catch (const Standard_Failure&) { ++threw; }
+        }
+        std::printf("   threw=%d\n", threw);
+        verdict("DG1", in, images, re, print);
+    } catch (const Standard_Failure& e) {
+        std::printf("[%s] THREW %s\n", label.c_str(), e.GetMessageString());
+    }
+}
+static void recessG5b(const std::string& label, const TopoDS_Shape& in, const std::vector<std::pair<int, double>>& faces, bool print = false) {
+    try {
+        auto t0 = std::chrono::steady_clock::now();
+        BRepOffset_MakeOffset mo;
+        mo.Initialize(in, 0.0, Precision::Confusion(), BRepOffset_Skin, Standard_True, Standard_False, GeomAbs_Intersection, Standard_False);
+        for (auto& f : faces) mo.SetOffsetOnFace(faceAt(in, f.first), -f.second);
+        mo.MakeOffsetShape();
+        if (!mo.IsDone()) { std::printf("[%s] IsDone false error %d\n", label.c_str(), static_cast<int>(mo.Error())); return; }
+        const double op = ms(t0);
+        const TopoDS_Shape raw = mo.Shape();
+        if (explore(raw, TopAbs_SOLID) != 1) std::printf("   raw solids=%d shells=%d type=%d\n", explore(raw, TopAbs_SOLID), explore(raw, TopAbs_SHELL), raw.IsNull() ? -1 : static_cast<int>(raw.ShapeType()));
+        if (raw.IsNull()) return;
+        const TopoDS_Shape res = firstSolid(raw);
+        full(label, res, op);
+        t0 = std::chrono::steady_clock::now();
+        BRepAlgoAPI_Cut cut(res, in);
+        const double added = cut.IsDone() ? volume(cut.Shape()) : -1;
+        std::printf("   containment: addedVolume=%.9g (%.1fms) removed=%.9g\n", added, ms(t0), volume(in) - volume(res));
+        // Semantics: nothing of the result may remain within `depth` below any selected face.
+        t0 = std::chrono::steady_clock::now();
+        TopTools_ListOfShape args, tools;
+        args.Append(res);
+        for (auto& f : faces) {
+            const TopoDS_Face face = faceAt(in, f.first);
+            BRepAdaptor_Surface sa(face);
+            if (sa.GetType() != GeomAbs_Plane) continue;
+            gp_Dir n = sa.Plane().Axis().Direction();
+            if (!sa.Plane().Direct()) n.Reverse();
+            if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+            tools.Append(BRepPrimAPI_MakePrism(face, gp_Vec(n) * -f.second).Shape());
+        }
+        if (!tools.IsEmpty()) {
+            BRepAlgoAPI_Common slab;
+            slab.SetArguments(args);
+            slab.SetTools(tools);
+            slab.Build();
+            std::printf("   slab: overlapVolume=%.9g (%.1fms) topology F %d->%d E %d->%d V %d->%d\n", slab.IsDone() ? volume(slab.Shape()) : -1.0, ms(t0),
+                        count(in, TopAbs_FACE), count(res, TopAbs_FACE), count(in, TopAbs_EDGE), count(res, TopAbs_EDGE),
+                        count(in, TopAbs_VERTEX), count(res, TopAbs_VERTEX));
+        }
+        const TopTools_IndexedMapOfShape re = mapOf(res, TopAbs_EDGE), ie = mapOf(in, TopAbs_EDGE);
+        std::vector<std::vector<int>> images(ie.Extent());
+        int threw = 0;
+        for (int i = 1; i <= ie.Extent(); ++i) {
+            try {
+                const TopoDS_Shape& e = ie(i);
+                if (re.FindIndex(e) > 0) addUnique(images[i - 1], re.FindIndex(e));
+                for (TopTools_ListIteratorOfListOfShape it(mo.Modified(e)); it.More(); it.Next())
+                    if (it.Value().ShapeType() == TopAbs_EDGE && re.FindIndex(it.Value()) > 0) addUnique(images[i - 1], re.FindIndex(it.Value()));
+                for (TopTools_ListIteratorOfListOfShape it(mo.Generated(e)); it.More(); it.Next())
+                    if (it.Value().ShapeType() == TopAbs_EDGE && re.FindIndex(it.Value()) > 0) addUnique(images[i - 1], re.FindIndex(it.Value()));
+            } catch (const Standard_Failure&) { ++threw; }
+        }
+        std::printf("   threw=%d\n", threw);
+        verdict("TG1", in, images, re, print);
+    } catch (const Standard_Failure& e) {
+        std::printf("[%s] THREW %s\n", label.c_str(), e.GetMessageString());
+    }
+}
+static TopoDS_Shape roundedBox(bool topEdge) {
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(40, 30, 20).Shape();
+    BRepFilletAPI_MakeFillet f(box);
+    const TopTools_IndexedMapOfShape es = mapOf(box, TopAbs_EDGE);
+    for (int i = 1; i <= es.Extent(); ++i) {
+        BRepAdaptor_Curve c(TopoDS::Edge(es(i)));
+        const gp_Pnt a = c.Value(c.FirstParameter()), b = c.Value(c.LastParameter());
+        const bool vertical = std::abs(a.Z() - b.Z()) > 1;
+        if (!topEdge && vertical) f.Add(4, TopoDS::Edge(es(i)));
+        if (topEdge && std::abs(a.Z() - 20) < 1e-6 && std::abs(b.Z() - 20) < 1e-6) f.Add(4, TopoDS::Edge(es(i)));
+    }
+    return firstSolid(f.Shape());
+}
+static void g5b(const std::string& c) {
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(40, 30, 20).Shape();
+    const TopoDS_Shape cyl = BRepPrimAPI_MakeCylinder(10, 20).Shape();
+    const int side = facesOfType(cyl, GeomAbs_Cylinder)[0];
+    const TopoDS_Shape holed = firstSolid(BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(20, 15, -5), gp_Dir(0, 0, 1)), 4, 30).Shape()).Shape());
+    const int top = faceWhere(box, 0, 0, 1), px = faceWhere(box, 1, 0, 0);
+    // D profile: half disc r 10 on a 20 wide, 10 deep rectangle
+    auto dprism = [] {
+        BRepBuilderAPI_MakeWire w;
+        w.Add(BRepBuilderAPI_MakeEdge(gp_Pnt(0, 10, 0), gp_Pnt(-10, 10, 0)).Edge());
+        w.Add(BRepBuilderAPI_MakeEdge(gp_Pnt(-10, 10, 0), gp_Pnt(-10, -10, 0)).Edge());
+        w.Add(BRepBuilderAPI_MakeEdge(gp_Pnt(-10, -10, 0), gp_Pnt(0, -10, 0)).Edge());
+        w.Add(BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(0, -1, 0)), 10), gp_Pnt(0, -10, 0), gp_Pnt(0, 10, 0)).Edge());
+        return firstSolid(BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(w.Wire(), Standard_True).Face(), gp_Vec(0, 0, 20)).Shape());
+    };
+    auto num = [&] { return std::stod(c.substr(c.find(':') + 1)); };
+    auto is = [&](const char* p) { return c.rfind(p, 0) == 0; };
+    if (is("dc1:")) draftG5b(c, cyl, {side}, num(), 0, gp_Dir(0, 0, 1), true);
+    else if (is("dc2:")) draftG5b(c, cyl, {side}, num(), 10);
+    else if (is("dc3:")) draftG5b(c, cyl, {side}, num(), 0, gp_Dir(0, std::sin(10 * M_PI / 180), std::cos(10 * M_PI / 180)));
+    else if (is("dc4:")) draftG5b(c, holed, facesOfType(holed, GeomAbs_Cylinder), num(), 0, gp_Dir(0, 0, 1), true);
+    else if (is("dc4n:")) draftG5b(c, holed, facesOfType(holed, GeomAbs_Cylinder), num(), 10);
+    else if (is("dc5")) {
+        const TopoDS_Shape r = roundedBox(false);
+        const std::vector<int> planes = sideFaces(r), cyls = facesOfType(r, GeomAbs_Cylinder);
+        std::printf("   rounded V=%.7f planes=%zu cyls=%zu\n", volume(r), planes.size(), cyls.size());
+        if (is("dc5a:")) draftG5b(c, r, both(planes, cyls), num(), 0);
+        else if (is("dc5a1:")) draftG5b(c, r, both(cyls, planes), num(), 0);
+        else if (is("dc5b:")) draftG5b(c, r, planes, num(), 0);
+        else if (is("dc5c:")) draftG5b(c, r, cyls, num(), 0);
+        else if (is("dc5d:")) draftG5b(c, r, {cyls[0]}, num(), 0);
+        else if (is("dc5e:")) draftG5b(c, r, {planes[0]}, num(), 0);
+    } else if (is("dc6")) {
+        const TopoDS_Shape d = dprism();
+        const std::vector<int> cy = facesOfType(d, GeomAbs_Cylinder);
+        std::printf("   dprism V=%.7f\n", volume(d));
+        if (is("dc6a:")) draftG5b(c, d, cy, num(), 0);
+        else if (is("dc6b:")) draftG5b(c, d, both(cy, sideFaces(d)), num(), 0);
+        else if (is("dc6c:")) draftG5b(c, d, sideFaces(d), num(), 0);
+    } else if (is("dc7cone:")) {
+        const TopoDS_Shape k = firstSolid(BRepPrimAPI_MakeCone(10, 5, 20).Shape());
+        draftG5b(c, k, facesOfType(k, GeomAbs_Cone), num(), 0);
+    } else if (is("dc7sphere:")) {
+        const TopoDS_Shape k = firstSolid(BRepPrimAPI_MakeSphere(10).Shape());
+        draftG5b(c, k, facesOfType(k, GeomAbs_Sphere), num(), 0);
+    } else if (is("dc8r:")) {  // r = 0.01
+        const TopoDS_Shape k = BRepPrimAPI_MakeCylinder(0.01, 20).Shape();
+        draftG5b(c, k, facesOfType(k, GeomAbs_Cylinder), num(), 0);
+    } else if (is("dc8end:")) {  // end radius = value
+        draftG5b(c, cyl, {side}, std::atan((10 - num()) / 20) * 180 / M_PI, 0);
+    } else if (is("dc8a:")) draftG5b(c, cyl, {side}, num(), 0);
+    else if (is("dc10:")) {
+        const TopoDS_Shape p = ngon(static_cast<int>(num()), 100, 20);
+        const TopoDS_Shape h = firstSolid(BRepAlgoAPI_Cut(p, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -5), gp_Dir(0, 0, 1)), 4, 30).Shape()).Shape());
+        std::printf("   input faces=%d\n", count(h, TopAbs_FACE));
+        draftG5b(c, h, facesOfType(h, GeomAbs_Cylinder), 5, 0);
+    } else if (is("rc1:")) recessG5b(c, box, {{top, num()}}, num() == 2);
+    else if (c == "rc2a") recessG5b(c, box, {{top, 2}, {px, 3}});
+    else if (c == "rc2b") recessG5b(c, box, {{top, 2}, {px, 2}});
+    else if (c == "rc3") {
+        std::vector<std::pair<int, double>> all;
+        for (int i = 1; i <= 6; ++i) all.push_back({i, 1});
+        recessG5b(c, box, all);
+    } else if (is("rc3big:")) {
+        std::vector<std::pair<int, double>> all;
+        for (int i = 1; i <= 6; ++i) all.push_back({i, num()});
+        recessG5b(c, box, all);
+    } else if (is("rc4:")) {
+        const TopoDS_Shape k = firstSolid(BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeBox(gp_Pnt(15, 10, 15), 10, 10, 5).Shape()).Shape());
+        recessG5b(c, k, {{faceWhere(k, 0, 0, 1), num()}});
+    } else if (c == "rc5cap") recessG5b(c, cyl, {{faceWhere(cyl, 0, 0, 1), 2}}, true);
+    else if (c == "rc5side") recessG5b(c, cyl, {{side, 2}});
+    else if (is("rc6:")) {
+        // step: x>20 is only 5 high; the step wall / floor pushed deeper than the material
+        const TopoDS_Shape st = firstSolid(BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeBox(gp_Pnt(20, 0, 5), gp_Pnt(40, 30, 20)).Shape()).Shape());
+        for (int i : facesOfType(st, GeomAbs_Plane)) {
+            GProp_GProps p;
+            BRepGProp::SurfaceProperties(faceAt(st, i), p);
+            const gp_Pnt m = p.CentreOfMass();
+            if (std::abs(m.Z() - 20) < 1e-6) recessG5b(c + " high top (neighbour step at z=5)", st, {{i, num()}});
+            if (std::abs(m.Z() - 5) < 1e-6) recessG5b(c + " low step face", st, {{i, num()}});
+        }
+    } else if (c == "rc6u") {
+        // U body: slot from above; the slot floor pushed down through the bottom
+        const TopoDS_Shape u = firstSolid(BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeBox(gp_Pnt(15, 0, 5), gp_Pnt(25, 30, 20)).Shape()).Shape());
+        for (int i : facesOfType(u, GeomAbs_Plane)) {
+            GProp_GProps p;
+            BRepGProp::SurfaceProperties(faceAt(u, i), p);
+            const gp_Pnt m = p.CentreOfMass();
+            if (std::abs(m.Z() - 5) < 1e-6) for (double d : {2.0, 7.0}) recessG5b("rc6u floor " + std::to_string(d), u, {{i, d}});
+            if (std::abs(m.X() - 15) < 1e-6) for (double d : {2.0, 20.0}) recessG5b("rc6u wall " + std::to_string(d), u, {{i, d}});
+        }
+    } else if (c == "rc7") {
+        BRepOffsetAPI_DraftAngle da(box);
+        for (int i : sideFaces(box)) da.Add(faceAt(box, i), gp_Dir(0, 0, 1), 5 * M_PI / 180, gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)));
+        da.Build();
+        const TopoDS_Shape k = firstSolid(da.Shape());
+        recessG5b(c, k, {{faceWhere(k, 0, 0, 1), 2}});
+    } else if (c == "rc8") {
+        const TopoDS_Shape r = roundedBox(true);
+        std::printf("   filleted V=%.7f\n", volume(r));
+        recessG5b(c, r, {{faceWhere(r, 0, 0, 1), 2}});
+    } else if (is("dc4w:")) {  // hole d8 at (35.5, 15): 0.5 mm of wall left
+        const TopoDS_Shape k = firstSolid(BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(35.5, 15, -5), gp_Dir(0, 0, 1)), 4, 30).Shape()).Shape());
+        draftG5b(c, k, facesOfType(k, GeomAbs_Cylinder), num(), 0);
+    } else if (is("dc4two:")) {  // two holes d8 with a 0.5 mm web, both drafted
+        TopoDS_Shape k = firstSolid(BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(15, 15, -5), gp_Dir(0, 0, 1)), 4, 30).Shape()).Shape());
+        k = firstSolid(BRepAlgoAPI_Cut(k, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(23.5, 15, -5), gp_Dir(0, 0, 1)), 4, 30).Shape()).Shape());
+        draftG5b(c, k, facesOfType(k, GeomAbs_Cylinder), num(), 0);
+    } else if (is("rc11side:")) {  // horizontal through hole d2 at z=17 below the top face
+        const TopoDS_Shape k = firstSolid(BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(-5, 15, 17), gp_Dir(1, 0, 0)), 1, 50).Shape()).Shape());
+        recessG5b(c, k, {{faceWhere(k, 0, 0, 1), num()}});
+    } else if (is("rc11void:")) {  // blind pocket from the bottom, floor at z=17
+        const TopoDS_Shape k = firstSolid(BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeBox(gp_Pnt(15, 10, 0), 10, 10, 17).Shape()).Shape());
+        recessG5b(c, k, {{faceWhere(k, 0, 0, 1), num()}});
+    } else if (is("rc10:")) {
+        const TopoDS_Shape p = ngon(static_cast<int>(num()) - 2, 100, 20);
+        recessG5b(c, p, {{faceWhere(p, 0, 0, 1), 2}});
+    }
+}
+
 int main(int argc, char** argv) {
+    if (argc > 3 && std::string(argv[1]) == "--g5b" && std::string(argv[2]) == "--g5b-case") {
+        g5b(argv[3]);
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--g5a") {
         g5a(argc > 3 && std::string(argv[2]) == "--g5a-case" ? argv[3] : "");
         return 0;

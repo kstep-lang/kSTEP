@@ -762,7 +762,7 @@ object OcctBridge {
     ): Long
 
     /**
-     * Drafts the planar faces `faces` by `angleDegrees` (`BRepOffsetAPI_DraftAngle`) about the neutral plane through
+     * Drafts the planar faces (and cylindrical faces parallel to the pull direction, ADR-0112) `faces` by `angleDegrees` (`BRepOffsetAPI_DraftAngle`) about the neutral plane through
      * (`ox`, `oy`, `oz`) perpendicular to the pull direction (`nx`, `ny`, `nz`). A positive angle narrows the
      * material along the pull direction. For the edge history see [nativeDraftShapeTracked].
      */
@@ -786,6 +786,23 @@ object OcctBridge {
         handle: Long,
         faces: IntArray,
         distance: Double,
+    ): Long
+
+    /**
+     * Pushes the planar faces `faces` inward by `depth` > 0 (ADR-0112), the counterpart of [nativeThickenShape].
+     */
+    external fun nativeRecessShape(
+        handle: Long,
+        faces: IntArray,
+        depth: Double,
+    ): Long
+
+    /** [nativeRecessShape] plus the one-to-one edge history of ADR-0109 in `outHistory[0]`. */
+    external fun nativeRecessShapeTracked(
+        handle: Long,
+        faces: IntArray,
+        depth: Double,
+        outHistory: Array<IntArray?>,
     ): Long
 
     /**

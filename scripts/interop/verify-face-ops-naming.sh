@@ -3,6 +3,7 @@
 # below build/interop/face-ops-naming/.
 #   --spike     build and run the OCCT history spike (scripts/interop/spike_face_ops_history.cpp --g3-naming)
 #   --spike-g5a the Welle-G5a measurements (ADR-0111): rotated and open pockets
+#   --spike-g5b the Welle-G5b measurements (ADR-0112): draft of curved faces and recess, one process per case
 #   --baseline  export every export-*.kstep.kts of a master worktree with that CLI and with this tree and compare the STEP
 #               files (time stamp normalised): existing behaviour must be byte-identical. BASE_REF (default 3e2d7b5).
 # Prerequisites: OpenCascade (Homebrew); for --baseline also installDist of kstep-cli.
@@ -22,6 +23,20 @@ case "${1:-}" in
           ./spike_face_ops_history --g5a --g5a-case "$c" || echo "CRASH $c (exit $?)"
         done | tee spike-g5a-tiny.txt
       fi)
+    ;;
+  --spike-g5b)
+    # Every case in its own process: several of these inputs are exactly the ones that may crash OCCT.
+    (cd "$OUT" && c++ -std=c++17 -I"$P/include/opencascade" -L"$P/lib" -Wl,-rpath,"$P/lib" \
+      "$ROOT/scripts/interop/spike_face_ops_history.cpp" -o spike_face_ops_history \
+      -lTKDESTEP -lTKXSBase -lTKernel -lTKMath -lTKBRep -lTKTopAlgo -lTKPrim -lTKBO -lTKGeomBase -lTKG3d -lTKGeomAlgo \
+      -lTKShHealing -lTKOffset -lTKFillet
+      for c in dc1:5 dc1:-5 dc1:30 dc1:26.5 dc1:44 dc2:5 dc2:-5 dc3:5 dc3:-5 dc4:5 dc4:-5 dc4:44 dc4n:5 dc4n:-5 dc4w:-1 dc4w:-5 dc4two:-1 dc4two:-5 \
+        dc5a:5 dc5a:-5 dc5a1:5 dc5b:5 dc5c:5 dc5d:5 dc5e:5 dc6a:5 dc6a:-5 dc6b:5 dc6c:5 dc7cone:5 dc7sphere:5 \
+        dc8r:0.02 dc8r:0.001 dc8r:0.0286 dc8r:0.05 dc8end:1e-3 dc8end:1e-6 dc8end:0 dc8a:1e-3 dc10:50 dc10:197 \
+        rc1:2 rc1:19 rc1:19.999 rc1:19.9999999 rc1:20 rc1:25 rc1:1e-3 rc1:1e-7 rc2a rc2b rc3 rc3big:14.999 rc3big:15 rc3big:16 \
+        rc4:2 rc4:5 rc4:6 rc4:21 rc5cap rc5side rc6:3 rc6:10 rc6:17 rc6u rc11side:2 rc11side:5 rc11void:2 rc11void:5 rc7 rc8 rc10:200 rc10:400; do
+        ./spike_face_ops_history --g5b --g5b-case "$c" || echo "CRASH $c (exit $?)"
+      done 2>&1 | tee spike-g5b.txt)
     ;;
   --baseline)
     BASE_REF="${BASE_REF:-3e2d7b5}"
@@ -46,7 +61,7 @@ case "${1:-}" in
     exit $FAIL
     ;;
   *)
-    echo "usage: $0 --spike | --spike-g5a | --baseline" >&2
+    echo "usage: $0 --spike | --spike-g5a | --spike-g5b | --baseline" >&2
     exit 2
     ;;
 esac

@@ -9,6 +9,8 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Draft of cylindrical faces whose axis is parallel to the pull direction (convex mantles and hole walls), with refusal of radii near zero, incomplete tangent chains and too little clearance. See ADR-0112.
+* `recess` (`OcctKernel.recess`, `RecessFeature`): push planar faces inward, keeping the topology; edges are followed one-to-one. See ADR-0112.
 * Rotated pocket rectangles (`PocketProfile.Rectangle.rotationDegrees`) and open pockets over the face boundary (`PocketBoundary.OPEN`, `PocketFeature.boundary`), including persistent names for open pockets where unambiguous (no `RIM_EXIT`). See ADR-0111.
 * Persistent names for the offset copy of a shell in either direction (`ShellOffsetEdges`, `ShellOffsetFaces`, role `GeneratedRole.OFFSET`), above all the new outer skin of an OUTWARD shell. See ADR-0110.
 * Persistent names for multi-body sweeps (`OcctKernel.extrudeRegionsNamed`, `OcctKernel.revolveRegionsNamed`, `MultiRegionVertex`, `MultiRegionEdge`) and sketch names on sketches with several contours. See ADR-0110.

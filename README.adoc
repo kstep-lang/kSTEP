@@ -70,7 +70,7 @@ link:CHANGELOG.adoc[CHANGELOG]. What is in place:
   tool (`export`, `import`, `render`, `asciidoc`, `mcp`) and an MCP server.
 * Optional geometry: an OpenCascade (OCCT) bridge (primitives, booleans, holes,
   fillet/chamfer, mirror, uniform scale, shell, pocket or hole from a face, draft,
-  thickening, edge/face/vertex selection, persistent edge names including the inner
+  thickening and recess, edge/face/vertex selection, persistent edge names including the inner
   wall of an INWARD shell, a feature history with undo/redo), a PlaneGCS sketch
   solver, placed assemblies, colours (with transparency, also on edges and per placed occurrence) and layers
   in export and import, and headless preview rendering. Both native bridges need
@@ -304,7 +304,7 @@ layers in the export.
 | link:docs/usage-sketches.adoc[Usage: sketches] | Sketches and edge selection.
 | link:docs/usage-naming.adoc[Usage: naming] | Persistent edge naming (including the inner wall of a shell), undo/redo.
 | link:docs/usage-mirror-scale-shell.adoc[Usage: mirror, scale, shell] | Mirror, scale, face and vertex selection, shell,
-pocket, draft, thicken.
+pocket, draft, thicken, recess.
 | link:docs/usage-import.adoc[Usage: import] | Reading a STEP file back.
 | link:docs/roadmap.adoc[Roadmap] | V1 scope and open points.
 | link:CHANGELOG.adoc[CHANGELOG] | Release history.

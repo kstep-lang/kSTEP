@@ -101,8 +101,10 @@ class OcctDraftFeatureTest :
                 }
                 OcctKernel.makeCylinder(10.0, 20.0).use { c ->
                     val wall = c.faces.first { it.kind == FaceKind.CYLINDER }.index
-                    shouldThrow<IllegalArgumentException> { OcctKernel.draft(c, listOf(wall), 5.0, pullZ) }
-                        .message!! shouldContain "planar"
+                    // ADR-0112: a cylinder is drafted only when its axis is parallel to the pull direction.
+                    val across = NeutralPlane(Point3(0.0, 0.0, 0.0), Direction3.X)
+                    shouldThrow<IllegalArgumentException> { OcctKernel.draft(c, listOf(wall), 5.0, across) }
+                        .message!! shouldContain "parallel"
                 }
             }
 

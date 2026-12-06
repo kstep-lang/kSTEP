@@ -95,6 +95,8 @@
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
+#include <gp_Pnt2d.hxx>
+#include <Geom2d_Curve.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <IFSelect_ReturnStatus.hxx>
@@ -6963,6 +6965,11 @@ constexpr int kMaxDraftInputFaces = 200;       // draft of 48 faces: 33 ms; 64 f
 constexpr int kMaxDraftFaces = 64;
 constexpr int kMaxThickenInputFaces = 200;     // offset-on-face of a 200-face prism: 129 ms, of a 400-face prism 407 ms
 constexpr int kMaxThickenFaces = 64;
+// Welle G5b (ADR-0112): recess (inward offset) and draft of cylindrical faces.
+constexpr int kMaxRecessInputFaces = 200;      // offset + checks of a 200-face prism: ~0.35 s, of a 400-face prism ~1.1 s
+constexpr int kMaxRecessFaces = 64;
+constexpr double kMinCylinderRadius = 1e-3;    // smallest radius a drafted cylinder may reach (conservative bound)
+constexpr double kAxisParallelTolerance = 1e-9;
 constexpr double kMinDraftAngleDeg = 1e-3;
 constexpr double kMaxDraftAngleDeg = 45.0;     // exclusive
 constexpr int kPocketBlind = 0;
@@ -7612,6 +7619,163 @@ static const char* q2DraftStatusName(Draft_ErrorStatus s) {
     return "Unknown";
 }
 
+// ---- Welle G5b (ADR-0112) helpers. All run under g_mutex. ----
+/** Outward unit normal of a planar face. */
+static gp_Dir g5bOutwardNormal(const TopoDS_Face& face, const BRepAdaptor_Surface& surface) {
+    gp_Dir n = surface.Plane().Axis().Direction();
+    if (!surface.Plane().Direct()) n.Reverse();
+    if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+    return n;
+}
+
+/** Largest absolute signed distance, along `dir` from `origin`, of the corners of the bounding box of `shape`. */
+static void g5bProjection(const TopoDS_Shape& shape, const gp_Pnt& origin, const gp_Dir& dir, double& lo, double& hi) {
+    Bnd_Box b;
+    BRepBndLib::AddOptimal(shape, b, Standard_False, Standard_False);
+    lo = 0.0;
+    hi = 0.0;
+    if (b.IsVoid()) return;
+    double x0, y0, z0, x1, y1, z1;
+    b.Get(x0, y0, z0, x1, y1, z1);
+    lo = 1e300;
+    hi = -1e300;
+    for (double cx : {x0, x1}) for (double cy : {y0, y1}) for (double cz : {z0, z1}) {
+        const double pr = dir.X() * (cx - origin.X()) + dir.Y() * (cy - origin.Y()) + dir.Z() * (cz - origin.Z());
+        lo = std::min(lo, pr);
+        hi = std::max(hi, pr);
+    }
+}
+
+static bool g5bShareVertex(const TopoDS_Shape& a, const TopoDS_Shape& b) {
+    TopTools_IndexedMapOfShape va;
+    TopExp::MapShapes(a, TopAbs_VERTEX, va);
+    for (TopExp_Explorer ex(b, TopAbs_VERTEX); ex.More(); ex.Next()) {
+        if (va.Contains(ex.Current())) return true;
+    }
+    return false;
+}
+
+/** Whether the boxes of `a` and `b` are further apart than `distance`. */
+static bool g5bBoxesApart(const TopoDS_Shape& a, const TopoDS_Shape& b, double distance) {
+    Bnd_Box ba, bb;
+    BRepBndLib::Add(a, ba, Standard_False);
+    BRepBndLib::Add(b, bb, Standard_False);
+    if (ba.IsVoid() || bb.IsVoid()) return false;
+    ba.Enlarge(distance);
+    return ba.IsOut(bb);
+}
+
+/** Unit surface normal of `face` at the parameter `t` of `edge`; false if it cannot be evaluated. */
+static bool g5bNormalOnEdge(const TopoDS_Edge& edge, const TopoDS_Face& face, double fraction, gp_Vec& normal) {
+    double first = 0.0, last = 0.0;
+    const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+    if (curve.IsNull()) return false;
+    const gp_Pnt2d uv = curve->Value(first + (last - first) * fraction);
+    BRepAdaptor_Surface surface(face);
+    gp_Pnt point;
+    gp_Vec du, dv;
+    surface.D1(uv.X(), uv.Y(), point, du, dv);
+    normal = du.Crossed(dv);
+    if (!(normal.Magnitude() > 1e-12)) return false;
+    normal.Normalize();
+    return true;
+}
+
+/** Whether the two different faces on `edge` are tangent (G1) along it. An edge that cannot be evaluated counts as tangent. */
+static bool g5bTangentAlong(const TopoDS_Edge& edge, const TopoDS_Face& a, const TopoDS_Face& b) {
+    for (double fraction : {0.25, 0.5, 0.75}) {
+        gp_Vec na, nb;
+        if (!g5bNormalOnEdge(edge, a, fraction, na) || !g5bNormalOnEdge(edge, b, fraction, nb)) return true;
+        if (na.Crossed(nb).Magnitude() > 1e-4) return false;
+    }
+    return true;
+}
+
+/**
+ * OCCT drafts the whole tangent chain of a selected face, whatever was selected (spike DC5). Returns the 0-based
+ * indices of the faces tangentially connected to the selection that are not part of it.
+ */
+static std::vector<int> g5bMissingTangentFaces(const TopoDS_Shape& shape, const TopTools_IndexedMapOfShape& faces, const std::vector<jint>& selected) {
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    std::vector<char> inChain(faces.Extent(), 0), chosen(faces.Extent(), 0);
+    std::vector<int> queue;
+    for (jint i : selected) {
+        inChain[i] = 1;
+        chosen[i] = 1;
+        queue.push_back(i);
+    }
+    for (size_t head = 0; head < queue.size(); ++head) {
+        const TopoDS_Face face = TopoDS::Face(faces(queue[head] + 1));
+        for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
+            const TopoDS_Edge edge = TopoDS::Edge(ex.Current());
+            if (BRep_Tool::Degenerated(edge) || !edgeFaces.Contains(edge)) continue;
+            for (TopTools_ListIteratorOfListOfShape it(edgeFaces.FindFromKey(edge)); it.More(); it.Next()) {
+                const int other = faces.FindIndex(it.Value()) - 1;
+                if (other < 0 || other == queue[head] || inChain[other]) continue;
+                if (g5bTangentAlong(edge, face, TopoDS::Face(faces(other + 1)))) {
+                    inChain[other] = 1;
+                    queue.push_back(other);
+                }
+            }
+        }
+    }
+    std::vector<int> missing;
+    for (int i = 0; i < faces.Extent(); ++i) {
+        if (inChain[i] && !chosen[i]) missing.push_back(i);
+    }
+    return missing;
+}
+
+/**
+ * Draft of curved faces: a drafted face moves by at most `delta` = h * tan(angle). Two faces that share no vertex must
+ * be further apart than they can move together, or the drafted body may intersect itself without any OCCT check
+ * noticing (spikes dc4w, dc4two). Returns a message for the first violation.
+ */
+static std::string g5bDraftClearance(const TopTools_IndexedMapOfShape& faces, const std::vector<jint>& selected, const gp_Pnt& origin,
+                                     const gp_Dir& pull, double tangent) {
+    std::vector<double> delta(faces.Extent(), 0.0);
+    for (jint i : selected) {
+        double lo, hi;
+        g5bProjection(faces(i + 1), origin, pull, lo, hi);
+        delta[i] = std::max(std::abs(lo), std::abs(hi)) * tangent;
+    }
+    for (jint i : selected) {
+        const TopoDS_Shape& face = faces(i + 1);
+        for (int j = 0; j < faces.Extent(); ++j) {
+            if (j == i) continue;
+            const TopoDS_Shape& other = faces(j + 1);
+            const double needed = delta[i] + delta[j] + kMinCylinderRadius;
+            if (g5bBoxesApart(face, other, needed) || g5bShareVertex(face, other)) continue;
+            BRepExtrema_DistShapeShape distance(face, other);
+            if (!distance.IsDone() || !(distance.Value() > needed)) {
+                return "draft would move face " + std::to_string(i) + " too close to face " + std::to_string(j) +
+                       " (they need a clearance of more than " + std::to_string(needed) + ")";
+            }
+        }
+    }
+    return std::string();
+}
+
+/**
+ * Recess: nothing but the faces around face i may lie within `depth` below it. A body thinner than `depth`, a hole,
+ * cavity or step under the face is refused before OCCT sees it (spikes rc1, rc3big, rc6, rc11).
+ */
+static std::string g5bRecessReach(const TopTools_IndexedMapOfShape& faces, const std::vector<jint>& selected, const std::vector<TopoDS_Shape>& slabs) {
+    for (size_t s = 0; s < selected.size(); ++s) {
+        const TopoDS_Shape& face = faces(selected[s] + 1);
+        for (int j = 0; j < faces.Extent(); ++j) {
+            const TopoDS_Shape& other = faces(j + 1);
+            if (j == selected[s] || g5bBoxesApart(slabs[s], other, 1e-6) || g5bShareVertex(face, other)) continue;
+            BRepExtrema_DistShapeShape distance(slabs[s], other);
+            if (!distance.IsDone() || !(distance.Value() > 1e-6)) {
+                return "recess depth reaches through the body or into face " + std::to_string(j) + " below face " + std::to_string(selected[s]);
+            }
+        }
+    }
+    return std::string();
+}
+
 static jlong draftShapeImpl(
     JNIEnv* env, jlong handle, jintArray faces, jdouble angleDeg, jdouble ox, jdouble oy, jdouble oz, jdouble nx,
     jdouble ny, jdouble nz, const char* fn, jobjectArray outHistory) {
@@ -7661,11 +7825,37 @@ static jlong draftShapeImpl(
                 } else if (allFaces.Extent() > kMaxDraftInputFaces) {
                     failOp(fail, "java/lang/IllegalArgumentException", name + ": shape has " + std::to_string(allFaces.Extent()) + " faces, more than " + std::to_string(kMaxDraftInputFaces));
                 }
+                bool curved = false;
                 for (size_t i = 0; i < idx.size() && fail.cls == nullptr; ++i) {
                     if (idx[i] >= allFaces.Extent()) {
                         failOp(fail, "java/lang/IllegalArgumentException", name + ": face index " + std::to_string(idx[i]) + " is out of range 0.." + std::to_string(allFaces.Extent() - 1));
-                    } else if (BRepAdaptor_Surface(TopoDS::Face(allFaces(idx[i] + 1))).GetType() != GeomAbs_Plane) {
-                        failOp(fail, "java/lang/IllegalArgumentException", name + ": face " + std::to_string(idx[i]) + " must be planar (draft supports planar faces only, ADR-0040)");
+                        break;
+                    }
+                    const TopoDS_Face face = TopoDS::Face(allFaces(idx[i] + 1));
+                    BRepAdaptor_Surface surface(face);
+                    if (surface.GetType() == GeomAbs_Plane) continue;
+                    const gp_Dir pull(nx / len, ny / len, nz / len);
+                    if (surface.GetType() != GeomAbs_Cylinder || !(std::abs(surface.Cylinder().Axis().Direction().Dot(pull)) >= 1.0 - kAxisParallelTolerance)) {
+                        failOp(fail, "java/lang/IllegalArgumentException", name + ": draft supports planar faces and cylindrical faces whose axis is parallel to the pull direction (ADR-0112); face " + std::to_string(idx[i]) + " is " + (surface.GetType() == GeomAbs_Cylinder ? "a cylinder with another axis" : "neither"));
+                        break;
+                    }
+                    curved = true;
+                    double lo, hi;
+                    g5bProjection(face, gp_Pnt(ox, oy, oz), pull, lo, hi);
+                    const double reach = std::max(std::abs(lo), std::abs(hi)) * std::tan(std::abs(angleDeg) * M_PI / 180.0);
+                    if (!(reach < surface.Cylinder().Radius() - kMinCylinderRadius)) {
+                        failOp(fail, "java/lang/IllegalArgumentException", name + ": draft would shrink cylinder face " + std::to_string(idx[i]) + " to a radius below 1e-3");
+                    }
+                }
+                if (fail.cls == nullptr && curved) {
+                    const std::vector<int> missing = g5bMissingTangentFaces(*shape, allFaces, idx);
+                    if (!missing.empty()) {
+                        std::string list;
+                        for (size_t k = 0; k < missing.size() && k < 16; ++k) list += (k ? ", " : "") + std::to_string(missing[k]);
+                        failOp(fail, "java/lang/IllegalArgumentException", name + ": tangential neighbour faces must be drafted too: " + list);
+                    } else {
+                        const std::string violation = g5bDraftClearance(allFaces, idx, gp_Pnt(ox, oy, oz), gp_Dir(nx / len, ny / len, nz / len), std::tan(std::abs(angleDeg) * M_PI / 180.0));
+                        if (!violation.empty()) failOp(fail, "java/lang/IllegalArgumentException", name + ": " + violation);
                     }
                 }
                 if (fail.cls == nullptr) {
@@ -7729,6 +7919,21 @@ static jlong draftShapeImpl(
                                     failOp(fail, "java/lang/IllegalArgumentException", name + ": result must stay within +/-" + std::to_string(kMaxAbsCoordinate));
                                 } else if (!(std::abs(v1 - v0) > 1e-12 * v0)) {
                                     failOp(fail, "java/lang/IllegalStateException", name + ": the draft did not change the body");
+                                } else if (curved && !BRepAlgoAPI_Check(result, Standard_True, Standard_True).IsValid()) {
+                                    failOp(fail, "java/lang/IllegalStateException", name + ": draft result intersects itself");
+                                } else if (curved && !(std::abs(v1 - v0) <= [&] {
+                                               // ADR-0112: at most twice (drafted area * largest movement).
+                                               double bound = 1e-6;
+                                               for (jint i : idx) {
+                                                   GProp_GProps area;
+                                                   BRepGProp::SurfaceProperties(allFaces(i + 1), area);
+                                                   double flo, fhi;
+                                                   g5bProjection(allFaces(i + 1), origin, pull, flo, fhi);
+                                                   bound += 2.0 * area.Mass() * std::max(std::abs(flo), std::abs(fhi)) * std::tan(std::abs(radians));
+                                               }
+                                               return bound;
+                                           }())) {
+                                    failOp(fail, "java/lang/IllegalStateException", name + ": implausible volume change of the draft");
                                 } else {
                                     // Sign: a positive angle narrows the material along the pull direction (ADR-0040, D1).
                                     const double tol = 1e-9 * scale;
@@ -7792,13 +7997,15 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeDraftShapeTracked(
     return draftShapeImpl(env, handle, faces, angleDeg, ox, oy, oz, nx, ny, nz, "nativeDraftShapeTracked", outHistory);
 }
 
-static jlong thickenShapeImpl(
-    JNIEnv* env, jlong handle, jintArray faces, jdouble distance, const char* fn, jobjectArray outHistory) {
+// thicken (inward == false, ADR-0040) and recess (inward == true, ADR-0112). `distance` is the positive magnitude.
+static jlong offsetFacesImpl(
+    JNIEnv* env, jlong handle, jintArray faces, jdouble distance, bool inward, const char* fn, jobjectArray outHistory) {
     const std::string name(fn);
     std::vector<jint> idx;
-    if (!q2ReadFaces(env, faces, kMaxThickenFaces, name, idx)) return 0;
+    if (!q2ReadFaces(env, faces, inward ? kMaxRecessFaces : kMaxThickenFaces, name, idx)) return 0;
+    const int maxInputFaces = inward ? kMaxRecessInputFaces : kMaxThickenInputFaces;
     if (!std::isfinite(distance) || distance < kMinDimension || distance > kMaxDimension) {
-        throwJava(env, "java/lang/IllegalArgumentException", name + ": distance must be finite within [" + std::to_string(kMinDimension) + ", " + std::to_string(kMaxDimension) + "], got " + std::to_string(distance));
+        throwJava(env, "java/lang/IllegalArgumentException", name + (inward ? ": depth" : ": distance") + " must be finite within [" + std::to_string(kMinDimension) + ", " + std::to_string(kMaxDimension) + "], got " + std::to_string(distance));
         return 0;
     }
     {
@@ -7826,14 +8033,39 @@ static jlong thickenShapeImpl(
                 TopExp::MapShapes(*shape, TopAbs_FACE, allFaces);
                 if (countSolids(*shape) != 1 || countShells(*shape) != 1) {
                     failOp(fail, "java/lang/IllegalArgumentException", name + ": needs exactly one solid with one shell");
-                } else if (allFaces.Extent() > kMaxThickenInputFaces) {
-                    failOp(fail, "java/lang/IllegalArgumentException", name + ": shape has " + std::to_string(allFaces.Extent()) + " faces, more than " + std::to_string(kMaxThickenInputFaces));
+                } else if (allFaces.Extent() > maxInputFaces) {
+                    failOp(fail, "java/lang/IllegalArgumentException", name + ": shape has " + std::to_string(allFaces.Extent()) + " faces, more than " + std::to_string(maxInputFaces));
                 }
                 for (size_t i = 0; i < idx.size() && fail.cls == nullptr; ++i) {
                     if (idx[i] >= allFaces.Extent()) {
                         failOp(fail, "java/lang/IllegalArgumentException", name + ": face index " + std::to_string(idx[i]) + " is out of range 0.." + std::to_string(allFaces.Extent() - 1));
                     } else if (BRepAdaptor_Surface(TopoDS::Face(allFaces(idx[i] + 1))).GetType() != GeomAbs_Plane) {
-                        failOp(fail, "java/lang/IllegalArgumentException", name + ": face " + std::to_string(idx[i]) + " must be planar (thicken supports planar faces only, ADR-0040)");
+                        failOp(fail, "java/lang/IllegalArgumentException", name + ": face " + std::to_string(idx[i]) + (inward ? " must be planar (recess supports planar faces only, ADR-0112)" : " must be planar (thicken supports planar faces only, ADR-0040)"));
+                    }
+                }
+                // Recess only: the volume below each selected face, and the check that nothing else lies in it.
+                std::vector<TopoDS_Shape> slabs;
+                if (fail.cls == nullptr && inward) {
+                    Bnd_Box all;
+                    BRepBndLib::AddOptimal(*shape, all, Standard_False, Standard_False);
+                    double x0, y0, z0, x1, y1, z1;
+                    all.Get(x0, y0, z0, x1, y1, z1);
+                    const double margin = std::max(1e-3, 1e-3 * std::sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0)));
+                    for (jint i : idx) {
+                        const TopoDS_Face face = TopoDS::Face(allFaces(i + 1));
+                        BRepAdaptor_Surface surface(face);
+                        const gp_Dir normal = g5bOutwardNormal(face, surface);
+                        double lo, hi;
+                        g5bProjection(*shape, surface.Plane().Location(), normal, lo, hi);
+                        if (!(distance < -lo - margin)) {
+                            failOp(fail, "java/lang/IllegalArgumentException", name + ": recess depth reaches through the body (face " + std::to_string(i) + ")");
+                            break;
+                        }
+                        slabs.push_back(BRepPrimAPI_MakePrism(face, gp_Vec(normal) * -distance).Shape());
+                    }
+                    if (fail.cls == nullptr) {
+                        const std::string violation = g5bRecessReach(allFaces, idx, slabs);
+                        if (!violation.empty()) failOp(fail, "java/lang/IllegalArgumentException", name + ": " + violation);
                     }
                 }
                 if (fail.cls == nullptr) {
@@ -7845,7 +8077,7 @@ static jlong thickenShapeImpl(
                     offset.Initialize(
                         *shape, 0.0, Precision::Confusion(), BRepOffset_Skin, Standard_True, Standard_False,
                         GeomAbs_Intersection, Standard_False);
-                    for (jint i : idx) offset.SetOffsetOnFace(TopoDS::Face(allFaces(i + 1)), distance);
+                    for (jint i : idx) offset.SetOffsetOnFace(TopoDS::Face(allFaces(i + 1)), inward ? -distance : distance);
                     offset.MakeOffsetShape();
                     if (!offset.IsDone()) {
                         failOp(fail, "java/lang/IllegalStateException", name + ": OCCT could not offset the faces (IsDone() is false)");
@@ -7871,8 +8103,46 @@ static jlong thickenShapeImpl(
                                 failOp(fail, "java/lang/IllegalStateException", name + ": the result failed OCCT's own validity check");
                             } else if (!inBounds) {
                                 failOp(fail, "java/lang/IllegalArgumentException", name + ": result must stay within +/-" + std::to_string(kMaxAbsCoordinate));
-                            } else if (!(grown > 1e-12 * v0) || grown > total.Mass() * distance * (1.0 + 1e-3) + 1e-6) {
+                            } else if (!inward && (!(grown > 1e-12 * v0) || grown > total.Mass() * distance * (1.0 + 1e-3) + 1e-6)) {
                                 failOp(fail, "java/lang/IllegalStateException", name + ": implausible volume change " + std::to_string(grown) + " (outward offset expected, at most area * distance)");
+                            } else if (inward) {
+                                // ADR-0112: recess only removes material, keeps the topology and clears the whole slab.
+                                const double removed = -grown;
+                                const double tolerance = 1e-9 * v0 + 1e-9;
+                                bool sameTopology = true;
+                                for (TopAbs_ShapeEnum kind : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
+                                    TopTools_IndexedMapOfShape in, out;
+                                    TopExp::MapShapes(*shape, kind, in);
+                                    TopExp::MapShapes(result, kind, out);
+                                    sameTopology = sameTopology && in.Extent() == out.Extent();
+                                }
+                                if (!(after.Mass() > 0.0) || !(removed > 1e-12 * v0) || removed > total.Mass() * distance * (1.0 + 1e-3) + 1e-6) {
+                                    failOp(fail, "java/lang/IllegalStateException", name + ": implausible volume change " + std::to_string(grown) + " (inward offset expected, at most area * depth)");
+                                } else if (!sameTopology) {
+                                    failOp(fail, "java/lang/IllegalStateException", name + ": the recess would change the topology of the body (a face, edge or vertex appears or vanishes)");
+                                } else if (!BRepAlgoAPI_Check(result, Standard_True, Standard_True).IsValid()) {
+                                    failOp(fail, "java/lang/IllegalStateException", name + ": recess result intersects itself");
+                                } else {
+                                    BRepAlgoAPI_Cut added(result, *shape);
+                                    GProp_GProps addedProps;
+                                    if (added.IsDone()) BRepGProp::VolumeProperties(added.Shape(), addedProps);
+                                    if (!added.IsDone() || !(std::abs(addedProps.Mass()) <= tolerance)) {
+                                        failOp(fail, "java/lang/IllegalStateException", name + ": the recess would add material");
+                                    } else {
+                                        TopTools_ListOfShape arguments, tools;
+                                        arguments.Append(result);
+                                        for (const TopoDS_Shape& slab : slabs) tools.Append(slab);
+                                        BRepAlgoAPI_Common left;
+                                        left.SetArguments(arguments);
+                                        left.SetTools(tools);
+                                        left.Build();
+                                        GProp_GProps leftProps;
+                                        if (left.IsDone()) BRepGProp::VolumeProperties(left.Shape(), leftProps);
+                                        if (!left.IsDone() || !(std::abs(leftProps.Mass()) <= tolerance)) {
+                                            failOp(fail, "java/lang/IllegalStateException", name + ": material remains within the depth below a recessed face");
+                                        }
+                                    }
+                                }
                             }
                             if (fail.cls == nullptr && outHistory != nullptr) {
                                 // ADR-0109 (spike TG1): the offset reports edge images through Generated().
@@ -7917,14 +8187,27 @@ static jlong thickenShapeImpl(
 JNIEXPORT jlong JNICALL
 Java_dev_kstep_geometry_occt_OcctBridge_nativeThickenShape(
     JNIEnv* env, jobject /*self*/, jlong handle, jintArray faces, jdouble distance) {
-    return thickenShapeImpl(env, handle, faces, distance, "nativeThickenShape", nullptr);
+    return offsetFacesImpl(env, handle, faces, distance, false, "nativeThickenShape", nullptr);
 }
 
 JNIEXPORT jlong JNICALL
 Java_dev_kstep_geometry_occt_OcctBridge_nativeThickenShapeTracked(
     JNIEnv* env, jobject /*self*/, jlong handle, jintArray faces, jdouble distance, jobjectArray outHistory) {
     if (!checkHistoryHolder(env, outHistory, "nativeThickenShapeTracked")) return 0;
-    return thickenShapeImpl(env, handle, faces, distance, "nativeThickenShapeTracked", outHistory);
+    return offsetFacesImpl(env, handle, faces, distance, false, "nativeThickenShapeTracked", outHistory);
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeRecessShape(
+    JNIEnv* env, jobject /*self*/, jlong handle, jintArray faces, jdouble depth) {
+    return offsetFacesImpl(env, handle, faces, depth, true, "nativeRecessShape", nullptr);
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeRecessShapeTracked(
+    JNIEnv* env, jobject /*self*/, jlong handle, jintArray faces, jdouble depth, jobjectArray outHistory) {
+    if (!checkHistoryHolder(env, outHistory, "nativeRecessShapeTracked")) return 0;
+    return offsetFacesImpl(env, handle, faces, depth, true, "nativeRecessShapeTracked", outHistory);
 }
 
 }  // extern "C"

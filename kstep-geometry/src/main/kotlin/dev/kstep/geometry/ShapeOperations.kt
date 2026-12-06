@@ -74,7 +74,7 @@ fun pocket(
 ): OcctShape = OcctKernel.pocket(shape, face, profile, PocketDepth.Blind(depth), boundary)
 
 /**
- * A drafted copy of [shape]: the planar faces [faces] select lean by [angleDegrees] about [neutralPlane]; positive
+ * A drafted copy of [shape]: the planar or pull-parallel cylindrical faces (ADR-0112) [faces] select lean by [angleDegrees] about [neutralPlane]; positive
  * narrows the material along the pull direction. See [OcctKernel.draft] and ADR-0040.
  */
 fun draft(
@@ -93,3 +93,13 @@ fun thicken(
     faces: FaceSelector,
     distance: Double,
 ): OcctShape = OcctKernel.thicken(shape, faces, distance)
+
+/**
+ * A copy of [shape] with the planar faces [faces] select pushed inward by [depth] (> 0); their neighbours are
+ * shortened. See [OcctKernel.recess] and ADR-0112.
+ */
+fun recess(
+    shape: OcctShape,
+    faces: FaceSelector,
+    depth: Double,
+): OcctShape = OcctKernel.recess(shape, faces, depth)

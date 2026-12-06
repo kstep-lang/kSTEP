@@ -202,8 +202,9 @@ Open pockets (`PocketBoundary.OPEN`, ADR-0111): a corner outside the face has no
 includes the upright edges on the opened side face and fails for a wall that does not meet the body; `RIM_ENTRY` and
 `FLOOR` are the one shortened edge; `RIM_EXIT` does not exist (`IllegalArgumentException`).
 
-`TrackedEdges` and `GeneratedEdges` of an earlier generator are followed through `DraftFeature` and `ThickenFeature`
-(also `OcctKernel.draftWithHistory` / `thickenWithHistory`). A draft or thicken is not a generator itself.
+`TrackedEdges` and `GeneratedEdges` of an earlier generator are followed through `DraftFeature` (also with cylindrical
+faces), `ThickenFeature` and `RecessFeature` (also `OcctKernel.draftWithHistory` / `thickenWithHistory` /
+`recessWithHistory`, ADR-0112). None of them is a generator itself.
 
 Nothing is guessed: a stepped exit, an exit asked of a blind pocket, or an edge without a unique image ends in an
 `EdgeNamingException` (`KSTEP-S-011`); `SECTION` stays usable for a stepped exit. See ADR-0109.

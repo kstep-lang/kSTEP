@@ -54,9 +54,23 @@ class NativeCodeContractTest :
             constant("kPocketKindCorner") shouldBe POCKET_KIND_CORNER
             constant("kPocketKindWall") shouldBe POCKET_KIND_WALL
             constant("kPocketKindFloor") shouldBe POCKET_KIND_FLOOR
-            listOf("nativePocketShapeNamed", "nativeDraftShapeTracked", "nativeThickenShapeTracked").forEach { name ->
+            listOf(
+                "nativePocketShapeNamed",
+                "nativeDraftShapeTracked",
+                "nativeThickenShapeTracked",
+                "nativeRecessShape",
+                "nativeRecessShapeTracked",
+            ).forEach { name ->
                 cpp.contains("Java_dev_kstep_geometry_occt_OcctBridge_$name(") shouldBe true
             }
+        }
+
+        "recess constants match the native bridge source" {
+            val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
+
+            fun constant(name: String) = Regex("""constexpr int $name = ([0-9]+);""").find(cpp)!!.groupValues[1].toInt()
+            constant("kMaxRecessInputFaces") shouldBe OcctKernel.MAX_RECESS_INPUT_FACES
+            constant("kMaxRecessFaces") shouldBe OcctKernel.MAX_RECESS_FACES
         }
 
         "open pocket constants match the native bridge source" {

@@ -291,6 +291,8 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   open: names for the new faces, draft of curved faces, negative thickening.
   **(Welle G5a, done)** Rotated and open pockets -- see ADR-0111; still open: draft of curved faces, negative
   thickening.
+  **(Welle G5b, done)** Draft of pull-parallel cylindrical faces and `recess` (inward offset of planar faces) -- see
+  ADR-0112; still open: draft of cones and free-form faces, recess of curved faces or with topology changes.
   **(Welle G3, done)** Pocket wall and corner names, edge tracking through draft and thicken -- see ADR-0109; open:
   face names and names for the edges of drafted or offset faces.
   **(Geometrie Welle 6, pulled forward, done)**

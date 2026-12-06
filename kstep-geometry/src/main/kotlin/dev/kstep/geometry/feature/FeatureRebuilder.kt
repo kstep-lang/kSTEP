@@ -204,6 +204,7 @@ object FeatureRebuilder {
                 is PocketFeature -> (feature.face as? SelectFaces)?.let { SelectorTree.validate(it.selector) }
                 is DraftFeature -> (feature.faces as? SelectFaces)?.let { SelectorTree.validate(it.selector) }
                 is ThickenFeature -> (feature.faces as? SelectFaces)?.let { SelectorTree.validate(it.selector) }
+                is RecessFeature -> (feature.faces as? SelectFaces)?.let { SelectorTree.validate(it.selector) }
                 else -> Unit
             }
         }
@@ -311,6 +312,12 @@ object FeatureRebuilder {
                     built[feature.baseIndex],
                     resolveFaces(feature.faces, feature.baseIndex, built),
                     feature.distance,
+                )
+            is RecessFeature ->
+                OcctKernel.recess(
+                    built[feature.baseIndex],
+                    resolveFaces(feature.faces, feature.baseIndex, built),
+                    feature.depth,
                 )
             is ExtrudeRegionFeature -> OcctKernel.extrudeRegion(feature.region, feature.height)
             is RevolveRegionFeature -> OcctKernel.revolveRegion(feature.region, feature.angleDegrees, feature.axis)
@@ -545,6 +552,12 @@ object FeatureRebuilder {
                     resolveFaces(feature.faces, feature.baseIndex, built),
                     feature.distance,
                 )
+            is RecessFeature ->
+                OcctKernel.recessWithHistory(
+                    built[feature.baseIndex],
+                    resolveFaces(feature.faces, feature.baseIndex, built),
+                    feature.depth,
+                )
             is BooleanFeature ->
                 OcctKernel.booleanWithHistory(feature.operation, built[feature.leftIndex], built[feature.rightIndex])
             is HoleFeature ->
@@ -613,7 +626,7 @@ object FeatureRebuilder {
             }
         }
 
-    /** Resolves the faces a [ShellFeature], [DraftFeature] or [ThickenFeature] works on against the shape of its own base feature, afresh on every rebuild. */
+    /** Resolves the faces a [ShellFeature], [DraftFeature], [ThickenFeature] or [RecessFeature] works on against the shape of its own base feature, afresh on every rebuild. */
     private fun resolveFaces(
         reference: FaceReference,
         baseIndex: Int,

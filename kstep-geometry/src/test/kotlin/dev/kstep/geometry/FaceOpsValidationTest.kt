@@ -135,6 +135,24 @@ class FaceOpsValidationTest :
                 .message!! shouldContain "unique"
         }
 
+        "recess depth and faces are checked, and thicken still refuses a negative distance" {
+            for (d in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 2e7)) {
+                shouldThrow<IllegalArgumentException> { OcctKernel.recess(never, listOf(0), d) }
+                    .message!! shouldContain "depth"
+            }
+            shouldThrow<IllegalArgumentException> { OcctKernel.recess(never, emptyList(), 1.0) }
+                .message!! shouldContain "at least one face"
+            shouldThrow<IllegalArgumentException> { OcctKernel.recess(never, listOf(3, 3), 1.0) }
+                .message!! shouldContain "unique"
+            shouldThrow<IllegalArgumentException> {
+                OcctKernel.recess(never, List(OcctKernel.MAX_RECESS_FACES + 1) { it }, 1.0)
+            }.message!! shouldContain "at most"
+            shouldThrow<IllegalArgumentException> { OcctKernel.thicken(never, listOf(0), -1.0) }
+                .message!! shouldContain "distance"
+            OcctKernel.MAX_RECESS_INPUT_FACES shouldBe 200
+            OcctKernel.MAX_RECESS_FACES shouldBe 64
+        }
+
         "the native Q2 constants are the documented ones" {
             OcctKernel.MAX_POCKET_INPUT_FACES shouldBe 400
             OcctKernel.MAX_POCKET_PROFILE_POINTS shouldBe 1024

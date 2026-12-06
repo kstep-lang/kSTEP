@@ -33,6 +33,7 @@ internal fun Feature.remapIndices(f: (Int) -> Int): Feature =
         is PocketFeature -> copy(baseIndex = f(baseIndex))
         is DraftFeature -> copy(baseIndex = f(baseIndex))
         is ThickenFeature -> copy(baseIndex = f(baseIndex))
+        is RecessFeature -> copy(baseIndex = f(baseIndex))
         is BooleanFeature -> copy(leftIndex = f(leftIndex), rightIndex = f(rightIndex))
         is SelectedFilletFeature -> copy(baseIndex = f(baseIndex), edges = edges.remapIndices(f))
         is SelectedChamferFeature -> copy(baseIndex = f(baseIndex), edges = edges.remapIndices(f))

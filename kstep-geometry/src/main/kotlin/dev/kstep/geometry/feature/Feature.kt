@@ -27,7 +27,7 @@ import dev.kstep.geometry.select.SelectionTolerance
  * [ConeFeature], [SphereFeature], [RevolveFeature], [SweepRegionFeature], [LoftFeature]) and [DerivedFeature]s that consume one or
  * more EARLIER shapes of the same sequence, referenced by index ([FilletFeature],
  * [ChamferFeature], [TranslateFeature], [MirrorFeature], [ScaleFeature], [ShellFeature], [PocketFeature],
- * [DraftFeature], [ThickenFeature], [BooleanFeature], [HoleFeature]). The split exists so
+ * [DraftFeature], [ThickenFeature], [RecessFeature], [BooleanFeature], [HoleFeature]). The split exists so
  * [FeatureRebuilder] can validate every referenced index generically (ADR-0015 anticipated it once
  * a second `baseIndex`-carrying feature existed; ADR-0029 introduced it).
  *
@@ -371,9 +371,9 @@ data class PocketFeature(
 }
 
 /**
- * Replays [dev.kstep.geometry.OcctKernel.draft] (Welle Q2, ADR-0040): drafts the planar [faces] of the shape of feature
- * [baseIndex] by [angleDegrees] about [neutralPlane]. A positive angle narrows the material along the pull direction.
- * Edges cannot be tracked through a draft (every edge of a draft is new).
+ * Replays [dev.kstep.geometry.OcctKernel.draft] (Welle Q2, ADR-0040): drafts the [faces] (planar, or cylindrical and parallel to the
+ * pull direction, ADR-0112) of the shape of feature [baseIndex] by [angleDegrees] about [neutralPlane]. A positive angle narrows the material along the pull direction.
+ * Edges are followed one-to-one through a draft (ADR-0109).
  */
 data class DraftFeature(
     val baseIndex: Int,
@@ -386,12 +386,24 @@ data class DraftFeature(
 
 /**
  * Replays [dev.kstep.geometry.OcctKernel.thicken] (Welle Q2, ADR-0040): pushes the planar [faces] of the shape of
- * feature [baseIndex] outward by [distance] (> 0), extending the neighbours. Edges cannot be tracked through it.
+ * feature [baseIndex] outward by [distance] (> 0), extending the neighbours. [RecessFeature] is the inward counterpart.
  */
 data class ThickenFeature(
     val baseIndex: Int,
     val faces: FaceReference,
     val distance: Double,
+) : DerivedFeature {
+    override val baseIndices: List<Int> get() = listOf(baseIndex)
+}
+
+/**
+ * Replays [dev.kstep.geometry.OcctKernel.recess] (ADR-0112): pushes the planar [faces] of the shape of feature
+ * [baseIndex] inward by [depth] (> 0), shortening the neighbours. Edges are followed one-to-one; it generates none.
+ */
+data class RecessFeature(
+    val baseIndex: Int,
+    val faces: FaceReference,
+    val depth: Double,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
 }

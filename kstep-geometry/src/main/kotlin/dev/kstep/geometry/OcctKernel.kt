@@ -15,8 +15,10 @@ import dev.kstep.geometry.select.SelectionTolerance
 import dev.kstep.geometry.select.SelectorTree
 import dev.kstep.geometry.select.VertexSelection
 import dev.kstep.geometry.select.VertexSelector
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.tan
 
 /**
  * Public entry point to the OCCT (Open CASCADE Technology) geometry kernel. Every other public
@@ -277,6 +279,16 @@ object OcctKernel {
 
     /** Welle Q2: upper bound on the faces one [thicken] call offsets; mirrors `kMaxThickenFaces`. */
     const val MAX_THICKEN_FACES: Int = 64
+
+    /** Welle G5b (ADR-0112): upper bound on the faces of a shape [recess] accepts; mirrors `kMaxRecessInputFaces`.
+     *  Measured on a 200-face prism: offset 129 ms, self-intersection check 52 ms, containment cut 77 ms. */
+    const val MAX_RECESS_INPUT_FACES: Int = 200
+
+    /** Welle G5b: upper bound on the faces one [recess] call moves; mirrors `kMaxRecessFaces`. */
+    const val MAX_RECESS_FACES: Int = 64
+
+    /** Welle G5b: smallest radius a drafted cylinder may reach; mirrors `kMinCylinderRadius`. */
+    private const val MIN_DRAFTED_CYLINDER_RADIUS = 1e-3
 
     /** Welle P (ADR-0036): smallest accepted [scale] factor; mirrors `kMinScaleFactor` in `kstep_occt_bridge.cpp`. */
     const val MIN_SCALE_FACTOR: Double = 1e-6
@@ -1869,13 +1881,16 @@ object OcctKernel {
     }
 
     /**
-     * Drafts (tapers) the planar faces [faceIndices] of [shape] by [angleDegrees] about [neutral]
-     * (`BRepOffsetAPI_DraftAngle`). A positive angle narrows the material along the pull direction of [neutral]
+     * Drafts (tapers) the faces [faceIndices] of [shape] by [angleDegrees] about [neutral]
+     * (`BRepOffsetAPI_DraftAngle`). Supported are planar faces and cylindrical faces whose axis is parallel to the
+     * pull direction (ADR-0112); a cylinder becomes a cone. With a cylindrical face, every tangentially connected face
+     * must be selected too, the radius must not fall below 1e-3 (checked for both signs) and faces that share no
+     * vertex must be further apart than they can move. A positive angle narrows the material along the pull direction of [neutral]
      * (the faces lean INTO the material), a negative angle widens it. The faces keep their size on the neutral plane.
      * Every edge of the result is a new edge; use [draftWithHistory] to follow edges through it (ADR-0109).
      *
      * @throws IllegalArgumentException if [faceIndices] is empty, has more than [MAX_DRAFT_FACES] entries, a negative
-     *   or duplicate index, an index beyond the faces of [shape], or a face that is not planar; if [angleDegrees] is
+     *   or duplicate index, an index beyond the faces of [shape], or an unsupported face (see above); if [angleDegrees] is
      *   not finite or not within `[MIN_DRAFT_ANGLE_DEGREES, MAX_DRAFT_ANGLE_DEGREES)` in magnitude; if [shape] has more
      *   than [MAX_DRAFT_INPUT_FACES] faces or is not exactly one solid; if the drafted body would leave +/-[MAX_ABS_COORDINATE] (the neutral plane can
      *   lie far from the body, so a face may swing out well beyond the origin bound).
@@ -1892,7 +1907,7 @@ object OcctKernel {
     ): OcctShape {
         requireDraftArguments(faceIndices, angleDegrees, neutral)
         requireAvailable()
-        requireFaceOperand(shape, faceIndices, "draft", MAX_DRAFT_INPUT_FACES)
+        requireDraftOperand(shape, faceIndices, angleDegrees, neutral)
         val indices = faceIndices.toIntArray()
         val o = neutral.origin
         val d = neutral.pullDirection
@@ -1934,7 +1949,7 @@ object OcctKernel {
     ): TrackedShape {
         requireDraftArguments(faceIndices, angleDegrees, neutral)
         requireAvailable()
-        requireFaceOperand(shape, faceIndices, "draft", MAX_DRAFT_INPUT_FACES)
+        requireDraftOperand(shape, faceIndices, angleDegrees, neutral)
         val indices = faceIndices.toIntArray()
         val o = neutral.origin
         val d = neutral.pullDirection
@@ -2065,8 +2080,162 @@ object OcctKernel {
         require(faceIndices.toSet().size == faceIndices.size) { "$operation face indices must be unique: $faceIndices" }
     }
 
-    /** Operand rules shared by [draft] and [thicken]; the native side re-derives all of them under its lock. */
-    private fun requireFaceOperand(
+    /**
+     * Pushes the planar faces [faceIndices] of [shape] inward by [depth] and shortens their neighbours (ADR-0112), the
+     * counterpart of [thicken]. With a depth of 2 the top of a 40 x 30 x 20 box moves to z = 18. Material is only
+     * removed and the topology is kept: no face, edge or vertex appears or vanishes.
+     *
+     * @throws IllegalArgumentException if [faceIndices] is empty, has more than [MAX_RECESS_FACES] entries, a negative
+     *   or duplicate index, an index beyond the faces of [shape] or a face that is not planar; if [depth] is not finite
+     *   or outside `[MIN_DIMENSION, MAX_DIMENSION]`; if [depth] reaches through the body or into a face (hole, step,
+     *   cavity) below a selected face; if [shape] has more than [MAX_RECESS_INPUT_FACES] faces or is not one solid.
+     * @throws IllegalStateException if [shape] is already closed.
+     * @throws OcctUnavailableException if the native bridge is not available.
+     * @throws OcctGeometryException if OCCT cannot offset the faces or the result is invalid, intersects itself, would
+     *   change the topology or add material.
+     */
+    fun recess(
+        shape: OcctShape,
+        faceIndices: Collection<Int>,
+        depth: Double,
+    ): OcctShape {
+        requireRecessArguments(faceIndices, depth)
+        requireAvailable()
+        requireRecessOperand(shape, faceIndices, depth)
+        val indices = faceIndices.toIntArray()
+        val handle =
+            shape.withHandle { h ->
+                try {
+                    OcctBridge.nativeRecessShape(h, indices, depth)
+                } catch (e: IllegalArgumentException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to recess shape (depth $depth)", e)
+                }
+            }
+        return OcctShape(handle)
+    }
+
+    /** [recess] on the faces [faces] resolves to (see [selectFaces]). */
+    fun recess(
+        shape: OcctShape,
+        faces: FaceSelector,
+        depth: Double,
+        expected: Int? = null,
+        tolerance: SelectionTolerance = SelectionTolerance(),
+    ): OcctShape = recess(shape, selectFaces(shape, faces, expected, tolerance), depth)
+
+    /** [recess] that also returns the [EdgeHistory]; an edge without a unique image is LOST, never guessed. */
+    fun recessWithHistory(
+        shape: OcctShape,
+        faceIndices: Collection<Int>,
+        depth: Double,
+    ): TrackedShape {
+        requireRecessArguments(faceIndices, depth)
+        requireAvailable()
+        requireRecessOperand(shape, faceIndices, depth)
+        val indices = faceIndices.toIntArray()
+        val holder = arrayOfNulls<IntArray>(1)
+        val handle =
+            shape.withHandle { h ->
+                try {
+                    OcctBridge.nativeRecessShapeTracked(h, indices, depth, holder)
+                } catch (e: IllegalArgumentException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to recess shape (depth $depth)", e)
+                }
+            }
+        return trackedResult(handle, holder, listOf(shape))
+    }
+
+    /** The scalar rules of [recess], checked before any native call. */
+    private fun requireRecessArguments(
+        faceIndices: Collection<Int>,
+        depth: Double,
+    ) {
+        require(depth.isFinite()) { "recess depth must be finite, got $depth" }
+        require(depth in MIN_DIMENSION..MAX_DIMENSION) {
+            "recess depth must be within [$MIN_DIMENSION, $MAX_DIMENSION], got $depth"
+        }
+        requireFaceIndexList(faceIndices, "recess", MAX_RECESS_FACES)
+    }
+
+    /** [requireFaceOperand] plus the "reaches through" pre-check against the extent of the body (ADR-0112). */
+    private fun requireRecessOperand(
+        shape: OcctShape,
+        faceIndices: Collection<Int>,
+        depth: Double,
+    ) {
+        requireFaceOperand(shape, faceIndices, "recess", MAX_RECESS_INPUT_FACES)
+        val box = shape.boundingBox ?: return
+        val diagonal = hypot(hypot(box.maxX - box.minX, box.maxY - box.minY), box.maxZ - box.minZ)
+        val margin = maxOf(1e-3, 1e-3 * diagonal)
+        val infos = shape.faces
+        faceIndices.forEach { i ->
+            val normal = infos[i].normal ?: return@forEach
+            val at = infos[i].centroid
+            val extent = -projections(box, at.x, at.y, at.z, normal.x, normal.y, normal.z).min()
+            require(depth < extent - margin) { "recess depth reaches through the body (face $i, depth $depth)" }
+        }
+    }
+
+    /** Signed distances of the corners of [box] from the point (ox, oy, oz) along the unit vector (dx, dy, dz). */
+    private fun projections(
+        box: BoundingBox,
+        ox: Double,
+        oy: Double,
+        oz: Double,
+        dx: Double,
+        dy: Double,
+        dz: Double,
+    ): List<Double> =
+        listOf(box.minX, box.maxX).flatMap { x ->
+            listOf(box.minY, box.maxY).flatMap { y ->
+                listOf(box.minZ, box.maxZ).map { z -> (x - ox) * dx + (y - oy) * dy + (z - oz) * dz }
+            }
+        }
+
+    /**
+     * Operand rules of [draft] (ADR-0112): planar faces, or cylinders parallel to the pull direction whose radius
+     * cannot fall below [MIN_DRAFTED_CYLINDER_RADIUS]. The native side re-derives them and adds the tangency and
+     * clearance rules.
+     */
+    private fun requireDraftOperand(
+        shape: OcctShape,
+        faceIndices: Collection<Int>,
+        angleDegrees: Double,
+        neutral: NeutralPlane,
+    ) {
+        requireFaceCount(shape, faceIndices, "draft", MAX_DRAFT_INPUT_FACES)
+        val infos = shape.faces
+        val o = neutral.origin
+        val d = neutral.pullDirection
+        val length = hypot(hypot(d.x, d.y), d.z)
+        faceIndices.forEach { i ->
+            val info = infos[i]
+            if (info.kind == FaceKind.PLANE) return@forEach
+            val axis = info.axis
+            val parallel =
+                info.kind == FaceKind.CYLINDER &&
+                    axis != null &&
+                    abs(axis.x * d.x + axis.y * d.y + axis.z * d.z) / length >= 1.0 - 1e-9
+            require(parallel) {
+                "draft supports planar faces and cylindrical faces whose axis is parallel to the pull direction " +
+                    "(ADR-0112); face $i is ${info.kind}"
+            }
+            val box = shape.boundingBox ?: return@forEach
+            val height =
+                projections(box, o.x, o.y, o.z, d.x / length, d.y / length, d.z / length).maxOf { abs(it) }
+            val radius = info.radius ?: 0.0
+            require(height * tan(abs(angleDegrees) * PI / 180.0) < radius - MIN_DRAFTED_CYLINDER_RADIUS) {
+                "draft would shrink cylinder face $i to a radius below $MIN_DRAFTED_CYLINDER_RADIUS " +
+                    "(radius $radius, reach $height, angle $angleDegrees degrees)"
+            }
+        }
+    }
+
+    private fun requireFaceCount(
         shape: OcctShape,
         faceIndices: Collection<Int>,
         operation: String,
@@ -2079,9 +2248,21 @@ object OcctKernel {
         faceIndices.forEach {
             require(it < faces) { "$operation face index $it is out of range 0..${faces - 1}" }
         }
+    }
+
+    /** Operand rules of [thicken] and [recess]; the native side re-derives all of them under its lock. */
+    private fun requireFaceOperand(
+        shape: OcctShape,
+        faceIndices: Collection<Int>,
+        operation: String,
+        maxInputFaces: Int,
+    ) {
+        requireFaceCount(shape, faceIndices, operation, maxInputFaces)
         val infos = shape.faces
         faceIndices.forEach {
-            require(infos[it].kind == FaceKind.PLANE) { "$operation face $it must be planar (ADR-0040)" }
+            require(infos[it].kind == FaceKind.PLANE) {
+                "$operation face $it must be planar (ADR-0040)"
+            }
         }
     }
 

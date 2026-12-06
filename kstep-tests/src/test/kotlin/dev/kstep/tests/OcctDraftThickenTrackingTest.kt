@@ -16,6 +16,7 @@ import dev.kstep.geometry.feature.FeatureHistory
 import dev.kstep.geometry.feature.FeatureRebuilder
 import dev.kstep.geometry.feature.FeatureSequence
 import dev.kstep.geometry.feature.GeneratedEdges
+import dev.kstep.geometry.feature.RecessFeature
 import dev.kstep.geometry.feature.SelectFaces
 import dev.kstep.geometry.feature.SelectedFilletFeature
 import dev.kstep.geometry.feature.ShellFeature
@@ -23,12 +24,15 @@ import dev.kstep.geometry.feature.ThickenFeature
 import dev.kstep.geometry.feature.TrackedEdges
 import dev.kstep.geometry.select.Direction3
 import dev.kstep.geometry.select.Edges
+import dev.kstep.geometry.select.FaceKind
 import dev.kstep.geometry.select.Faces
 import dev.kstep.geometry.select.Point3
 import dev.kstep.geometry.select.or
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.tan
@@ -141,6 +145,57 @@ class OcctDraftThickenTrackingTest :
             }
             h.update(1) { (it as ThickenFeature).copy(distance = 5.0) }
             h.rebuild().use { it.final.volume shouldBe (29978.540 plusOrMinus DT_TOL) }
+        }
+
+        "a recess is followed one-to-one: the vertical edges end at z = 18".config(enabled = occt) {
+            OcctKernel.makeBox(40.0, 30.0, 20.0).use { b ->
+                val face = OcctKernel.selectFaces(b, Faces.atMax(z), expected = 1)
+                OcctKernel.recessWithHistory(b, face, 2.0).use { tracked ->
+                    images(tracked, b).forEach {
+                        val e = tracked.shape.edges[it]
+                        e.length shouldBe (18.0 plusOrMinus DT_TOL)
+                        maxOf(e.start.z, e.end.z) shouldBe (18.0 plusOrMinus DT_TOL)
+                    }
+                }
+            }
+            val seq = FeatureSequence(trackedFillet(RecessFeature(0, top, 2.0)))
+            FeatureRebuilder.rebuild(seq).use {
+                it.final.volume shouldBe (21600.0 - 4.0 * (1.0 - PI / 4.0) * 18.0 plusOrMinus DT_TOL)
+            }
+        }
+
+        "the circles of a drafted cylinder are followed".config(enabled = occt) {
+            OcctKernel.makeCylinder(10.0, 20.0).use { c ->
+                val side = c.faces.single { it.kind == FaceKind.CYLINDER }.index
+                OcctKernel.draftWithHistory(c, listOf(side), 5.0, pull).use { tracked ->
+                    val upper = c.edges.single { it.circleCenter != null && it.circleCenter!!.z > 19.0 }.index
+                    val image =
+                        tracked.history.operands[0][upper]
+                            .resultEdges
+                            .single()
+                    val e = tracked.shape.edges[image]
+                    e.radius!! shouldBe (8.250227 plusOrMinus 1e-6)
+                    e.circleCenter!!.z shouldBe (20.0 plusOrMinus DT_TOL)
+                }
+            }
+        }
+
+        "a recess generates no edges".config(enabled = occt) {
+            val seq =
+                listOf(
+                    ExtrudeFeature(
+                        listOf(ProfilePoint(0.0, 0.0), ProfilePoint(40.0, 0.0), ProfilePoint(40.0, 30.0)),
+                        20.0,
+                    ),
+                    RecessFeature(0, top, 2.0),
+                    SelectedFilletFeature(
+                        1,
+                        GeneratedEdges(1, listOf(ProfileVertex(0)), GeneratedRole.SIDE, expected = 1),
+                        0.5,
+                    ),
+                )
+            shouldThrow<IllegalArgumentException> { FeatureRebuilder.rebuild(FeatureSequence(seq)) }
+                .message!! shouldContain "ADR-0112"
         }
 
         val outline =

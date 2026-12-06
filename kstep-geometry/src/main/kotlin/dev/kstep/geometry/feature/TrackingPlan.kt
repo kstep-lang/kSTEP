@@ -103,7 +103,10 @@ internal object TrackingPlanner {
         require(kind != GeneratorKind.NONE) {
             val name = source::class.simpleName
             val why =
-                if (source is DraftFeature || source is ThickenFeature) {
+                if (source is RecessFeature) {
+                    "recess modifies edges one-to-one but generates none (ADR-0112); name the edge at its generator " +
+                        "before the step -- it is followed through"
+                } else if (source is DraftFeature || source is ThickenFeature) {
                     "draft/thicken modify edges one-to-one but generate none (ADR-0109); name the edge at its " +
                         "generator before the step -- it is followed through"
                 } else if (source is MirrorFeature || source is ScaleFeature) {
@@ -147,8 +150,8 @@ internal object TrackingPlanner {
             is ShellFeature -> GeneratorKind.SHELL
             // A pocket names its walls and corners from its profile (ADR-0109).
             is PocketFeature -> GeneratorKind.POCKET
-            // Mirror/scale copy every edge one-to-one and generate none (ADR-0036); draft/thicken likewise (ADR-0109).
-            is MirrorFeature, is ScaleFeature, is DraftFeature, is ThickenFeature ->
+            // Mirror/scale copy every edge one-to-one and generate none (ADR-0036); draft/thicken/recess likewise (ADR-0109, ADR-0112).
+            is MirrorFeature, is ScaleFeature, is DraftFeature, is ThickenFeature, is RecessFeature ->
                 GeneratorKind.NONE
             is BoxFeature,
             is CylinderFeature,
@@ -401,6 +404,8 @@ internal object TrackingPlanner {
             // Measured (ADR-0109): DraftAngle::ModifiedShape and BRepOffset_MakeOffset::Generated map edges one-to-one.
             is DraftFeature,
             is ThickenFeature,
+            // Recess (ADR-0112) keeps the topology, so every edge has exactly one image.
+            is RecessFeature,
             -> true
             // MakeThickSolid keeps every original edge by identity (ADR-0037). INWARD that is the outer skin; OUTWARD it
             // would silently follow the INNER cavity edges, so it is refused rather than guessed.
