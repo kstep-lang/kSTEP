@@ -57,7 +57,7 @@ class SketchFeature(
     val operation: SketchOperation,
     val requireFullyConstrained: Boolean = true,
     override val label: String = "sketch",
-    private val definition: SketchDefinition,
+    internal val definition: SketchDefinition,
 ) : ExternalRootFeature {
     init {
         if (parameters.size > MAX_PARAMETERS) {

@@ -170,7 +170,7 @@
   `TrackedEdges` choose edges geometrically, see ADR-0031, and since Welle N
   `GeneratedEdges` names edges by what generated them and `FeatureHistory` adds undo/redo, see ADR-0033, and since
   Welle N2 the edges of fillets, chamfers, booleans and holes can be named too, see ADR-0034); still no
-  feature-tree UI or serialization -- see
+  feature-tree UI; a stored (JSON) feature history follows in Welle G10a, ADR-0117 -- see
   docs/adr/ADR-0015-parametric-feature-history-foundation.adoc for the full
   scope boundary and what remains for Geometrie Welle 5b's continuation.
   (Welle J) `OcctKernel` also offers `makeCylinder`, `translate`/`transformed`
@@ -218,7 +218,8 @@
   to `solve(...)`. A single stateless native call per solve -- no
   persistent handle, no `close()` -- see
   docs/adr/ADR-0006-planegcs-constraint-bridge.adoc for why. Depends on
-  nothing but `kotlin-logging-jvm`, same as `kstep-geometry`. The PlaneGCS
+  nothing but `kotlin-logging-jvm` (`kstep-geometry` has since Welle G10a, ADR-0117, also
+  `kotlinx-serialization-json` for the stored feature history). The PlaneGCS
   solver sources are vendored (unlike `kstep-geometry`'s OCCT, which links
   a system package -- PlaneGCS ships no distribution package at all) under
   `src/main/cpp/third_party/planegcs/` at a pinned upstream commit; see

@@ -14,6 +14,9 @@ kotlin {
 
 dependencies {
     implementation(libs.kotlin.logging.jvm)
+    // The feature-history codec (dev.kstep.geometry.feature.io, ADR-0117) uses the JSON tree API only, no
+    // serialization plugin. `api`: JsonObject appears in the public ExternalFeatureCodec interface.
+    api(libs.kotlinx.serialization.json)
     // kstep-geometry gets its own (small) test sourceset rather than living entirely in
     // kstep-tests, because the one thing it tests -- OcctNativeLibrary.resolveLibraryPath's
     // override-path validation -- is `internal`, not public. kstep-tests only ever depends on

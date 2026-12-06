@@ -9,6 +9,7 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Stored feature history: `FeatureHistoryFormat.encode` / `decode` write and read a `FeatureSequence` as deterministic version-1 JSON (`dev.kstep.geometry.feature.io`); doubles round-trip bit for bit, defaults are always written out, and the decoder bounds size (4 MiB), nesting (64), values, arrays (10,000), strings (256) and selector depth, rejects duplicate keys, unknown fields, quoted or non-finite numbers, and reports `FeatureHistoryFormatException` with a kind and a path. `ExternalFeatureCodec` carries external features and sources; `SketchFeatureCodec` stores sketches by definition key (the caller registers the same definitions on load, parameters stay editable). Library API only (no file I/O, script, CLI or MCP wiring). See ADR-0117.
 * Sketches can be written as AP242 wireframe geometry: `Ap242SketchExporter` writes the lines, circles and arcs of a solved sketch as a `GEOMETRIC_CURVE_SET` on the z = 0 plane (in millimetres), attached to a product definition like a solid; `SolvedSketch.curves()` is the new read model (`SketchCurve`). Library API only (no script, CLI or MCP wiring); constraints, construction geometry and stand-alone points are not exported. See ADR-0116.
 * Interactive drag solver for sketches: `SolvedSketch.drag(point, x, y)` returns a new `SolvedSketch` plus a `DragResult` (`REACHED`, `CONSTRAINED`, `LIMITED`, `BLOCKED`); the original sketch and solution are unchanged. Library API only (no UI, script, MCP or CLI wiring); radii cannot be dragged. See ADR-0115.
 * Sketch constraints `tangentAtEnd(line, arc)` and `tangentAtEnd(arcA, arcB)`: tangent continuity at a shared arc end, mapped to the existing perpendicular and point-on-line residuals (no new native kind). See ADR-0114.
@@ -27,6 +28,7 @@ minor versions may contain breaking changes.
 
 === Changed
 
+* `kstep-geometry` now depends on `kotlinx-serialization-json` (an `api` dependency: `JsonObject` is part of `ExternalFeatureCodec`); it uses the JSON tree API only, no serialization plugin. `SketchFeature.definition` is now `internal` instead of `private` (no public API change). See ADR-0117.
 * The sealed type `SketchConstraint` has three new subtypes; exhaustive `when` expressions must handle them.
 * `PocketProfile.Rectangle` has a fifth property, `rotationDegrees` (source compatible; shown by `toString()`).
 * A `ShellFeature` with `ShellDirection.OUTWARD` is now a generator for `ShellOffset*`; `OcctKernel.shellNamed(OUTWARD)` accepts them and reports every edge of its history as `Lost`.

@@ -208,3 +208,49 @@ faces), `ThickenFeature` and `RecessFeature` (also `OcctKernel.draftWithHistory`
 
 Nothing is guessed: a stepped exit, an exit asked of a blind pocket, or an edge without a unique image ends in an
 `EdgeNamingException` (`KSTEP-S-011`); `SECTION` stays usable for a stepped exit. See ADR-0109.
+
+== Storing and reloading a feature history (ADR-0117)
+
+`FeatureHistoryFormat` (`dev.kstep.geometry.feature.io`) writes a `FeatureSequence` as JSON text and reads it back; the
+caller decides where the text lives (library API only, no file, CLI or script wiring in Welle G10a).
+
+[source,kotlin]
+----
+val sequence = FeatureSequence(
+    listOf(
+        BoxFeature(40.0, 30.0, 20.0),
+        SelectedFilletFeature(0, SelectEdges(Edges.atMax(Direction3.Z), expected = 4), 2.0),
+    ),
+)
+val text = FeatureHistoryFormat.encode(sequence)      // deterministic, pretty-printed, version 1
+val loaded = FeatureHistoryFormat.decode(text)        // loaded == sequence, doubles bit for bit
+FeatureRebuilder.rebuild(loaded).use { it.final.volume }
+----
+
+The text starts with `{"format": "kstep-feature-history", "version": 1, "features": [...]}`. Every feature, reference,
+source and selector is an object with a `kind`; every default value is written out. `decode` accepts only what the
+format defines and answers everything else with a `FeatureHistoryFormatException` (`kind` says why, `path` such as
+`/features/3/edges/selector/left` says where): documents over 4 MiB, nesting beyond 64 levels, duplicate keys, unknown
+fields, quoted or non-finite numbers, unknown versions, forward `baseIndex` values. It does not judge geometry; a
+coordinate that is too large is still the kernel's error at rebuild time.
+
+A constraint sketch holds code (its definition is a lambda), so a file stores it "by key": register the definitions
+under stable keys, pass the same codec to `encode` and `decode`, and the loaded `SketchFeature` equals the original and
+keeps its parameters editable.
+
+[source,kotlin]
+----
+val plate: SketchDefinition = { p -> rectangle(0.0, 0.0, p["width"], 20.0, names = listOf("bl", "br", "tr", "tl")) }
+val codec = SketchFeatureCodec(mapOf("plate" to plate))
+
+val sketch = SketchFeature(mapOf("width" to 40.0), SketchOperation.Extrude(10.0), true, "plate", plate)
+val fillet = SelectedFilletFeature(0, GeneratedEdges(0, SketchSources.corners("bl", "br", "tr", "tl"), expected = 4), 1.0)
+val text = FeatureHistoryFormat.encode(FeatureSequence(listOf(sketch, fillet)), listOf(codec))
+
+val loaded = FeatureHistoryFormat.decode(text, listOf(codec))
+val wider = (loaded.features[0] as SketchFeature).withParameter("width", 60.0)   // flows through the named fillet
+----
+
+A sketch whose definition is not in the registry cannot be stored (`UNREGISTERED_EXTERNAL`); a document loaded with a
+registry that lacks its key fails the same way. Format version 1 is the only one; a future version brings its own
+explicit migrator.

@@ -1,0 +1,125 @@
+= ADR-0117: A stored feature history (Welle G10a)
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle G10a, unreleased). Builds on ADR-0015 (feature history), ADR-0032 (external features),
+ADR-0033/0034 (names) and ADR-0108 to ADR-0112 (the later feature kinds). Library API only.
+
+== Context
+
+A `FeatureSequence` is a list of plain data classes and rebuilds deterministically, but it lived only in memory. The
+parametric history, the main value of the model, could not survive the process. A file must be safe to read from an
+untrusted source, must not depend on Kotlin default values or class names, and must be able to carry sketches, which
+are code: `SketchFeature.definition` is a lambda.
+
+== Decision
+
+=== A hand-written codec on the JSON tree API
+
+`FeatureHistoryFormat.encode(sequence, codecs)` / `decode(text, codecs)` in `kstep-geometry`, package
+`dev.kstep.geometry.feature.io`. The codec uses `parseToJsonElement`, `buildJsonObject` and `JsonPrimitive`; there is
+no `@Serializable` and no serialization compiler plugin, so `Feature.kt` and the sealed hierarchy are untouched.
+Rejected alternative: annotating every feature, reference, source and selector. It would make the value types depend on
+the serialization plugin, would write class names unless every case was named by hand, and the selectors are trees of
+`internal` classes whose construction must go through the validating factories anyway.
+
+* Every encoder and decoder is an exhaustive `when` with no `else`: a new `Feature`, selector or source subtype stops the
+  build of the codec. A test compares the encoded kinds with the table of built-in kinds.
+* Kind names come from a fixed string table (`"box"`, `"recess"`, `"edge-type"`), never from class names. Enums are
+  written through explicit tables (`"INWARD"`), never `name` or `valueOf`, so renaming a constant cannot change old files.
+* The codec lives in `kstep-geometry` because `EdgeSelector`, `FaceSelector` and `VertexSelector` are trees of
+  `internal` data classes. Decoding goes through the public factories (`Edges.ofType`, `Edges.nearest`, ...), which
+  validate; an `IllegalArgumentException` from a constructor (`Direction3`, `SelectionTolerance`, `PocketCorner`)
+  becomes `INVALID_VALUE` with the path. Every decoded selector tree is bounded again by `SelectorTree.validate`.
+
+=== The format
+
+[source,json]
+----
+{"format": "kstep-feature-history", "version": 1, "features": [{"kind": "box", "dx": 40.0, "dy": 30.0, "dz": 20.0}]}
+----
+
+Deterministic: keys in insertion order, pretty-printed. Every feature, reference, source, selector and helper (profile
+segment, loop, region, sweep path, loft section, pocket profile and depth, neutral plane, tolerance) is an object with a
+`kind`. Points (`ProfilePoint`, `Point3`, `Direction3`) are plain `{"x": .., "y": ..}` objects so parameter names stay
+readable. Optional fields (`expected`, `within`, a selector `radius`) are written as explicit `null`, and default values
+are always written out, so the format does not depend on Kotlin default parameters (a later change of a default must not
+silently change an old file). Doubles use Kotlin's shortest round-trip text, so the round trip is bit exact, including
+`-0.0`.
+
+=== Hostile input
+
+The decoder reads the file as untrusted. In this order:
+
+. Length check (`MAX_DOCUMENT_CHARS`, 4 MiB): `TOO_LARGE`, before anything is parsed.
+. `JsonGuard`, one linear pass: nesting (`MAX_JSON_DEPTH` 64, covers the selector limit of 32 plus the surrounding
+  objects), number of values (`MAX_TOTAL_VALUES` 500,000), string length (`MAX_STRING_CHARS` 256), and duplicate object
+  keys (the parser would keep the last) and escaped keys. This protects the recursive parser from deep nesting.
+. `Json.parseToJsonElement`; a `SerializationException` is `MALFORMED_JSON`.
+. Header: `format` must match (`UNSUPPORTED_FORMAT`), `version` must be the integer literal 1 (`UNSUPPORTED_VERSION`).
+. Features: at most 256 (`FeatureRebuilder.MAX_SEQUENCE_LENGTH`), every array at most `MAX_ARRAY_ELEMENTS` 10,000.
+. Every object is checked against the keys its `kind` defines (`UNKNOWN_FIELD`, `MISSING_FIELD`).
+. Numbers must be unquoted and match `-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?` (at most 32 characters) and be finite;
+  integers match `-?(0|[1-9]\d*)` and fit an `Int`. `JsonPrimitive.doubleOrNull` is not used because it accepts quoted
+  values and `NaN`.
+. `FeatureRebuilder.validateStructure` on the result (`INVALID_FEATURE`): forward `baseIndex`, unknown generators and so
+  on, before any native call.
+
+Error messages quote at most 64 characters of input with control and non-ASCII characters escaped; the `path` is
+sanitized the same way.
+
+Not judged by the codec: geometric plausibility. A coordinate of 1e300 or a profile with too many points decodes and
+fails at rebuild, in the kernel's own validation, exactly like the same values passed in code. Types such as
+`ProfilePoint` and `Point3` do not validate themselves; the decoder only guarantees finiteness.
+
+=== External features
+
+`ExternalFeatureCodec` (`kind`, `encodeFeature`/`decodeFeature`, `encodeSource`/`decodeSource`) is passed by the caller to
+`encode` and `decode`: no global registry and no `ServiceLoader`, consistent with ADR-0032. The result is wrapped as
+`{"kind": "<codec.kind>", ...body}`; a body with its own `kind` is rejected, and the body handed to `decode*` has no
+`kind`. A codec kind must match `[a-z][a-z0-9-]{0,31}`, differ from every built-in kind and from the other codecs
+(`IllegalArgumentException`: a programming error). A feature or source no codec stores is `UNREGISTERED_EXTERNAL`.
+`HistoryValueReader` offers the same strict accessors the built-in decoder uses, with paths; `HistoryValueWriter` the
+matching numbers and shared geometry types. A feature kind and a source kind may share a codec kind: the position in the
+document says which is meant (the sketch codec writes `{"kind": "sketch", "source": "corner", "pointName": ".."}`).
+
+=== Sketches: definition by key
+
+A sketch definition is code and cannot be stored. `SketchFeatureCodec(definitions)` stores the key of the definition
+(found by identity in the caller's registry), the label, `requireFullyConstrained`, the parameters (sorted by name) and
+the operation (extrude, revolve with axis, sweep with path). On load the caller supplies the same definitions under the
+same keys; the decoded `SketchFeature` equals the original because `SketchFeature.equals` compares the definition by
+identity, and its parameters stay editable (`withParameter`), which is the point of a parametric history. The limits of
+`SketchFeature` (64 parameters, ASCII names) become `INVALID_VALUE`; point names of `SketchCorner` and `SketchEdgeOf`
+are limited to 64 printable ASCII characters. `SketchFeature.definition` changes from `private` to `internal` for this.
+
+Rejected alternatives:
+
+* A frozen sketch (entities and constraints written with their values baked in). The file would not need code, but the
+  parameters would no longer flow into the constraints, which defeats a parametric history. It is a possible follow-up
+  (G10a2) and a different format kind, not a change of this one.
+* A `ServiceLoader` or global registry for external codecs: hidden global state, order dependence, and a way for a
+  stored file to select code to run.
+* Storing the Kotlin source of the definition: executing text from a file.
+
+=== Versioning and migration
+
+Format version 1 is new; no database and no persisted history existed before, so nothing deployed has to be extended in
+place. The decoder accepts exactly version 1. A future version 2 must bring an explicit migrator from version 1 and
+must never be read by guessing; an unknown version is `UNSUPPORTED_VERSION`.
+
+== Consequences
+
+* `kstep-geometry` gets one new `api` dependency, `kotlinx-serialization-json` (`JsonObject` is in the public codec
+  interface). It is published to Maven Central with the module (ADR-0043); the POM carries it as a runtime dependency.
+  Keeping it `implementation` with an own value model would hide it but cost much more code.
+* `kstep-sketch` has a new public class, `SketchFeatureCodec`.
+* Every new feature, reference, source or selector kind needs a codec entry; the exhaustive `when` and the kind-table tests
+  enforce it.
+* No other module changes, no native change, no change to rebuild or history behaviour.
+
+== Not covered
+
+A feature-tree UI (Welle G10b), file I/O and CLI, script or MCP wiring (the caller holds the text), storing the history
+inside a STEP file (AP242), frozen sketches, migration between format versions, a JSON Schema document, streaming.
