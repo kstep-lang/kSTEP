@@ -1,0 +1,97 @@
+= ADR-0114: Sketch tangency at arc ends (Welle G7)
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle G7, unreleased). Extends ADR-0032 (sketch extensions) and ADR-0113.
+
+== Context
+
+The sketch layer could make a line tangent to a circle (`tangent(line, circle)`) and two circles tangent to each other,
+but not join a line and an arc, or two arcs, tangentially AT a shared end point (G1 continuity). That is what rounded
+profiles, slots and fillet-like corners need; ADR-0032 and ADR-0113 listed it as open.
+
+In the sketch model an arc is three points (centre, start, end) plus a radius scalar. Tangency at an end point P is
+therefore exactly one existing residual:
+
+* line / arc: the line is perpendicular to the radius at P, that is `perpendicular(center -> P, from -> to)`;
+* arc / arc: P, C1 and C2 are collinear, that is `pointOnLine(P, C1, C2)`.
+
+PlaneGCS itself composes its own arc-to-arc perpendicularity from coincidence plus perpendicular on the centre legs.
+
+== Decision
+
+Option A: no new native kind. Two sketch-level constraints translate to the existing native kinds 6 (perpendicular)
+and 4 (point on line). The C++ code, `NativeConstraintKind`, the `PlaneGcsBridge` table, the wire format and
+`NativeConstraintKindSyncTest` are untouched; existing exports are unchanged. A dedicated native kind would only duplicate
+residuals that exist.
+
+=== Sketch layer
+
+* `SketchBuilder.tangentAtEnd(line, arc)` and `tangentAtEnd(arcA, arcB)`. The shared end point is found from point
+  identity (the same `SketchPointRef`), never from coordinates. Zero shared points, or two (a closed two-arc lens), fail
+  with `INVALID_INPUT` and a message naming the shapes. Coincident but different points are not merged automatically
+  (use `coincident` first).
+* Also rejected as `INVALID_INPUT`: references from another builder, the same arc twice, arcs with the same centre,
+  an arc centre that is an end point of the line, an arc end that is the centre of the other arc.
+* `SketchRefs`: `SketchArcRef` carries its `start` and `end` (internal, source compatible).
+* `DofAnalysis` delegates residual and Jacobian rows to the existing perpendicular and point-on-line rows; the
+  redundancy ranking and the zero-row policy are therefore identical. Each constraint removes one degree of freedom.
+* `Sketch.checkDistancesSeparated` rejects start coordinates that make the native residuals degenerate (line of zero
+  length, centre on the shared point, both centres at the same place) as `INVALID_INPUT` before the native call.
+* Only the tangent LINE is fixed. Smooth join versus cusp, the side of the line the centre lies on, and internal versus
+  external arc/arc tangency follow from the start coordinates. The arc direction `ccw` does not enter the constraint.
+  This is documented, not enforced.
+
+== Measurements
+
+macOS arm64, vendored PlaneGCS, through `sketch { }` (tests in `PlaneGcsSketchTangentAtEndTest`); tolerance of the
+asserts 1e-4 (the sketch residual check allows `1e-6 * scale`; a coordinate was seen off by 1.6e-5 at scale 15).
+
+[cols="3,3"]
+|===
+| Case | Result
+
+| horizontal line (0,0)-P, length 10, arc radius 5, centre starts above | P = (10, 0), centre (10, 5), arc end (15, 5), DOF 0
+| same, centre and arc start below, clockwise arc | centre (10, -5): the side follows the start values
+| vertical line, arc ending at P | centre (5, 10), arc start (5, 15)
+| arc/arc external, radii 3 and 5, centres start on opposite sides | P = (3, 0), second centre (8, 0)
+| arc/arc internal, radii 5 and 2, centres start on the same side | P = (5, 0), second centre (3, 0)
+| rounded rectangle 20 x 10, radius 2, four lines, four arcs, eight tangent joins | DOF 0, centres (18,2) (18,8) (2,8) (2,2), bottom line ends at (18, 0)
+| stadium extruded by 10 (`export-sketch-tangent-at-end`) | V = 2785.398 (20 * 10 + pi * 25, times 10), 6 faces, re-imported
+| `tangentAtEnd` plus a contradicting `coordinateY` on the centre | reported as `OVER_CONSTRAINED` or `SOLVER_FAILED`, never as success
+| `tangentAtEnd` plus an explicit `perpendicular` on the same legs | `OVER_CONSTRAINED`
+| NaN, Infinity or 1e300 start coordinate; centre on the shared point; line of length 0 | `INVALID_INPUT`, before the native call
+|===
+
+Not measured: the internal arc/arc case with equal radii (concentric; expected to fail or collapse, as for
+`tangent(a, b, internal)`; documented as "do not combine"), and a start where the line already starts parallel to the
+radius (worst case). The false-success behaviour of PlaneGCS for contradictions (ADR-0113, S4f) is the reason
+`verifyResiduals` stays the guard.
+
+== Security
+
+* No native change: no new JNI input, kind, slot or parameter. The existing validation of kinds 4 and 6 (range,
+  distinct indices, degenerate legs, finite coordinates) still runs, and the sketch layer now also rejects the degenerate
+  start positions before the call.
+* Denial of service: one residual row per constraint, `MAX_CONSTRAINTS` and `MAX_ITERATIONS` unchanged.
+* No cryptography, network or logging; messages name only shapes and point names.
+
+== Source compatibility
+
+`SketchConstraintData` is internal; its two new subtypes are invisible to library users. `SketchArcRef` is a public
+class with an internal constructor; its constructor gains two internal parameters. No public type changes, no change to
+`tangent(...)`. Without the PlaneGCS bridge `solve()` still fails with `KSTEP-S-009`; everything that does not solve a
+sketch is unaffected.
+
+== Not in this wave
+
+Automatic merging of coincident but distinct points, an orientation (smooth versus cusp) parameter, internal/external
+selection, tangency between a line and the arc at an end that is not shared, a native kind of its own.
+
+== Verification
+
+macOS arm64: `clean check` with `-Pkstep.occt.require=true -Pkstep.planegcs.require=true --no-build-cache`; see
+docs/status.adoc. Tests: `PlaneGcsSketchTangentAtEndTest`, additions to `DofAnalysisScalarTest` and
+`SketchBuilderValidationTest`, and the export example `export-sketch-tangent-at-end.kstep.kts` in
+`CliExportSketchExtensionsIntegrationTest`.

@@ -115,4 +115,19 @@ class DofAnalysisScalarTest :
                 }
             s.analyzeStart().redundantConstraints shouldBe listOf(0)
         }
+
+        "tangentAtEnd line/arc and arc/arc differentiate correctly and delegate to existing residuals" {
+            checkJacobian(TangentLineArcEndData(0, 1, 2, 1, "t1"))
+            checkJacobian(TangentArcsEndData(2, 3, 1, "t2"))
+            // line (0,0)->(10,0) with arc centre (10,5) and shared point (10,0): perpendicular, residual 0
+            val c = doubleArrayOf(0.0, 0.0, 10.0, 0.0, 10.0, 5.0, 0.0, 0.0)
+            DofAnalysis.residual(TangentLineArcEndData(0, 1, 2, 1, "t"), c, 4).single() shouldBe 0.0
+            // P=(10,0), C1=(10,5), C2=(10,-3): collinear
+            val d = doubleArrayOf(0.0, 0.0, 10.0, 0.0, 10.0, 5.0, 10.0, -3.0)
+            DofAnalysis.residual(TangentArcsEndData(2, 3, 1, "t"), d, 4).single() shouldBe 0.0
+            // not tangent: centre off to the side
+            val e = doubleArrayOf(0.0, 0.0, 10.0, 0.0, 12.0, 5.0, 0.0, 0.0)
+            abs(DofAnalysis.residual(TangentLineArcEndData(0, 1, 2, 1, "t"), e, 4).single()) shouldBe
+                (20.0 plusOrMinus 1e-9)
+        }
     })

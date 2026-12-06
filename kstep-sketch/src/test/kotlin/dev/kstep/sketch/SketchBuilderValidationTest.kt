@@ -255,4 +255,93 @@ class SketchBuilderValidationTest :
             kindOf { sketch { coordinateX(foreign!!, 1.0) } } shouldBe SketchErrorKind.INVALID_INPUT
             kindOf { sketch { coordinateY(foreign!!, 1.0) } } shouldBe SketchErrorKind.INVALID_INPUT
         }
+
+        "tangentAtEnd rejects shapes without a shared end point" {
+            val e =
+                shouldThrow<SketchException> {
+                    sketch {
+                        val a = point(0.0, 0.0)
+                        val b = point(10.0, 0.0)
+                        val c = point(10.0, 5.0)
+                        val s = point(15.0, 5.0)
+                        val t = point(10.0, 10.0)
+                        val l = line(a, b)
+                        val arc = arc(c, s, t, 5.0)
+                        tangentAtEnd(l, arc)
+                    }
+                }
+            e.kind shouldBe SketchErrorKind.INVALID_INPUT
+            e.message!! shouldContain "share no end point"
+        }
+
+        "tangentAtEnd rejects two shared end points, the same arc twice and foreign refs" {
+            kindOf {
+                sketch {
+                    val a = point(0.0, 0.0)
+                    val b = point(10.0, 0.0)
+                    val c = point(5.0, 5.0)
+                    val l = line(a, b)
+                    val arc = arc(c, a, b, 7.0)
+                    tangentAtEnd(l, arc)
+                }
+            } shouldBe SketchErrorKind.INVALID_INPUT
+            kindOf {
+                sketch {
+                    val c = point(0.0, 0.0)
+                    val s = point(5.0, 0.0)
+                    val t = point(0.0, 5.0)
+                    val arc = arc(c, s, t, 5.0)
+                    tangentAtEnd(arc, arc)
+                }
+            } shouldBe SketchErrorKind.INVALID_INPUT
+            var foreign: SketchArcRef? = null
+            sketch {
+                foreign = arc(point(0.0, 0.0), point(5.0, 0.0), point(0.0, 5.0), 5.0)
+            }
+            kindOf {
+                sketch {
+                    val a = point(0.0, 0.0)
+                    val b = point(10.0, 0.0)
+                    tangentAtEnd(line(a, b), foreign!!)
+                }
+            } shouldBe SketchErrorKind.INVALID_INPUT
+        }
+
+        "tangentAtEnd rejects a centre equal to a line end point and equal arc centres" {
+            kindOf {
+                sketch {
+                    val a = point(0.0, 0.0)
+                    val b = point(10.0, 0.0)
+                    val e = point(10.0, 5.0)
+                    val l = line(a, b)
+                    // centre = a, shared end = b
+                    val arc = arc(a, b, e, 10.0)
+                    tangentAtEnd(l, arc)
+                }
+            } shouldBe SketchErrorKind.INVALID_INPUT
+            kindOf {
+                sketch {
+                    val c = point(0.0, 0.0)
+                    val p = point(5.0, 0.0)
+                    val q = point(0.0, 5.0)
+                    val r = point(-5.0, 0.0)
+                    val a1 = arc(c, p, q, 5.0)
+                    val a2 = arc(c, q, r, 5.0)
+                    tangentAtEnd(a1, a2)
+                }
+            } shouldBe SketchErrorKind.INVALID_INPUT
+        }
+
+        "tangentAtEnd with coincident start coordinates of a line is rejected before the solver" {
+            kindOf {
+                sketch {
+                    val a = point(10.0, 0.0)
+                    val b = point(10.0, 0.0)
+                    val e = point(15.0, 5.0)
+                    val c = point(10.0, 5.0)
+                    val l = line(a, b)
+                    tangentAtEnd(l, arc(c, b, e, 5.0))
+                }.solve(requireFullyConstrained = false)
+            } shouldBe SketchErrorKind.INVALID_INPUT
+        }
     })

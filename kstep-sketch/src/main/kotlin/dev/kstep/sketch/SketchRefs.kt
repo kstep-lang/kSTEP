@@ -29,6 +29,8 @@ class SketchArcRef internal constructor(
     internal val index: Int,
     override val center: SketchPointRef,
     override val scalar: Int,
+    internal val start: SketchPointRef,
+    internal val end: SketchPointRef,
 ) : SketchRoundRef()
 
 /** A full circle of a sketch under construction. */

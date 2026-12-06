@@ -684,7 +684,7 @@ scan before either lands.
   makes `kstep render`, `kstep asciidoc`, the preview and GLB honour assembly placements. Welle P (ADR-0036) adds mirror
   and uniform scale as shape operations and `OcctKernel.compound`. Welle Q (ADR-0037) adds face and vertex selection,
   `nearest(point)` and shell. Waves M, N, N2, P and Q each have an interop script under `scripts/interop/` that
-  re-checks their example exports with OCCT and FreeCAD. Not covered at v0.3.0: tangency at arc ends, names for
+  re-checks their example exports with OCCT and FreeCAD. Not covered at v0.3.0: tangency at arc ends (since Welle G7, ADR-0114), names for
   multi-body sketches and for the inner wall of a shell, a persisted history, non-uniform scale, pocket or hole from a
   face, draft and thickening (the inner wall of an INWARD shell, pocket, draft and thickening followed in v0.4.0, see
   below; multi-body names and the OUTWARD shell in Welle G4).
@@ -715,7 +715,10 @@ scan before either lands.
   comparison in `scripts/interop/verify-face-ops-naming.sh`. Not covered: face names.
 * Welle G6 (ADR-0113, unreleased): sketch constraints `angle(a, b, degrees)` (direction, PlaneGCS P2PAngle) and
   `coordinateX`/`coordinateY`, native kinds 13-15. Verified on macOS arm64 (spike measurements in the ADR). Not covered:
-  tangency at arc ends, the interactive solver, PlaneGCS's diagnosis API, distances to axes.
+  the interactive solver, PlaneGCS's diagnosis API, distances to axes.
+* Welle G7 (ADR-0114, unreleased): sketch constraints `tangentAtEnd(line, arc)` and `tangentAtEnd(arcA, arcB)`, mapped to
+  the existing native kinds 6 and 4 (no native change). Verified on macOS arm64 (CI is the binding proof). Not covered:
+  automatic merging of coincident points, an orientation parameter.
 * Welle G5b (ADR-0112, unreleased): draft of cylindrical faces parallel to the pull direction and `recess`
   (`RecessFeature`), edges followed one-to-one. Verified on macOS arm64; spike via `verify-face-ops-naming.sh --spike-g5b`.
   Not covered: draft of cones and free-form faces, recess of curved faces, recess that changes the topology.

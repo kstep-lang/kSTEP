@@ -37,9 +37,40 @@ docs/adr/ADR-0031-sketch-dsl-and-edge-selection.adoc.
 Since Welle M (ADR-0032) radii are no longer only fixed measures: `fixedRadius = false` makes a radius a solver
 unknown, with the constraints `radius`, `diameter`, `equalRadius`, `tangent(line, circle)`, `tangent(circle, circle,
 internal)` and `angle(l1, l2, degrees)`. `sketchFeature(...)` makes a sketch a re-solving step of a feature history,
-and several separate outer contours become several bodies (`toRegions()`). Tangency at arc ends and contours touching
-each other are not supported. `scripts/interop/verify-sketch-extensions.sh` re-checks the examples. See
+and several separate outer contours become several bodies (`toRegions()`). Contours touching
+each other are not supported (tangency at arc ends: see Welle G7 below). `scripts/interop/verify-sketch-extensions.sh` re-checks the examples. See
 docs/adr/ADR-0032-sketch-extensions.adoc and, for naming the edges of a sketch, xref:usage-naming.adoc[Usage: naming].
+
+Since Welle G7 (ADR-0114) a line and an arc, or two arcs, can be joined tangentially at the end point they share:
+`tangentAtEnd(line, arc)` and `tangentAtEnd(arcA, arcB)`. The two shapes must use the SAME point as the line end and
+the arc start/end (no coordinates are compared; exactly one shared point, else `INVALID_INPUT`). Only the tangent line
+is fixed: whether the join is smooth or a cusp, which side the arc centre lies on, and internal versus external arc/arc
+tangency come from the start coordinates, so give them roughly the right way round. `ccw` does not matter. Degenerate
+starts (a line of length 0, a centre on the shared point, equal centres) are rejected as `INVALID_INPUT`. A stadium:
+
+[source,kotlin]
+----
+sketch {
+    val b1 = point(0.2, 0.3)
+    val b2 = point(19.5, 0.4)
+    val c2 = point(20.3, 5.2)
+    val t2 = point(19.7, 9.6)
+    val t1 = point(0.4, 10.3)
+    val c1 = point(-0.2, 4.7)
+    val bottom = line(b1, b2)
+    val right = arc(c2, b2, t2, 5.0)
+    val top = line(t2, t1)
+    val left = arc(c1, t1, b1, 5.0)
+    coordinateX(b1, 0.0)
+    coordinateY(b1, 0.0)
+    horizontal(b1, b2)
+    distance(b1, b2, 20.0)
+    tangentAtEnd(bottom, right)
+    tangentAtEnd(top, right)
+    tangentAtEnd(top, left)
+    tangentAtEnd(bottom, left)
+}.solve().extrude(10.0)
+----
 
 Since Welle G6 (ADR-0113) a point can be placed by its coordinates and a line by its direction:
 `coordinateX(p, value)`, `coordinateY(p, value)` and `angle(a, b, degrees)` / `angle(line, degrees)`. The angle is a

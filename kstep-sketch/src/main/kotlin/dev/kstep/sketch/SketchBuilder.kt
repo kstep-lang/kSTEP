@@ -103,7 +103,7 @@ class SketchBuilder internal constructor() {
                 "arc radius ${nameOf(center.index)}-${nameOf(end.index)}$suffix",
             ),
         )
-        return SketchArcRef(token, arcs.size - 1, center, scalar)
+        return SketchArcRef(token, arcs.size - 1, center, scalar, start, end)
     }
 
     /**
@@ -218,6 +218,89 @@ class SketchBuilder internal constructor() {
                 "tangent(${roundName(a)}, ${roundName(b)}${if (internal) ", internal" else ""})",
             ),
         )
+    }
+
+    /**
+     * Makes [line] and [arc] tangent at the end point they share (smooth join, G1 continuity): the line
+     * is perpendicular to the arc radius there. The shared point is found from the point identities, so
+     * the line end and the arc start/end must be the SAME point (see [coincident] to merge two points
+     * first). Exactly one point may be shared.
+     *
+     * Only the tangent LINE is fixed, not its sense: whether the join is smooth or reverses direction
+     * (a cusp), and on which side of the line the arc centre lies, follow from the start coordinates.
+     * The arc direction (`ccw`) does not enter the constraint.
+     */
+    fun tangentAtEnd(
+        line: SketchLineRef,
+        arc: SketchArcRef,
+    ) {
+        own(line)
+        own(arc.center)
+        ownRound(arc)
+        own(arc.start)
+        own(arc.end)
+        val shared = sharedPoint(setOf(line.from.index, line.to.index), setOf(arc.start.index, arc.end.index))
+        val label = "tangentAtEnd(${lineName(line)}, ${roundName(arc)})"
+        requireShared(shared, label)
+        require(arc.center.index != line.from.index && arc.center.index != line.to.index) {
+            fail(SketchErrorKind.INVALID_INPUT, "$label: the arc centre must not be an end point of the line")
+        }
+        addConstraint(TangentLineArcEndData(line.from.index, line.to.index, arc.center.index, shared!!, label))
+    }
+
+    /**
+     * Makes two arcs tangent at the end point they share. The shared point and both centres are
+     * collinear; whether the arcs touch externally (centres on opposite sides of the point) or
+     * internally follows from the start coordinates. Two arcs of EQUAL radius that touch internally
+     * would be concentric and are degenerate: do not combine them. Exactly one end point may be shared.
+     */
+    fun tangentAtEnd(
+        a: SketchArcRef,
+        b: SketchArcRef,
+    ) {
+        ownRound(a)
+        ownRound(b)
+        own(a.start)
+        own(a.end)
+        own(b.start)
+        own(b.end)
+        own(a.center)
+        own(b.center)
+        val label = "tangentAtEnd(${roundName(a)}, ${roundName(b)})"
+        require(a.scalar != b.scalar && a.center.index != b.center.index) {
+            fail(SketchErrorKind.INVALID_INPUT, "$label needs two different arcs with different centres")
+        }
+        val shared = sharedPoint(setOf(a.start.index, a.end.index), setOf(b.start.index, b.end.index))
+        requireShared(shared, label)
+        require(shared != a.center.index && shared != b.center.index) {
+            fail(SketchErrorKind.INVALID_INPUT, "$label: an arc end must not be the centre of the other arc")
+        }
+        addConstraint(TangentArcsEndData(a.center.index, b.center.index, shared!!, label))
+    }
+
+    /** The single point index in both sets, or null when none; a second common point is reported as -1. */
+    private fun sharedPoint(
+        a: Set<Int>,
+        b: Set<Int>,
+    ): Int? {
+        val common = a.intersect(b)
+        return when (common.size) {
+            0 -> null
+            1 -> common.first()
+            else -> -1
+        }
+    }
+
+    private fun requireShared(
+        shared: Int?,
+        label: String,
+    ) {
+        require(shared != null) {
+            fail(SketchErrorKind.INVALID_INPUT, "$label: the shapes share no end point; make the end points one point")
+        }
+        require(shared != -1) {
+            fail(SketchErrorKind.INVALID_INPUT, "$label: the shapes share several end points")
+        }
     }
 
     /**

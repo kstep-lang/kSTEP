@@ -41,6 +41,8 @@ internal object DofAnalysis {
     private const val ZERO_ROW = 1e-12
     private const val MOVABLE_TOLERANCE = 1e-6
 
+    private fun perpendicularOf(c: TangentLineArcEndData) = PerpendicularData(c.center, c.shared, c.from, c.to, c.label)
+
     /**
      * Residuals of [constraint] at [coords]: x,y interleaved per point (the first `2 * pointCount` entries),
      * followed by the scalar unknowns (radii).
@@ -77,6 +79,18 @@ internal object DofAnalysis {
                 doubleArrayOf(
                     (x(constraint.b1) - x(constraint.a1)) * (x(constraint.b2) - x(constraint.a2)) +
                         (y(constraint.b1) - y(constraint.a1)) * (y(constraint.b2) - y(constraint.a2)),
+                )
+            is TangentLineArcEndData ->
+                residual(
+                    perpendicularOf(constraint),
+                    coords,
+                    pointCount,
+                )
+            is TangentArcsEndData ->
+                residual(
+                    PointOnLineData(constraint.shared, constraint.c1, constraint.c2, constraint.label),
+                    coords,
+                    pointCount,
                 )
             is RadiusData -> doubleArrayOf(sc(constraint.scalar) - constraint.value)
             is EqualRadiusData -> doubleArrayOf(sc(constraint.a) - sc(constraint.b))
@@ -233,6 +247,18 @@ internal object DofAnalysis {
                     ),
                 )
             }
+            is TangentLineArcEndData ->
+                jacobianRows(
+                    perpendicularOf(constraint),
+                    coords,
+                    pointCount,
+                )
+            is TangentArcsEndData ->
+                jacobianRows(
+                    PointOnLineData(constraint.shared, constraint.c1, constraint.c2, constraint.label),
+                    coords,
+                    pointCount,
+                )
             is RadiusData -> listOf(row(isc(constraint.scalar) to 1.0))
             is EqualRadiusData -> listOf(row(isc(constraint.a) to 1.0, isc(constraint.b) to -1.0))
             is PointOnCircleData -> {

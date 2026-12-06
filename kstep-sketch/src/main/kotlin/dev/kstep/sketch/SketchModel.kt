@@ -153,3 +153,26 @@ internal data class CoordinateYData(
     val value: Double,
     override val label: String,
 ) : SketchConstraintData
+
+/**
+ * Tangent continuity of a line and an arc at a shared end point [shared]: the line is perpendicular to
+ * the arc radius there. Maps to the existing perpendicular residual on `center -> shared` and `from -> to`.
+ */
+internal data class TangentLineArcEndData(
+    val from: Int,
+    val to: Int,
+    val center: Int,
+    val shared: Int,
+    override val label: String,
+) : SketchConstraintData
+
+/**
+ * Tangent continuity of two arcs at a shared end point [shared]: the point is collinear with both
+ * centres. Maps to the existing point-on-line residual.
+ */
+internal data class TangentArcsEndData(
+    val c1: Int,
+    val c2: Int,
+    val shared: Int,
+    override val label: String,
+) : SketchConstraintData

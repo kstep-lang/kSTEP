@@ -204,6 +204,15 @@ class Sketch internal constructor(
                 is TangentCirclesData -> check(c.c1, c.c2, c.label)
                 is TangentLineData -> check(c.from, c.to, c.label)
                 is DirectionData -> check(c.a, c.b, c.label)
+                is TangentLineArcEndData -> {
+                    check(c.from, c.to, c.label)
+                    check(c.center, c.shared, c.label)
+                }
+                is TangentArcsEndData -> {
+                    check(c.c1, c.c2, c.label)
+                    check(c.c1, c.shared, c.label)
+                    check(c.c2, c.shared, c.label)
+                }
                 else -> Unit
             }
         }
@@ -305,6 +314,8 @@ class Sketch internal constructor(
             is PointOnLineData -> PointOnLineConstraint(p, a, b)
             is ParallelData -> ParallelConstraint(a1, b1, a2, b2)
             is PerpendicularData -> PerpendicularConstraint(a1, b1, a2, b2)
+            is TangentLineArcEndData -> PerpendicularConstraint(center, shared, from, to)
+            is TangentArcsEndData -> PointOnLineConstraint(shared, c1, c2)
             is RadiusData -> RadiusConstraint(scalar, value)
             is EqualRadiusData -> EqualScalarConstraint(a, b)
             is PointOnCircleData -> PointOnCircleConstraint(p, center, scalar)

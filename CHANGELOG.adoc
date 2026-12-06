@@ -9,6 +9,7 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Sketch constraints `tangentAtEnd(line, arc)` and `tangentAtEnd(arcA, arcB)`: tangent continuity at a shared arc end, mapped to the existing perpendicular and point-on-line residuals (no new native kind). See ADR-0114.
 * Sketch constraints `angle(a, b, degrees)` / `angle(line, degrees)` (direction against +x, PlaneGCS P2PAngle) and `coordinateX`/`coordinateY` (PlaneGCS CoordinateX/Y); `kstep-constraints` gains `PointToPointAngleConstraint`, `CoordinateXConstraint`, `CoordinateYConstraint`. See ADR-0113.
 * Draft of cylindrical faces whose axis is parallel to the pull direction (convex mantles and hole walls), with refusal of radii near zero, incomplete tangent chains and too little clearance. See ADR-0112.
 * `recess` (`OcctKernel.recess`, `RecessFeature`): push planar faces inward, keeping the topology; edges are followed one-to-one. See ADR-0112.
