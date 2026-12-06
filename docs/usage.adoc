@@ -757,10 +757,31 @@ stepFile(fileName = "bracket.step") {
 |`KSTEP-S-015` |Unknown target: a style for a part without a shape, or a face index outside the shape.
 |===
 
-`kstep render` shows the part colour (SVG, PNG and GLB with a `COLOR_0` attribute; the opacity is drawn since Welle Y); face colours, edge colours, transparency and layers appear only in
+`kstep render` shows the part colour (SVG, PNG and GLB with a `COLOR_0` attribute; the opacity is drawn since Welle Y) and, since
+Welle G11, the face colours of `styleFaces` (see <<face-colours-preview>>); edge colours and layers appear only in
 the STEP file. `kstep import` reads the result back, see xref:usage-import.adoc#import-usage[Reading a STEP file back].
 `scripts/interop/verify-export-colours-layers.sh` re-checks the example exports with kSTEP, OCCT and FreeCAD. See
 docs/adr/ADR-0039-export-colours-and-layers.adoc.
+
+[[face-colours-preview]]
+=== Face colours in the preview
+
+[source,kotlin]
+----
+shape(box, OcctKernel.makeBox(10.0, 20.0, 30.0), colour = StepColour.rgb(0.0, 0.0, 1.0))
+styleFaces(box, Faces.atMax(Direction3.Z), colour = StepColour.rgb(1.0, 0.0, 0.0), expected = 1)
+----
+
+renders a blue box with a red top face. The most specific colour wins: face colour, then the colour of the assembly
+instance (`styleInstance`), then the part colour, then neutral grey. A face colour is stored per part, so every instance of
+the part shows it; an instance colour only replaces the colour of the faces without their own. Transparent face colours
+are drawn with their opacity, like part colours. Colours are shown as stored (not brightened). The GLB carries the face
+colours as vertex colours as well.
+
+If a face style names a face the shape does not have, the preview skips it and prints
+`kstep render: face style index N is outside the shape's M faces and is not drawn.` (the STEP export refuses such a style).
+Limits: face colours read from an imported STEP file are not shown in the preview, and STL/3MF export parts keep one
+colour per part. See docs/adr/ADR-0119-face-colours-in-the-preview.adoc.
 
 [[alpha-edge-colours]]
 === Transparency and edge colours

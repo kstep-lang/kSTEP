@@ -299,6 +299,24 @@ object OcctBridge {
         toleranceMm: Double,
     ): DoubleArray
 
+    /**
+     * Like [nativeShapeTrianglesWithTolerance] but additionally reports how many triangles each face contributed, taken
+     * from the SAME meshing run (Welle G11, docs/adr/ADR-0119-face-colours-in-the-preview.adoc). Face `i` is the `i`-th
+     * entry of `TopExp::MapShapes(FACE)`, i.e. `OcctShape.faces[i].index`; its triangles are contiguous, in face order.
+     *
+     * Return layout (own header, NOT the layout of [nativeShapeTriangles]):
+     * `[N, F, 9N positions, (9N normals), F counts]` where `N` = triangle count, `F` = face count. Total length is
+     * `2 + 9N + F` without or `2 + 18N + F` with normals; the sum of the `F` counts equals `N`.
+     *
+     * @param toleranceMm `0.0` = automatic deflection; otherwise finite and > 0 (clamped natively like
+     *   [nativeShapeTrianglesWithTolerance]).
+     * @throws IllegalArgumentException if [toleranceMm] is negative, NaN or infinite, or the triangle guard trips.
+     */
+    external fun nativeShapeTrianglesWithFaceCounts(
+        handle: Long,
+        toleranceMm: Double,
+    ): DoubleArray
+
     // ---------------------------------------------------------------------------------------
     // Welle K: STEP import via XCAF (docs/adr/ADR-0030-read-geometry.adoc)
     // ---------------------------------------------------------------------------------------

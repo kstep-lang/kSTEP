@@ -351,6 +351,37 @@ class OcctShape internal constructor(
     }
 
     /**
+     * Like [triangulate], but also reports how many triangles each face contributed, from the same meshing run
+     * (Welle G11, ADR-0119). `faceTriangleCounts[i]` belongs to face index `i` ([faces] `[i].index`); the triangles of
+     * face `i` are contiguous in the mesh and the faces appear in index order. Not cached, like [triangulate].
+     *
+     * @param toleranceMm optional absolute chordal deviation in mm; `null` keeps the automatic default.
+     * @throws IllegalStateException if this shape is already [close]d.
+     * @throws IllegalArgumentException if [toleranceMm] is not finite and > 0, or the shape exceeds the triangle guard.
+     * @throws OcctGeometryException if OCCT fails to triangulate the shape or returns an inconsistent payload.
+     */
+    fun triangulateWithFaceTriangleCounts(toleranceMm: Double? = null): TriangulatedWithFaces {
+        require(toleranceMm == null || (toleranceMm.isFinite() && toleranceMm > 0.0)) {
+            "toleranceMm must be finite and > 0, got $toleranceMm"
+        }
+        return withHandle { h ->
+            val raw =
+                try {
+                    OcctBridge.nativeShapeTrianglesWithFaceCounts(h, toleranceMm ?: 0.0)
+                } catch (e: IllegalArgumentException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to triangulate shape (handle=$handle)", e)
+                }
+            try {
+                decodeTrianglesWithFaceCounts(raw)
+            } catch (e: IllegalStateException) {
+                throw OcctGeometryException("OCCT returned a malformed face-count payload (handle=$handle)", e)
+            }
+        }
+    }
+
+    /**
      * Runs [block] with this shape's native handle, with the two invariants every existing native
      * call site in this class already upholds applied centrally: [checkOpen] first, and a
      * [Reference.reachabilityFence] around the call so the [Cleaner] cannot free the native shape
@@ -457,3 +488,68 @@ internal fun decodeTriangles(raw: DoubleArray): TriangleMesh {
     val normals = if (hasNormals) raw.copyOfRange(noNormalsLength, withNormalsLength) else null
     return TriangleMesh(positions, normals)
 }
+
+/**
+ * A triangulated shape together with the per-face triangle counts of the same meshing run (Welle G11, ADR-0119).
+ * `faceTriangleCounts[i]` is the number of triangles of face index `i`; they sum to `mesh.triangleCount`.
+ */
+class TriangulatedWithFaces(
+    val mesh: TriangleMesh,
+    faceTriangleCounts: IntArray,
+) {
+    /** Defensive copy; the array never changes after construction. */
+    val faceTriangleCounts: IntArray = faceTriangleCounts.copyOf()
+        get() = field.copyOf()
+}
+
+/**
+ * Decodes [OcctBridge.nativeShapeTrianglesWithFaceCounts]'s layout `[N, F, 9N positions, (9N normals), F counts]`.
+ * N and F are validated (finite, integral, `N in 0..MAX_TRIANGLES`, `F in 0..MAX_FACES`) before any size arithmetic;
+ * the length must match exactly one of `2 + 9N + F` / `2 + 18N + F` (long arithmetic, no overflow), every count must be
+ * a non-negative integer and the counts must sum to N.
+ *
+ * @throws IllegalStateException on any malformed payload.
+ */
+internal fun decodeTrianglesWithFaceCounts(raw: DoubleArray): TriangulatedWithFaces {
+    check(raw.size >= 2) { "native face-count payload must carry two header elements, got size=${raw.size}" }
+    val nValue = raw[0]
+    val fValue = raw[1]
+    val n = nValue.toInt()
+    val f = fValue.toInt()
+    check(nValue.isFinite() && n.toDouble() == nValue && n in 0..OcctKernel.MAX_TRIANGLES) {
+        "malformed or out-of-range triangle count header: $nValue (must be an integer in [0, ${OcctKernel.MAX_TRIANGLES}])"
+    }
+    check(fValue.isFinite() && f.toDouble() == fValue && f in 0..MAX_FACE_COUNT_FACES) {
+        "malformed or out-of-range face count header: $fValue (must be an integer in [0, $MAX_FACE_COUNT_FACES])"
+    }
+    val noNormalsLength = 2L + 9L * n + f
+    val withNormalsLength = 2L + 18L * n + f
+    val hasNormals =
+        when (raw.size.toLong()) {
+            noNormalsLength -> false
+            withNormalsLength -> true
+            else ->
+                error(
+                    "malformed native face-count payload: size=${raw.size} matches neither the no-normals layout " +
+                        "($noNormalsLength) nor the with-normals layout ($withNormalsLength) for N=$n, F=$f",
+                )
+        }
+    val positionsEnd = 2 + 9 * n
+    val normalsEnd = if (hasNormals) positionsEnd + 9 * n else positionsEnd
+    val counts = IntArray(f)
+    var sum = 0L
+    for (i in 0 until f) {
+        val v = raw[normalsEnd + i]
+        val c = v.toInt()
+        check(v.isFinite() && c.toDouble() == v && c >= 0) { "malformed face triangle count at face $i: $v" }
+        counts[i] = c
+        sum += c
+    }
+    check(sum == n.toLong()) { "face triangle counts sum to $sum but the triangle count is $n" }
+    val positions = raw.copyOfRange(2, positionsEnd)
+    val normals = if (hasNormals) raw.copyOfRange(positionsEnd, normalsEnd) else null
+    return TriangulatedWithFaces(TriangleMesh(positions, normals), counts)
+}
+
+/** Upper bound for the face-count header (decoder sanity bound; the native face count is limited by the shape). */
+private const val MAX_FACE_COUNT_FACES = 10_000_000

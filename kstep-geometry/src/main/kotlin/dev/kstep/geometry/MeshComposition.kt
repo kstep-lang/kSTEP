@@ -124,6 +124,45 @@ object MeshComposition {
         }
         return ColoredMesh(mesh, paletteIndexOf.keys.toList(), triangleColorIndex)
     }
+
+    /**
+     * Like [mergeColored], but a part may additionally colour individual faces (Welle G11, ADR-0119): a triangle
+     * takes the colour of its face if [PartFaceColoring.colorOf] has one, otherwise the part's [PlacedMesh.color].
+     * A `null` or empty [faceColoring] entry behaves exactly like [mergeColored]. Palette entries are deduplicated by
+     * value in order of first use over the triangles.
+     *
+     * @throws IllegalArgumentException if [faceColoring] and [parts] differ in size, or a coloured part's triangle
+     *   counts do not add up to its mesh's triangle count (callers check [PartFaceColoring.isConsistentWith] first).
+     */
+    fun mergeColored(
+        parts: List<PlacedMesh>,
+        faceColoring: List<PartFaceColoring?>,
+    ): ColoredMesh {
+        require(faceColoring.size == parts.size) {
+            "faceColoring must have one entry per part, got ${faceColoring.size} for ${parts.size} parts"
+        }
+        val mesh = merge(parts)
+        val paletteIndexOf = LinkedHashMap<MeshColor, Int>()
+        val triangleColorIndex = IntArray(mesh.triangleCount)
+        var cursor = 0
+        for ((partIndex, part) in parts.withIndex()) {
+            val coloring = faceColoring[partIndex]
+            if (coloring == null || coloring.isEmpty) {
+                val index = paletteIndexOf.getOrPut(part.color) { paletteIndexOf.size }
+                repeat(part.mesh.triangleCount) { triangleColorIndex[cursor++] = index }
+                continue
+            }
+            require(coloring.isConsistentWith(part.mesh)) {
+                "face triangle counts do not add up to the part's triangle count"
+            }
+            for (face in 0 until coloring.faceCount) {
+                val color = coloring.colorOf(face) ?: part.color
+                val index = paletteIndexOf.getOrPut(color) { paletteIndexOf.size }
+                repeat(coloring.triangleCountOf(face)) { triangleColorIndex[cursor++] = index }
+            }
+        }
+        return ColoredMesh(mesh, paletteIndexOf.keys.toList(), triangleColorIndex)
+    }
 }
 
 /**

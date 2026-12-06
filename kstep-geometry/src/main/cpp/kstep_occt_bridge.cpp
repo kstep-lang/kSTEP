@@ -4553,8 +4553,11 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeChamferEdgesNamed(
 // normal negated (empirically verified: ComputeNormals ignores TopAbs_REVERSED entirely).
 // ------------------------------------------------------------------------------------------
 
+// `faceCountsOut` (Welle G11, ADR-0119): when non-null, the per-face triangle counts of THIS meshing run are
+// recorded (index i = TopExp::MapShapes(FACE) position i+1, i.e. OcctShape.faces[i].index) and the result uses the
+// header layout [N, F, 9N positions, (9N normals), F counts]. nullptr keeps the historic layout byte-identical.
 static jdoubleArray
-shapeTrianglesImpl(JNIEnv* env, jlong handle, double requestedTolerance) {
+shapeTrianglesImpl(JNIEnv* env, jlong handle, double requestedTolerance, std::vector<double>* faceCountsOut = nullptr) {
     try {
         // Welle AB (ADR-0049): a requested chordal tolerance is validated BEFORE any OCCT object is
         // created (hostile values abort the process on some OCCT builds). 0.0 = automatic.
@@ -4645,6 +4648,9 @@ shapeTrianglesImpl(JNIEnv* env, jlong handle, double requestedTolerance) {
                     // its triangles and corrupt the signed-volume regression tests).
                     TopExp::MapShapes(*shape, TopAbs_FACE, faces);
                     totalFaces = faces.Extent();
+                    if (faceCountsOut != nullptr) {
+                        faceCountsOut->assign(static_cast<size_t>(totalFaces), 0.0);
+                    }
 
                     // Pass 1: count only, so kMaxTriangles is enforced BEFORE any coordinate is
                     // extracted and BEFORE `coords` is sized. Also tallies unmeshedFaces (a face
@@ -4721,6 +4727,7 @@ shapeTrianglesImpl(JNIEnv* env, jlong handle, double requestedTolerance) {
                             }
                             const gp_Trsf& trsf = loc.Transformation();
                             bool identity = loc.IsIdentity();
+                            const size_t coordsBeforeFace = coords.size();
                             // REVERSED faces must have their winding flipped, or the resulting
                             // normal points inward -- see this function's KDoc and ADR-0010's
                             // measured -8000-vs-24000 regression case.
@@ -4796,6 +4803,10 @@ shapeTrianglesImpl(JNIEnv* env, jlong handle, double requestedTolerance) {
                                 coords.push_back(p3.Y());
                                 coords.push_back(p3.Z());
                             }
+                            if (faceCountsOut != nullptr) {
+                                (*faceCountsOut)[static_cast<size_t>(i - 1)] =
+                                    static_cast<double>((coords.size() - coordsBeforeFace) / 9);
+                            }
                         }
                     }
                 }
@@ -4846,19 +4857,31 @@ shapeTrianglesImpl(JNIEnv* env, jlong handle, double requestedTolerance) {
         // length-9*triangleCount layout). An empty array's worth of geometry (0 triangles, e.g. a
         // shape with no faces) is still a valid, non-exceptional result -- it now carries just the
         // one header element instead of zero elements total.
-        size_t totalLength = 1 + coords.size() + normals.size();
+        const bool withFaceCounts = faceCountsOut != nullptr;
+        // withFaceCounts layout (Welle G11): [N, F, 9N positions, (9N normals), F counts]; the second header element F
+        // makes the length unambiguous (2 + 9N + F vs 2 + 18N + F). Without face counts: unchanged [N, positions, normals].
+        const size_t headerLength = withFaceCounts ? 2 : 1;
+        const size_t countsLength = withFaceCounts ? faceCountsOut->size() : 0;
+        size_t totalLength = headerLength + coords.size() + normals.size() + countsLength;
         jdoubleArray result = env->NewDoubleArray(static_cast<jsize>(totalLength));
         if (result == nullptr) {
             return nullptr;  // OutOfMemoryError already pending, thrown by the JVM itself
         }
-        jdouble header = static_cast<jdouble>(coords.size() / 9);
-        env->SetDoubleArrayRegion(result, 0, 1, &header);
+        jdouble header[2] = {static_cast<jdouble>(coords.size() / 9), static_cast<jdouble>(countsLength)};
+        env->SetDoubleArrayRegion(result, 0, static_cast<jsize>(headerLength), header);
         if (!coords.empty()) {
-            env->SetDoubleArrayRegion(result, 1, static_cast<jsize>(coords.size()), coords.data());
+            env->SetDoubleArrayRegion(
+                result, static_cast<jsize>(headerLength), static_cast<jsize>(coords.size()), coords.data());
         }
         if (!normals.empty()) {
             env->SetDoubleArrayRegion(
-                result, static_cast<jsize>(1 + coords.size()), static_cast<jsize>(normals.size()), normals.data());
+                result, static_cast<jsize>(headerLength + coords.size()), static_cast<jsize>(normals.size()),
+                normals.data());
+        }
+        if (countsLength > 0) {
+            env->SetDoubleArrayRegion(
+                result, static_cast<jsize>(headerLength + coords.size() + normals.size()),
+                static_cast<jsize>(countsLength), faceCountsOut->data());
         }
         return result;
     } catch (const Standard_Failure& e) {
@@ -4889,6 +4912,22 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeTrianglesWithTolerance(
         return nullptr;
     }
     return shapeTrianglesImpl(env, handle, toleranceMm);
+}
+
+// Welle G11 (ADR-0119): same meshing run as nativeShapeTrianglesWithTolerance, but additionally returns the number of
+// triangles each face contributed (index = MapShapes(FACE) position, same as OcctShape.faces[i].index). Tolerance 0.0 =
+// automatic; any other value must be finite and > 0.
+JNIEXPORT jdoubleArray JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeTrianglesWithFaceCounts(
+    JNIEnv* env, jobject /*self*/, jlong handle, jdouble toleranceMm) {
+    if (toleranceMm != 0.0 && !(toleranceMm > 0.0 && std::isfinite(toleranceMm))) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            "nativeShapeTrianglesWithFaceCounts: tolerance must be 0 (automatic) or finite and > 0");
+        return nullptr;
+    }
+    std::vector<double> faceCounts;
+    return shapeTrianglesImpl(env, handle, toleranceMm, &faceCounts);
 }
 
 // ------------------------------------------------------------------------------------------

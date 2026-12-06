@@ -156,6 +156,6 @@ CLI (95cce51, OCCT 7.9.3) before any code change; the guard test passes on both 
 * Transparency (D5, since Welle U see ADR-0042), PMI, curve and edge colours (since Welle U see ADR-0042), instance colours on assembly components, several layers per target.
 * A colour on one solid of a multi-solid part (only the whole part and single faces are targets).
 * Layer names beyond printable ASCII (D7), until the Part 21 text handling gets the `\X2\` escapes.
-* Face colours and layers in the preview and in the GLB. They need a triangle-to-face mapping (`nativeShapeTriangles`
+* Face colours and layers in the preview and in the GLB (face colours since Welle G11, ADR-0119; layers are metadata and stay out). They need a triangle-to-face mapping (`nativeShapeTriangles`
   returns only coordinates) and several palette entries per part.
 * Layers in the preview (they are metadata).

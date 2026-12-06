@@ -8,10 +8,13 @@ import dev.kstep.geometry.MeshComposition
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctGeometryException
 import dev.kstep.geometry.OcctKernel
+import dev.kstep.geometry.OcctShape
 import dev.kstep.geometry.OcctUnavailableException
+import dev.kstep.geometry.PartFaceColoring
 import dev.kstep.geometry.PlacedMesh
 import dev.kstep.geometry.Placement
 import dev.kstep.geometry.TriangleMesh
+import dev.kstep.geometry.style.ShapeStyle
 import dev.kstep.geometry.style.StepColour
 import dev.kstep.render.RenderLimits
 import dev.kstep.render.export.MeshExportPart
@@ -157,6 +160,45 @@ private sealed interface RenderContent {
 // Part colours go straight into the albedo multiplier; reduces to NEUTRAL only for white, which is exact (ADR-0039).
 // Welle Y: the alpha comes along (ADR-0044 amendment); opaque colours (a = 1) take the unchanged render path.
 private fun StepColour.toMeshColor() = MeshColor(r, g, b, a)
+
+/** A triangulated part, plus its per-face colours when the part styles faces (ADR-0119); `coloring == null` means none. */
+private class StyledMesh(
+    val mesh: TriangleMesh,
+    val coloring: PartFaceColoring?,
+)
+
+/**
+ * Triangulates [shape] and maps its [ShapeStyle.faces] colours onto the mesh (ADR-0119). Without any face colour this is
+ * exactly the unchanged [OcctShape.triangulate] call. Face indices beyond the shape's faces are dropped with one warning
+ * each (the export path throws for them; the preview only warns). If the per-face counts cannot be mapped to the mesh,
+ * the part falls back to its part/instance colour.
+ */
+private fun triangulateStyled(
+    shape: OcctShape,
+    style: ShapeStyle,
+    toleranceMm: Double?,
+    warnings: MutableList<String>,
+): StyledMesh {
+    val coloured = style.faces.filter { it.colour != null }
+    if (coloured.isEmpty()) return StyledMesh(shape.triangulate(toleranceMm), null)
+    val triangulated = shape.triangulateWithFaceTriangleCounts(toleranceMm)
+    val mesh = triangulated.mesh
+    val counts = triangulated.faceTriangleCounts
+    val byIndex = java.util.TreeMap<Int, MeshColor>()
+    for (face in coloured) byIndex[face.faceIndex] = face.colour!!.toMeshColor()
+    for (index in byIndex.keys.filter { it >= counts.size }) {
+        warnings +=
+            "kstep render: face style index $index is outside the shape's ${counts.size} faces and is not drawn."
+    }
+    val inRange = byIndex.filterKeys { it < counts.size }
+    if (inRange.isEmpty()) return StyledMesh(mesh, null)
+    val coloring = PartFaceColoring(counts, inRange)
+    if (!coloring.isConsistentWith(mesh)) {
+        warnings += "kstep render: face colours could not be mapped to the mesh and are not drawn."
+        return StyledMesh(mesh, null)
+    }
+    return StyledMesh(mesh, coloring)
+}
 
 // The one exceptionClass value KStepScriptOutcome.RuntimeError carries when
 // OcctKernel.makeBox/extrudeProfile/fillet throws BEFORE stepFile ever runs, on a machine
@@ -395,10 +437,12 @@ object PreviewRenderer {
                             "kstep render: $unplaced shape(s) are not part of the assembly structure and are " +
                             "not drawn (see docs/adr/ADR-0035-placement-aware-render.adoc)."
                     }
-                    assemblyGeometry(model, expansion.instances, width, height, toleranceMm)
+                    assemblyGeometry(model, expansion.instances, width, height, toleranceMm, warnings)
                 } else {
                     val first = model.shapes.first()
-                    val mesh = first.shape.triangulate(toleranceMm)
+                    val styled = triangulateStyled(first.shape, first.style, toleranceMm, warnings)
+                    val mesh = styled.mesh
+                    val faceColoring = styled.coloring
                     val colour = first.style.colour
                     val singlePart =
                         listOf(
@@ -409,7 +453,7 @@ object PreviewRenderer {
                                 listOf(Placement.IDENTITY),
                             ),
                         )
-                    if (colour == null) {
+                    if (colour == null && faceColoring == null) {
                         val triangles = MeshProjection.project(mesh, width.toDouble(), height.toDouble())
                         RenderContent.Geometry(
                             mesh,
@@ -423,9 +467,11 @@ object PreviewRenderer {
                                 ),
                         )
                     } else {
+                        val baseColour = colour?.toMeshColor() ?: MeshColor.NEUTRAL
                         val colored =
                             MeshComposition.mergeColored(
-                                listOf(PlacedMesh(mesh, color = colour.toMeshColor())),
+                                listOf(PlacedMesh(mesh, color = baseColour)),
+                                listOf(faceColoring),
                             )
                         val triangles = MeshProjection.project(colored, width.toDouble(), height.toDouble())
                         RenderContent.Geometry(
@@ -437,7 +483,7 @@ object PreviewRenderer {
                             exportParts = singlePart,
                             partSpans =
                                 listOf(
-                                    single(first, mesh, colour.toMeshColor(), model.shapeSourceLines.getOrNull(0)),
+                                    single(first, mesh, baseColour, model.shapeSourceLines.getOrNull(0)),
                                 ),
                         )
                     }
@@ -479,6 +525,7 @@ object PreviewRenderer {
         width: Int,
         height: Int,
         toleranceMm: Double?,
+        warnings: MutableList<String>,
     ): RenderContent.Geometry {
         val shapeOf = IdentityHashMap<ProductDefinition, ShapeAssignment>()
         for (assignment in model.shapes) {
@@ -499,10 +546,15 @@ object PreviewRenderer {
             if (previous == null) distinctInOrder += pd
         }
         val meshOf = IdentityHashMap<ProductDefinition, TriangleMesh>()
+        // Face colours (ADR-0119) are per definition, like the shared mesh: every instance of a part shows them.
+        val faceColoringOf = IdentityHashMap<ProductDefinition, PartFaceColoring>()
         var total = 0L
         for (pd in distinctInOrder) {
             val count = instanceCountOf.getValue(pd)
-            val mesh = shapeOf.getValue(pd).shape.triangulate(toleranceMm)
+            val assignment = shapeOf.getValue(pd)
+            val styled = triangulateStyled(assignment.shape, assignment.style, toleranceMm, warnings)
+            val mesh = styled.mesh
+            styled.coloring?.let { faceColoringOf[pd] = it }
             meshOf[pd] = mesh
             total += mesh.triangleCount.toLong() * count
             require(total <= OcctKernel.MAX_TRIANGLES) {
@@ -526,7 +578,10 @@ object PreviewRenderer {
             instance.usage?.let { styleOf[it] }
                 ?: shapeOf.getValue(instance.productDefinition).style.colour
                 ?: outerColour(instance)
-        val anyColour = shapeOf.values.any { it.style.colour != null } || instances.any { colourOf(it) != null }
+        val anyColour =
+            faceColoringOf.isNotEmpty() ||
+                shapeOf.values.any { it.style.colour != null } ||
+                instances.any { colourOf(it) != null }
         val parts =
             instances.map { instance ->
                 PlacedMesh(
@@ -535,7 +590,12 @@ object PreviewRenderer {
                     colourOf(instance)?.toMeshColor() ?: MeshColor.NEUTRAL,
                 )
             }
-        val colored = if (anyColour) MeshComposition.mergeColored(parts) else null
+        val colored =
+            if (anyColour) {
+                MeshComposition.mergeColored(parts, instances.map { faceColoringOf[it.productDefinition] })
+            } else {
+                null
+            }
         val merged = colored?.mesh ?: MeshComposition.merge(parts)
         // Export parts (ADR-0049): one per distinct (mesh identity, colour), first-seen order, all placements.
         val exportOrder = mutableListOf<Triple<ProductDefinition, MeshColor, MutableList<Placement>>>()

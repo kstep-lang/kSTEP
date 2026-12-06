@@ -1,0 +1,85 @@
+= ADR-0119: Face colours in the preview (Welle G11)
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle G11, unreleased). Closes the open point "face colours in the preview" of ADR-0039
+and the roadmap. Builds on ADR-0039 (face colours in the export), ADR-0044 to ADR-0046 (instance colours, opacity) and
+ADR-0018 (the header-prefixed triangle layout).
+
+== Context
+
+`styleFaces(...)` colours single faces of a part, but `kstep render` showed only the part colour: the triangulation
+returned coordinates without saying which face a triangle belongs to, and a part had only one palette entry. The
+renderers (`MeshProjection`, SVG, PNG, viewer, GLB) already consume a `ColoredMesh` with a palette per triangle, so the
+missing piece is the triangle-to-face mapping and one merge function.
+
+== Decision
+
+* *Precedence: face colour > instance colour (assembly) > part colour > neutral.* The instance or part colour only
+  supplies the base colour of the faces that have no colour of their own. This follows the intuitive reading of "this
+  face is red" and it can differ from the override behaviour of AP242 (`OVER_RIDING_STYLED_ITEM`) in other viewers; a
+  different rule would be its own wave.
+* *No colour lifting.* The preview shows the stored colour, like it does for part colours (the converter
+  `StepColour.toMeshColor()` is 1:1, no clamping, no brightening). Alpha is kept: a translucent face colour takes the
+  existing opacity path (ADR-0044, ADR-0046), there is no second path.
+* *No edge lines, no switch.* Faces are not outlined and nothing turns the feature off; a part without face colours
+  takes the unchanged code path and its output is byte-identical to earlier versions.
+* *The counts come from the same meshing run.* A new JNI function `nativeShapeTrianglesWithFaceCounts(handle, toleranceMm)`
+  shares `shapeTrianglesImpl` with the other two entry points and counts, in the second pass, the triangles each face
+  emits. Face `i` is the `i`-th entry of `TopExp::MapShapes(FACE)`, the index of `OcctShape.faces[i].index` and of
+  `FaceStyle.faceIndex`; its triangles are contiguous, in face order. Two separate calls (`triangulate` plus a counter)
+  could disagree, so no such pair exists. The result is not cached (the triangulation is cleaned up after the call).
+* *A new header, not an appended one.* Layout: `[N, F, 9N positions, (9N normals), F counts]`, length `2 + 9N + F` or
+  `2 + 18N + F`. N and F make it unambiguous (see ADR-0018, where an appended value would have collided between 9N and
+  18N). Tolerance `0` means automatic, anything else must be finite and > 0 (the Kotlin side passes `0` for `null`).
+  The two old functions and their layout are untouched.
+* *Display-independent core.* `PartFaceColoring(faceTriangleCounts, faceColors)` and
+  `MeshComposition.mergeColored(parts, faceColoring)` in `kstep-geometry` hold the range arithmetic and the palette (by
+  value, in order of first use) and need no native code. `PreviewRenderer` builds the coloring only when a face colour
+  exists, for the single part and, once per product definition, for assemblies (every instance of a part shows the same
+  face colours; an instance colour only replaces the base).
+* *Warnings, not errors.* The export refuses a face index beyond the shape (ADR-0039); the preview warns and draws
+  without it: `kstep render: face style index N is outside the shape's M faces and is not drawn.` (one per index,
+  ascending). If the counts do not add up to the mesh, the part keeps its part/instance colour and the warning is
+  `kstep render: face colours could not be mapped to the mesh and are not drawn.` Warnings contain indices and counts
+  only, never colour values.
+* *Limits stay.* `MAX_TRIANGLES` bounds the mesh (checked natively before extraction), the decoder bounds N, F and the
+  length (long arithmetic, no overflow), and `MAX_STYLED_FACES` still bounds the style list.
+
+== GLB, STL and 3MF
+
+The GLB writer is fed from the coloured mesh (`GlbWriter.write(colored)`), so a GLB now carries face colours as per
+vertex `COLOR_0` as soon as the preview does. That is accepted: it is the same picture the user sees and it needs no
+extra code. kSTEP Desktop reads its mesh from that GLB (`GlbMeshReader`, one colour per triangle), so it shows face
+colours without a change; `kstep-viewer` draws the same `ColoredMesh`. (The plan said "GLB stays one colour per part";
+the code made that impossible without extra work, so the GLB follows the preview. Revisit if the maintainers disagree.) The STL/3MF parts (`exportParts`) are still one colour per part and one entry per distinct (mesh, colour);
+face colours there would need one part per face colour and are not part of this wave.
+
+== Imported face colours
+
+`kstep import` reads face colours (`ImportedFaceStyle`, `ImportedStepModel.faceStyles`), but only the JSON output of
+`ImportCommand` uses them: the preview, the viewer, the desktop and the script host do not use `StepImporter`, so the
+data is not available at the preview layer. No format is invented here; "imported face colours in the preview" stays an
+open point.
+
+== Design review
+
+The decisions above were taken in the planning session of the UI/UX team named in the vault rules (Kare, Tesler,
+Atkinson, Kay, Norman, Raskin, Rams, Ive, Forstall, Duarte, Zhuo; closing review Jobs): no new control (Raskin, Rams), no
+brightening of colours (Rams: the preview shows the exported colour), the most specific statement wins (Norman), one
+palette and no second path for transparency (Ive, Jobs: the same picture everywhere). The review of the finished code
+is recorded in the wave's commit message, not here.
+
+== Consequences
+
+* New library API (members only appended): `OcctShape.triangulateWithFaceTriangleCounts`, `TriangulatedWithFaces`,
+  `PartFaceColoring`, `MeshComposition.mergeColored(parts, faceColoring)`, `OcctBridge.nativeShapeTrianglesWithFaceCounts`.
+* Existing signatures, the JNI layout of the other two triangle functions and the feature history format (ADR-0117) are
+  unchanged. kSTEP has no database; there is no migration.
+* kSTEP Desktop and `kstep-viewer` need no change: they already draw a `ColoredMesh`.
+
+== Not covered
+
+Imported face colours in the preview, face colours in STL/3MF export parts, edge colours and layers in the preview,
+selecting a face by colour, an AP242-faithful override mode.
