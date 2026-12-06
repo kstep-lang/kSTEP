@@ -712,7 +712,10 @@ scan before either lands.
   Welle G3 (ADR-0109).
 * Welle G3 (ADR-0109, unreleased): persistent names for pocket corners and walls (`PocketCorner`, `PocketWall`,
   `OcctKernel.pocketNamed`) and edge tracking through draft and thicken. Verified on macOS arm64; spike and export
-  comparison in `scripts/interop/verify-face-ops-naming.sh`. Not covered: face names, rotated or open pockets.
+  comparison in `scripts/interop/verify-face-ops-naming.sh`. Not covered: face names.
+* Welle G5a (ADR-0111, unreleased): rotated pocket rectangles and open pockets (`PocketBoundary.OPEN`) with names where
+  unambiguous. Verified on macOS arm64; spike via `verify-face-ops-naming.sh --spike-g5a`. Not covered: `RIM_EXIT` of open
+  pockets, pockets on curved faces, face names.
 * Welle G4 (ADR-0110, unreleased): persistent names for multi-body sweeps and sketches and for the outer skin of an
   OUTWARD shell; fillet and chamfer now work on an OUTWARD shell. Verified on macOS arm64
   (`scripts/interop/verify-g4-naming.sh`). Not covered: tracking through an OUTWARD shell, face names.

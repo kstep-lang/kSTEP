@@ -1,0 +1,76 @@
+= ADR-0111: Rotated and open pockets (Welle G5a)
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle G5a, unreleased). Covers two follow-ups of ADR-0040 and ADR-0109. All numbers come
+from `scripts/interop/spike_face_ops_history.cpp --g5a` (OCCT 7.9.3, macOS arm64; reproduce with
+`scripts/interop/verify-face-ops-naming.sh --spike-g5a`). Body: box 40 x 30 x 20, top face, centroid (20, 15, 20).
+
+== Measurements
+
+[cols="1,6",options="header"]
+|===
+| Spike | Result
+| RG1 | centred square 10 turned by 30, 45, 90 degrees: V = 23500, 11 faces, valid; at 45 degrees corner 0 is at (u, v) = (0, -7.0711); one edge per corner, section and floor
+| RG2 | square 20 at 45 degrees stays inside (V = 22000); square 22 crosses the rim (INSIDE rejects it)
+| OG1 | 10 x 10 at u = 17.5: common area 75, V = 23625, 10 faces; through V = 22500
+| OG2 | slot 10 x 40: blind V = 22500, 10 faces; through gives 2 solids (existing "splits the body" error)
+| OG3 | circle d = 10 centred on the rim: V = 23803.6505, 8 faces
+| OG4 | profile on a lower step face running under the higher part: OCCT cuts silently into it; the outside check measures a volume of 252.5
+| OG5 | `BRepAlgoAPI_Section(profile wire, face boundary)` returns edges for collinear overlaps and vertices for crossings AND tangent contacts; a vertex on the rim or a pass through a face corner gives no edge
+| OG6 | overshoot 1e-7 to 1e-3 and a remainder of 1e-5 / 1e-3: no crash, valid results; 1e-7 is reported as a collinear overlap
+| OG7 | standard cut history: untouched edges kept; each crossed boundary edge is `Modified` with 2 images
+| OG8 | corner inside the face: 1 edge, outside: 0; a crossing wall has the shortened entry edge, the upright edge(s) on the opened side face and 1 floor edge; a wall fully outside has nothing
+| Time | open pocket in a 200 / 400 face prism: checks 15 / 33 ms, cut 17 / 36 ms; the limit of 400 faces stays
+|===
+
+== Decisions
+
+R1:: *Rotation.* `PocketProfile.Rectangle.rotationDegrees` (last parameter, default 0), degrees counter-clockwise from U
+towards V about (u, v), within +/-360. Corner `i` is `(u, v) + R(theta) c_i`, `c_0 = (-w/2, -l/2)`, `c_1 = (+w/2, -l/2)`,
+`c_2 = (+w/2, +l/2)`, `c_3 = (-w/2, +l/2)`; this is public contract, so ADR-0109 D2 holds in the turned frame. Without
+rotation (also -0.0) the arithmetic is the previous formula (byte-identical results); multiples of 90 degrees use exact
+cos / sin.
+
+O1:: *Opt-in.* `PocketBoundary.INSIDE` (default, previous behaviour, unchanged code path) or `OPEN`, as additional
+overloads; `PocketFeature.boundary` defaults to INSIDE. OPEN with a profile completely inside the face is an error, so a
+typo does not pass silently.
+
+O2:: *Transversal crossings only.* Rejected for OPEN: a profile not overlapping the face; a polygon point closer than 1e-3
+to the boundary; the profile closer than 1e-3 to a face corner; any collinear overlap; two meeting points closer than
+1e-3; an edge pair closer than 1e-3 without meeting; a meeting point whose two neighbours at +/-5e-4 are not one inside
+and one outside (tangency). Edge midpoints on the boundary are NOT rejected (unlike an earlier draft of the plan): a
+crossing exactly at a midpoint (OG3: the contour points of a half circle) is a clean crossing.
+
+O3:: *Only air outside the face.* The prism of `profile - face`, placed like the tool, must not share volume with the body
+(tolerance `1e-9 + 1e-12 V`). This is conservative: it also covers holes of the face.
+
+O4:: *Volume rules* use the area of `Common(profile, face)` instead of the profile area. One solid, one shell, validity:
+unchanged. A through slot that splits the body stays an error.
+
+N1:: *Names.* A turned rectangle keeps all roles. Open pocket: SIDE of a corner outside the face is a naming error;
+SECTION is every edge where the wall meets the body, including the upright edges on the opened side face, and is an error
+for a wall that does not meet it; RIM_ENTRY is the one edge of the wall in the face plane (the other edges may vary in
+depth); FLOOR (blind) exactly one edge; RIM_EXIT is refused structurally (`IllegalArgumentException`).
+
+N2:: *Circle seam.* The seam vertex of an open circular pocket is put in the middle of the longest arc of the circle that
+lies off the face (360 samples). At the automatic seam position of OCCT a seam on the body split the rim and floor arcs
+in two, so RIM_ENTRY and FLOOR failed on one side of a face and worked on the opposite one. INSIDE pockets keep the
+automatic position.
+
+L1:: *Limits.* `MIN_OPEN_POCKET_FEATURE = 1e-3` (absolute, as for sweep and loft) for profile sizes, blind depth and
+distances to the boundary; at most 64 polygon points, 2000 boundary edges of the face and 256 crossings for OPEN. INSIDE
+bounds are unchanged. The native side checks independently of Kotlin; mode bit 1 (`kPocketOpenFlag = 2`) selects OPEN.
+No new JNI symbol and no new OCCT toolkit.
+
+== Compatibility
+
+Source compatible. Binary compatibility is not guaranteed (pre-1.0, no published artifacts, no API validator): the
+`Rectangle` constructor and `copy` have a fifth parameter, and `toString()` now ends with `rotationDegrees=0.0` (only
+visible in error messages). No stored data exists, so there is no migration.
+
+== Not in this wave
+
+Draft of curved faces, negative thickening, pockets over several faces or on curved faces, RIM_EXIT of open pockets, face
+names.

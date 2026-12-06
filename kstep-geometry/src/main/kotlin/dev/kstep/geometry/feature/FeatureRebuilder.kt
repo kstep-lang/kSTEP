@@ -297,6 +297,7 @@ object FeatureRebuilder {
                     resolvePocketFace(feature.face, feature.baseIndex, built),
                     feature.profile,
                     feature.depth,
+                    feature.boundary,
                 )
             is DraftFeature ->
                 OcctKernel.draft(
@@ -451,6 +452,7 @@ object FeatureRebuilder {
                     resolvePocketFace(feature.face, feature.baseIndex, built),
                     feature.profile,
                     feature.depth,
+                    feature.boundary,
                     list,
                 )
             is ShellFeature ->
@@ -528,6 +530,7 @@ object FeatureRebuilder {
                     resolvePocketFace(feature.face, feature.baseIndex, built),
                     feature.profile,
                     feature.depth,
+                    feature.boundary,
                 )
             is DraftFeature ->
                 OcctKernel.draftWithHistory(

@@ -9,6 +9,7 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Rotated pocket rectangles (`PocketProfile.Rectangle.rotationDegrees`) and open pockets over the face boundary (`PocketBoundary.OPEN`, `PocketFeature.boundary`), including persistent names for open pockets where unambiguous (no `RIM_EXIT`). See ADR-0111.
 * Persistent names for the offset copy of a shell in either direction (`ShellOffsetEdges`, `ShellOffsetFaces`, role `GeneratedRole.OFFSET`), above all the new outer skin of an OUTWARD shell. See ADR-0110.
 * Persistent names for multi-body sweeps (`OcctKernel.extrudeRegionsNamed`, `OcctKernel.revolveRegionsNamed`, `MultiRegionVertex`, `MultiRegionEdge`) and sketch names on sketches with several contours. See ADR-0110.
 * Cones and truncated cones (`OcctKernel.makeCone`, `ConeFeature`) and spheres (`OcctKernel.makeSphere`, `SphereFeature`). A cone is at most 1000 times as high as its larger radius, a sphere radius at most 5e6. See ADR-0107.
@@ -20,6 +21,7 @@ minor versions may contain breaking changes.
 
 === Changed
 
+* `PocketProfile.Rectangle` has a fifth property, `rotationDegrees` (source compatible; shown by `toString()`).
 * A `ShellFeature` with `ShellDirection.OUTWARD` is now a generator for `ShellOffset*`; `OcctKernel.shellNamed(OUTWARD)` accepts them and reports every edge of its history as `Lost`.
 * `ExtrudeRegionsFeature` and `RevolveRegionsFeature` are generators for `GeneratedEdges`; a sketch with several contours no longer refuses names (it still refuses index sources).
 * The type of every revolve `axis` parameter and property is now `RevolveAxisSpec`. Callers passing `RevolveAxis` keep compiling; code that reads `feature.axis` as `RevolveAxis` must be adapted.

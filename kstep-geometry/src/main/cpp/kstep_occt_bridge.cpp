@@ -65,6 +65,7 @@
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepAlgoAPI_Section.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <TopoDS_Vertex.hxx>
@@ -81,6 +82,8 @@
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <Geom_Circle.hxx>
 #include <BRepClass_FaceClassifier.hxx>
+#include <Geom_Curve.hxx>
+#include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffset_MakeOffset.hxx>
 #include <Draft_ErrorStatus.hxx>
@@ -6965,6 +6968,12 @@ constexpr double kMaxDraftAngleDeg = 45.0;     // exclusive
 constexpr int kPocketBlind = 0;
 constexpr int kPocketThrough = 1;
 constexpr int kPocketCircleSamples = 32;
+// Welle G5a (ADR-0111): open pockets. Bit 0 of the mode is "through", bit 1 "open".
+constexpr int kPocketOpenFlag = 2;
+constexpr double kMinOpenPocketFeature = 1e-3;
+constexpr int kMaxOpenPocketProfilePoints = 64;
+constexpr int kMaxOpenPocketBoundaryEdges = 2000;
+constexpr int kMaxOpenPocketCrossings = 256;
 
 struct OpFailure {
     const char* cls = nullptr;
@@ -7004,6 +7013,33 @@ static gp_Pnt q2At(const Q2Frame& f, double u, double v, double w) {
     return gp_Pnt(f.o.XYZ() + f.u.XYZ() * u + f.v.XYZ() * v + f.n.XYZ() * w);
 }
 
+/**
+ * The angle (in the face frame) in the middle of the longest arc of an open circular pocket that lies off the face
+ * (ADR-0111). The circle's seam vertex is put there, so that it never splits the rim or floor arc left on the body.
+ * False when no sample is off the face (the rim then stays one closed edge wherever the seam is).
+ */
+static bool q2OpenCircleSeamAngle(const TopoDS_Face& face, const Q2Frame& f, double u, double v, double r, double& angle) {
+    constexpr int kSamples = 360;
+    std::vector<bool> out(kSamples);
+    for (int k = 0; k < kSamples; ++k) {
+        const double a = 2.0 * M_PI * k / kSamples;
+        BRepClass_FaceClassifier cls(face, q2At(f, u + r * std::cos(a), v + r * std::sin(a), 0.0), 1e-7);
+        out[k] = cls.State() == TopAbs_OUT;
+    }
+    int bestStart = 0, bestLength = 0, length = 0;
+    // Two turns, so that a run across angle 0 is counted as one.
+    for (int k = 0; k < 2 * kSamples; ++k) {
+        length = out[k % kSamples] ? std::min(length + 1, kSamples) : 0;
+        if (length > bestLength) {
+            bestLength = length;
+            bestStart = k - length + 1;
+        }
+    }
+    if (bestLength == 0) return false;
+    angle = 2.0 * M_PI * (bestStart + (bestLength - 1) / 2.0) / kSamples;
+    return true;
+}
+
 /** True when the closed polygon (u0,v0,u1,v1,...) has two non-adjacent edges that touch or cross. */
 static bool q2SelfIntersects(const std::vector<double>& uv) {
     const size_t n = uv.size() / 2;
@@ -7033,15 +7069,194 @@ static bool q2SelfIntersects(const std::vector<double>& uv) {
     return false;
 }
 
+static double q2Distance(const TopoDS_Shape& a, const TopoDS_Shape& b) {
+    BRepExtrema_DistShapeShape dist(a, b);
+    if (!dist.IsDone()) throw Standard_Failure("distance computation failed");
+    return dist.Value();
+}
+
+/**
+ * The boundary rules of an open pocket (ADR-0111): the profile (`probe`, on the face plane) overlaps `target` partly,
+ * stays kMinOpenPocketFeature away from the face corners and keeps its own points that far from the boundary, never
+ * runs along or touches the boundary, and every meeting point is a transversal crossing. Fills `commonArea`; on a
+ * violation fills `fail`. MUST run while g_mutex is held; may throw Standard_Failure.
+ */
+static void q2CheckOpenProfile(
+    const TopoDS_Face& probe, const TopoDS_Face& target, double profileArea, const std::string& name, int faceIndex,
+    double& commonArea, OpFailure& fail) {
+    const char* iae = "java/lang/IllegalArgumentException";
+    const std::string face = "face " + std::to_string(faceIndex);
+    const std::string tooSmall = name + ": feature smaller than " + std::to_string(kMinOpenPocketFeature) + " between the profile and the boundary of " + face;
+    TopTools_IndexedMapOfShape rimEdges, rimVertices, profileEdges, profileVertices;
+    TopExp::MapShapes(target, TopAbs_EDGE, rimEdges);
+    TopExp::MapShapes(target, TopAbs_VERTEX, rimVertices);
+    TopExp::MapShapes(probe, TopAbs_EDGE, profileEdges);
+    TopExp::MapShapes(probe, TopAbs_VERTEX, profileVertices);
+    if (rimEdges.Extent() > kMaxOpenPocketBoundaryEdges) {
+        failOp(fail, iae, name + ": " + face + " has more than " + std::to_string(kMaxOpenPocketBoundaryEdges) + " boundary edges");
+        return;
+    }
+    BRepAlgoAPI_Common common(probe, target);
+    if (!common.IsDone()) {
+        failOp(fail, "java/lang/IllegalStateException", name + ": could not intersect the profile with " + face);
+        return;
+    }
+    GProp_GProps cp;
+    BRepGProp::SurfaceProperties(common.Shape(), cp);
+    commonArea = cp.Mass();
+    if (!(commonArea >= kMinOpenPocketFeature * kMinOpenPocketFeature)) {
+        failOp(fail, iae, name + ": the profile does not overlap " + face);
+        return;
+    }
+    if (std::abs(commonArea - profileArea) <= 1e-9 * profileArea + 1e-9) {
+        failOp(fail, iae, name + ": the profile lies inside " + face + "; use PocketBoundary.INSIDE");
+        return;
+    }
+    TopoDS_Compound rim;
+    BRep_Builder builder;
+    builder.MakeCompound(rim);
+    std::vector<Bnd_Box> rimBoxes(static_cast<size_t>(rimEdges.Extent()));
+    for (int i = 1; i <= rimEdges.Extent(); ++i) {
+        builder.Add(rim, rimEdges(i));
+        BRepBndLib::Add(rimEdges(i), rimBoxes[i - 1]);
+        rimBoxes[i - 1].Enlarge(kMinOpenPocketFeature);
+    }
+    std::vector<Bnd_Box> profileBoxes(static_cast<size_t>(profileEdges.Extent()));
+    for (int i = 1; i <= profileEdges.Extent(); ++i) BRepBndLib::Add(profileEdges(i), profileBoxes[i - 1]);
+    // A circle has one vertex (its seam), which is no feature of the contour.
+    if (profileEdges.Extent() > 1) {
+        for (int i = 1; i <= profileVertices.Extent(); ++i) {
+            if (q2Distance(profileVertices(i), rim) < kMinOpenPocketFeature) {
+                failOp(fail, iae, name + ": a profile point lies on the boundary of " + face + " (ambiguous) or too close to it");
+                return;
+            }
+        }
+    }
+    const TopoDS_Shape wire = TopExp_Explorer(probe, TopAbs_WIRE).Current();
+    for (int i = 1; i <= rimVertices.Extent(); ++i) {
+        Bnd_Box point;
+        point.Add(BRep_Tool::Pnt(TopoDS::Vertex(rimVertices(i))));
+        point.Enlarge(kMinOpenPocketFeature);
+        bool near = false;
+        for (const Bnd_Box& b : profileBoxes) near = near || !point.IsOut(b);
+        if (near && q2Distance(rimVertices(i), wire) < kMinOpenPocketFeature) {
+            failOp(fail, iae, name + ": the profile runs through or too close to a corner of " + face);
+            return;
+        }
+    }
+    BRepAlgoAPI_Section section(wire, rim);
+    if (!section.IsDone()) {
+        failOp(fail, "java/lang/IllegalStateException", name + ": could not intersect the profile with the boundary of " + face);
+        return;
+    }
+    if (TopExp_Explorer(section.Shape(), TopAbs_EDGE).More()) {
+        failOp(fail, iae, name + ": the profile runs along the boundary of " + face);
+        return;
+    }
+    TopTools_IndexedMapOfShape crossingShapes;
+    TopExp::MapShapes(section.Shape(), TopAbs_VERTEX, crossingShapes);
+    if (crossingShapes.Extent() == 0 || crossingShapes.Extent() > kMaxOpenPocketCrossings) {
+        failOp(fail, iae, name + ": the profile must cross the boundary of " + face + " between 1 and " + std::to_string(kMaxOpenPocketCrossings) + " times");
+        return;
+    }
+    std::vector<gp_Pnt> crossings;
+    for (int i = 1; i <= crossingShapes.Extent(); ++i) crossings.push_back(BRep_Tool::Pnt(TopoDS::Vertex(crossingShapes(i))));
+    for (size_t i = 0; i < crossings.size(); ++i) {
+        for (size_t j = i + 1; j < crossings.size(); ++j) {
+            if (crossings[i].Distance(crossings[j]) < kMinOpenPocketFeature) {
+                failOp(fail, iae, tooSmall);
+                return;
+            }
+        }
+    }
+    // Near misses and contacts the section did not report.
+    for (int i = 1; i <= profileEdges.Extent(); ++i) {
+        for (int j = 1; j <= rimEdges.Extent(); ++j) {
+            if (profileBoxes[i - 1].IsOut(rimBoxes[j - 1])) continue;
+            BRepExtrema_DistShapeShape dist(profileEdges(i), rimEdges(j));
+            if (!dist.IsDone()) throw Standard_Failure("distance computation failed");
+            if (dist.Value() >= kMinOpenPocketFeature) continue;
+            if (dist.Value() > 1e-6) {
+                failOp(fail, iae, tooSmall);
+                return;
+            }
+            for (int s = 1; s <= dist.NbSolution(); ++s) {
+                bool known = false;
+                for (const gp_Pnt& c : crossings) known = known || c.Distance(dist.PointOnShape1(s)) < 1e-4;
+                if (!known) {
+                    failOp(fail, iae, name + ": the profile touches the boundary of " + face + " without crossing it");
+                    return;
+                }
+            }
+        }
+    }
+    for (const gp_Pnt& c : crossings) {
+        bool transversal = false;
+        for (int i = 1; i <= profileEdges.Extent() && !transversal; ++i) {
+            double first = 0.0, last = 0.0;
+            const Handle(Geom_Curve) curve = BRep_Tool::Curve(TopoDS::Edge(profileEdges(i)), first, last);
+            if (curve.IsNull()) continue;
+            GeomAPI_ProjectPointOnCurve projection(c, curve);
+            if (projection.NbPoints() == 0 || projection.LowerDistance() > 1e-5) continue;
+            const double t = projection.LowerDistanceParameter();
+            if (!curve->IsPeriodic() && (t <= first || t >= last)) continue;
+            gp_Pnt at;
+            gp_Vec tangent;
+            curve->D1(t, at, tangent);
+            if (!(tangent.Magnitude() > 1e-12)) continue;
+            const double step = kMinOpenPocketFeature / 2.0 / tangent.Magnitude();
+            const TopAbs_State before = BRepClass_FaceClassifier(target, curve->Value(t - step), 1e-7).State();
+            const TopAbs_State after = BRepClass_FaceClassifier(target, curve->Value(t + step), 1e-7).State();
+            transversal = (before == TopAbs_IN && after == TopAbs_OUT) || (before == TopAbs_OUT && after == TopAbs_IN);
+        }
+        if (!transversal) {
+            failOp(fail, iae, name + ": the profile touches the boundary of " + face + " without crossing it");
+            return;
+        }
+    }
+}
+
+/**
+ * The parts of the profile outside `target` may only cut air (ADR-0111): the prism of `probe - target`, placed like the
+ * tool (start `margin` above the face, `length` deep), must not share volume with `shape`. MUST run while g_mutex is held.
+ */
+static void q2CheckOutsideCutsAir(
+    const TopoDS_Face& probe, const TopoDS_Face& target, const TopoDS_Shape& shape, const gp_Dir& n, double margin,
+    double length, const std::string& name, int faceIndex, OpFailure& fail) {
+    BRepAlgoAPI_Cut outside(probe, target);
+    if (!outside.IsDone()) {
+        failOp(fail, "java/lang/IllegalStateException", name + ": could not compute the part of the profile outside the face");
+        return;
+    }
+    if (!TopExp_Explorer(outside.Shape(), TopAbs_FACE).More()) return;
+    gp_Trsf lift;
+    lift.SetTranslation(gp_Vec(n) * margin);
+    BRepBuilderAPI_Transform lifted(outside.Shape(), lift, Standard_True);
+    BRepPrimAPI_MakePrism prism(lifted.Shape(), gp_Vec(n) * -length);
+    BRepAlgoAPI_Common hit(prism.Shape(), shape);
+    if (!hit.IsDone()) {
+        failOp(fail, "java/lang/IllegalStateException", name + ": could not check the material outside the face");
+        return;
+    }
+    GProp_GProps hp, sp;
+    BRepGProp::VolumeProperties(hit.Shape(), hp);
+    BRepGProp::VolumeProperties(shape, sp);
+    if (std::abs(hp.Mass()) > 1e-9 + 1e-12 * sp.Mass()) {
+        failOp(fail, "java/lang/IllegalArgumentException", name + ": the open pocket would cut material outside face " + std::to_string(faceIndex));
+    }
+}
+
 static jlong pocketShapeImpl(
     JNIEnv* env, jlong handle, jint faceIndex, jdoubleArray profileUv, jdouble circleDiameter, jdouble circleU,
     jdouble circleV, jdouble depth, jint mode, const char* fn, jobjectArray outHistory,
     const std::vector<DerivedQuery>* pocketQueries = nullptr, jobjectArray outMap = nullptr) {
     const std::string name(fn);
-    if (mode != kPocketBlind && mode != kPocketThrough) {
-        throwJava(env, "java/lang/IllegalArgumentException", name + ": mode must be 0 (blind) or 1 (through), got " + std::to_string(mode));
+    if (mode < 0 || mode > (kPocketThrough | kPocketOpenFlag)) {
+        throwJava(env, "java/lang/IllegalArgumentException", name + ": mode must be within 0..3 (bit 0 through, bit 1 open), got " + std::to_string(mode));
         return 0;
     }
+    const bool through = (mode & kPocketThrough) != 0;
+    const bool open = (mode & kPocketOpenFlag) != 0;
     std::vector<double> uv;
     const jsize uvLen = profileUv == nullptr ? 0 : env->GetArrayLength(profileUv);
     const bool circle = uvLen == 0;
@@ -7089,7 +7304,19 @@ static jlong pocketShapeImpl(
             return 0;
         }
     }
-    if (mode == kPocketBlind && (!std::isfinite(depth) || depth < kMinDimension || depth > kMaxDimension)) {
+    if (open) {
+        const size_t pn = uv.size() / 2;
+        bool tooSmall = circle ? circleDiameter < kMinOpenPocketFeature : false;
+        for (size_t i = 0; i < pn; ++i) {
+            const size_t j = (i + 1) % pn;
+            tooSmall = tooSmall || std::hypot(uv[2 * j] - uv[2 * i], uv[2 * j + 1] - uv[2 * i + 1]) < kMinOpenPocketFeature * (1.0 - 1e-9);
+        }
+        if (pn > kMaxOpenPocketProfilePoints || tooSmall || (!through && !(depth >= kMinOpenPocketFeature))) {
+            throwJava(env, "java/lang/IllegalArgumentException", name + ": an open pocket needs at most " + std::to_string(kMaxOpenPocketProfilePoints) + " points and profile sizes and depth of at least " + std::to_string(kMinOpenPocketFeature));
+            return 0;
+        }
+    }
+    if (!through && (!std::isfinite(depth) || depth < kMinDimension || depth > kMaxDimension)) {
         throwJava(env, "java/lang/IllegalArgumentException", name + ": depth must be finite within [" + std::to_string(kMinDimension) + ", " + std::to_string(kMaxDimension) + "], got " + std::to_string(depth));
         return 0;
     }
@@ -7104,7 +7331,7 @@ static jlong pocketShapeImpl(
         for (size_t q = 0; q < pocketQueries->size(); ++q) {
             const DerivedQuery& d = (*pocketQueries)[q];
             const size_t limit = d.kind == kPocketKindCorner ? profileVertexCount : profileEdgeCount;
-            if (static_cast<size_t>(d.index) >= limit || (d.kind == kPocketKindFloor && mode != kPocketBlind)) {
+            if (static_cast<size_t>(d.index) >= limit || (d.kind == kPocketKindFloor && through)) {
                 throwJava(env, "java/lang/IllegalArgumentException", name + ": pocket query #" + std::to_string(q) + " does not fit the profile or depth");
                 return 0;
             }
@@ -7152,7 +7379,7 @@ static jlong pocketShapeImpl(
                         }
                         extent = hi - lo;
                         margin = std::max(1e-3, 1e-3 * std::sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0)));
-                        if (mode == kPocketBlind && !(depth < extent)) {
+                        if (!through && !(depth < extent)) {
                             failOp(fail, "java/lang/IllegalArgumentException", name + ": depth " + std::to_string(depth) + " is not less than the extent of the body along the face normal (" + std::to_string(extent) + "); use through = true");
                         } else if (extent + 2.0 * margin > kMaxDimension) {
                             failOp(fail, "java/lang/IllegalArgumentException", name + ": body is too large for a through pocket");
@@ -7164,9 +7391,16 @@ static jlong pocketShapeImpl(
                     // Sub-shapes of the TOOL profile in profile order (only filled for a named pocket); read-only
                     // bookkeeping, the build calls are the same with and without it.
                     std::vector<TopoDS_Shape> profileVertices, profileEdges;
+                    double seamAngle = 0.0;
+                    const bool placeSeam = circle && open &&
+                        q2OpenCircleSeamAngle(target, frame, circleU, circleV, circleDiameter / 2.0, seamAngle);
                     auto buildProfileFace = [&](double w, TopoDS_Face& out, bool record = false) -> bool {
                         if (circle) {
-                            gp_Circ c(gp_Ax2(q2At(frame, circleU, circleV, w), frame.n), circleDiameter / 2.0);
+                            gp_Ax2 axis(q2At(frame, circleU, circleV, w), frame.n);
+                            if (placeSeam) {
+                                axis.SetXDirection(gp_Dir(frame.u.XYZ() * std::cos(seamAngle) + frame.v.XYZ() * std::sin(seamAngle)));
+                            }
+                            gp_Circ c(axis, circleDiameter / 2.0);
                             BRepBuilderAPI_MakeEdge e(c);
                             if (!e.IsDone()) return false;
                             if (record) profileEdges.push_back(e.Edge());
@@ -7199,38 +7433,49 @@ static jlong pocketShapeImpl(
                     if (!buildProfileFace(0.0, probe) || !BRepCheck_Analyzer(probe).IsValid()) {
                         failOp(fail, "java/lang/IllegalArgumentException", name + ": the profile does not form a valid face");
                     } else {
-                        // Contour must lie strictly inside the face: ON (touching the rim) and OUT are errors (ADR-0040, P3).
-                        std::vector<gp_Pnt> samples;
-                        if (circle) {
-                            samples.push_back(q2At(frame, circleU, circleV, 0.0));
-                            for (int k = 0; k < kPocketCircleSamples; ++k) {
-                                const double a = 2.0 * M_PI * k / kPocketCircleSamples;
-                                samples.push_back(q2At(frame, circleU + circleDiameter / 2.0 * std::cos(a), circleV + circleDiameter / 2.0 * std::sin(a), 0.0));
-                            }
-                        } else {
-                            const size_t pn = uv.size() / 2;
-                            for (size_t i = 0; i < pn; ++i) {
-                                const size_t j = (i + 1) % pn;
-                                samples.push_back(q2At(frame, uv[2 * i], uv[2 * i + 1], 0.0));
-                                samples.push_back(q2At(frame, (uv[2 * i] + uv[2 * j]) / 2.0, (uv[2 * i + 1] + uv[2 * j + 1]) / 2.0, 0.0));
-                            }
-                        }
-                        for (const gp_Pnt& sp : samples) {
-                            BRepClass_FaceClassifier cls(target, sp, 1e-7);
-                            if (cls.State() != TopAbs_IN) {
-                                failOp(fail, "java/lang/IllegalArgumentException", name + ": the profile must lie completely inside face " + std::to_string(faceIndex) + " (a point of the contour is on or beyond its boundary)");
-                                break;
-                            }
-                        }
                         GProp_GProps profProps;
                         BRepGProp::SurfaceProperties(probe, profProps);
                         const double profileArea = profProps.Mass();
-                        if (fail.cls == nullptr) {
-                            BRepAlgoAPI_Common common(probe, target);
-                            GProp_GProps cp;
-                            if (common.IsDone()) BRepGProp::SurfaceProperties(common.Shape(), cp);
-                            if (!common.IsDone() || std::abs(cp.Mass() - profileArea) > 1e-6 * profileArea + 1e-12) {
-                                failOp(fail, "java/lang/IllegalArgumentException", name + ": the profile must lie completely inside face " + std::to_string(faceIndex));
+                        // The area the pocket removes per unit depth: the whole profile, or its part on the face.
+                        double commonArea = profileArea;
+                        if (open) {
+                            q2CheckOpenProfile(probe, target, profileArea, name, faceIndex, commonArea, fail);
+                            if (fail.cls == nullptr) {
+                                q2CheckOutsideCutsAir(
+                                    probe, target, *shape, frame.n, margin, through ? extent + 2.0 * margin : depth + margin,
+                                    name, faceIndex, fail);
+                            }
+                        } else {
+                            // Contour must lie strictly inside the face: ON (touching the rim) and OUT are errors (ADR-0040, P3).
+                            std::vector<gp_Pnt> samples;
+                            if (circle) {
+                                samples.push_back(q2At(frame, circleU, circleV, 0.0));
+                                for (int k = 0; k < kPocketCircleSamples; ++k) {
+                                    const double a = 2.0 * M_PI * k / kPocketCircleSamples;
+                                    samples.push_back(q2At(frame, circleU + circleDiameter / 2.0 * std::cos(a), circleV + circleDiameter / 2.0 * std::sin(a), 0.0));
+                                }
+                            } else {
+                                const size_t pn = uv.size() / 2;
+                                for (size_t i = 0; i < pn; ++i) {
+                                    const size_t j = (i + 1) % pn;
+                                    samples.push_back(q2At(frame, uv[2 * i], uv[2 * i + 1], 0.0));
+                                    samples.push_back(q2At(frame, (uv[2 * i] + uv[2 * j]) / 2.0, (uv[2 * i + 1] + uv[2 * j + 1]) / 2.0, 0.0));
+                                }
+                            }
+                            for (const gp_Pnt& sp : samples) {
+                                BRepClass_FaceClassifier cls(target, sp, 1e-7);
+                                if (cls.State() != TopAbs_IN) {
+                                    failOp(fail, "java/lang/IllegalArgumentException", name + ": the profile must lie completely inside face " + std::to_string(faceIndex) + " (a point of the contour is on or beyond its boundary)");
+                                    break;
+                                }
+                            }
+                            if (fail.cls == nullptr) {
+                                BRepAlgoAPI_Common common(probe, target);
+                                GProp_GProps cp;
+                                if (common.IsDone()) BRepGProp::SurfaceProperties(common.Shape(), cp);
+                                if (!common.IsDone() || std::abs(cp.Mass() - profileArea) > 1e-6 * profileArea + 1e-12) {
+                                    failOp(fail, "java/lang/IllegalArgumentException", name + ": the profile must lie completely inside face " + std::to_string(faceIndex));
+                                }
                             }
                         }
                         TopoDS_Face toolFace;
@@ -7242,8 +7487,8 @@ static jlong pocketShapeImpl(
                             failOp(fail, "java/lang/IllegalStateException", name + ": the tool profile lost a point or an edge");
                         }
                         if (fail.cls == nullptr) {
-                            const double length = mode == kPocketBlind ? depth + margin : extent + 2.0 * margin;
-                            const double effDepth = mode == kPocketBlind ? depth : extent;
+                            const double length = through ? extent + 2.0 * margin : depth + margin;
+                            const double effDepth = through ? extent : depth;
                             GProp_GProps before;
                             BRepGProp::VolumeProperties(*shape, before);
                             const double v0 = before.Mass();
@@ -7272,12 +7517,12 @@ static jlong pocketShapeImpl(
                                         const double removed = v0 - after.Mass();
                                         if (!chk.valid || !chk.positiveVolume) {
                                             failOp(fail, "java/lang/IllegalStateException", name + ": the result failed OCCT's own validity check");
-                                        } else if (mode == kPocketBlind && removed < profileArea * depth * (1.0 - 1e-6) - 1e-6) {
+                                        } else if (!through && removed < commonArea * depth * (1.0 - 1e-6) - 1e-6) {
                                             // Inside solid material the removed volume is exactly area * depth; less means the
                                             // prism left the body (the material under the profile is thinner than the depth).
                                             failOp(fail, "java/lang/IllegalArgumentException", name + ": blind depth " + std::to_string(depth) + " reaches through the material under the profile; use through = true");
                                             result = TopoDS_Shape();
-                                        } else if (!(removed > 1e-9 * v0) || removed > profileArea * effDepth * (1.0 + 1e-6) + 1e-6) {
+                                        } else if (!(removed > 1e-9 * v0) || removed > commonArea * effDepth * (1.0 + 1e-6) + 1e-6) {
                                             failOp(fail, "java/lang/IllegalStateException", name + ": implausible removed volume " + std::to_string(removed));
                                         } else if (outHistory != nullptr && !encodeEdgeHistory(cut, {shape}, result, history)) {
                                             failOp(fail, "java/lang/IllegalArgumentException", name + ": edge history exceeds the size limit");

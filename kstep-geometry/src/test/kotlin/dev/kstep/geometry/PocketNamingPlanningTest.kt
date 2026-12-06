@@ -174,9 +174,50 @@ class PocketNamingPlanningTest :
                     origin,
                     Direction3.Z,
                     false,
+                    false,
                     1e-5,
                 )
             roles[GeneratedRole.SIDE] shouldBe listOf(0, 1)
             errors[GeneratedRole.SIDE]!!.message!! shouldContain "exactly one edge"
+        }
+
+        "an open pocket has no RIM_EXIT, an inside through pocket still has one" {
+            val openPocket = PocketFeature(0, top, rect, through, PocketBoundary.OPEN)
+            val f =
+                listOf(box, openPocket, SelectedFilletFeature(1, GeneratedEdges(1, wall, GeneratedRole.RIM_EXIT), 1.0))
+            reject(f, "RIM_EXIT")
+            validate(features(wall, GeneratedRole.RIM_EXIT, depth = through))
+            validate(
+                listOf(box, openPocket, SelectedFilletFeature(1, GeneratedEdges(1, wall, GeneratedRole.SECTION), 1.0)),
+            )
+        }
+
+        "an open wall: exactly the edges in the face plane are the entry, depths of the others may vary" {
+            val origin = Point3(0.0, 0.0, 20.0)
+
+            val entry = line(4, Point3(0.0, 0.0, 20.0), Point3(5.0, 0.0, 20.0))
+            val upright = line(7, Point3(5.0, 0.0, 20.0), Point3(5.0, 0.0, 15.0))
+            val second = line(9, Point3(0.0, 1.0, 20.0), Point3(5.0, 1.0, 20.0))
+            classifyOpenPocketWall(listOf(entry, upright), origin, Direction3.Z, 1e-5) shouldBe listOf(4)
+            classifyOpenPocketWall(listOf(entry, second, upright), origin, Direction3.Z, 1e-5) shouldBe listOf(4, 9)
+            classifyOpenPocketWall(listOf(upright), origin, Direction3.Z, 1e-5) shouldBe emptyList()
+
+            fun errorsOf(edges: List<EdgeInfo>) =
+                pocketRoles(
+                    0,
+                    PocketWall(0),
+                    DerivedQueries(intArrayOf(0, POCKET_KIND_WALL, 0), intArrayOf(0)),
+                    listOf(DerivedImages(edges.indices.toList(), emptyList())),
+                    edges.mapIndexed { i, e -> e.copy(index = i) },
+                    origin,
+                    Direction3.Z,
+                    true,
+                    true,
+                    1e-5,
+                ).second
+            errorsOf(listOf(entry, upright))[GeneratedRole.RIM_ENTRY] shouldBe null
+            errorsOf(listOf(entry, second))[GeneratedRole.RIM_ENTRY]!!.message!! shouldContain "exactly one"
+            errorsOf(listOf(upright))[GeneratedRole.RIM_ENTRY]!!.message!! shouldContain "exactly one"
+            errorsOf(emptyList())[GeneratedRole.SECTION]!!.message!! shouldContain "does not meet"
         }
     })

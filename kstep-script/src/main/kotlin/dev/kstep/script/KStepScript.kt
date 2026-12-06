@@ -95,6 +95,8 @@ object KStepScriptCompilationConfiguration : ScriptCompilationConfiguration({
         // and thicken(...). Checked by grep on the sources and the generated AP242 types: no `pocket`, `draft`,
         // `thicken`, `PocketProfile`, `PocketDepth` or `NeutralPlane` exists elsewhere (the AP242 `Draughting*` entities
         // are different names).
+        // Welle G5a (ADR-0111) adds PocketBoundary; checked by grep: the name exists nowhere in the generated AP242 types
+        // or any other default import.
         // Welle G1 (ADR-0107) adds RevolveAxisSpec and RevolveAxisLine; checked by grep: neither name exists in the
         // generated AP242 types or any other default import.
         // Welle G2 (ADR-0108) adds SweepPath, PathSegment and LoftSection; checked by grep, no collision.

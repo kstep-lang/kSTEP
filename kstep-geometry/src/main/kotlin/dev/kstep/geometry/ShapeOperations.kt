@@ -55,6 +55,24 @@ fun pocket(
     depth: Double,
 ): OcctShape = OcctKernel.pocket(shape, face, profile, PocketDepth.Blind(depth))
 
+/** [pocket] with a [boundary]: [PocketBoundary.OPEN] cuts a step, slot or notch over the face boundary (ADR-0111). */
+fun pocket(
+    shape: OcctShape,
+    face: FaceSelector,
+    profile: PocketProfile,
+    depth: PocketDepth,
+    boundary: PocketBoundary,
+): OcctShape = OcctKernel.pocket(shape, face, profile, depth, boundary)
+
+/** A blind [pocket] of [depth] (> 0) with a [boundary]. */
+fun pocket(
+    shape: OcctShape,
+    face: FaceSelector,
+    profile: PocketProfile,
+    depth: Double,
+    boundary: PocketBoundary,
+): OcctShape = OcctKernel.pocket(shape, face, profile, PocketDepth.Blind(depth), boundary)
+
 /**
  * A drafted copy of [shape]: the planar faces [faces] select lean by [angleDegrees] about [neutralPlane]; positive
  * narrows the material along the pull direction. See [OcctKernel.draft] and ADR-0040.

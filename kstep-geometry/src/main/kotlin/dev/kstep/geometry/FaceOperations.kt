@@ -13,12 +13,21 @@ import dev.kstep.geometry.select.Point3
 
 /** The 2D contour of a pocket, in the local coordinate system of the target face (see the file comment). */
 sealed interface PocketProfile {
-    /** An axis-aligned rectangle of [width] (along U) by [length] (along V) centred on ([u], [v]). */
+    /**
+     * A rectangle of [width] by [length] centred on ([u], [v]), turned by [rotationDegrees] counter-clockwise from U
+     * towards V about its centre (ADR-0111; 0 = [width] along U, [length] along V). The range is
+     * +/-[OcctKernel.MAX_POCKET_ROTATION_DEGREES].
+     *
+     * Public contract: corner i is `(u, v) + R(rotation) * c_i` with c_0 = (-width/2, -length/2),
+     * c_1 = (+width/2, -length/2), c_2 = (+width/2, +length/2), c_3 = (-width/2, +length/2), so corner and wall
+     * indices of the pocket names turn with the rectangle.
+     */
     data class Rectangle(
         val width: Double,
         val length: Double,
         val u: Double = 0.0,
         val v: Double = 0.0,
+        val rotationDegrees: Double = 0.0,
     ) : PocketProfile
 
     /** A circle of [diameter] centred on ([u], [v]); a blind or through [PocketDepth] makes it a hole. */
@@ -43,6 +52,20 @@ sealed interface PocketDepth {
 
     /** Cuts through the whole body along the face normal. */
     data object Through : PocketDepth
+}
+
+/** How the profile of a pocket relates to the boundary of its face (ADR-0111). */
+enum class PocketBoundary {
+    /** The profile lies strictly inside the face; touching or crossing the boundary is an error (ADR-0040). */
+    INSIDE,
+
+    /**
+     * An open pocket (step, slot, notch): the profile crosses the boundary of the face transversally, and its parts
+     * outside the face may only cut air. A profile completely inside the face is an error. Touching the boundary,
+     * running along it, passing within [OcctKernel.MIN_OPEN_POCKET_FEATURE] of a face corner and features smaller
+     * than that are errors.
+     */
+    OPEN,
 }
 
 /**

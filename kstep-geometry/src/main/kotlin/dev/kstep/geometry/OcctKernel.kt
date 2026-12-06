@@ -242,6 +242,19 @@ object OcctKernel {
      *  Measured: a pocket in a 200-face prism takes 35 ms and in a 400-face prism 73 ms (OCCT 7.9.3). */
     const val MAX_POCKET_INPUT_FACES: Int = 400
 
+    /** Welle G5a (ADR-0111): smallest size of a feature of an open pocket (profile dimensions, blind depth, distances
+     *  between the profile and the face boundary); mirrors `kMinOpenPocketFeature`. */
+    const val MIN_OPEN_POCKET_FEATURE: Double = 1e-3
+
+    /** Welle G5a: upper bound on the points of a polygon of an open pocket; mirrors `kMaxOpenPocketProfilePoints`. */
+    const val MAX_OPEN_POCKET_PROFILE_POINTS: Int = 64
+
+    /** Welle G5a: bound of [PocketProfile.Rectangle.rotationDegrees] in absolute value. */
+    const val MAX_POCKET_ROTATION_DEGREES: Double = 360.0
+
+    /** Welle G5a: bit of the native pocket mode that marks an open pocket; mirrors `kPocketOpenFlag`. */
+    internal const val POCKET_MODE_OPEN_FLAG = 2
+
     /** Welle Q2: upper bound on the points of a [PocketProfile.Polygon]; mirrors `kMaxPocketProfilePoints`. */
     const val MAX_POCKET_PROFILE_POINTS: Int = 1024
 
@@ -1430,11 +1443,28 @@ object OcctKernel {
         faceIndex: Int,
         profile: PocketProfile,
         depth: PocketDepth,
+    ): OcctShape = pocket(shape, faceIndex, profile, depth, PocketBoundary.INSIDE)
+
+    /**
+     * [pocket] with an explicit [boundary] (ADR-0111). [PocketBoundary.INSIDE] is the behaviour above;
+     * [PocketBoundary.OPEN] requires a profile that crosses the face boundary and whose parts outside the face cut
+     * only air.
+     *
+     * @throws IllegalArgumentException additionally for OPEN: a profile inside the face or not overlapping it,
+     *   touching or running along the boundary, features below [MIN_OPEN_POCKET_FEATURE], more than
+     *   [MAX_OPEN_POCKET_PROFILE_POINTS] points, or material that would be cut outside the face.
+     */
+    fun pocket(
+        shape: OcctShape,
+        faceIndex: Int,
+        profile: PocketProfile,
+        depth: PocketDepth,
+        boundary: PocketBoundary,
     ): OcctShape {
-        requirePocketArguments(faceIndex, profile, depth)
+        requirePocketArguments(faceIndex, profile, depth, boundary)
         requireAvailable()
         requirePocketOperand(shape, faceIndex)
-        val args = PocketNativeArgs.of(profile, depth)
+        val args = PocketNativeArgs.of(profile, depth, boundary)
         val handle =
             shape.withHandle { h ->
                 try {
@@ -1469,20 +1499,40 @@ object OcctKernel {
         tolerance: SelectionTolerance = SelectionTolerance(),
     ): OcctShape = pocket(shape, selectFaces(shape, face, 1, tolerance).single(), profile, depth)
 
+    /** [pocket] with a [boundary] into the one planar face [face] resolves to. */
+    fun pocket(
+        shape: OcctShape,
+        face: FaceSelector,
+        profile: PocketProfile,
+        depth: PocketDepth,
+        boundary: PocketBoundary,
+        tolerance: SelectionTolerance = SelectionTolerance(),
+    ): OcctShape = pocket(shape, selectFaces(shape, face, 1, tolerance).single(), profile, depth, boundary)
+
     /**
-     * [pocket] that also returns the [EdgeHistory]. Measured (ADR-0040): the cut keeps every edge of the original
-     * solid by identity (a profile strictly inside the face touches none of them), so a tracked edge survives.
+     * [pocket] that also returns the [EdgeHistory] of the cut. Measured (ADR-0040): with a profile strictly inside the
+     * face every edge of the original solid is kept by identity. An open pocket (ADR-0111) splits or shortens the
+     * boundary edges it crosses; those follow the usual rules for split edges, nothing is guessed.
      */
     fun pocketWithHistory(
         shape: OcctShape,
         faceIndex: Int,
         profile: PocketProfile,
         depth: PocketDepth,
+    ): TrackedShape = pocketWithHistory(shape, faceIndex, profile, depth, PocketBoundary.INSIDE)
+
+    /** [pocketWithHistory] with an explicit [boundary] (ADR-0111). */
+    fun pocketWithHistory(
+        shape: OcctShape,
+        faceIndex: Int,
+        profile: PocketProfile,
+        depth: PocketDepth,
+        boundary: PocketBoundary,
     ): TrackedShape {
-        requirePocketArguments(faceIndex, profile, depth)
+        requirePocketArguments(faceIndex, profile, depth, boundary)
         requireAvailable()
         requirePocketOperand(shape, faceIndex)
-        val args = PocketNativeArgs.of(profile, depth)
+        val args = PocketNativeArgs.of(profile, depth, boundary)
         val holder = arrayOfNulls<IntArray>(1)
         val handle =
             shape.withHandle { h ->
@@ -1523,13 +1573,27 @@ object OcctKernel {
         profile: PocketProfile,
         depth: PocketDepth,
         sources: List<GenerationSource>,
+    ): DerivedNamedShape = pocketNamed(shape, faceIndex, profile, depth, PocketBoundary.INSIDE, sources)
+
+    /**
+     * [pocketNamed] with an explicit [boundary] (ADR-0111). For an open pocket RIM_EXIT does not exist, a corner
+     * outside the face has no edge (naming error), SECTION covers every edge where the wall meets the body, and
+     * RIM_ENTRY / FLOOR require exactly one edge.
+     */
+    fun pocketNamed(
+        shape: OcctShape,
+        faceIndex: Int,
+        profile: PocketProfile,
+        depth: PocketDepth,
+        boundary: PocketBoundary,
+        sources: List<GenerationSource>,
     ): DerivedNamedShape {
-        requirePocketArguments(faceIndex, profile, depth)
+        requirePocketArguments(faceIndex, profile, depth, boundary)
         requireDerivedSources(sources, DerivedOperation.POCKET)
-        requirePocketSourcesFit(profile, depth, sources, null)
+        requirePocketSourcesFit(profile, depth, sources, null, boundary)
         requireAvailable()
         requirePocketOperand(shape, faceIndex)
-        val args = PocketNativeArgs.of(profile, depth)
+        val args = PocketNativeArgs.of(profile, depth, boundary)
         val queries = pocketQueries(depth, sources)
         // Read before the cut: the entry plane of RIM_ENTRY / RIM_EXIT is the plane of the pocketed face.
         val face = shape.faces[faceIndex]
@@ -1538,6 +1602,7 @@ object OcctKernel {
                 face.centroid,
                 checkNotNull(face.normal) { "planar face $faceIndex has no normal" },
                 depth is PocketDepth.Through,
+                boundary == PocketBoundary.OPEN,
             )
         val history = arrayOfNulls<IntArray>(1)
         val map = arrayOfNulls<IntArray>(1)
@@ -1586,6 +1651,18 @@ object OcctKernel {
         tolerance: SelectionTolerance = SelectionTolerance(),
     ): DerivedNamedShape = pocketNamed(shape, selectFaces(shape, face, 1, tolerance).single(), profile, depth, sources)
 
+    /** [pocketNamed] with a [boundary] on the one planar face [face] resolves to. */
+    fun pocketNamed(
+        shape: OcctShape,
+        face: FaceSelector,
+        profile: PocketProfile,
+        depth: PocketDepth,
+        boundary: PocketBoundary,
+        sources: List<GenerationSource>,
+        tolerance: SelectionTolerance = SelectionTolerance(),
+    ): DerivedNamedShape =
+        pocketNamed(shape, selectFaces(shape, face, 1, tolerance).single(), profile, depth, boundary, sources)
+
     /**
      * The structural rules of the pocket sources, shared with the feature tracking plan: indices within the profile
      * (a circle has no corner and only wall 0), FLOOR only for a blind and RIM_EXIT only for a through pocket, SIDE
@@ -1596,7 +1673,11 @@ object OcctKernel {
         depth: PocketDepth,
         sources: List<GenerationSource>,
         role: GeneratedRole?,
+        boundary: PocketBoundary = PocketBoundary.INSIDE,
     ) {
+        require(boundary == PocketBoundary.INSIDE || role != GeneratedRole.RIM_EXIT) {
+            "an open pocket does not support role RIM_EXIT; use SECTION"
+        }
         val corners =
             when (profile) {
                 is PocketProfile.Rectangle -> 4
@@ -1654,6 +1735,7 @@ object OcctKernel {
         val planeOrigin: Point3,
         val normal: Direction3,
         val through: Boolean,
+        val open: Boolean,
     )
 
     /** The profile as the flat arrays the bridge takes: either a polygon `uv` or a circle. */
@@ -1669,19 +1751,17 @@ object OcctKernel {
             fun of(
                 profile: PocketProfile,
                 depth: PocketDepth,
+                boundary: PocketBoundary,
             ): PocketNativeArgs {
                 val blind = (depth as? PocketDepth.Blind)?.depth ?: 0.0
-                val mode = if (depth is PocketDepth.Through) 1 else 0
+                val mode =
+                    (if (depth is PocketDepth.Through) 1 else 0) or
+                        (if (boundary == PocketBoundary.OPEN) POCKET_MODE_OPEN_FLAG else 0)
                 return when (profile) {
                     is PocketProfile.Circle ->
                         PocketNativeArgs(DoubleArray(0), profile.diameter, profile.u, profile.v, blind, mode)
-                    is PocketProfile.Rectangle -> {
-                        val x0 = profile.u - profile.width / 2.0
-                        val x1 = profile.u + profile.width / 2.0
-                        val y0 = profile.v - profile.length / 2.0
-                        val y1 = profile.v + profile.length / 2.0
-                        PocketNativeArgs(doubleArrayOf(x0, y0, x1, y0, x1, y1, x0, y1), 0.0, 0.0, 0.0, blind, mode)
-                    }
+                    is PocketProfile.Rectangle ->
+                        PocketNativeArgs(pocketRectangleCorners(profile), 0.0, 0.0, 0.0, blind, mode)
                     is PocketProfile.Polygon -> {
                         val uv = DoubleArray(profile.points.size * 2)
                         profile.points.forEachIndexed { i, p ->
@@ -1700,16 +1780,19 @@ object OcctKernel {
         faceIndex: Int,
         profile: PocketProfile,
         depth: PocketDepth,
+        boundary: PocketBoundary,
     ) {
         require(faceIndex >= 0) { "pocket face index must not be negative, got $faceIndex" }
+        val open = boundary == PocketBoundary.OPEN
+        val smallest = if (open) MIN_OPEN_POCKET_FEATURE else MIN_DIMENSION
 
         fun positive(
             what: String,
             value: Double,
         ) {
             require(value.isFinite()) { "pocket $what must be finite, got $value" }
-            require(value in MIN_DIMENSION..MAX_DIMENSION) {
-                "pocket $what must be within [$MIN_DIMENSION, $MAX_DIMENSION], got $value"
+            require(value in smallest..MAX_DIMENSION) {
+                "pocket $what must be within [$smallest, $MAX_DIMENSION], got $value"
             }
         }
 
@@ -1728,6 +1811,11 @@ object OcctKernel {
                 positive("rectangle length", profile.length)
                 coordinate("rectangle u", profile.u)
                 coordinate("rectangle v", profile.v)
+                val rotation = profile.rotationDegrees
+                require(rotation.isFinite() && abs(rotation) <= MAX_POCKET_ROTATION_DEGREES) {
+                    "pocket rectangle rotation must be finite and within +/-$MAX_POCKET_ROTATION_DEGREES degrees, " +
+                        "got $rotation"
+                }
             }
             is PocketProfile.Circle -> {
                 positive("circle diameter", profile.diameter)
@@ -1740,6 +1828,9 @@ object OcctKernel {
                     "pocket polygon needs between $MIN_PROFILE_POINTS and $MAX_POCKET_PROFILE_POINTS points, " +
                         "got ${pts.size}"
                 }
+                require(!open || pts.size <= MAX_OPEN_POCKET_PROFILE_POINTS) {
+                    "an open pocket polygon may have at most $MAX_OPEN_POCKET_PROFILE_POINTS points, got ${pts.size}"
+                }
                 pts.forEach {
                     coordinate("polygon u", it.x)
                     coordinate("polygon v", it.y)
@@ -1750,6 +1841,9 @@ object OcctKernel {
                     val b = pts[(i + 1) % pts.size]
                     require(hypot(b.x - a.x, b.y - a.y) >= MIN_DIMENSION) {
                         "pocket polygon has two coincident consecutive points"
+                    }
+                    require(!open || hypot(b.x - a.x, b.y - a.y) >= MIN_OPEN_POCKET_FEATURE) {
+                        "an open pocket polygon edge must be at least $MIN_OPEN_POCKET_FEATURE long"
                     }
                     area2 += a.x * b.y - b.x * a.y
                 }
@@ -3126,6 +3220,7 @@ object OcctKernel {
                                 geometry.planeOrigin,
                                 geometry.normal,
                                 geometry.through,
+                                geometry.open,
                                 1e-6 * maxOf(1.0, diagonal),
                             )
                         if (errors.isNotEmpty()) roleErrors[source] = errors

@@ -59,6 +59,17 @@ class NativeCodeContractTest :
             }
         }
 
+        "open pocket constants match the native bridge source" {
+            val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
+
+            fun constant(name: String) =
+                Regex("""constexpr\s+\w+\s+$name\s*=\s*([0-9.eE+-]+);""").find(cpp)!!.groupValues[1].toDouble()
+            constant("kPocketOpenFlag") shouldBe OcctKernel.POCKET_MODE_OPEN_FLAG.toDouble()
+            constant("kMinOpenPocketFeature") shouldBe OcctKernel.MIN_OPEN_POCKET_FEATURE
+            constant("kMaxOpenPocketProfilePoints") shouldBe OcctKernel.MAX_OPEN_POCKET_PROFILE_POINTS.toDouble()
+            cpp.contains("mode < 0 || mode > (kPocketThrough | kPocketOpenFlag)") shouldBe true
+        }
+
         "sweep and loft constants and symbols match the native bridge source" {
             val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
 

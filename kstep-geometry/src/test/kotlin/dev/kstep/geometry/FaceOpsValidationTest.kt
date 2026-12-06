@@ -48,6 +48,35 @@ class FaceOpsValidationTest :
             pocketMessage(depth = PocketDepth.Blind(2e7)) shouldContain "within"
         }
 
+        "pocket rotation must be finite and within +/-360 degrees" {
+            for (bad in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 360.0001, -361.0)) {
+                pocketMessage(PocketProfile.Rectangle(10.0, 10.0, rotationDegrees = bad)) shouldContain "rotation"
+            }
+        }
+
+        "an open pocket has a minimum feature size; an inside pocket keeps its old bounds" {
+            fun open(
+                profile: PocketProfile = rect,
+                depth: PocketDepth = PocketDepth.Blind(5.0),
+            ) = shouldThrow<IllegalArgumentException> {
+                OcctKernel.pocket(never, 0, profile, depth, PocketBoundary.OPEN)
+            }.message!!
+
+            open(PocketProfile.Rectangle(5e-4, 10.0)) shouldContain "width"
+            open(PocketProfile.Circle(5e-4)) shouldContain "diameter"
+            open(depth = PocketDepth.Blind(5e-4)) shouldContain "depth"
+            val thin = listOf(ProfilePoint(0.0, 0.0), ProfilePoint(5.0, 0.0), ProfilePoint(5.0, 5e-4))
+            open(PocketProfile.Polygon(thin)) shouldContain "edge"
+            val many = (0..64).map { ProfilePoint(it.toDouble(), (it * it).toDouble()) }
+            open(PocketProfile.Polygon(many)) shouldContain "at most"
+            // INSIDE: a tiny size passes the argument checks and only fails later, at the shape.
+            val inside =
+                runCatching {
+                    OcctKernel.pocket(never, 0, PocketProfile.Rectangle(1e-6, 10.0), PocketDepth.Blind(5.0))
+                }.exceptionOrNull()!!
+            (inside.message.orEmpty().contains("width")) shouldBe false
+        }
+
         "pocket profiles with a bad size, centre or point list are rejected" {
             pocketMessage(PocketProfile.Rectangle(0.0, 10.0)) shouldContain "width"
             pocketMessage(PocketProfile.Rectangle(10.0, -1.0)) shouldContain "length"

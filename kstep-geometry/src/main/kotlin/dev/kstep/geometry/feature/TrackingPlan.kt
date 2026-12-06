@@ -195,7 +195,13 @@ internal object TrackingPlanner {
         if (kind == GeneratorKind.POCKET) {
             val pocket = generatorFeature as PocketFeature
             try {
-                OcctKernel.requirePocketSourcesFit(pocket.profile, pocket.depth, reference.sources, role)
+                OcctKernel.requirePocketSourcesFit(
+                    pocket.profile,
+                    pocket.depth,
+                    reference.sources,
+                    role,
+                    pocket.boundary,
+                )
             } catch (e: IllegalArgumentException) {
                 throw IllegalArgumentException("$where: ${e.message}", e)
             }
@@ -389,7 +395,8 @@ internal object TrackingPlanner {
             is ScaleFeature,
             is BooleanFeature,
             is HoleFeature,
-            // A pocket strictly inside a face keeps every original edge by identity (ADR-0040).
+            // The standard cut history: a pocket inside a face keeps every edge by identity (ADR-0040); an open
+            // pocket splits or shortens the boundary edges it crosses (ADR-0111). Nothing is guessed.
             is PocketFeature,
             // Measured (ADR-0109): DraftAngle::ModifiedShape and BRepOffset_MakeOffset::Generated map edges one-to-one.
             is DraftFeature,

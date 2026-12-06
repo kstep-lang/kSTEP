@@ -5,6 +5,7 @@ import dev.kstep.geometry.GeneratedRole
 import dev.kstep.geometry.GenerationSource
 import dev.kstep.geometry.LoftSection
 import dev.kstep.geometry.NeutralPlane
+import dev.kstep.geometry.PocketBoundary
 import dev.kstep.geometry.PocketDepth
 import dev.kstep.geometry.PocketProfile
 import dev.kstep.geometry.ProfilePoint
@@ -356,13 +357,15 @@ data class ShellFeature(
  * Replays [dev.kstep.geometry.OcctKernel.pocket] (Welle Q2, ADR-0040): cuts [profile] to [depth] into the ONE planar
  * face [face] resolves to on the shape of feature [baseIndex]. Resolving to several faces is an error (a pocket never
  * picks the first of a tie); [FaceIndices] must hold exactly one index. A tracked edge can be followed through a
- * pocket; the new pocket walls have no persistent names yet.
+ * pocket. The pocket walls and corners can be named (ADR-0109); [boundary] OPEN cuts over the face boundary
+ * (ADR-0111).
  */
 data class PocketFeature(
     val baseIndex: Int,
     val face: FaceReference,
     val profile: PocketProfile,
     val depth: PocketDepth,
+    val boundary: PocketBoundary = PocketBoundary.INSIDE,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
 }

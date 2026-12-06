@@ -2,6 +2,7 @@
 # Verifies Welle G3 (ADR-0109): pocket wall/corner/floor names and edge tracking through draft and thicken. Writes only
 # below build/interop/face-ops-naming/.
 #   --spike     build and run the OCCT history spike (scripts/interop/spike_face_ops_history.cpp --g3-naming)
+#   --spike-g5a the Welle-G5a measurements (ADR-0111): rotated and open pockets
 #   --baseline  export every export-*.kstep.kts of a master worktree with that CLI and with this tree and compare the STEP
 #               files (time stamp normalised): existing behaviour must be byte-identical. BASE_REF (default 3e2d7b5).
 # Prerequisites: OpenCascade (Homebrew); for --baseline also installDist of kstep-cli.
@@ -10,11 +11,17 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/build/interop/face-ops-naming"; mkdir -p "$OUT"
 P="${OCCT_PREFIX:-$(brew --prefix opencascade)}"
 case "${1:-}" in
-  --spike)
+  --spike | --spike-g5a)
+    MODE=--g3-naming; [ "$1" = "--spike-g5a" ] && MODE=--g5a
     (cd "$OUT" && c++ -std=c++17 -I"$P/include/opencascade" -L"$P/lib" -Wl,-rpath,"$P/lib" \
       "$ROOT/scripts/interop/spike_face_ops_history.cpp" -o spike_face_ops_history \
       -lTKDESTEP -lTKXSBase -lTKernel -lTKMath -lTKBRep -lTKTopAlgo -lTKPrim -lTKBO -lTKGeomBase -lTKG3d -lTKGeomAlgo \
-      -lTKShHealing -lTKOffset -lTKFillet && ./spike_face_ops_history --g3-naming | tee spike.txt)
+      -lTKShHealing -lTKOffset -lTKFillet && ./spike_face_ops_history $MODE | tee "spike$MODE.txt"
+      if [ "$MODE" = "--g5a" ]; then
+        for c in over:1e-7 over:1e-5 over:1e-4 over:1e-3 rest:1e-5 rest:1e-3; do
+          ./spike_face_ops_history --g5a --g5a-case "$c" || echo "CRASH $c (exit $?)"
+        done | tee spike-g5a-tiny.txt
+      fi)
     ;;
   --baseline)
     BASE_REF="${BASE_REF:-3e2d7b5}"
@@ -39,7 +46,7 @@ case "${1:-}" in
     exit $FAIL
     ;;
   *)
-    echo "usage: $0 --spike | --baseline" >&2
+    echo "usage: $0 --spike | --spike-g5a | --baseline" >&2
     exit 2
     ;;
 esac

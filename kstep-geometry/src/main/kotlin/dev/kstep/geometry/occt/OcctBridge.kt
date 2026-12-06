@@ -688,7 +688,8 @@ object OcctBridge {
     /**
      * Cuts a pocket into the PLANAR face `faceIndex` (0-based, `MapShapes(FACE)` order). The profile is a polygon
      * `profileUv` (u0, v0, u1, v1, ...) or, when `profileUv` is empty, the circle `circleDiameter` at (`circleU`,
-     * `circleV`), in the local frame of the face (ADR-0040). `mode` 0 = blind (`depth` > 0), 1 = through.
+     * `circleV`), in the local frame of the face (ADR-0040). `mode` bit 0 = through (else blind,
+     * `depth` > 0), bit 1 = open pocket over the face boundary (ADR-0111).
      *
      * @throws IllegalArgumentException for invalid arguments, a face that is not planar, a profile that does not lie
      *   completely inside the face, a blind depth not less than the extent of the body, or a shape beyond

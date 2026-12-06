@@ -283,6 +283,23 @@ internal fun classifyPocketWall(
     return entry.map { it.index } to rest.map { it.index }
 }
 
+/**
+ * The edges of one wall of an OPEN pocket (ADR-0111): the indices of the [section] edges that lie (start, mid and end)
+ * within [tol] of the plane of the pocketed face. The other edges (on the opened side faces, or the far rim) may vary
+ * in depth.
+ */
+internal fun classifyOpenPocketWall(
+    section: List<EdgeInfo>,
+    planeOrigin: Point3,
+    normal: Direction3,
+    tol: Double,
+): List<Int> {
+    val n = normal.unit()
+
+    fun depthOf(p: Point3) = -((p.x - planeOrigin.x) * n.x + (p.y - planeOrigin.y) * n.y + (p.z - planeOrigin.z) * n.z)
+    return section.filter { e -> listOf(e.start, e.mid, e.end).all { abs(depthOf(it)) <= tol } }.map { it.index }
+}
+
 /** SIDE of a pocket corner and SECTION / RIM_ENTRY / RIM_EXIT / FLOOR of a pocket wall (ADR-0109), strictly. */
 internal fun pocketRoles(
     owner: Int,
@@ -293,6 +310,7 @@ internal fun pocketRoles(
     planeOrigin: Point3,
     normal: Direction3,
     through: Boolean,
+    open: Boolean,
     tol: Double,
 ): Pair<Map<GeneratedRole, List<Int>>, Map<GeneratedRole, EdgeNamingException>> {
     val section = java.util.TreeSet<Int>()
@@ -318,10 +336,32 @@ internal fun pocketRoles(
     val errors = LinkedHashMap<GeneratedRole, EdgeNamingException>()
     val all = section.toList()
     if (source is PocketCorner) {
-        if (all.size != 1) {
+        if (open && all.isEmpty()) {
+            errors[GeneratedRole.SIDE] = problem("the corner lies outside the face of an open pocket", all)
+        } else if (all.size != 1) {
             errors[GeneratedRole.SIDE] = problem("expected exactly one edge from this corner, got $all", all)
         }
         return mapOf(GeneratedRole.SIDE to all) to errors
+    }
+    if (open) {
+        // RIM_EXIT does not exist for an open pocket (rejected structurally before).
+        if (all.isEmpty()) {
+            errors[GeneratedRole.SECTION] = problem("this wall does not meet the body of the open pocket", all)
+        }
+        val rim = classifyOpenPocketWall(all.map { edgeInfos[it] }, planeOrigin, normal, tol)
+        if (rim.size != 1) {
+            errors[GeneratedRole.RIM_ENTRY] =
+                problem("expected exactly one edge in the plane of the pocketed face, got $rim", all)
+        }
+        val roles = linkedMapOf(GeneratedRole.SECTION to all, GeneratedRole.RIM_ENTRY to rim)
+        if (!through) {
+            val floorEdges = floor.toList()
+            if (floorEdges.size != 1) {
+                errors[GeneratedRole.FLOOR] = problem("expected exactly one floor edge, got $floorEdges", floorEdges)
+            }
+            roles[GeneratedRole.FLOOR] = floorEdges
+        }
+        return roles to errors
     }
     var entry = emptyList<Int>()
     var exit = emptyList<Int>()

@@ -88,7 +88,7 @@ candidates. No new dependency or OCCT toolkit.
 
 * Edges named after a drafted or offset face, face names (`GeneratedFaces`, `TrackedFaces`).
 * The edges of the pocket floor from a corner, vertices.
-* Rotated or open pockets, pockets on curved faces, draft of non-planar faces, negative thickening.
+* Rotated or open pockets (covered by ADR-0111), pockets on curved faces, draft of non-planar faces, negative thickening.
 
 == Verification
 

@@ -288,7 +288,9 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   uniform scale as shape operations, bodies combined with `OcctKernel.compound` — see ADR-0036.
   **(Welle Q, done)** Face and vertex selection, `nearest(point)` and shell — see ADR-0037.
   **(Welle Q2, done, v0.4.0)** Pocket or hole from a face, draft and per-face thickening — see ADR-0040;
-  open: names for the new faces, rotated and open pockets, draft of curved faces, negative thickening.
+  open: names for the new faces, draft of curved faces, negative thickening.
+  **(Welle G5a, done)** Rotated and open pockets -- see ADR-0111; still open: draft of curved faces, negative
+  thickening.
   **(Welle G3, done)** Pocket wall and corner names, edge tracking through draft and thicken -- see ADR-0109; open:
   face names and names for the edges of drafted or offset faces.
   **(Geometrie Welle 6, pulled forward, done)**

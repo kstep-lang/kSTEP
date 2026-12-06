@@ -2,7 +2,12 @@
 // prism-cut pocket, BRepOffsetAPI_DraftAngle and BRepOffset_MakeOffset do for a 40x30x20 box. Standalone; build and run
 // via scripts/interop/verify-face-ops-2.sh --spike. All numbers in ADR-0040 come from this program.
 #include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepAlgoAPI_Section.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <BRep_Builder.hxx>
+#include <TopoDS_Compound.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -781,7 +786,152 @@ static void g3() {
     }
 }
 
+
+// ---------------- Welle G5a (ADR-0111): rotated and open pockets ----------------
+static std::vector<std::pair<double, double>> rotSquare(double side, double deg, double u = 0, double v = 0) {
+    const double h = side / 2, c = std::cos(deg * M_PI / 180), s = std::sin(deg * M_PI / 180);
+    std::vector<std::pair<double, double>> out;
+    for (auto& p : std::vector<std::pair<double, double>>{{-h, -h}, {h, -h}, {h, h}, {-h, h}})
+        out.push_back({u + c * p.first - s * p.second, v + s * p.first + c * p.second});
+    return out;
+}
+static std::vector<std::pair<double, double>> rectAt(double u, double v, double w, double l) {
+    return {{u - w / 2, v - l / 2}, {u + w / 2, v - l / 2}, {u + w / 2, v + l / 2}, {u - w / 2, v + l / 2}};
+}
+// An open (or inside) pocket on face `fi`: pts empty means a circle of diameter d at (cu, cv). Prints everything.
+static void openCase(const char* label, const TopoDS_Shape& body, int fi, const std::vector<std::pair<double, double>>& pts, double d,
+                     double cu, double cv, double depth, bool through, bool names) {
+    try {
+        const Frame f = frameForFace(body, fi);
+        const TopoDS_Face target = faceAt(body, fi);
+        const double margin = 0.05;
+        std::vector<TopoDS_Shape> vs, es;
+        auto profile = [&](double w, bool record) -> TopoDS_Face {
+            if (pts.empty()) {
+                BRepBuilderAPI_MakeEdge e(gp_Circ(gp_Ax2(at(f, cu, cv, w), f.n), d / 2));
+                if (record) es.push_back(e.Edge());
+                return BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(e.Edge()).Wire(), Standard_True).Face();
+            }
+            BRepBuilderAPI_MakePolygon poly;
+            for (size_t i = 0; i < pts.size(); ++i) {
+                poly.Add(at(f, pts[i].first, pts[i].second, w));
+                if (!record) continue;
+                if (i > 0) es.push_back(poly.Edge());
+                vs.push_back(i == 0 ? poly.FirstVertex() : poly.LastVertex());
+            }
+            poly.Close();
+            if (record) es.push_back(poly.Edge());
+            return BRepBuilderAPI_MakeFace(poly.Wire(), Standard_True).Face();
+        };
+        auto t0 = std::chrono::steady_clock::now();
+        const TopoDS_Face probe = profile(0, false);
+        GProp_GProps pa, ca;
+        BRepGProp::SurfaceProperties(probe, pa);
+        BRepAlgoAPI_Common common(probe, target);
+        BRepGProp::SurfaceProperties(common.Shape(), ca);
+        TopoDS_Compound rim;
+        BRep_Builder bb;
+        bb.MakeCompound(rim);
+        for (TopExp_Explorer ex(target, TopAbs_WIRE); ex.More(); ex.Next()) bb.Add(rim, ex.Current());
+        TopExp_Explorer pw(probe, TopAbs_WIRE);
+        BRepAlgoAPI_Section sec(pw.Current(), rim);
+        std::printf("[%s] profileArea=%.9g commonArea=%.9g sectionDone=%d sectionEdges=%d sectionVerts=%d:", label, pa.Mass(), ca.Mass(),
+                    sec.IsDone() ? 1 : 0, count(sec.Shape(), TopAbs_EDGE), count(sec.Shape(), TopAbs_VERTEX));
+        const TopTools_IndexedMapOfShape sv = mapOf(sec.Shape(), TopAbs_VERTEX);
+        for (int i = 1; i <= sv.Extent(); ++i) {
+            const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(sv(i)));
+            std::printf(" (%.9g,%.9g,%.9g)", p.X(), p.Y(), p.Z());
+        }
+        std::printf("\n");
+        const double length = through ? 100 : depth + margin;
+        BRepAlgoAPI_Cut outside(probe, target);
+        double outVol = 0;
+        if (count(outside.Shape(), TopAbs_FACE) > 0) {
+            BRepBuilderAPI_Transform up(outside.Shape(), [&] { gp_Trsf t; t.SetTranslation(gp_Vec(f.n) * margin); return t; }(), Standard_True);
+            BRepPrimAPI_MakePrism op(up.Shape(), gp_Vec(f.n) * -length);
+            BRepAlgoAPI_Common oc(op.Shape(), body);
+            outVol = volume(oc.Shape());
+        }
+        std::printf("   outsideFaces=%d outsideMaterialVolume=%.9g (checks %.1f ms)\n", count(outside.Shape(), TopAbs_FACE), outVol, ms(t0));
+        const TopoDS_Face tool = profile(margin, true);
+        BRepPrimAPI_MakePrism prism(tool, gp_Vec(f.n) * -length);
+        auto t1 = std::chrono::steady_clock::now();
+        BRepAlgoAPI_Cut c(body, prism.Shape());
+        if (!c.IsDone()) { std::printf("   cut not done\n"); return; }
+        describe(label, c.Shape(), ms(t1));
+        std::printf("   removed=%.9g\n", volume(body) - volume(c.Shape()));
+        edgeHistory(label, c, body, c.Shape());
+        if (!names) return;
+        const TopoDS_Shape res = explore(c.Shape(), TopAbs_SOLID) == 1 ? firstSolid(c.Shape()) : c.Shape();
+        const TopTools_IndexedMapOfShape re = mapOf(res, TopAbs_EDGE), ie = mapOf(body, TopAbs_EDGE);
+        for (int i = 1; i <= ie.Extent(); ++i) {
+            const std::vector<int> im = imagesOf(c, ie(i), re);
+            if (im.size() == 1 && re(im[0]).IsSame(ie(i))) continue;
+            printImages("changed input edge", i - 1, im, re);
+        }
+        for (size_t i = 0; i < vs.size(); ++i)
+            for (TopTools_ListIteratorOfListOfShape it(prism.Generated(vs[i])); it.More(); it.Next())
+                if (it.Value().ShapeType() == TopAbs_EDGE) printImages("OG8 corner", i, imagesOf(c, it.Value(), re), re);
+        for (size_t i = 0; i < es.size(); ++i) {
+            std::vector<int> section;
+            for (TopTools_ListIteratorOfListOfShape it(prism.Generated(es[i])); it.More(); it.Next())
+                if (it.Value().ShapeType() == TopAbs_FACE)
+                    for (TopTools_ListIteratorOfListOfShape s(c.Generated(it.Value())); s.More(); s.Next())
+                        if (re.FindIndex(s.Value()) > 0) addUnique(section, re.FindIndex(s.Value()));
+            printImages("OG8 section of wall", i, section, re);
+            const TopoDS_Shape last = prism.LastShape(es[i]);
+            if (!through && !last.IsNull() && last.ShapeType() == TopAbs_EDGE) printImages("OG8 floor of wall", i, imagesOf(c, last, re), re);
+        }
+    } catch (const Standard_Failure& e) {
+        std::printf("[%s] THREW %s\n", label, e.GetMessageString());
+    }
+}
+
+static void g5a(const std::string& only) {
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(40, 30, 20).Shape();
+    const int top = faceWhere(box, 0, 0, 1);
+    if (!only.empty()) {
+        // OG6: tiny overshoot beyond the rim (u = 20) or tiny remainder next to it; one process per case.
+        const double eps = std::stod(only.substr(only.find(':') + 1));
+        if (only.rfind("over:", 0) == 0) openCase(only.c_str(), box, top, rectAt(15 + eps / 2, 0, 10 + eps, 10), 0, 0, 0, 5, false, false);
+        else openCase(only.c_str(), box, top, rectAt((12 + 20 - eps) / 2 - 0, 0, 8 - eps, 40), 0, 0, 0, 5, false, false);
+        return;
+    }
+    std::printf("== G5a (OCCT %s)\n", OCC_VERSION_COMPLETE);
+    for (double deg : {30.0, 45.0, 90.0}) pocketCase(("RG1 square10 rot " + std::to_string(static_cast<int>(deg))).c_str(), box, rotSquare(10, deg), 0, 0, 0, 5, false, deg == 45);
+    openCase("RG2 square20 rot45", box, top, rotSquare(20, 45), 0, 0, 0, 5, false, false);
+    openCase("RG2 square22 rot45", box, top, rotSquare(22, 45), 0, 0, 0, 5, false, false);
+    openCase("OG1 one side", box, top, rectAt(17.5, 0, 10, 10), 0, 0, 0, 5, false, true);
+    openCase("OG1 through", box, top, rectAt(17.5, 0, 10, 10), 0, 0, 0, 5, true, true);
+    openCase("OG2 slot blind", box, top, rectAt(0, 0, 10, 40), 0, 0, 0, 5, false, true);
+    openCase("OG2 slot through", box, top, rectAt(0, 0, 10, 40), 0, 0, 0, 5, true, false);
+    openCase("OG3 half circle", box, top, {}, 10, 20, 0, 5, false, true);
+    const TopoDS_Shape stepped = firstSolid(BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeBox(gp_Pnt(20, 0, 15), gp_Pnt(40, 30, 20)).Shape()).Shape());
+    int stepFace = 0;
+    for (int i = 1; i <= count(stepped, TopAbs_FACE); ++i) {
+        GProp_GProps p;
+        BRepGProp::SurfaceProperties(faceAt(stepped, i), p);
+        if (std::abs(p.CentreOfMass().Z() - 15) < 1e-6 && std::abs(p.CentreOfMass().X() - 30) < 1e-6) stepFace = i;
+    }
+    openCase("OG4 under the high part", stepped, stepFace, rectAt(-10, 0, 10, 10), 0, 0, 0, 5, false, false);
+    openCase("OG5 collinear partial", box, top, {{15, -5}, {20, -5}, {20, 5}, {25, 5}, {25, 10}, {15, 10}}, 0, 0, 0, 5, false, false);
+    openCase("OG5 point on rim", box, top, {{15, -5}, {20, 0}, {25, 5}, {15, 5}}, 0, 0, 0, 5, false, false);
+    openCase("OG5 through a face corner", box, top, {{15, 10}, {25, 20}, {15, 20}}, 0, 0, 0, 5, false, false);
+    openCase("OG5 circle tangent inside", box, top, {}, 10, 15, 0, 5, false, false);
+    openCase("OG5 circle tangent outside", box, top, {}, 10, 25, 0, 5, false, false);
+    openCase("OG5 circle crossing+tangent", box, top, {}, 10, 17, 10, 5, false, false);
+    openCase("OG5 midpoint on rim (crossing)", box, top, rectAt(20, 0, 10, 10), 0, 0, 0, 5, false, false);
+    for (int n : {198, 398}) {
+        const TopoDS_Shape p = ngon(n, 100, 20);
+        openCase(("timing " + std::to_string(n) + "-gon").c_str(), p, faceWhere(p, 0, 0, 1), rectAt(100, 0, 20, 10), 0, 0, 0, 5, false, false);
+    }
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "--g5a") {
+        g5a(argc > 3 && std::string(argv[2]) == "--g5a-case" ? argv[3] : "");
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--g3-naming") {
         g3();
         return 0;

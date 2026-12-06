@@ -25,7 +25,7 @@ projected on the face normal.
 P2:: *Face-local coordinate system.* Origin = the centroid of the target face, `N` = the outward normal, `U` = global +X
 projected into the face plane and normalised (global +Y when `|N . X| > 1 - 1e-9`), `V = N x U`. Profile coordinates are
 `(u, v)` relative to the origin. Measured: top face of the box (`N = +Z`): `U = +X`, `V = +Y`; face with `N = +X`: `U = +Y`,
-`V = +Z`. A rectangle has no rotation in Q2 (use a polygon).
+`V = +Z`. A rectangle has no rotation in Q2 (use a polygon; rotation is covered by ADR-0111).
 
 P3:: *The profile must lie strictly inside the face; nothing is clipped.* Every polygon vertex, every edge midpoint (a circle:
 its centre and 32 contour points) is classified with `BRepClass_FaceClassifier` (tolerance 1e-7) and must be `TopAbs_IN`;
@@ -33,7 +33,7 @@ in addition the area of `Common(profile face, target face)` must equal the profi
 catches an edge that crosses a concave rim. Measured: a point exactly on the rim is `ON` (also at an offset of 1e-9), a
 point beyond it is `OUT`. OCCT itself accepts a profile that crosses the rim and cuts a notch (50 x 10 on the 40 x 30 face
 gives V = 22000, 10 faces, a quite different shape), so without this check a typo would silently produce a valid but wrong
-body. An open pocket (a slot reaching an edge) is a follow-up.
+body. An open pocket (a slot reaching an edge) is a follow-up (covered by ADR-0111).
 
 P4:: *Depth.* `PocketDepth.Blind(d)` needs `0 < d < extent`; `d >= extent` is refused with "use through = true" (a blind
 pocket that is as deep as the body is a through cut and would hide that). A blind depth that reaches through the material
