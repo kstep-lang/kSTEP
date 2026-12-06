@@ -16,6 +16,9 @@ dependencies {
     api(project(":kstep-core"))
     api(project(":kstep-step21"))
     api(project(":kstep-geometry"))
+    // `api`: SketchCurve and SolvedSketch appear in the public signatures of SketchAssignment and
+    // Ap242SketchExporter (ADR-0116). The exporter itself never calls the solver, so no native code is needed.
+    api(project(":kstep-sketch"))
     implementation(libs.kotlin.logging.jvm)
 
     // kstep-shape gets its own (small) test sourceset rather than living entirely in

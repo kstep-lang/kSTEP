@@ -127,6 +127,48 @@ that already has the maximum number of constraints cannot be dragged (`LIMIT_EXC
 `LIMITED` position is found along the straight path to the target and is a heuristic, not the globally farthest
 feasible point. There is no UI, script, MCP or CLI wiring yet.
 
+== Exporting a sketch as STEP (ADR-0116)
+
+`Ap242SketchExporter` (module `kstep-shape`) writes the lines, circles and arcs of a solved sketch into one AP242 file.
+The curves hang off a product definition, exactly like a solid does in `Ap242ShapeExporter`:
+
+[source,kotlin]
+----
+val solved = sketch {
+    rectangle(0.0, 0.0, 20.0, 10.0)
+    circle(point(10.0, 5.0, fixed = true), 2.0)
+}.solve()
+
+val text = Ap242SketchExporter.export(header, productDefinition, solved, shapeName = "outline")
+// or straight to a file; nothing is written when the export is refused
+Ap242SketchExporter.exportToFile(header, SketchAssignment(productDefinition, solved.curves()), path)
+----
+
+`solved.curves()` is the read model: `SketchCurve.Line`, `SketchCurve.Arc` (centre, start, end, solved radius, `ccw`)
+and `SketchCurve.Circle`, lines first, then arcs, then circles, each in creation order.
+
+[cols="1,3"]
+|===
+| Sketch element | AP242 entities
+
+| line | `CARTESIAN_POINT`, `DIRECTION` (unit), `VECTOR` (magnitude 1), `LINE`, `TRIMMED_CURVE` (parameters `0` to the length)
+| circle | `CARTESIAN_POINT`, `AXIS2_PLACEMENT_3D`, `CIRCLE` (untrimmed)
+| arc | the circle as above plus `TRIMMED_CURVE` with the two end points (`.CARTESIAN.`); sense `.T.` counter-clockwise, `.F.` clockwise
+|===
+
+All curves go into one `GEOMETRIC_CURVE_SET` inside a `GEOMETRICALLY_BOUNDED_WIREFRAME_SHAPE_REPRESENTATION`, linked to
+the product definition by `PRODUCT_DEFINITION_SHAPE` and `SHAPE_DEFINITION_REPRESENTATION`. The sketch plane is z = 0 of
+the part; sketch numbers are written as millimetres (`SketchLengthUnit.MILLIMETRE`, the only unit). The output is
+deterministic: the same sketch gives byte-identical text.
+
+Not exported: constraints, construction lines, stand-alone points, sketch planes other than z = 0.
+
+The exporter refuses (before writing anything) with a `SketchExportException` whose `kind` is `EMPTY` (no curve),
+`LIMIT_EXCEEDED` (more than 10000 curves), `NON_FINITE` (NaN or infinity), `OUT_OF_RANGE` (a coordinate or radius above
+1e7, or a radius that is not positive) or `DEGENERATE` (a line shorter than 1e-9, a vanishing radius, an arc whose end
+points are off its circle by more than 1e-6 relative, or whose end points coincide -- a full turn must be a circle).
+The message names the zero-based curve index. The exporter itself needs no native library; only solving the sketch needs PlaneGCS.
+
 == Sweeping and lofting sketches (ADR-0108)
 
 `solved.sweep(path)` and `solved.sweepFeature(path)` need a single contour; `SketchOperation.Sweep(path)` re-solves the

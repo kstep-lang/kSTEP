@@ -9,6 +9,7 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Sketches can be written as AP242 wireframe geometry: `Ap242SketchExporter` writes the lines, circles and arcs of a solved sketch as a `GEOMETRIC_CURVE_SET` on the z = 0 plane (in millimetres), attached to a product definition like a solid; `SolvedSketch.curves()` is the new read model (`SketchCurve`). Library API only (no script, CLI or MCP wiring); constraints, construction geometry and stand-alone points are not exported. See ADR-0116.
 * Interactive drag solver for sketches: `SolvedSketch.drag(point, x, y)` returns a new `SolvedSketch` plus a `DragResult` (`REACHED`, `CONSTRAINED`, `LIMITED`, `BLOCKED`); the original sketch and solution are unchanged. Library API only (no UI, script, MCP or CLI wiring); radii cannot be dragged. See ADR-0115.
 * Sketch constraints `tangentAtEnd(line, arc)` and `tangentAtEnd(arcA, arcB)`: tangent continuity at a shared arc end, mapped to the existing perpendicular and point-on-line residuals (no new native kind). See ADR-0114.
 * Sketch constraints `angle(a, b, degrees)` / `angle(line, degrees)` (direction against +x, PlaneGCS P2PAngle) and `coordinateX`/`coordinateY` (PlaneGCS CoordinateX/Y); `kstep-constraints` gains `PointToPointAngleConstraint`, `CoordinateXConstraint`, `CoordinateYConstraint`. See ADR-0113.

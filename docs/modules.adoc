@@ -233,7 +233,7 @@
 
 | `kstep-sketch`
 | Constraint-sketch DSL -- Welle L (`dev.kstep.sketch`)
-| Working: `SolvedSketch.drag(point, x, y)` moves a point interactively (Welle G8, ADR-0115, library only); `sketch { ... }` builds points, lines, arcs and circles with `horizontal`/`vertical`/`distance`/
+| Working: `SolvedSketch.curves()` lists the drawn lines, arcs and circles as `SketchCurve` data (Welle G9, ADR-0116); `SolvedSketch.drag(point, x, y)` moves a point interactively (Welle G8, ADR-0115, library only); `sketch { ... }` builds points, lines, arcs and circles with `horizontal`/`vertical`/`distance`/
   `length`/`coincident`/`pointOnLine`/`parallel`/`perpendicular`, plus the sugar `rectangle(...)` and `offset(...)`;
   `Sketch.solve()` runs a degrees-of-freedom analysis in plain Kotlin (redundant or contradictory constraints are
   named before the solver is called), solves through `kstep-constraints` (PlaneGCS), checks the result against every
@@ -250,7 +250,9 @@
 | `kstep-shape`
 | AP242 shape assignment -- Geometrie Welle 4, merges `kstep-core` product
   structure with `kstep-geometry` B-Rep solids (`dev.kstep.shape`)
-| Working: since ADR-0027 also `Ap242ShapeExporter.export(header, roots,
+| Working: sketch export (Welle G9, ADR-0116): `Ap242SketchExporter.export(header, productDefinition, solved)` writes the
+  curves of a solved sketch as AP242 wireframe geometry (depends on `kstep-sketch`, `api`; pure Kotlin, no native
+  code); since ADR-0027 also `Ap242ShapeExporter.export(header, roots,
   assignments)` (all roots, several shapes, one per product definition; used by
   `kstep export`). `Ap242ShapeExporter.export(header, ShapeAssignment(productDefinition,
   occtShape))` writes the shape to a real temp STEP file, extracts its
@@ -263,7 +265,7 @@
   a script: `place(nauo, translation = vec(30.0, 5.0, 10.0), rotation = Rotation.about(Vec3.Z, 90.0))`
   (see `kstep-tests/src/test/resources/export-placed-assembly.kstep.kts`). Deliberately
   1:1 (one `ProductDefinition`, one `OcctShape`) this wave; no DSL/CLI/MCP
-  surface yet. Depends on `kstep-core`, `kstep-step21`, and `kstep-geometry`
+  surface yet. Depends on `kstep-core`, `kstep-step21`, `kstep-geometry` and `kstep-sketch`
   (all `api`, since they appear in this module's own public signatures) --
   see docs/adr/ADR-0009-ap242-shape-assignment.adoc for the full design,
   the Part-21-level-merge-vs-XCAF decision, and the injection/DoS security

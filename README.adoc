@@ -239,7 +239,7 @@ link:docs/usage.adoc[Usage].
 | Constraint-sketch DSL.
 
 | `kstep-shape`
-| AP242 shape assignment: merges product structure with B-Rep solids.
+| AP242 shape assignment: merges product structure with B-Rep solids; also writes solved sketches as AP242 wireframe geometry (`Ap242SketchExporter`).
 
 | `kstep-render`
 | Headless mesh projection and SVG/PNG/text/glTF rendering, plus STL/3MF mesh export (`kstep render -f stl|3mf`).

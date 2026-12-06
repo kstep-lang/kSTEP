@@ -84,6 +84,20 @@ class Sketch internal constructor(
     /** Number of constraints, including those implied by arcs. */
     val constraintCount: Int get() = constraints.size
 
+    /** The drawn curves at the solved coordinates [coords]: lines, then arcs, then circles; see [SolvedSketch.curves]. */
+    internal fun curves(coords: DoubleArray): List<SketchCurve> {
+        fun at(index: Int) = ProfilePoint(coords[2 * index], coords[2 * index + 1])
+
+        fun radiusOf(scalar: Int) = coords[2 * points.size + scalar]
+        val result = ArrayList<SketchCurve>(lines.size + arcs.size + circles.size)
+        for (l in lines) if (!l.construction) result.add(SketchCurve.Line(at(l.from), at(l.to)))
+        for (a in arcs) {
+            result.add(SketchCurve.Arc(at(a.center), at(a.start), at(a.end), radiusOf(a.scalar), a.ccw))
+        }
+        for (c in circles) result.add(SketchCurve.Circle(at(c.center), radiusOf(c.scalar)))
+        return result
+    }
+
     /**
      * Solves the constraints and returns the resulting geometry.
      *
@@ -978,4 +992,11 @@ class SolvedSketch internal constructor(
             RevolveRegionsFeature(regions, angleDegrees, axis)
         }
     }
+
+    /**
+     * The drawn curves of this solution as an immutable snapshot (ADR-0116): lines in creation order, then
+     * arcs, then circles, each in creation order. Construction lines are left out; arcs and circles have no
+     * construction flag and are always included. Radii are the solved values, not the start values.
+     */
+    fun curves(): List<SketchCurve> = sketch.curves(coords).toList()
 }

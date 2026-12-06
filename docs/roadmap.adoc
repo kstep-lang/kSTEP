@@ -312,7 +312,9 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   arrived with Welle M as the sketch constraint `angle(l1, l2, degrees)`
   (ADR-0032). **(Welle G6, done)** `P2PAngle` and `CoordinateX`/`CoordinateY` as `angle(a, b, degrees)` and `coordinateX/Y` -- see ADR-0113.
   **(Welle G8, done)** An interactive drag solver for sketch points (`SolvedSketch.drag`, library API only) -- see ADR-0115.
-  PlaneGCS's own diagnosis API, AP242 mapping of sketches,
+  **(Welle G9, done)** A solved sketch can be exported as AP242 wireframe geometry (`Ap242SketchExporter`, library API only) -- see ADR-0116;
+  constraint export, sketch planes other than z = 0 and script/CLI/MCP exposure remain open.
+  PlaneGCS's own diagnosis API,
   multi-platform support beyond Linux x86-64 and macOS arm64, and a WASM path remain later items
   (the `kstep-sketch` module itself arrived with Welle L). Additional
   STEP Application Protocols beyond AP242 remain a separate, not-yet-started

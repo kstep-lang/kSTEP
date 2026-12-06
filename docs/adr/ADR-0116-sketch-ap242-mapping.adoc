@@ -1,0 +1,117 @@
+= ADR-0116: AP242 mapping of solved sketches (Welle G9)
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle G9, unreleased). Builds on ADR-0009 (shape assignment and Part-21 merge), ADR-0031
+(sketch DSL) and ADR-0115 (drag).
+
+== Context
+
+Until now only solids reached a STEP file (`Ap242ShapeExporter`, one B-Rep per product definition). A solved sketch had
+no STEP representation, and `kstep-sketch` had no public way to enumerate its curves: `Sketch` keeps private lists, and
+`SolvedSketch` exposes single points, radii and closed profiles (`toRegion`, which drops construction lines and rejects
+open curves).
+
+== Decision
+
+=== Read model (`kstep-sketch`)
+
+`SolvedSketch.curves(): List<SketchCurve>`, an immutable snapshot of plain data: `SketchCurve.Line(start, end)`,
+`SketchCurve.Circle(center, radius)` and `SketchCurve.Arc(center, start, end, radius, ccw)`. Order: lines in creation
+order, then arcs, then circles. Construction lines are left out (arcs and circles have no construction flag). Radii are
+the solved scalars. Rejected alternative: reuse `ProfileSegment` from `kstep-geometry` (no new dependency), because an
+arc there is three-point (the centre would be recomputed with rounding error and the direction is lost) and `toRegions`
+drops open curves.
+
+=== Exporter (`kstep-shape`)
+
+`Ap242SketchExporter.export(header, SketchAssignment(productDefinition, curves, shapeName))` (and an overload taking a
+`SolvedSketch`), `exportToFile`. `kstep-shape` gets `api(project(":kstep-sketch"))` because `SketchCurve` appears in a
+public signature; the exporter itself is pure Kotlin and never calls the solver, so it runs without native libraries.
+The file is built like the solid case: `Part21Writer.emit` for the product structure, hand-written instances for the
+geometry (`Ap242SketchEntities`), `PRODUCT_DEFINITION_SHAPE` + `SHAPE_DEFINITION_REPRESENTATION` and the two completion
+entities from `Ap242ShapeBridgeEntities`, joined with `Part21Document.concat`. `Ap242ShapeExporter` is untouched.
+
+[cols="1,3"]
+|===
+| Sketch element | AP242 entities
+
+| line
+| `CARTESIAN_POINT` (start), `DIRECTION` (unit), `VECTOR` (magnitude 1), `LINE`, `TRIMMED_CURVE(basis, (PARAMETER_VALUE(0.)), (PARAMETER_VALUE(length)), .T., .PARAMETER.)`
+
+| circle
+| `CARTESIAN_POINT` (centre), `AXIS2_PLACEMENT_3D` (axis +z, reference direction +x), `CIRCLE`, written untrimmed
+
+| arc
+| the circle as above, plus `CARTESIAN_POINT` for start and end and `TRIMMED_CURVE(circle, (#start), (#end), sense, .CARTESIAN.)`; sense `.T.` for counter-clockwise, `.F.` for clockwise
+
+| all curves
+| one `GEOMETRIC_CURVE_SET` inside one `GEOMETRICALLY_BOUNDED_WIREFRAME_SHAPE_REPRESENTATION` whose items are the part's `AXIS2_PLACEMENT_3D` and the curve set
+|===
+
+The sketch plane is z = 0 of the part. Arcs are trimmed by Cartesian points, not by angle, so no plane-angle unit is
+needed; the circle is parameterised counter-clockwise, so `.F.` reverses the direction from the first to the second
+trim point.
+
+Units: sketch numbers are unitless and are written as millimetres, the convention of all OCCT geometry in this repository.
+The context is the OCCT one (millimetre, radian, steradian, `1.E-07` distance uncertainty, written by hand as complex
+instances). `SketchLengthUnit` has the single value `MILLIMETRE`; no unit conversion exists.
+
+Numbers are written by one formatter (`Ap242SketchEntities.real`): always a decimal point, `E` exponent, negative zero as
+`0.`, independent of the default locale.
+
+=== Validation (`SketchExportException`)
+
+The exporter checks the numbers itself (it does not trust `solve()`), before emitting anything. `kind` is one of:
+
+* `EMPTY`: no curve.
+* `LIMIT_EXCEEDED`: more than `MAX_CURVES` = 10000 curves (at most six instances each), or an id overflow.
+* `NON_FINITE`: NaN or infinity in any coordinate or radius.
+* `OUT_OF_RANGE`: a magnitude above 1e7 (the cap of ADR-0115's drag target) or a radius that is not positive.
+* `DEGENERATE`: a line shorter than 1e-9 (measured with `hypot`), a radius below 1e-9, an arc end point off its circle by
+  more than 1e-6 times max(1, radius), or an arc whose end points coincide (a full turn must be a circle).
+
+Messages name the zero-based curve index and kind, never user text. The only user string, `shapeName`, goes through the
+Part-21 renderer, which doubles apostrophes and rejects a backslash, control characters and non-ASCII.
+
+=== Rejected options
+
+* A neutral `ProfileSegment` type (see above).
+* A 2D representation context (dimension 2): viewers expect 3D for a part.
+* Trimming arcs by angle: needs a plane-angle unit and a start angle derived from the points.
+* Stand-alone points, construction geometry, constraints, feature tree, PMI.
+* `GEOMETRIC_SET` instead of `GEOMETRIC_CURVE_SET` (a curve set holds only curves, which is what a sketch is).
+* B-Rep style `EDGE_CURVE`/`EDGE_LOOP` topology: needs vertices and loops, and open curves have no face to bound.
+
+== Spike result
+
+macOS arm64, OCCT 7.9.3, PlaneGCS vendored. A rectangle (20 x 10), a circle (r = 2), a counter-clockwise quarter arc and
+a clockwise 270 degree arc (both solved by PlaneGCS with a free radius), exported and read back through
+`OcctKernel.readStep`:
+
+* OCCT accepts `GEOMETRICALLY_BOUNDED_WIREFRAME_SHAPE_REPRESENTATION` (no fallback to `SHAPE_REPRESENTATION` needed):
+  one PART node with a shape, 0 unknown entities, length unit declared as millimetre with factor 1.
+* The part shape has seven edges (four lines, three circles). `OcctShape.edges` and `boundingBox` are usable, so the
+  integration test compares geometry and not only the import: line end points, arc end points, arc mid points
+  (counter-clockwise (47.07, 7.07), clockwise (62.93, -7.07)) and arc lengths agree with the hand-computed values for both
+  senses.
+* *Finding that corrected the plan:* a `LINE` is `point + t * vector`, the vector's magnitude scales the parameter. With
+  `VECTOR` magnitude = length and parameters 0 to length, OCCT read the 20 mm line as 400 mm. The exporter therefore
+  writes magnitude 1 and parameters 0 to the length.
+
+FreeCAD was not checked in this wave (the existing FreeCAD gate was deliberately not extended).
+
+== Limits
+
+* The validator `Ap242ModelValidator` checks the typed product structure only, not geometry entities; the geometry is
+  covered by the exporter's number checks, by the Part-21 reader and by the OCCT import.
+* Library API only: no script, CLI, MCP or desktop wiring.
+* Only the plane z = 0; no constraint, construction line or point export; no import of curve sets.
+* The wireframe entities are not typed `kstep-core` entities: the typed `Part21Reader.read` does not reconstruct them, they
+  appear as raw instances in `Part21Reader.readRawDocument` only.
+
+== Follow-ups
+
+* Export of constraints (as annotations), other sketch planes (placement of the sketch in the part), script/CLI/MCP
+  exposure, import of curve sets, units other than millimetres, a FreeCAD check in the interop gate.
