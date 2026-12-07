@@ -102,7 +102,7 @@ println(violations)
 ----
 
 A WHERE-rule expression using a construct outside the supported subset
-(`QUERY`, arithmetic, `SIZEOF()`/`USEDIN()` without the Semantic core
+(`QUERY` other than the `SIZEOF(QUERY(...))` form of ADR-0126, arithmetic, `SIZEOF()`/`USEDIN()` without the Semantic core
 Welle C opt-in, ...) throws
 `UnsupportedWhereExpressionException`; a genuine evaluation-time
 problem (a missing attribute, a non-boolean result, an

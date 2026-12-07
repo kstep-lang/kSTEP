@@ -52,6 +52,41 @@ sealed interface WhereRuleValue {
 
         override fun toString(): String = "InstanceAggregate($kind, size=$size)"
     }
+
+    /**
+     * An EXPRESS LIST/BAG/SET of primitive values (ADR-0126), e.g. the elements of a `LIST OF INTEGER`
+     * attribute or the result of a `QUERY` over one. Identity semantics, hence not a data class. Never
+     * comparable: only `SIZEOF` and `QUERY` consume it. Elements are restricted to string, integer,
+     * real, boolean or [Unset] (a `?` element); nested aggregates are not modelled. Create with [of].
+     */
+    class ValueAggregate private constructor(
+        val kind: AggregateKind,
+        val elements: List<WhereRuleValue>,
+    ) : WhereRuleValue {
+        val size: Int get() = elements.size
+
+        override fun toString(): String = "ValueAggregate($kind, size=$size)"
+
+        companion object {
+            /** @throws IllegalArgumentException if an element is not a string, integer, real, boolean or [Unset]. */
+            fun of(
+                kind: AggregateKind,
+                elements: List<WhereRuleValue>,
+            ): ValueAggregate {
+                val copy = elements.toList()
+                copy.forEachIndexed { index, element ->
+                    require(
+                        element is StringValue ||
+                            element is IntegerValue ||
+                            element is RealValue ||
+                            element is BooleanValue ||
+                            element is Unset,
+                    ) { "aggregate element $index must be a primitive value or Unset but is $element" }
+                }
+                return ValueAggregate(kind, copy)
+            }
+        }
+    }
 }
 
-enum class AggregateKind { BAG, SET }
+enum class AggregateKind { BAG, SET, LIST }

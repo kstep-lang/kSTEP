@@ -35,7 +35,9 @@ object WhereRuleExpressionBuilder {
      * [WhereRuleExpression.QualifiedSelfAttribute]. WHERE rules over a whole population
      * enable [allowInstanceGraphFunctions] (ADR-0022) so `SIZEOF(USEDIN(SELF, '<role>'))`
      * becomes a [WhereRuleExpression.SizeOf] of a [WhereRuleExpression.UsedIn]; without it
-     * both functions stay unsupported, exactly as before.
+     * both functions stay unsupported, exactly as before. [allowQuery] (ADR-0126) enables
+     * `QUERY(v <* source | condition)` and `SIZEOF(QUERY(...))`; only [WhereRuleValidator] sets it,
+     * DERIVE initializers (evaluator and codegen) never do.
      */
     data class BuildOptions(
         val allowGroupQualifiedSelf: Boolean = false,
@@ -45,6 +47,8 @@ object WhereRuleExpressionBuilder {
          * and the exact `acyclic_product_definition_relationship(SELF, [...], '...')` form.
          */
         val schemaFunctionIntrinsics: SchemaFunctionIntrinsicSet = SchemaFunctionIntrinsicSet.NONE,
+        /** Recognise `QUERY(variable <* source | condition)` over `SELF.attr`, an outer QUERY variable or `USEDIN` (ADR-0126). */
+        val allowQuery: Boolean = false,
     )
 
     fun build(
@@ -64,11 +68,13 @@ object WhereRuleExpressionBuilder {
         throw UnsupportedWhereExpressionException(
             "expression uses '$construct', which is outside the supported subset " +
                 "(comparisons, SELF.attribute references, AND/OR/NOT, string/integer/real literals, " +
-                "EXISTS(<attribute>))",
+                "EXISTS(<attribute>), and behind opt-ins SIZEOF(USEDIN(...)) and QUERY)",
         )
 
     private class Walker(
         private val options: BuildOptions,
+        // Lower-case names of the enclosing QUERY variables, outermost first; the innermost binding wins.
+        private val scope: List<String> = emptyList(),
     ) {
         // expression : simpleExpression (relOpExtended simpleExpression)? — the grammar permits
         // at most one comparison per `expression`; `a > 0 AND b < 1` is not legal EXPRESS without
@@ -186,7 +192,10 @@ object WhereRuleExpressionBuilder {
                 unsupported("function call or entity constructor '${ctx.text}'")
             }
             if (ctx.interval() != null) unsupported("interval expression '{...}'")
-            if (ctx.queryExpression() != null) unsupported("QUERY expression")
+            ctx.queryExpression()?.let {
+                if (options.allowQuery) return buildQuery(it, depth + 1)
+                unsupported("QUERY expression")
+            }
             error("simpleFactor matched none of its seven alternatives — grammar/generated-code mismatch")
         }
 
@@ -203,9 +212,54 @@ object WhereRuleExpressionBuilder {
         // outside the supported subset.
         private fun buildEnumerationReference(ctx: ExpressParser.EnumerationReferenceContext): WhereRuleExpression {
             if (ctx.typeRef() == null) {
-                return WhereRuleExpression.SelfAttribute(ctx.enumerationRef().enumerationId().text)
+                return attributeOrVariable(ctx.enumerationRef().enumerationId().text)
             }
+            rejectVariableNavigation(ctx.typeRef().text, ctx.text)
             unsupported("qualified enumeration or type reference '${ctx.text}'")
+        }
+
+        // A bare identifier is the innermost enclosing QUERY variable of that name if one is bound
+        // (case-insensitively, shadowing a same-named attribute), else a SELF attribute (ADR-0126).
+        private fun attributeOrVariable(name: String): WhereRuleExpression {
+            val key = name.lowercase()
+            return if (key in scope) WhereRuleExpression.VariableRef(key) else WhereRuleExpression.SelfAttribute(name)
+        }
+
+        private fun rejectVariableNavigation(
+            head: String,
+            text: String,
+        ) {
+            if (head.lowercase() in scope) {
+                unsupported(
+                    "navigation on QUERY variable '${head.lowercase()}' ('$text'): reading attributes of or " +
+                        "indexing into query elements",
+                )
+            }
+        }
+
+        // QUERY(v <* source | condition): the source is built in the *outer* scope, the condition in the
+        // scope extended by v. depth keeps counting through the inner walker (never restarts at 0).
+        private fun buildQuery(
+            ctx: ExpressParser.QueryExpressionContext,
+            depth: Int,
+        ): WhereRuleExpression {
+            checkDepth(depth)
+            val variable = ctx.variableId().text.lowercase()
+            val source = buildSimpleExpression(ctx.aggregateSource().simpleExpression(), depth + 1)
+            val sourceAllowed =
+                source is WhereRuleExpression.SelfAttribute ||
+                    source is WhereRuleExpression.VariableRef ||
+                    source is WhereRuleExpression.UsedIn
+            if (!sourceAllowed) {
+                unsupported(
+                    "QUERY source '${ctx.aggregateSource().text}' (only SELF.attribute, a bare attribute, an " +
+                        "enclosing QUERY variable or USEDIN(SELF, '<role>') are supported sources)",
+                )
+            }
+            val condition =
+                Walker(options, scope + variable)
+                    .buildExpression(ctx.logicalExpression().expression(), depth + 1)
+            return WhereRuleExpression.Query(variable, source, condition)
         }
 
         // simpleFactorExpression : '(' expression ')' | primary — the one point where recursion
@@ -270,7 +324,13 @@ object WhereRuleExpressionBuilder {
             // ANTLR alternative "loses" a token-level ambiguity — a future grammar edit that
             // reorders simpleFactor's alternatives should not silently regress this case.
             if (qualifiableFactor.attributeRef() != null && qualifiers.isEmpty()) {
-                return WhereRuleExpression.SelfAttribute(qualifiableFactor.attributeRef()!!.attributeId().text)
+                return attributeOrVariable(qualifiableFactor.attributeRef()!!.attributeId().text)
+            }
+            if (qualifiers.isNotEmpty()) {
+                rejectVariableNavigation(
+                    qualifiableFactor.text,
+                    qualifiableFactor.text + qualifiers.joinToString("") { it.text },
+                )
             }
 
             val constantFactor = qualifiableFactor.constantFactor()
@@ -314,6 +374,9 @@ object WhereRuleExpressionBuilder {
             val params = ctx.actualParameterList()?.parameter() ?: emptyList()
             if (builtIn != null && builtIn.EXISTS() != null && params.size == 1) {
                 val argument = buildExpression(params[0].expression(), depth + 1)
+                if (argument is WhereRuleExpression.VariableRef) {
+                    unsupported("EXISTS() on QUERY variable '${argument.name}' ('${ctx.text}')")
+                }
                 val attributeName =
                     (argument as? WhereRuleExpression.SelfAttribute)?.name
                         ?: unsupported(
@@ -322,14 +385,28 @@ object WhereRuleExpressionBuilder {
                         )
                 return WhereRuleExpression.Exists(attributeName)
             }
-            if (options.allowInstanceGraphFunctions && builtIn != null) {
-                if (builtIn.SIZEOF() != null && params.size == 1) {
-                    val operand = buildExpression(params[0].expression(), depth + 1)
-                    if (operand !is WhereRuleExpression.UsedIn) {
-                        unsupported("SIZEOF() argument other than USEDIN(SELF, '<role>') ('${ctx.text}')")
-                    }
-                    return WhereRuleExpression.SizeOf(operand)
+            if ((options.allowInstanceGraphFunctions || options.allowQuery) &&
+                builtIn != null &&
+                builtIn.SIZEOF() != null &&
+                params.size == 1
+            ) {
+                val operand = buildExpression(params[0].expression(), depth + 1)
+                val allowed =
+                    operand is WhereRuleExpression.Query ||
+                        (operand is WhereRuleExpression.UsedIn && options.allowInstanceGraphFunctions)
+                if (!allowed) {
+                    unsupported(
+                        "SIZEOF() argument other than " +
+                            listOfNotNull(
+                                "USEDIN(SELF, '<role>')".takeIf { options.allowInstanceGraphFunctions },
+                                "QUERY(...)".takeIf { options.allowQuery },
+                            ).joinToString(" or ") +
+                            " ('${ctx.text}')",
+                    )
                 }
+                return WhereRuleExpression.SizeOf(operand)
+            }
+            if (options.allowInstanceGraphFunctions && builtIn != null) {
                 if (builtIn.USEDIN() != null && params.size == 2) {
                     requireBareSelf(params[0].expression(), ctx.text)
                     val role =
@@ -341,6 +418,7 @@ object WhereRuleExpressionBuilder {
             unsupported(
                 "function call '${ctx.text}' (only EXISTS(<attribute>)" +
                     (if (options.allowInstanceGraphFunctions) " and SIZEOF(USEDIN(SELF, '<role>'))" else "") +
+                    (if (options.allowQuery) " and SIZEOF(QUERY(...))" else "") +
                     " is supported)",
             )
         }

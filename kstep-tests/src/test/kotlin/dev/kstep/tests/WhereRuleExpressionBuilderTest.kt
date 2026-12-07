@@ -261,7 +261,7 @@ class WhereRuleExpressionBuilderTest :
             shouldThrow<UnsupportedWhereExpressionException> { buildExpr("{1 < x < 10}") }
         }
 
-        "a QUERY expression is unsupported" {
+        "a QUERY expression is unsupported without allowQuery (ADR-0126)" {
             shouldThrow<UnsupportedWhereExpressionException> { buildExpr("QUERY(x <* SELF.items | x > 0)") }
         }
 

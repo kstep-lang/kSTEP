@@ -248,6 +248,10 @@ private fun collectRoles(
             collectRoles(expression.right, into)
         }
         is WhereRuleExpression.Not -> collectRoles(expression.operand, into)
+        is WhereRuleExpression.Query -> {
+            collectRoles(expression.source, into)
+            collectRoles(expression.condition, into)
+        }
         else -> Unit
     }
 }

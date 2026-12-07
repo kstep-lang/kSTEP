@@ -11,6 +11,9 @@ package dev.kstep.express.validation
 object WhereRuleEvaluator {
     private const val MAX_EVALUATION_DEPTH = 128
 
+    /** Total number of `QUERY` element iterations per evaluation (ADR-0126), bounding nested queries. */
+    private const val MAX_QUERY_ITERATIONS = 1_000_000
+
     /** Evaluates [expression], requiring the top-level result to be boolean (as any WHERE-rule domainRule must be). */
     fun evaluate(
         expression: WhereRuleExpression,
@@ -30,7 +33,7 @@ object WhereRuleEvaluator {
         ruleLabel: String? = null,
     ): WhereRuleEvaluationResult {
         val trace = EvaluationTrace(context, ruleLabel)
-        val result = evaluateValue(expression, attributeValues, trace, 0)
+        val result = evaluateValue(expression, attributeValues, trace, 0, null)
         val booleanResult =
             result as? WhereRuleValue.BooleanValue
                 ?: throw WhereRuleEvaluationException(
@@ -61,7 +64,7 @@ object WhereRuleEvaluator {
         expression: WhereRuleExpression,
         attributeValues: Map<String, WhereRuleValue>,
         context: InstanceEvaluationContext?,
-    ): WhereRuleValue = evaluateValue(expression, attributeValues, EvaluationTrace(context, null), 0)
+    ): WhereRuleValue = evaluateValue(expression, attributeValues, EvaluationTrace(context, null), 0, null)
 
     // Per-call, never shared: holds the optional graph context and collects assumptions.
     private class EvaluationTrace(
@@ -72,13 +75,24 @@ object WhereRuleEvaluator {
         var indeterminate = false
         var cycleFound = false
         val details = mutableListOf<String>()
+        var queryIterations = 0
     }
+
+    // An immutable chain of QUERY variable bindings; the innermost (first) match wins. The value is a
+    // WhereRuleValue or an InstanceReference; [position] is the element index, for messages only.
+    private class Binding(
+        val name: String,
+        val value: Any,
+        val position: Int,
+        val parent: Binding?,
+    )
 
     private fun evaluateValue(
         expression: WhereRuleExpression,
         attributeValues: Map<String, WhereRuleValue>,
         trace: EvaluationTrace,
         depth: Int,
+        bindings: Binding?,
     ): WhereRuleValue {
         if (depth > MAX_EVALUATION_DEPTH) {
             throw WhereRuleEvaluationException(
@@ -87,22 +101,23 @@ object WhereRuleEvaluator {
         }
         return when (expression) {
             is WhereRuleExpression.Comparison -> {
-                val left = evaluateValue(expression.left, attributeValues, trace, depth + 1)
-                val right = evaluateValue(expression.right, attributeValues, trace, depth + 1)
+                val left = evaluateValue(expression.left, attributeValues, trace, depth + 1, bindings)
+                val right = evaluateValue(expression.right, attributeValues, trace, depth + 1, bindings)
                 WhereRuleValue.BooleanValue(evaluateComparison(expression.operator, left, right))
             }
             is WhereRuleExpression.And -> {
-                val left = requireBoolean(evaluateValue(expression.left, attributeValues, trace, depth + 1))
-                val right = requireBoolean(evaluateValue(expression.right, attributeValues, trace, depth + 1))
+                val left = requireBoolean(evaluateValue(expression.left, attributeValues, trace, depth + 1, bindings))
+                val right = requireBoolean(evaluateValue(expression.right, attributeValues, trace, depth + 1, bindings))
                 WhereRuleValue.BooleanValue(left && right)
             }
             is WhereRuleExpression.Or -> {
-                val left = requireBoolean(evaluateValue(expression.left, attributeValues, trace, depth + 1))
-                val right = requireBoolean(evaluateValue(expression.right, attributeValues, trace, depth + 1))
+                val left = requireBoolean(evaluateValue(expression.left, attributeValues, trace, depth + 1, bindings))
+                val right = requireBoolean(evaluateValue(expression.right, attributeValues, trace, depth + 1, bindings))
                 WhereRuleValue.BooleanValue(left || right)
             }
             is WhereRuleExpression.Not -> {
-                val operand = requireBoolean(evaluateValue(expression.operand, attributeValues, trace, depth + 1))
+                val operand =
+                    requireBoolean(evaluateValue(expression.operand, attributeValues, trace, depth + 1, bindings))
                 WhereRuleValue.BooleanValue(!operand)
             }
             is WhereRuleExpression.SelfAttribute -> lookupSelfAttribute(expression.name, attributeValues)
@@ -126,12 +141,84 @@ object WhereRuleEvaluator {
             is WhereRuleExpression.AcyclicCall -> evaluateAcyclic(expression, trace)
             is WhereRuleExpression.QualifiedChain -> evaluateChain(expression, trace)
             is WhereRuleExpression.SizeOf -> {
-                val operand = evaluateValue(expression.operand, attributeValues, trace, depth + 1)
-                val aggregate =
-                    operand as? WhereRuleValue.InstanceAggregate
-                        ?: throw WhereRuleEvaluationException("SIZEOF() requires an aggregate but got $operand")
-                WhereRuleValue.IntegerValue(aggregate.size.toLong())
+                val operand = evaluateValue(expression.operand, attributeValues, trace, depth + 1, bindings)
+                val size =
+                    when (operand) {
+                        is WhereRuleValue.InstanceAggregate -> operand.size
+                        is WhereRuleValue.ValueAggregate -> operand.size
+                        else -> throw WhereRuleEvaluationException("SIZEOF() requires an aggregate but got $operand")
+                    }
+                WhereRuleValue.IntegerValue(size.toLong())
             }
+            is WhereRuleExpression.Query -> evaluateQuery(expression, attributeValues, trace, depth, bindings)
+            is WhereRuleExpression.VariableRef -> lookupVariable(expression.name, bindings)
+        }
+    }
+
+    // QUERY(v <* source | condition): the elements of source for which condition holds, in source order,
+    // as an aggregate of the same kind and element sort. The condition is evaluated lazily per element.
+    private fun evaluateQuery(
+        expression: WhereRuleExpression.Query,
+        attributeValues: Map<String, WhereRuleValue>,
+        trace: EvaluationTrace,
+        depth: Int,
+        bindings: Binding?,
+    ): WhereRuleValue {
+        val source = evaluateValue(expression.source, attributeValues, trace, depth + 1, bindings)
+        val variable = clipForMessage(expression.variable)
+        val (kind, elements) =
+            when (source) {
+                is WhereRuleValue.ValueAggregate -> source.kind to source.elements
+                is WhereRuleValue.InstanceAggregate -> source.kind to source.elements
+                else -> throw WhereRuleEvaluationException(
+                    "QUERY source must be an aggregate but got ${clipForMessage(source.toString())}",
+                )
+            }
+        val kept = mutableListOf<Any>()
+        elements.forEachIndexed { position, element ->
+            if (++trace.queryIterations > MAX_QUERY_ITERATIONS) {
+                throw WhereRuleEvaluationException(
+                    "QUERY evaluation exceeds $MAX_QUERY_ITERATIONS element iterations",
+                )
+            }
+            val inner = Binding(expression.variable, element, position, bindings)
+            val outcome = evaluateValue(expression.condition, attributeValues, trace, depth + 1, inner)
+            val holds =
+                (outcome as? WhereRuleValue.BooleanValue)?.value
+                    ?: throw WhereRuleEvaluationException(
+                        "QUERY condition for variable '$variable' must be boolean but got " +
+                            clipForMessage(outcome.toString()),
+                    )
+            if (holds) kept += element
+        }
+        @Suppress("UNCHECKED_CAST")
+        return when (source) {
+            is WhereRuleValue.ValueAggregate ->
+                WhereRuleValue.ValueAggregate.of(kind, kept as List<WhereRuleValue>)
+            else -> WhereRuleValue.InstanceAggregate(kind, kept as List<InstanceReference>)
+        }
+    }
+
+    private fun lookupVariable(
+        name: String,
+        bindings: Binding?,
+    ): WhereRuleValue {
+        var binding = bindings
+        while (binding != null && binding.name != name) binding = binding.parent
+        val shown = clipForMessage(name)
+        if (binding == null) throw WhereRuleEvaluationException("unbound QUERY variable '$shown'")
+        return when (val value = binding.value) {
+            is WhereRuleValue.Unset ->
+                throw WhereRuleEvaluationException(
+                    "QUERY variable '$shown' is Unset (element ${binding.position} is `?`) and cannot be used " +
+                        "in a condition",
+                )
+            is WhereRuleValue -> value
+            else ->
+                throw WhereRuleEvaluationException(
+                    "QUERY variable '$shown' is bound to an instance; instances cannot be used as values " +
+                        "(navigation over elements is not supported)",
+                )
         }
     }
 
@@ -304,7 +391,7 @@ object WhereRuleEvaluator {
         right: WhereRuleValue,
     ): Int =
         when {
-            left is WhereRuleValue.InstanceAggregate || right is WhereRuleValue.InstanceAggregate ->
+            isAggregate(left) || isAggregate(right) ->
                 throw WhereRuleEvaluationException("cannot compare aggregate $left with $right — use SIZEOF()")
             left is WhereRuleValue.StringValue && right is WhereRuleValue.StringValue ->
                 left.value.compareTo(
@@ -320,6 +407,9 @@ object WhereRuleEvaluator {
                     "cannot compare $left with $right — incompatible value kinds",
                 )
         }
+
+    private fun isAggregate(value: WhereRuleValue): Boolean =
+        value is WhereRuleValue.InstanceAggregate || value is WhereRuleValue.ValueAggregate
 
     private fun isNumeric(value: WhereRuleValue): Boolean =
         value is WhereRuleValue.IntegerValue || value is WhereRuleValue.RealValue

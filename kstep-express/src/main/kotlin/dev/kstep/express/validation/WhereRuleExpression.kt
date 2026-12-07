@@ -8,7 +8,8 @@ package dev.kstep.express.validation
  * instance-graph form `SIZEOF(USEDIN(SELF, '<role>'))` (ADR-0022) — plus, behind their own opt-in
  * options, multi-hop `SELF\a.x\b.y` chains and the fixed AP242 schema-function intrinsics (ADR-0023). This is deliberately not a
  * general EXPRESS expression AST: constructs outside this subset (other built-in/user-defined
- * function calls, aggregate/set operations, `QUERY`, ...) never reach this type —
+ * function calls, aggregate/set operations, ...) never reach this type — `QUERY` only with the opt-in
+ * [WhereRuleExpressionBuilder.BuildOptions.allowQuery] (ADR-0126) —
  * [WhereRuleExpressionBuilder] throws [UnsupportedWhereExpressionException] for them instead of
  * modeling them.
  */
@@ -74,9 +75,24 @@ sealed interface WhereRuleExpression {
         val roleText: String,
     ) : WhereRuleExpression
 
-    /** `SIZEOF(aggregate)` — in the supported subset the operand is always a [UsedIn]. */
+    /** `SIZEOF(aggregate)` — in the supported subset the operand is a [UsedIn] or (ADR-0126) a [Query]. */
     data class SizeOf(
         val operand: WhereRuleExpression,
+    ) : WhereRuleExpression
+
+    /**
+     * `QUERY(variable <* source | condition)` — only with [WhereRuleExpressionBuilder.BuildOptions.allowQuery]
+     * (ADR-0126). Yields the elements of [source] for which [condition] holds, in source order.
+     */
+    data class Query(
+        val variable: String,
+        val source: WhereRuleExpression,
+        val condition: WhereRuleExpression,
+    ) : WhereRuleExpression
+
+    /** A reference to the innermost enclosing [Query] variable called [name] (lower-case normalised). */
+    data class VariableRef(
+        val name: String,
     ) : WhereRuleExpression
 
     /** One hop of a [QualifiedChain]: narrow the current value to [group] (when non-null), then read [attribute]. */
@@ -138,7 +154,8 @@ enum class ComparisonOperator {
 
 /**
  * `true` iff evaluating this expression needs an instance graph (it contains [WhereRuleExpression.UsedIn]
- * or [WhereRuleExpression.SizeOf]). Recursion is bounded by the builder's nesting limit.
+ * or a [WhereRuleExpression.SizeOf] over one; a [WhereRuleExpression.Query] needs it iff its source or condition does).
+ * Recursion is bounded by the builder's nesting limit.
  */
 fun WhereRuleExpression.requiresInstanceGraph(): Boolean = requiresInstanceGraph(0)
 
@@ -150,7 +167,6 @@ private fun WhereRuleExpression.requiresInstanceGraph(depth: Int): Boolean {
     }
     return when (this) {
         is WhereRuleExpression.UsedIn,
-        is WhereRuleExpression.SizeOf,
         is WhereRuleExpression.SelfInstance,
         is WhereRuleExpression.QualifiedChain,
         is WhereRuleExpression.GetAttributeValue,
@@ -162,6 +178,10 @@ private fun WhereRuleExpression.requiresInstanceGraph(depth: Int): Boolean {
         is WhereRuleExpression.And -> left.requiresInstanceGraph(depth + 1) || right.requiresInstanceGraph(depth + 1)
         is WhereRuleExpression.Or -> left.requiresInstanceGraph(depth + 1) || right.requiresInstanceGraph(depth + 1)
         is WhereRuleExpression.Not -> operand.requiresInstanceGraph(depth + 1)
+        is WhereRuleExpression.SizeOf -> operand.requiresInstanceGraph(depth + 1)
+        is WhereRuleExpression.Query ->
+            source.requiresInstanceGraph(depth + 1) || condition.requiresInstanceGraph(depth + 1)
+        is WhereRuleExpression.VariableRef,
         is WhereRuleExpression.SelfAttribute,
         is WhereRuleExpression.QualifiedSelfAttribute,
         is WhereRuleExpression.Exists,

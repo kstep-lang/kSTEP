@@ -320,6 +320,10 @@ internal object DerivedAttributeCodeGen {
             is WhereRuleExpression.UsedIn,
             is WhereRuleExpression.SizeOf,
             -> throw DeriveUnsupported(INSTANCE_GRAPH_UNSUPPORTED)
+            // Equally unreachable (no allowQuery for DERIVE), and equally never silently accepted.
+            is WhereRuleExpression.Query,
+            is WhereRuleExpression.VariableRef,
+            -> throw DeriveUnsupported("QUERY is not supported in DERIVE initializers")
         }
 
     private class PlanContext(
@@ -613,6 +617,9 @@ internal object DerivedAttributeCodeGen {
                 is WhereRuleExpression.UsedIn,
                 is WhereRuleExpression.SizeOf,
                 -> unsupported(INSTANCE_GRAPH_UNSUPPORTED)
+                is WhereRuleExpression.Query,
+                is WhereRuleExpression.VariableRef,
+                -> unsupported("QUERY is not supported in DERIVE initializers")
                 is WhereRuleExpression.QualifiedChain ->
                     unsupported("a multi-hop SELF chain is only supported as the whole DERIVE initializer")
                 is WhereRuleExpression.GetAttributeValue ->

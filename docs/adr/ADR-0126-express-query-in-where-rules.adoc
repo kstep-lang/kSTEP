@@ -1,0 +1,72 @@
+= ADR-0126: EXPRESS `QUERY` in WHERE-rule evaluation
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave J1). Extends ADR-0020 to ADR-0023 (the WHERE-rule expression subset and its evaluator).
+
+== Context
+
+The WHERE-rule expression subset (ADR-0020 to ADR-0023) rejects `QUERY` with an
+`UnsupportedWhereExpressionException`. This wave adds the construct for WHERE rules.
+
+=== Spike findings
+
+* The repository contains exactly three `.exp` files, found with `git ls-files '*.exp'`:
+`kstep-express/src/main/resources/dev/kstep/express/codegen/ap242-v1-entities.exp`,
+`kstep-tests/src/test/resources/ap242-subset.exp` and
+`kstep-tests/src/test/express/derive-codegen-fixture.exp`. A search for `QUERY` over these files
+(`git grep -n -i QUERY -- '*.exp'`) finds *no* match. No vendored WHERE or DERIVE rule uses `QUERY`.
+* `QUERY` appears only in the grammar (`Express.g4`: `queryExpression : QUERY '(' variableId '<*'
+aggregateSource '|' logicalExpression ')'`), in `WhereRuleExpressionBuilder` (`unsupported("QUERY expression")`)
+and in two tests that assert it is unsupported.
+* Consequence: this wave makes no existing vendored rule evaluable. Its value is the capability for
+schemas vendored later or supplied by users.
+* Structure: `WhereRuleValue` has no aggregates of primitives and no `LIST`; `InstanceAggregate` is only
+`BAG`/`SET` of instance references and is only consumed by `SIZEOF`. The evaluator has no variable scope, and
+a bare identifier `x` is built as `SelfAttribute("x")`.
+
+== Decision
+
+. *Opt-in.* `BuildOptions.allowQuery` (default `false`) enables `QUERY`. Only `WhereRuleValidator` sets it (the plain
+  path and `prepareForInstanceGraph`). DERIVE (`DerivedAttributeEvaluator`, `DerivedAttributeCodeGen`) never does, so
+  codegen and runtime stay in parity and the default builder behaviour is unchanged.
+. *`SIZEOF`.* `SIZEOF(<Query>)` is allowed with `allowQuery` alone. `SIZEOF(USEDIN(...))` stays bound to
+  `allowInstanceGraphFunctions`. `requiresInstanceGraph` no longer treats every `SizeOf` as needing a graph: it asks
+  the operand (`UsedIn` still does).
+. *Scoping in the builder.* The walker carries an immutable list of lower-case QUERY variable names. A bare identifier
+  that is bound becomes `VariableRef`; the innermost binding wins, and a bound name shadows a same-named attribute
+  (`SELF.name` stays the attribute). The source is built in the outer scope, only the condition in the extended
+  scope. The nesting depth continues through the inner walker.
+. *Sources.* `SELF.attr`, a bare attribute, an enclosing variable, and (graph opt-in) `USEDIN(SELF, '<role>')`.
+  Everything else is unsupported and named.
+. *Qualifiers on the variable* (`x.attr`, `x\e.a`, `x[1]`) and `EXISTS(x)` are unsupported with a specific message.
+. *Values.* `WhereRuleValue.ValueAggregate(kind, elements)` holds strings, integers, reals, booleans or `Unset`
+  (checked by `ValueAggregate.of`); `AggregateKind` gains `LIST`. ARRAY is not modelled.
+. *Result.* A QUERY result has the kind and element sort of its source, filtered, in source order.
+. *Condition.* It must evaluate to a boolean, otherwise `WhereRuleEvaluationException`.
+. *`?` elements.* An `Unset` element that the condition reads throws `WhereRuleEvaluationException` naming the
+  position, instead of being excluded. kSTEP has no three-valued logic: EXPRESS would yield UNKNOWN and exclude the
+  element, which would make `SIZEOF(QUERY(...)) = 0` silently true and lose the `indeterminate` information in
+  `evaluate(): Boolean`. An element the condition never reads is harmless.
+. *Runtime errors.* A non-aggregate source, an instance element used as a value, and a comparison of an aggregate
+  are `WhereRuleEvaluationException` (messages are clipped).
+. *DoS.* A budget of 1,000,000 element iterations per evaluation (`EvaluationTrace.queryIterations`) bounds nested
+  queries; the nesting limits of builder and evaluator (128) apply to QUERY conditions too.
+
+== Consequences
+
+* No vendored rule uses `QUERY` (see the spike), so this wave makes no existing rule evaluable. It adds the
+  capability for schemas vendored later or supplied by users.
+* Nobody produces `ValueAggregate` yet: `Ap242InstanceDescriber` does not fill aggregate attributes. Today it is
+  reachable through the library API and through `USEDIN` sources.
+* The WHERE-rule AST gains `Query` and `VariableRef`; the exhaustive `when`s of the code generator treat them as
+  unsupported.
+
+== Not covered
+
+Navigation `x.attr` over query elements, `TYPEOF` and `IN`, ARRAY sources (the result sort over ARRAY is not
+established by the norm text in this repository), aggregate initialisers as a source, user-defined functions and
+procedures (wave J2), three-valued logic, QUERY in DERIVE initializers and in code generation.
+
+See also ADR-0020 to ADR-0023.

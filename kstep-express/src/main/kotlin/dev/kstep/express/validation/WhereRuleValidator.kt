@@ -64,7 +64,8 @@ object WhereRuleValidator {
     ): List<WhereRuleViolation> =
         rules.mapNotNull { rule ->
             val tree = ExpressParserFactory.parseExpression(rule.expressionText)
-            val expression = WhereRuleExpressionBuilder.build(tree)
+            val expression =
+                WhereRuleExpressionBuilder.build(tree, WhereRuleExpressionBuilder.BuildOptions(allowQuery = true))
             val satisfied = WhereRuleEvaluator.evaluate(expression, attributeValues)
             if (satisfied) {
                 null
@@ -117,6 +118,7 @@ object WhereRuleValidator {
                     WhereRuleExpressionBuilder.BuildOptions(
                         allowInstanceGraphFunctions = true,
                         schemaFunctionIntrinsics = intrinsics,
+                        allowQuery = true,
                     ),
                 )
             } catch (e: UnsupportedWhereExpressionException) {

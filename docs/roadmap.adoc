@@ -163,7 +163,8 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   is the empty set, reported as an assumption).
 * The inherited `product_definition_usage.UR1` is enforced on population level
   only (it cannot fire in MCP, where usage ids are unique per store).
-* `QUERY` and general EXPRESS functions are unsupported -- only the four fixed
+* `QUERY` is supported in WHERE rules over LIST/SET/BAG sources (Welle J1, ADR-0126; no
+  vendored rule uses it yet); general EXPRESS functions are unsupported (next: J2) -- only the four fixed
   schema-function intrinsics exist; there is no generic Part 21 writer (the
   hand-mapped V1 writer does not emit `*` for derived positions); `RENAMED`
   redeclarations and EXPRESS three-valued logic are not modelled.
@@ -177,7 +178,7 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   xref:status.adoc#status[Status]. Constructs outside that subset (other function
   calls -- the fixed AP242 schema functions are opt-in, ADR-0023 --,
   `SIZEOF(USEDIN(...))` without the population-level opt-in,
-  aggregate/set operations, `QUERY`,
+  aggregate/set operations, `QUERY` other than the ADR-0126 form,
   arithmetic operators, the tri-state `LOGICAL` type) are not evaluated
   and raise a structured exception instead. Note that WHERE-rule
   evaluation is not the same thing as EXPRESS mandatory-attribute-

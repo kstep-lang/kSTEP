@@ -160,7 +160,9 @@ object UniqueRuleEvaluator {
             is WhereRuleValue.BooleanValue -> Key.Str(value.value.toString())
             WhereRuleValue.Unset -> throw Unknown()
             WhereRuleValue.EntityReference -> throw Unknown()
-            is WhereRuleValue.InstanceAggregate ->
+            is WhereRuleValue.InstanceAggregate,
+            is WhereRuleValue.ValueAggregate,
+            ->
                 throw UnsupportedUniqueRuleException("UNIQUE over an aggregate value is not supported")
         }
 }

@@ -232,7 +232,7 @@ this writing:
   List<WhereRuleViolation>` API. Anything outside the supported subset
   (other function calls, `SIZEOF()`/`USEDIN()` except in the opt-in
   `SIZEOF(USEDIN(SELF, '<role>'))` form of Semantic core Welle C,
-  aggregate/set operations, `QUERY`, arithmetic operators, the tri-state
+  aggregate/set operations, `QUERY` other than the ADR-0126 form, arithmetic operators, the tri-state
   `LOGICAL` type, ...) raises a structured `UnsupportedWhereExpressionException`
   instead of silently doing the wrong thing; a genuine evaluation-time
   problem (a missing attribute, a non-boolean result, an
@@ -737,6 +737,15 @@ scan before either lands.
   (`OcctTinyFeatureCrashTest`). No crash or hang; a boolean cut with a tool of about 1e-5 or smaller was accepted but inaccurate (addressed in Welle H1b, ADR-0125); no new size limit, the outcomes are pinned as
   regression expectations. The ADR-0108 crashes are specific to MakePipe and ThruSections. Verified on macOS arm64
   with OCCT required (CI is the binding proof).
+* Welle J1 (ADR-0126, unreleased): EXPRESS `QUERY(v <* source | condition)` in WHERE rules, with `SIZEOF(QUERY(...))`.
+  Opt-in `BuildOptions.allowQuery` (set by `WhereRuleValidator` in both paths; DERIVE and codegen never accept it).
+  Sources: `SELF.attr`, a bare attribute, an enclosing QUERY variable, `USEDIN(SELF, '<role>')` with the graph opt-in.
+  New values `WhereRuleValue.ValueAggregate` (LIST/BAG/SET of primitives) and `AggregateKind.LIST`. A bare identifier
+  naming a bound variable shadows an attribute (innermost wins, case-insensitive; the source is built in the outer
+  scope). An `Unset` element read by the condition is an evaluation error (no three-valued logic). A budget of
+  1,000,000 element iterations per evaluation bounds nested queries. No vendored rule uses QUERY yet (`git grep` over
+  the three `.exp` files finds none), so this wave makes no existing rule evaluable. Not covered: `v.attr` navigation,
+  `TYPEOF`/`IN`, ARRAY sources, aggregate initialisers as source, user-defined functions (J2), DERIVE.
 * Welle H2 (ADR-0122, unreleased): validity of the draft of planar faces. A matrix of 73 cases (thin walls, box frustums with
   exact volumes, fillet neighbours, direction reversal, angle limits, concave and convex walls, stacked drafts, thicken as a
   measurement) runs each case in its own child JVM (`OcctDraftValidityMatrixTest`); a C++ spike (`--spike-h2`) adds OCCT's
