@@ -1,0 +1,44 @@
+= ADR-0123: Imported face colours in the preview (Welle H3)
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle H3, unreleased). Closes the open point "imported face colours in the preview" of
+ADR-0119 for the one path where it exists, `kstep import --render`.
+
+== Context
+
+`StepImporter` builds `ImportedPart.shape` and `ImportedPart.faceStyles` in the same process from the same shape, so the
+face index of a style and the face index of the shape share one index space. The data was lost in
+`ImportCommand.renderImported`, which used a plain `shape.triangulate()`, a fixed palette colour per part and
+`MeshComposition.mergeColored(placed)` without a `PartFaceColoring`. No other layer opens a STEP file: `StepImporter` is
+used by the CLI import only (the viewer, Desktop, script host and MCP have no STEP-open entry point). The GLB carries
+`COLOR_0` per vertex (ADR-0119), so the viewer and Desktop show the colours as soon as a GLB contains them.
+
+Spike (`ImportedFaceColourOcctTest`, macOS arm64, OCCT 7.9.3): a box written with one coloured face (`styleFaces`, AP242)
+comes back through XCAF as one `FACE` assignment (not `SOLID` or `PART`). Its `faceIndex` is 0-based and equals
+`OcctShape.faces[faceIndex].index` of the imported shape; that face is the top face (centroid z = 40), and the triangles of
+the mesh with all vertices at z = 40 carry the colour. The `XcafNode.kt` KDoc said `faces[i].index - 1`; that was stale and
+is corrected (documentation only, the JSON output is unchanged).
+
+== Decision
+
+* New `FaceColouring` (kstep-geometry): `triangulateWithFaceColours(shape, faceColours, tolerance, warningPrefix)` and the
+  pure `mapFaceColours(mesh, counts, faceColours, warningPrefix)`. No importer types. `PreviewRenderer.triangulateStyled`
+  delegates to it (same output, same warning text).
+* `ImportCommand.renderImported` builds `face index -> MeshColor` from `faceStyles` (layers ignored, a colour that cannot be
+  converted drops only that face), triangulates each part once through the helper, shares the colouring between all
+  occurrences of the part and calls `mergeColored(placed, colorings)`. If no part has a face colour it calls
+  `mergeColored(placed)` as before, so output without face colours is byte-identical.
+* The palette colour per part stays the base for faces without a colour. Warnings go to stderr, prefixed `kstep import: `,
+  and contain indices and counts only.
+
+== Not covered
+
+Imported part and instance colours as the base colour (would change the output of files that already carry part colours:
+a follow-up wave), a STEP-open entry point in the viewer, Desktop and script host (a new feature), layers, edge colours,
+the `--output json` document (no schema change).
+
+== Consequences
+
+No migration, no new native function, no new file I/O. Output of files without face colours is unchanged.

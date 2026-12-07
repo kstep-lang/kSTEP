@@ -730,7 +730,7 @@ scan before either lands.
   PNG, GLB) and in the viewer and desktop: face colour over instance colour over part colour, transparency through the
   existing opacity path. A new JNI function `nativeShapeTrianglesWithFaceCounts` returns the triangles per face from the
   same meshing run; the other two triangle functions are unchanged. Verified on macOS arm64 (CI is the binding proof).
-  Not covered: imported face colours in the preview, face colours in STL/3MF parts, edge colours and layers in the preview.
+  Imported face colours followed in Welle H3 (ADR-0123, `kstep import --render` only). Not covered: face colours in STL/3MF parts, edge colours and layers in the preview.
 * Welle H1 (ADR-0121, unreleased): tiny-feature check for extrude, revolve and the other feature operations. A matrix of 326
   cases (sizes 1e-3 to 2e-7; extrude, revolve, primitives, fillet, chamfer, shell, thicken, recess, hole, pocket,
   booleans, draft, scale, mirror, feature rebuild, direct native calls) runs each case in its own child JVM

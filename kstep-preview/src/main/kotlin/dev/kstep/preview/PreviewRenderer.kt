@@ -3,6 +3,7 @@ package dev.kstep.preview
 import dev.kstep.generated.ap242v1.NextAssemblyUsageOccurrence
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.geometry.ColoredMesh
+import dev.kstep.geometry.FaceColouring
 import dev.kstep.geometry.MeshColor
 import dev.kstep.geometry.MeshComposition
 import dev.kstep.geometry.OcctAvailability
@@ -179,25 +180,11 @@ private fun triangulateStyled(
     toleranceMm: Double?,
     warnings: MutableList<String>,
 ): StyledMesh {
-    val coloured = style.faces.filter { it.colour != null }
-    if (coloured.isEmpty()) return StyledMesh(shape.triangulate(toleranceMm), null)
-    val triangulated = shape.triangulateWithFaceTriangleCounts(toleranceMm)
-    val mesh = triangulated.mesh
-    val counts = triangulated.faceTriangleCounts
     val byIndex = java.util.TreeMap<Int, MeshColor>()
-    for (face in coloured) byIndex[face.faceIndex] = face.colour!!.toMeshColor()
-    for (index in byIndex.keys.filter { it >= counts.size }) {
-        warnings +=
-            "kstep render: face style index $index is outside the shape's ${counts.size} faces and is not drawn."
-    }
-    val inRange = byIndex.filterKeys { it < counts.size }
-    if (inRange.isEmpty()) return StyledMesh(mesh, null)
-    val coloring = PartFaceColoring(counts, inRange)
-    if (!coloring.isConsistentWith(mesh)) {
-        warnings += "kstep render: face colours could not be mapped to the mesh and are not drawn."
-        return StyledMesh(mesh, null)
-    }
-    return StyledMesh(mesh, coloring)
+    for (face in style.faces) face.colour?.let { byIndex[face.faceIndex] = it.toMeshColor() }
+    val mapped = FaceColouring.triangulateWithFaceColours(shape, byIndex, toleranceMm)
+    warnings += mapped.warnings
+    return StyledMesh(mapped.mesh, mapped.coloring)
 }
 
 // The one exceptionClass value KStepScriptOutcome.RuntimeError carries when

@@ -1,16 +1,18 @@
 package dev.kstep.cli
 
 import dev.kstep.geometry.BoundingBox
+import dev.kstep.geometry.ColoredMesh
+import dev.kstep.geometry.FaceColouring
 import dev.kstep.geometry.LengthUnitState
 import dev.kstep.geometry.MeshColor
 import dev.kstep.geometry.MeshComposition
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctGeometryException
 import dev.kstep.geometry.OcctKernel
+import dev.kstep.geometry.PartFaceColoring
 import dev.kstep.geometry.PlacedMesh
 import dev.kstep.geometry.RgbColor
 import dev.kstep.geometry.StepLengthUnitInfo
-import dev.kstep.geometry.TriangleMesh
 import dev.kstep.geometry.XcafNodeKind
 import dev.kstep.preview.MeshPreview
 import dev.kstep.preview.PreviewEncodingException
@@ -285,21 +287,14 @@ private fun renderImported(
         model.close()
         reportImportError(command.jsonOutput, StepImportErrorKind.IO_ERROR, "cannot check the --render path")
     }
-    val placed = mutableListOf<PlacedMesh>()
-    val meshByPart = HashMap<Int, TriangleMesh>()
     try {
-        for (occurrence in model.occurrences) {
-            val part = model.parts[occurrence.partIndex]
-            val shape = part.shape ?: continue
-            val placement = occurrence.global.placement ?: continue
-            val mesh = meshByPart.getOrPut(part.index) { shape.triangulate() }
-            placed.add(PlacedMesh(mesh, placement, PART_PALETTE[part.index % PART_PALETTE.size]))
-        }
-        if (placed.isEmpty()) {
+        val composition = composeImportedMesh(model)
+        for (warning in composition.warnings) System.err.println(warning)
+        val colored = composition.colored
+        if (colored == null) {
             model.close()
             reportImportError(command.jsonOutput, StepImportErrorKind.NO_CONTENT, "no placed geometry to render")
         }
-        val colored = MeshComposition.mergeColored(placed)
         val rendered =
             MeshPreview.render(
                 colored,
@@ -327,6 +322,59 @@ private fun renderImported(
         model.close()
         reportImportError(command.jsonOutput, StepImportErrorKind.IO_ERROR, "cannot write the --render output")
     }
+}
+
+/** The merged coloured mesh of an import render (`null` without placed geometry) and the warnings met on the way. */
+internal class ImportedComposition(
+    val colored: ColoredMesh?,
+    val warnings: List<String>,
+)
+
+/**
+ * Triangulates every placed part once and merges the occurrences. Face colours of the file (`ImportedPart.faceStyles`)
+ * are drawn over the part's palette colour (ADR-0123); layers, part and instance colours are not used. Without any
+ * face colour this is the plain [MeshComposition.mergeColored] of before. Warnings carry indices and counts only.
+ */
+internal fun composeImportedMesh(model: ImportedStepModel): ImportedComposition {
+    val placed = mutableListOf<PlacedMesh>()
+    val colorings = mutableListOf<PartFaceColoring?>()
+    val warnings = mutableListOf<String>()
+    val mappedByPart = HashMap<Int, FaceColouring.Mapped>()
+    for (occurrence in model.occurrences) {
+        val part = model.parts[occurrence.partIndex]
+        val shape = part.shape ?: continue
+        val placement = occurrence.global.placement ?: continue
+        val mapped =
+            mappedByPart.getOrPut(part.index) {
+                FaceColouring
+                    .triangulateWithFaceColours(shape, faceColoursOf(part), warningPrefix = "kstep import: ")
+                    .also { warnings += it.warnings }
+            }
+        placed.add(PlacedMesh(mapped.mesh, placement, PART_PALETTE[part.index % PART_PALETTE.size]))
+        colorings.add(mapped.coloring)
+    }
+    if (placed.isEmpty()) return ImportedComposition(null, warnings)
+    val colored =
+        if (colorings.all { it == null }) {
+            MeshComposition.mergeColored(placed)
+        } else {
+            MeshComposition.mergeColored(placed, colorings)
+        }
+    return ImportedComposition(colored, warnings)
+}
+
+/** Face index -> colour of the part's coloured faces; a colour that cannot be converted drops only that face. */
+private fun faceColoursOf(part: ImportedPart): Map<Int, MeshColor> {
+    val result = LinkedHashMap<Int, MeshColor>()
+    for (style in part.faceStyles) {
+        val c = style.color ?: continue
+        try {
+            result[style.faceIndex] = MeshColor(c.red, c.green, c.blue, c.alpha)
+        } catch (e: IllegalArgumentException) {
+            // dropped: one bad colour must not hide the others
+        }
+    }
+    return result
 }
 
 private fun reportImportError(

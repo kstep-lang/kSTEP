@@ -41,7 +41,7 @@ enum class XcafStyleTarget { PART, SOLID, FACE, EDGE, INSTANCE }
 
 /**
  * A colour on [target] of the PART node [nodeIndex] (for [XcafStyleTarget.INSTANCE]: of the COMPONENT node). [subIndex] is the 0-based position in OCCT's face / solid / edge
- * enumeration of the part (the same order as `OcctShape.faces[i].index - 1` and the solid summaries); 0 for
+ * enumeration of the part (for faces the same value as `OcctShape.faces[subIndex].index`, verified in ADR-0123; likewise the solid summaries); 0 for
  * the part itself.
  */
 class XcafColorAssignment(
