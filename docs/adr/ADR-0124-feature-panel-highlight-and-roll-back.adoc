@@ -1,0 +1,103 @@
+= ADR-0124: Model highlight and roll-back in the Features panel (Welle H4, spike)
+:toc:
+
+== Status
+
+Accepted (kSTEP Welle H4, unreleased). Spike only: *no code change*. Examines the two follow-ups that ADR-0118 (Features
+panel, Welle G10b) left open: (a) highlighting the selected feature's result in the model view and (b) roll-back, that is
+a rebuild up to feature N. Both stay open and move to Welle G10c with the preconditions listed below.
+
+== Question
+
+Can either follow-up be built cheaply and safely without running more OCCT work in the desktop process (ADR-0051,
+Welle R: hostile input and geometry work belong in a supervised subprocess)?
+
+== Findings of the spike
+
+The findings come from reading the code on `master` at Welle H3 (`595397b`); no measurement was needed, because every
+blocker is a missing data path, not a performance or stability question.
+
+. *The model view and the panel show two unrelated models.* The model view draws the GLB that the worker subprocess
+  writes for the *script in the editor* (`WorkerRunner` runs `kstep render --format glb`, `GlbMeshReader` reads it). The
+  panel shows a *history file* opened via File > Open Feature History... There is no link between the two: a history
+  file does not name a script, a script does not name a history, and nothing in the desktop process knows that a given
+  triangle of the preview stems from a feature of the open history.
+. *The rebuild returns a verdict, never geometry.* `rebuildOutcome(sequence)` (`FeatureRebuildAdapter.kt`) closes the
+  `FeatureRebuildResult` at once (`use {}`) and keeps only `Success`, `Failed(index, message)` or `Unavailable`. The
+  shapes per feature (`FeatureRebuildResult.shapes[i]`) exist for the duration of that call only.
+. *The loaded mesh carries no feature or face identity.* `GlbMeshReader` accepts exactly the `GlbWriter` subset: one
+  primitive, positions, normals and one colour per triangle. Triangle ranges exist per part (`PartTable`, for picking),
+  not per face and not per feature. The face-to-triangle counts of ADR-0119
+  (`nativeShapeTrianglesWithFaceCounts`) exist only inside `kstep render` and are not written into the GLB.
+. *Even with geometry, "the faces feature i made" is not known.* Persistent names exist for *edges* (`GeneratedEdges`,
+  ADR-0033/0034/0110); face names are an open point of the roadmap. A highlight of "the result of feature i" would need
+  face provenance from feature i to the final shape through every later operation (fillet, boolean, shell, draft), which
+  `FeatureRebuilder` does not track.
+. *There is no supervised rebuild path to give a step limit to.* The only history rebuild in the desktop is the
+  in-process call of ADR-0118. No CLI command, worker request or MCP tool rebuilds a stored history; the worker only
+  evaluates scripts. "Roll-back via the existing supervised rebuild path" therefore has no path to extend.
+. *A prefix rebuild in-process adds no information and can contradict the full one.*
+  * A rebuild is sequential and stops at the first failure. A full rebuild that fails at feature k already marks 0..k-1
+    as consistent and k+1.. as not reached. Whenever both runs build the rows 0..N on the same code path, a rebuild of
+    the prefix 0..N gives exactly that verdict for those rows. Verdict-only "rebuild up to here" then tells the user
+    nothing the Rebuild button does not already tell, and it shows no geometry, which is what a roll-back is for.
+  * The build path of an early feature depends on *later* features: `TrackingPlanner.plan` marks a feature for history
+    tracking (`needsHistory`) or a generation map (`namingByGenerator`) because a later `TrackedEdges` or
+    `GeneratedEdges` consumer asks for it. A prefix that drops that consumer builds the early feature on another code
+    path (`buildPlain` instead of `buildTracked`/`buildNamed`). When they do not take the same path, the two runs can
+    disagree about the same row: the panel could show "ok" for #2 after "rebuild up to #3" and "failed at #2" after
+    "Rebuild". No such case was constructed in the spike; the point is that nothing in the code rules it out.
+  * It would add a second OCCT entry point to the desktop process, the deviation ADR-0118 records as a known risk (a
+    native crash ends the desktop, a hanging operation cannot be cancelled).
+
+== Decision
+
+* *No highlight and no roll-back in this wave; the code is unchanged.* Neither follow-up can be built cheaply and safely:
+  (a) has no data path at all, (b) has a cheap pure part (`FeatureSequence(features.take(N + 1))`) whose result is
+  either redundant or contradictory and that would widen the in-process OCCT exposure.
+* *No substitute in the panel.* A "Rebuild up to here" entry, a roll-back bar that only dims rows, or a "highlight"
+  that only marks rows in the list were considered and rejected: each one looks like a roll-back or a highlight and does
+  not deliver one. The existing reference suffix (`← #2, #4`) and the detail area already show which features a row
+  depends on.
+* *The feature stays in Welle G10c, with this order of preconditions:*
+  . A supervised history request in the worker: decode the history (the hardened `FeatureHistoryFormat` decoder),
+    rebuild the prefix `0..N` with a timeout and a heap bound, triangulate `shapes[N]` and write it as GLB. `N` is
+    validated against the decoded length; the planning question above is answered there by planning the *full*
+    sequence and stopping the replay after N (a new `FeatureRebuilder` entry point with a step limit), so a prefix and
+    a full rebuild always take the same code path.
+  . A display rule for the model view: while a history is rolled back, the view shows the history's geometry with a
+    visible, persistent label ("History at #N of M") and the script preview is not replaced silently.
+  . The existing in-process Rebuild moves to the same request (ADR-0118's planned fix).
+  . Only then the highlight: per-face triangle counts in the history GLB (a new, validated extension of the reader
+    subset) plus face provenance per feature, which needs face names first. Without face provenance, the highlight is
+    limited to "the shape after feature N" (the roll-back itself), not "the faces feature N made".
+
+== UI review (design team)
+
+The vault's UI/UX design team reviewed both options before the decision. Positions in short:
+
+* *For a verdict-only "Rebuild up to here"* (Tesler, Forstall): cheap, no new data, gives users the familiar
+  roll-back affordance now. Forstall proposed a draggable roll-back bar under the selected row, as in common CAD
+  programs.
+* *Against* (Norman, Raskin, Rams): a roll-back bar is a promise of "the model at this step"; with the model view
+  unchanged, the gulf of evaluation is total (Norman). Two buttons that can give different verdicts for the same row
+  break the one-meaning-per-state rule of ADR-0118 (Raskin). Rams: less, but better; an affordance without an effect is
+  decoration.
+* *On the highlight* (Kare, Atkinson, Ive, Duarte): Atkinson pointed out that a highlight without per-face ranges in the
+  mesh would have to guess, and a wrong highlight is worse than none; Duarte asked for an explicit "history view" mode
+  in the model view rather than an overlay on the unrelated script preview. Kay framed the panel as a view of a saved
+  document, not of the live model, and asked that the panel keep saying so. Zhuo asked for the decision to be visible in
+  the roadmap rather than silently deferred.
+* *Final review (Jobs):* "Don't ship a roll-back that doesn't roll anything back." The bar and the button are rejected;
+  the panel stays as it is. The real feature is the history view in the worker; it gets built properly in G10c in the
+  order above, or not at all.
+
+== Consequences
+
+* No API, behaviour or file format changes; ADR-0118 stays in force unchanged. Its "Not covered" section now points here.
+* The roadmap entry for the Features panel names the G10c preconditions instead of "via the worker".
+* The in-process rebuild of ADR-0118 remains the only OCCT call of the desktop process.
+
+== Not covered
+
+The G10c implementation itself, face names, a GLB extension for face ranges, AP242 storage of the history.

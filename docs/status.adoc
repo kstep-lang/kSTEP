@@ -743,6 +743,13 @@ scan before either lands.
   own checkers. Nothing wrong is accepted: OCCT refuses most crossing drafts, `BRepCheck_Analyzer` catches the rest; no new
   check. The angle is absolute, so stacked drafts do not get past 45 degrees. Open: `thicken` with an offset through the
   body gives a valid but probably unintended solid. Verified on macOS arm64 with OCCT required (CI is the binding proof).
+* Welle H4 (ADR-0124, unreleased): spike on model highlight and roll-back for the Features panel of Welle G10b
+  (ADR-0118). No code change. Blockers: the model view shows the worker's script preview, not the opened history; the
+  in-process rebuild returns only a verdict; the GLB carries no face or feature ranges; face names do not exist; no
+  supervised rebuild path for histories exists. A verdict-only prefix rebuild repeats the full rebuild's verdict or can
+  contradict it (the tracking plan of early features depends on later consumers) and would add native work in the
+  desktop process. Moved to Welle G10c with ordered preconditions (worker history request with a step limit, labelled
+  history view, then face ranges and face provenance).
 * Welle G12 (ADR-0120, unreleased): opt-in import limits for library callers. `StepImportOptions(maxBytes, maxEntities,
   timeout)` and two new `StepImporter.read` overloads; size is checked before any scan, the entity count in the Kotlin
   prescan, the deadline cooperatively (prescan, expansion, build loop, before and after the native read). Errors reuse

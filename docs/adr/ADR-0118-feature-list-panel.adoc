@@ -49,3 +49,5 @@ with a timeout.
 Model highlight, roll-back (rebuild to feature N), automatic rebuild, wiring `FeatureHistory` or undo in the desktop,
 sketch definitions (histories with sketches report `UNREGISTERED_EXTERNAL`), editing, reordering, a new file format.
 Planned as Welle G10c.
+Model highlight and roll-back were examined in Welle H4 (ADR-0124): neither can be built without a supervised history
+request in the worker; the preconditions and their order are listed there.

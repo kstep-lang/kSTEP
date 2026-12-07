@@ -366,8 +366,9 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   and revolve and by fillet, chamfer, boolean and hole (`GeneratedEdges`), and
   in-memory undo/redo (`FeatureHistory`) -- see ADR-0033 and ADR-0034; open:
   persisted history done (Welle G10a, ADR-0117, library only); feature list panel done (Welle G10b, ADR-0118, Desktop, view only);
-  open: model highlight and roll-back (G10c, via the worker) and AP242 storage of the
-  history. **(Welle G4, done)** Names for multi-body sweeps and sketches and for the
+  model highlight and roll-back examined (Welle H4, ADR-0124, spike, no code change: blocked until a supervised history
+  request in the worker exists); open: model highlight and roll-back (G10c, preconditions in ADR-0124) and AP242
+  storage of the history. **(Welle G4, done)** Names for multi-body sweeps and sketches and for the
   outer skin of an OUTWARD shell -- see ADR-0110; open: tracking through an OUTWARD shell, fillet directly on a
   multi-body shape, region-index names in sketches, face names. **(Welle T, done, v0.4.0)** Persistent names for the inner
   wall of an INWARD shell -- see ADR-0041.
