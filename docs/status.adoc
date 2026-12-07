@@ -731,6 +731,12 @@ scan before either lands.
   existing opacity path. A new JNI function `nativeShapeTrianglesWithFaceCounts` returns the triangles per face from the
   same meshing run; the other two triangle functions are unchanged. Verified on macOS arm64 (CI is the binding proof).
   Not covered: imported face colours in the preview, face colours in STL/3MF parts, edge colours and layers in the preview.
+* Welle H1 (ADR-0121, unreleased): tiny-feature check for extrude, revolve and the other feature operations. A matrix of 326
+  cases (sizes 1e-3 to 2e-7; extrude, revolve, primitives, fillet, chamfer, shell, thicken, recess, hole, pocket,
+  booleans, draft, scale, mirror, feature rebuild, direct native calls) runs each case in its own child JVM
+  (`OcctTinyFeatureCrashTest`). No crash or hang; known limit without a guard: a boolean cut with a tool of about 1e-5 or smaller is accepted but inaccurate (cavity dropped, notch lost); no new size limit, the outcomes are pinned as
+  regression expectations. The ADR-0108 crashes are specific to MakePipe and ThruSections. Verified on macOS arm64
+  with OCCT required (CI is the binding proof).
 * Welle G12 (ADR-0120, unreleased): opt-in import limits for library callers. `StepImportOptions(maxBytes, maxEntities,
   timeout)` and two new `StepImporter.read` overloads; size is checked before any scan, the entity count in the Kotlin
   prescan, the deadline cooperatively (prescan, expansion, build loop, before and after the native read). Errors reuse

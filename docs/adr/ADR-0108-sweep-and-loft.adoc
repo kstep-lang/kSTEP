@@ -94,7 +94,7 @@ the mandatory self check at a few seconds and a few hundred MB.
 == Consequences
 
 * The self-approach and size rules are conservative and may reject geometry OCCT could build.
-* Known and not covered: the same tiny-feature crash was not examined for extrude and revolve.
+* Examined for extrude, revolve and the other feature operations in ADR-0121 (no crash found there).
 * Open: corners, spatial paths, loft holes and tilted sections, start-point control, persistent names (spike with
   `MakePipe::Generated`).
 * Verified on macOS arm64 with OCCT 7.9.3; Linux only after a CI run.
