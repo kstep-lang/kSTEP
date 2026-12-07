@@ -49,7 +49,20 @@
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
+#include <array>
 
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <BOPAlgo_ArgumentAnalyzer.hxx>
+#include <BOPAlgo_CheckResult.hxx>
+#include <Poly_Triangulation.hxx>
+#include <Poly_Triangle.hxx>
+#include <TopLoc_Location.hxx>
+#include <algorithm>
+#include <functional>
+#include <limits>
+#include <map>
+#include <tuple>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -1185,7 +1198,408 @@ static void g5b(const std::string& c) {
     }
 }
 
+
+// ===================================================================================================================
+// Welle H2 (ADR-0122): is the draft of PLANAR faces valid? Every case prints one `H2 <id> key=value ...` line with the
+// verdicts of OCCT's own checkers (BRepCheck, BRepAlgoAPI_Check, BOPAlgo_ArgumentAnalyzer) and of independent checks
+// (analytic volume, self-common, containment, closed/manifold/non-self-intersecting mesh).
+// ===================================================================================================================
+struct H2Tri { double p[3][3]; };
+static std::vector<H2Tri> h2Triangles(const TopoDS_Shape& res, double diag) {
+    BRepMesh_IncrementalMesh mesher(res, 0.01 * diag, Standard_False, 0.3, Standard_False);
+    std::vector<H2Tri> out;
+    const TopTools_IndexedMapOfShape fs = mapOf(res, TopAbs_FACE);
+    for (int i = 1; i <= fs.Extent(); ++i) {
+        const TopoDS_Face f = TopoDS::Face(fs(i));
+        TopLoc_Location loc;
+        const Handle(Poly_Triangulation)& t = BRep_Tool::Triangulation(f, loc);
+        if (t.IsNull()) continue;
+        const bool rev = f.Orientation() == TopAbs_REVERSED;
+        for (int k = 1; k <= t->NbTriangles(); ++k) {
+            int a, b, c;
+            t->Triangle(k).Get(a, b, c);
+            if (rev) std::swap(b, c);
+            const int ix[3] = {a, b, c};
+            H2Tri tr;
+            for (int v = 0; v < 3; ++v) {
+                const gp_Pnt q = t->Node(ix[v]).Transformed(loc.Transformation());
+                tr.p[v][0] = q.X(); tr.p[v][1] = q.Y(); tr.p[v][2] = q.Z();
+            }
+            out.push_back(tr);
+        }
+    }
+    return out;
+}
+static double h2Dot(const double* a, const double* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+static void h2Sub(const double* a, const double* b, double* o) { for (int i = 0; i < 3; ++i) o[i] = a[i] - b[i]; }
+static void h2Cross(const double* a, const double* b, double* o) { o[0] = a[1] * b[2] - a[2] * b[1]; o[1] = a[2] * b[0] - a[0] * b[2]; o[2] = a[0] * b[1] - a[1] * b[0]; }
+/** Does segment (a,b) pierce the interior of triangle t (strictly, margin eps)? */
+static bool h2Pierces(const double* a, const double* b, const H2Tri& t, double eps) {
+    double e1[3], e2[3], n[3];
+    h2Sub(t.p[1], t.p[0], e1); h2Sub(t.p[2], t.p[0], e2); h2Cross(e1, e2, n);
+    const double nl = std::sqrt(h2Dot(n, n));
+    if (nl < 1e-18) return false;
+    for (int i = 0; i < 3; ++i) n[i] /= nl;
+    double ra[3], rb[3];
+    h2Sub(a, t.p[0], ra); h2Sub(b, t.p[0], rb);
+    const double da = h2Dot(n, ra), db = h2Dot(n, rb);
+    if (!((da > eps && db < -eps) || (da < -eps && db > eps))) return false;
+    const double s = da / (da - db);
+    double q[3];
+    for (int i = 0; i < 3; ++i) q[i] = a[i] + s * (b[i] - a[i]);
+    for (int k = 0; k < 3; ++k) {
+        double edge[3], rel[3], c[3];
+        h2Sub(t.p[(k + 1) % 3], t.p[k], edge); h2Sub(q, t.p[k], rel); h2Cross(edge, rel, c);
+        if (h2Dot(c, n) < eps * std::sqrt(h2Dot(edge, edge))) return false;
+    }
+    return true;
+}
+struct H2Mesh { int tris = 0, open = 0, nonmanifold = 0, orient = 0, selfX = 0; double signedVolume = 0; };
+static H2Mesh h2MeshJudge(const TopoDS_Shape& res, double diag) {
+    H2Mesh m;
+    const std::vector<H2Tri> tris = h2Triangles(res, diag);
+    m.tris = static_cast<int>(tris.size());
+    const double grid = 1e-7 * diag;
+    std::map<std::tuple<long long, long long, long long>, int> ids;
+    std::vector<std::array<int, 3>> idx;
+    for (const H2Tri& t : tris) {
+        std::array<int, 3> a{};
+        for (int v = 0; v < 3; ++v) {
+            const auto key = std::make_tuple(std::llround(t.p[v][0] / grid), std::llround(t.p[v][1] / grid), std::llround(t.p[v][2] / grid));
+            auto it = ids.find(key);
+            if (it == ids.end()) it = ids.emplace(key, static_cast<int>(ids.size())).first;
+            a[v] = it->second;
+        }
+        idx.push_back(a);
+        double c[3];
+        h2Cross(t.p[1], t.p[2], c);
+        m.signedVolume += h2Dot(t.p[0], c) / 6.0;
+    }
+    std::map<std::pair<int, int>, std::pair<int, int>> edges;  // undirected -> (forward count, backward count)
+    for (const auto& a : idx) {
+        if (a[0] == a[1] || a[1] == a[2] || a[0] == a[2]) continue;
+        for (int k = 0; k < 3; ++k) {
+            const int u = a[k], v = a[(k + 1) % 3];
+            auto& e = edges[{std::min(u, v), std::max(u, v)}];
+            if (u < v) ++e.first; else ++e.second;
+        }
+    }
+    for (const auto& e : edges) {
+        const int total = e.second.first + e.second.second;
+        if (total == 1) ++m.open;
+        else if (total > 2) ++m.nonmanifold;
+        else if (e.second.first != 1 || e.second.second != 1) ++m.orient;
+    }
+    const double eps = 1e-7 * diag;
+    for (size_t i = 0; i < tris.size() && m.selfX == 0; ++i) {
+        double lo[3], hi[3];
+        for (int d = 0; d < 3; ++d) { lo[d] = std::min({tris[i].p[0][d], tris[i].p[1][d], tris[i].p[2][d]}); hi[d] = std::max({tris[i].p[0][d], tris[i].p[1][d], tris[i].p[2][d]}); }
+        for (size_t j = i + 1; j < tris.size(); ++j) {
+            bool apart = false, shares = false;
+            for (int d = 0; d < 3 && !apart; ++d)
+                apart = std::min({tris[j].p[0][d], tris[j].p[1][d], tris[j].p[2][d]}) > hi[d] + eps || std::max({tris[j].p[0][d], tris[j].p[1][d], tris[j].p[2][d]}) < lo[d] - eps;
+            if (apart) continue;
+            for (int a = 0; a < 3 && !shares; ++a) for (int b = 0; b < 3; ++b) shares = shares || idx[i][a] == idx[j][b];
+            if (shares) continue;
+            bool x = false;
+            for (int k = 0; k < 3 && !x; ++k) x = h2Pierces(tris[i].p[k], tris[i].p[(k + 1) % 3], tris[j], eps) || h2Pierces(tris[j].p[k], tris[j].p[(k + 1) % 3], tris[i], eps);
+            if (x) { ++m.selfX; break; }
+        }
+    }
+    return m;
+}
+static void judgeH2(const std::string& id, const TopoDS_Shape& in, const TopoDS_Shape& res, double vExp, int expectShrink, double bound) {
+    const double v0 = volume(in), v1 = volume(res);
+    Bnd_Box b;
+    BRepBndLib::AddOptimal(res, b, Standard_False, Standard_False);
+    double x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0;
+    if (!b.IsVoid()) b.Get(x0, y0, z0, x1, y1, z1);
+    const double diag = std::max(1e-6, std::sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0)));
+    std::vector<std::string> bad;
+    const bool brep = BRepCheck_Analyzer(res).IsValid();
+    if (!brep) bad.push_back("brep");
+    bool bop = true;
+    try { bop = BRepAlgoAPI_Check(res, Standard_True, Standard_True).IsValid(); } catch (const Standard_Failure&) { bop = false; }
+    if (!bop) bad.push_back("bop");
+    int aaFaulty = -1, aaN = -1;
+    try {
+        BOPAlgo_ArgumentAnalyzer aa;
+        aa.SetShape1(res);
+        aa.SelfInterMode() = Standard_True; aa.SmallEdgeMode() = Standard_True; aa.RebuildFaceMode() = Standard_True; aa.TangentMode() = Standard_True;
+        aa.MergeVertexMode() = Standard_True; aa.MergeEdgeMode() = Standard_True; aa.ContinuityMode() = Standard_True; aa.CurveOnSurfaceMode() = Standard_True;
+        aa.Perform();
+        aaFaulty = aa.HasFaulty() ? 1 : 0;
+        aaN = aa.GetCheckResult().Extent();
+    } catch (const Standard_Failure&) { aaFaulty = 2; }
+    if (aaFaulty != 0) bad.push_back("aa");
+    const bool positive = v1 > 0 && std::isfinite(v1);
+    if (!positive) bad.push_back("V");
+    const bool signOk = expectShrink == 0 || (expectShrink == 1 ? v1 < v0 : v1 > v0);
+    if (!signOk) bad.push_back("sign");
+    const bool boundOk = std::abs(v1 - v0) <= bound;
+    double relErr = std::numeric_limits<double>::quiet_NaN();
+    if (!std::isnan(vExp)) {
+        relErr = std::abs(v1 - vExp) / std::max(1.0, std::abs(vExp));
+        if (!(relErr <= 1e-6)) bad.push_back("vexp");
+    }
+    double selfCommon = std::numeric_limits<double>::quiet_NaN();
+    try {
+        const TopoDS_Shape copy = BRepBuilderAPI_Copy(res).Shape();
+        BRepAlgoAPI_Common common(res, copy);
+        selfCommon = common.IsDone() ? volume(common.Shape()) : -1.0;
+    } catch (const Standard_Failure&) { selfCommon = -2.0; }
+    if (!(std::abs(selfCommon - v1) <= 1e-6 * std::max(1.0, v1))) bad.push_back("selfCommon");
+    double contain = std::numeric_limits<double>::quiet_NaN();
+    if (expectShrink != 0) {
+        try {
+            BRepAlgoAPI_Cut cut(expectShrink == 1 ? res : in, expectShrink == 1 ? in : res);
+            contain = cut.IsDone() ? volume(cut.Shape()) : -1.0;
+        } catch (const Standard_Failure&) { contain = -2.0; }
+        if (!(std::abs(contain) <= 1e-9 * std::max(1.0, v0))) bad.push_back("contain");
+    }
+    const H2Mesh mesh = h2MeshJudge(res, diag);
+    if (mesh.open) bad.push_back("meshOpen");
+    if (mesh.nonmanifold) bad.push_back("meshNonManifold");
+    if (mesh.orient) bad.push_back("meshOrient");
+    if (mesh.selfX) bad.push_back("meshSelfX");
+    const double meshErr = std::abs(mesh.signedVolume - v1) / std::max(1.0, std::abs(v1));
+    if (meshErr > 2e-2) bad.push_back("meshVolume");
+    const bool bridgePasses = brep && positive && signOk && std::abs(v1 - v0) > 1e-12 * v0;
+    std::string why;
+    for (const auto& w : bad) why += (why.empty() ? "" : ",") + w;
+    std::printf("H2 %s brep=%d bop=%d aa=%d/%d V0=%.6f V=%.6f Vexp=%.6f relErr=%.2e sign=%d bound=%d selfCommon=%.6f contain=%.3e mesh(tris=%d open=%d nm=%d orient=%d selfX=%d volErr=%.1e) bridge=%s verdict=%s%s%s\n",
+                id.c_str(), brep, bop, aaFaulty, aaN, v0, v1, vExp, relErr, signOk, boundOk, selfCommon, contain, mesh.tris, mesh.open, mesh.nonmanifold,
+                mesh.orient, mesh.selfX, meshErr, bridgePasses ? "accepts" : "rejects", bad.empty() ? "CONSISTENT" : "WRONG", bad.empty() ? "" : " why=", why.c_str());
+    if (!bad.empty() && bridgePasses) std::printf("H2 %s accepted-by-bridge=1\n", id.c_str());
+}
+
+struct H2Stage { std::function<std::vector<int>(const TopoDS_Shape&)> pick; double deg; double nz; gp_Dir pull; };
+struct H2Case { std::string id; TopoDS_Shape in; std::vector<H2Stage> stages; double vExp = std::numeric_limits<double>::quiet_NaN(); bool thicken = false; double thickenD = 0; };
+
+/** Planar face with this outward normal whose plane is at offset `d` along it (d = NaN: any). */
+static int h2Face(const TopoDS_Shape& s, double nx, double ny, double nz, double d = std::numeric_limits<double>::quiet_NaN()) {
+    const TopTools_IndexedMapOfShape m = mapOf(s, TopAbs_FACE);
+    for (int i = 1; i <= m.Extent(); ++i) {
+        BRepAdaptor_Surface sa(TopoDS::Face(m(i)));
+        if (sa.GetType() != GeomAbs_Plane) continue;
+        gp_Dir n = sa.Plane().Axis().Direction();
+        if (m(i).Orientation() == TopAbs_REVERSED) n.Reverse();
+        if (n.Dot(gp_Dir(nx, ny, nz)) < 1 - 1e-9) continue;
+        if (!std::isnan(d) && std::abs(n.XYZ().Dot(sa.Plane().Location().XYZ()) - d) > 1e-6) continue;
+        return i;
+    }
+    return 0;
+}
+static std::vector<int> h2Slanted(const TopoDS_Shape& s) {
+    std::vector<int> out;
+    const TopTools_IndexedMapOfShape fs = mapOf(s, TopAbs_FACE);
+    for (int i = 1; i <= fs.Extent(); ++i) {
+        BRepAdaptor_Surface sa(TopoDS::Face(fs(i)));
+        if (sa.GetType() == GeomAbs_Plane && std::abs(sa.Plane().Axis().Direction().Z()) < 0.9) out.push_back(i);
+    }
+    return out;
+}
+static double h2Tan(double deg) { return std::tan(deg * M_PI / 180.0); }
+/** Box a x b x h, all four sides drafted by `deg` from a neutral plane at the bottom: V = int (a-2s)(b-2s) dz with s = z tan(deg). */
+static double h2Frustum(double a, double b, double h, double deg) {
+    const double k = h2Tan(deg);
+    const double d = h * k;
+    if (!(a - 2 * d > 0 && b - 2 * d > 0)) return std::numeric_limits<double>::quiet_NaN();
+    return a * b * h - k * (a + b) * h * h + 4.0 / 3.0 * k * k * h * h * h;
+}
+/** Wall 40 x t x H, both long sides drafted by `deg`, neutral plane at z = zn. */
+static double h2WallVolume(double t, double h, double zn, double deg) {
+    const double k = h2Tan(deg);
+    const double top = t - 2 * k * (h - zn), bottom = t - 2 * k * (0 - zn);
+    if (!(top > 0 && bottom > 0)) return std::numeric_limits<double>::quiet_NaN();
+    return 40.0 * h * (t - k * (h - 2 * zn));
+}
+static TopoDS_Shape h2FilletVertical(const TopoDS_Shape& box, double r) {
+    BRepFilletAPI_MakeFillet f(box);
+    const TopTools_IndexedMapOfShape es = mapOf(box, TopAbs_EDGE);
+    for (int i = 1; i <= es.Extent(); ++i) {
+        BRepAdaptor_Curve c(TopoDS::Edge(es(i)));
+        if (std::abs(c.Value(c.FirstParameter()).Z() - c.Value(c.LastParameter()).Z()) > 1) f.Add(r, TopoDS::Edge(es(i)));
+    }
+    return firstSolid(f.Shape());
+}
+static TopoDS_Shape h2UBody() { return firstSolid(BRepAlgoAPI_Cut(BRepPrimAPI_MakeBox(40, 30, 20).Shape(), BRepPrimAPI_MakeBox(gp_Pnt(15, -1, 5), gp_Pnt(25, 31, 21)).Shape()).Shape()); }
+static TopoDS_Shape h2LPrism() {
+    BRepBuilderAPI_MakePolygon p;
+    for (auto q : std::vector<std::pair<double, double>>{{0, 0}, {40, 0}, {40, 15}, {15, 15}, {15, 30}, {0, 30}}) p.Add(gp_Pnt(q.first, q.second, 0));
+    p.Close();
+    return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(p.Wire(), Standard_True).Face(), gp_Vec(0, 0, 20)).Shape();
+}
+static std::vector<H2Case> h2Cases() {
+    std::vector<H2Case> cs;
+    const gp_Dir up(0, 0, 1), down(0, 0, -1);
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(40, 30, 20).Shape();
+    const TopoDS_Shape wall = BRepPrimAPI_MakeBox(40, 2, 40).Shape();
+    auto sides = [](const TopoDS_Shape& s) { return sideFaces(s); };
+    auto longSides = [](const TopoDS_Shape& s) { return std::vector<int>{h2Face(s, 0, 1, 0), h2Face(s, 0, -1, 0)}; };
+    auto add = [&](const std::string& id, const TopoDS_Shape& in, std::function<std::vector<int>(const TopoDS_Shape&)> pick, double deg, double nz, gp_Dir pull, double vExp) {
+        H2Case c; c.id = id; c.in = in; c.stages.push_back({pick, deg, nz, pull}); c.vExp = vExp; cs.push_back(c);
+    };
+    // W: thin tall wall
+    for (double a : {1.0, 1.4, 1.5, 5.0, 20.0, 44.9, -5.0, -44.9}) {
+        char id[32]; std::snprintf(id, sizeof id, "W.%g", a);
+        add(id, wall, longSides, a, 0, up, h2WallVolume(2, 40, 0, a));
+    }
+    add("W.one.5", wall, [](const TopoDS_Shape& s) { return std::vector<int>{h2Face(s, 0, 1, 0)}; }, 5, 0, up, std::numeric_limits<double>::quiet_NaN());
+    for (double a : {5.0, -5.0}) { char id[32]; std::snprintf(id, sizeof id, "W.top.%g", a); add(id, wall, longSides, a, 40, up, h2WallVolume(2, 40, 40, a)); }
+    for (double a : {5.0, -5.0, 20.0, -20.0}) { char id[32]; std::snprintf(id, sizeof id, "W.mid.%g", a); add(id, wall, longSides, a, 20, up, h2WallVolume(2, 40, 20, a)); }
+    // A: analytic box
+    for (double a : {5.0, 30.0, 44.9, -5.0, -30.0, -44.9}) { char id[32]; std::snprintf(id, sizeof id, "A.%g", a); add(id, box, sides, a, 0, up, h2Frustum(40, 30, 20, a)); }
+    add("A.cross", BRepPrimAPI_MakeBox(40, 10, 20).Shape(), sides, 20, 0, up, std::numeric_limits<double>::quiet_NaN());
+    // F: fillet neighbourhood
+    const TopoDS_Shape rv = h2FilletVertical(box, 4);
+    for (double a : {5.0, 20.0, 44.9}) { char id[32]; std::snprintf(id, sizeof id, "F.vert.%g", a); add(id, rv, sides, a, 0, up, std::numeric_limits<double>::quiet_NaN()); }
+    const TopoDS_Shape rt = roundedBox(true);
+    for (double a : {5.0, 20.0}) { char id[32]; std::snprintf(id, sizeof id, "F.top.%g", a); add(id, rt, [](const TopoDS_Shape& s) { return std::vector<int>{h2Face(s, 1, 0, 0)}; }, a, 0, up, std::numeric_limits<double>::quiet_NaN()); }
+    add("F.thin.5", h2FilletVertical(wall, 0.9), sides, 5, 0, up, std::numeric_limits<double>::quiet_NaN());
+    // R: direction reversal
+    add("R.up.5", box, sides, 5, 0, up, h2Frustum(40, 30, 20, 5));
+    add("R.down.-5", box, sides, -5, 0, down, std::numeric_limits<double>::quiet_NaN());
+    add("R.down.5", box, sides, 5, 0, down, std::numeric_limits<double>::quiet_NaN());
+    add("R.skew.5", box, sides, 5, 0, gp_Dir(0, std::sin(10 * M_PI / 180), std::cos(10 * M_PI / 180)), std::numeric_limits<double>::quiet_NaN());
+    // L: angle limits
+    for (double a : {1e-3, 1.0001e-3, 44.999, -44.999}) { char id[32]; std::snprintf(id, sizeof id, "L.%g", a); add(id, box, sides, a, 0, up, h2Frustum(40, 30, 20, a)); }
+    add("L.small.44.999", BRepPrimAPI_MakeBox(1, 1, 1).Shape(), sides, 44.999, 0, up, std::numeric_limits<double>::quiet_NaN());
+    add("L.far.1e-3", box, sides, 1e-3, -1000, up, std::numeric_limits<double>::quiet_NaN());
+    add("L.far.5", box, sides, 5, -1000, up, std::numeric_limits<double>::quiet_NaN());
+    // K: concave / convex
+    const TopoDS_Shape lp = h2LPrism();
+    auto lOuter = [](const TopoDS_Shape& s) { return std::vector<int>{h2Face(s, 0, -1, 0, 0), h2Face(s, 1, 0, 0, 40), h2Face(s, 0, 1, 0, 30), h2Face(s, -1, 0, 0, 0)}; };
+    auto lInner = [](const TopoDS_Shape& s) { return std::vector<int>{h2Face(s, 0, 1, 0, 15), h2Face(s, 1, 0, 0, 15)}; };
+    for (double a : {10.0, 30.0, -10.0, -30.0}) {
+        char id[40]; std::snprintf(id, sizeof id, "K.Lout.%g", a); add(id, lp, lOuter, a, 0, up, std::numeric_limits<double>::quiet_NaN());
+        std::snprintf(id, sizeof id, "K.Lin.%g", a); add(id, lp, lInner, a, 0, up, std::numeric_limits<double>::quiet_NaN());
+    }
+    add("K.Lin.-44.9", lp, lInner, -44.9, 0, up, std::numeric_limits<double>::quiet_NaN());
+    add("K.Lin.44.9", lp, lInner, 44.9, 0, up, std::numeric_limits<double>::quiet_NaN());
+    const TopoDS_Shape ub = h2UBody();
+    auto slot = [](const TopoDS_Shape& s) { return std::vector<int>{h2Face(s, 1, 0, 0, 15), h2Face(s, -1, 0, 0, -25)}; };
+    for (double a : {-10.0, -20.0, -44.9, 10.0}) { char id[32]; std::snprintf(id, sizeof id, "K.U.%g", a); add(id, ub, slot, a, 5, up, std::numeric_limits<double>::quiet_NaN()); }
+    const TopoDS_Shape pocket = firstSolid(BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeBox(gp_Pnt(0.5, 5, -1), gp_Pnt(20, 25, 21)).Shape()).Shape());
+    auto pocketWalls = [](const TopoDS_Shape& s) {
+        return std::vector<int>{h2Face(s, 1, 0, 0, 0.5), h2Face(s, -1, 0, 0, -20), h2Face(s, 0, 1, 0, 5), h2Face(s, 0, -1, 0, -25)};
+    };
+    for (double a : {5.0, 30.0, -5.0, -30.0}) { char id[32]; std::snprintf(id, sizeof id, "K.pocket.%g", a); add(id, pocket, pocketWalls, a, 0, up, std::numeric_limits<double>::quiet_NaN()); }
+    const TopoDS_Shape two = firstSolid(BRepAlgoAPI_Cut(firstSolid(BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeBox(gp_Pnt(5, 5, -1), gp_Pnt(19.75, 25, 21)).Shape()).Shape()),
+                                                         BRepPrimAPI_MakeBox(gp_Pnt(20.25, 5, -1), gp_Pnt(35, 25, 21)).Shape()).Shape());
+    auto twoWalls = [](const TopoDS_Shape& s) { return std::vector<int>{h2Face(s, -1, 0, 0, -19.75), h2Face(s, 1, 0, 0, 20.25)}; };
+    for (double a : {5.0, 30.0, -5.0, -30.0}) { char id[32]; std::snprintf(id, sizeof id, "K.web.%g", a); add(id, two, twoWalls, a, 0, up, std::numeric_limits<double>::quiet_NaN()); }
+    // S: stacked drafts
+    auto stack = [&](const std::string& id, const TopoDS_Shape& in, std::vector<double> angles, double vExp) {
+        H2Case c; c.id = id; c.in = in; c.vExp = vExp;
+        bool first = true;
+        for (double a : angles) {
+            c.stages.push_back({first ? std::function<std::vector<int>(const TopoDS_Shape&)>(sides) : std::function<std::vector<int>(const TopoDS_Shape&)>(h2Slanted), a, 0, up});
+            first = false;
+        }
+        cs.push_back(c);
+    };
+    stack("S.2x30", box, {30, 30}, h2Frustum(40, 30, 20, 30));
+    stack("S.3x20", box, {20, 20, 20}, h2Frustum(40, 30, 20, 20));
+    stack("S.back", box, {30, -30}, h2Frustum(40, 30, 20, -30));
+    stack("S.thin.1x2", wall, {1, 1}, h2WallVolume(2, 40, 0, 1));
+    stack("S.thin.1x3", wall, {1, 1, 1}, h2WallVolume(2, 40, 0, 1));
+    for (auto& c : cs) if (c.id.rfind("S.thin", 0) == 0) { c.stages[0].pick = longSides; for (size_t k = 1; k < c.stages.size(); ++k) c.stages[k].pick = [](const TopoDS_Shape& sh) { std::vector<int> o; for (int i : h2Slanted(sh)) { BRepAdaptor_Surface sa(TopoDS::Face(mapOf(sh, TopAbs_FACE)(i))); if (std::abs(sa.Plane().Axis().Direction().Y()) > 0.5) o.push_back(i); } return o; }; }
+    // T: thicken (offset outwards by d)
+    auto thick = [&](const std::string& id, std::function<std::vector<int>(const TopoDS_Shape&)> pick, double d) {
+        H2Case c; c.id = id; c.in = ub; c.thicken = true; c.thickenD = d; c.stages.push_back({pick, 0, 0, up}); cs.push_back(c);
+    };
+    for (double d : {2.0, 10.0, 15.0}) { char id[32]; std::snprintf(id, sizeof id, "T.floor.%g", d); thick(id, [](const TopoDS_Shape& s) { return std::vector<int>{h2Face(s, 0, 0, 1, 5)}; }, d); }
+    for (double d : {20.0}) { char id[32]; std::snprintf(id, sizeof id, "T.floor.%g", d); thick(id, [](const TopoDS_Shape& s) { return std::vector<int>{h2Face(s, 0, 0, 1, 5)}; }, d); }
+    for (double d : {4.0, 10.0, 12.0}) { char id[32]; std::snprintf(id, sizeof id, "T.wall.%g", d); thick(id, [](const TopoDS_Shape& s) { return std::vector<int>{h2Face(s, 1, 0, 0, 15)}; }, d); }
+    return cs;
+}
+static void h2(const std::string& id) {
+    if (id == "list") { for (const auto& c : h2Cases()) std::printf("%s\n", c.id.c_str()); return; }
+    for (H2Case& c : h2Cases()) {
+        if (c.id != id) continue;
+        try {
+            TopoDS_Shape cur = c.in;
+            int expectShrink = 0;
+            double bound = 1e-6;
+            if (c.thicken) {
+                BRepOffset_MakeOffset mo;
+                mo.Initialize(cur, 0.0, Precision::Confusion(), BRepOffset_Skin, Standard_True, Standard_False, GeomAbs_Intersection, Standard_False);
+                for (int i : c.stages[0].pick(cur)) mo.SetOffsetOnFace(faceAt(cur, i), c.thickenD);
+                mo.MakeOffsetShape();
+                if (!mo.IsDone() || mo.Shape().IsNull()) { std::printf("H2 %s REJECTED-BY-OCCT IsDone=false\n", id.c_str()); return; }
+                if (explore(mo.Shape(), TopAbs_SOLID) != 1) { std::printf("H2 %s REJECTED-BY-OCCT solids=%d\n", id.c_str(), explore(mo.Shape(), TopAbs_SOLID)); return; }
+                judgeH2(id, c.in, firstSolid(mo.Shape()), c.vExp, -1, 1e300);
+                return;
+            }
+            for (size_t st = 0; st < c.stages.size(); ++st) {
+                const H2Stage& s = c.stages[st];
+                const std::vector<int> faces = s.pick(cur);
+                for (int f : faces) if (f <= 0) { std::printf("H2 %s SETUP-ERROR face selector failed at stage %zu\n", id.c_str(), st); return; }
+                const gp_Pnt origin(0, 0, s.nz);
+                const gp_Pln neutral(origin, s.pull);
+                BRepOffsetAPI_DraftAngle da(cur);
+                for (int i : faces) {
+                    da.Add(faceAt(cur, i), s.pull, s.deg * M_PI / 180, neutral);
+                    if (!da.AddDone()) { std::printf("H2 %s REJECTED-BY-OCCT AddDone=false face=%d status=%d stage=%zu\n", id.c_str(), i - 1, static_cast<int>(da.Status()), st); return; }
+                }
+                da.Build();
+                if (!da.IsDone()) { std::printf("H2 %s REJECTED-BY-OCCT IsDone=false stage=%zu\n", id.c_str(), st); return; }
+                if (explore(da.Shape(), TopAbs_SOLID) != 1 || explore(da.Shape(), TopAbs_SHELL) != 1) { std::printf("H2 %s REJECTED-BY-OCCT solids=%d stage=%zu\n", id.c_str(), explore(da.Shape(), TopAbs_SOLID), st); return; }
+                const TopoDS_Shape next = firstSolid(da.Shape());
+                if (st + 1 == c.stages.size()) {
+                    Bnd_Box fb;
+                    for (int i : faces) BRepBndLib::AddOptimal(faceAt(cur, i), fb, Standard_False, Standard_False);
+                    double lo = 1e300, hi = -1e300, scale = 1.0;
+                    double x0, y0, z0, x1, y1, z1;
+                    fb.Get(x0, y0, z0, x1, y1, z1);
+                    scale = std::max({x1 - x0, y1 - y0, z1 - z0, 1.0});
+                    for (double cx : {x0, x1}) for (double cy : {y0, y1}) for (double cz : {z0, z1}) {
+                        const double pr = s.pull.X() * cx + s.pull.Y() * cy + s.pull.Z() * (cz - s.nz);
+                        lo = std::min(lo, pr); hi = std::max(hi, pr);
+                    }
+                    const double tol = 1e-9 * scale;
+                    bool parallel = true;  // the containment argument needs faces parallel to the pull direction
+                    for (int i : faces) {
+                        BRepAdaptor_Surface sa(TopoDS::Face(faceAt(cur, i)));
+                        parallel = parallel && sa.GetType() == GeomAbs_Plane && std::abs(sa.Plane().Axis().Direction().Dot(s.pull)) < 1e-9;
+                    }
+                    if (!parallel) { lo = -1; hi = 1; }
+                    if (lo >= -tol) expectShrink = s.deg > 0 ? 1 : -1;
+                    else if (hi <= tol) expectShrink = s.deg > 0 ? -1 : 1;
+                    for (int i : faces) {
+                        GProp_GProps area;
+                        BRepGProp::SurfaceProperties(faceAt(cur, i), area);
+                        double flo, fhi;
+                        // projection of the face on the pull direction from the neutral plane
+                        Bnd_Box one;
+                        BRepBndLib::AddOptimal(faceAt(cur, i), one, Standard_False, Standard_False);
+                        double a0, b0, c0, a1, b1, c1;
+                        one.Get(a0, b0, c0, a1, b1, c1);
+                        flo = 1e300; fhi = -1e300;
+                        for (double cx : {a0, a1}) for (double cy : {b0, b1}) for (double cz : {c0, c1}) {
+                            const double pr = s.pull.X() * cx + s.pull.Y() * cy + s.pull.Z() * (cz - s.nz);
+                            flo = std::min(flo, pr); fhi = std::max(fhi, pr);
+                        }
+                        bound += 2.0 * area.Mass() * std::max(std::abs(flo), std::abs(fhi)) * std::tan(std::abs(s.deg) * M_PI / 180);
+                    }
+                }
+                cur = next;
+            }
+            judgeH2(id, c.in, cur, c.vExp, expectShrink, bound);
+        } catch (const Standard_Failure& e) {
+            std::printf("H2 %s THREW %s\n", id.c_str(), e.GetMessageString());
+        }
+        return;
+    }
+    std::printf("H2 %s UNKNOWN-CASE\n", id.c_str());
+}
+
 int main(int argc, char** argv) {
+    if (argc > 3 && std::string(argv[1]) == "--h2" && std::string(argv[2]) == "--h2-case") {
+        h2(argv[3]);
+        return 0;
+    }
     if (argc > 3 && std::string(argv[1]) == "--g5b" && std::string(argv[2]) == "--g5b-case") {
         g5b(argv[3]);
         return 0;

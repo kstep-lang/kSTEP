@@ -65,7 +65,7 @@ C4:: *Clearance.* With a cylindrical face selected, two faces that share no vert
 no OCCT checker reports. Conservative: it also refuses harmless cases, for example small corner radii with a large angle.
 
 C5:: *Curved path only:* `BRepAlgoAPI_Check` and the bound `|V1 - V0| <= 2 sum(area) h tan|angle|`. The sign rule (D1 of
-ADR-0040) holds for concave walls as well (DC4). A purely planar draft runs exactly the previous code.
+ADR-0040) holds for concave walls as well (DC4). A purely planar draft runs exactly the previous code (its validity was measured in ADR-0122).
 
 R1:: *A new operation, `recess`,* instead of a negative `thicken`: `thicken` keeps its contract, messages and code path
 (ADR-0040 T1). `OcctKernel.recess` / `recessWithHistory`, script function `recess`, `RecessFeature`. Planar faces only.
@@ -97,8 +97,9 @@ needed (kSTEP does not persist feature histories).
 == Not in this wave
 
 Draft of cones, spheres and free-form faces, tilted cylinders, variable angles, recess of curved faces, recess that changes
-the topology, face names. Whether planar-only drafts and thicken can produce self-intersecting solids like DC4w has not
-been examined.
+the topology, face names. Whether planar-only drafts can produce self-intersecting solids like DC4w is answered in ADR-0122 (Welle H2): no wrong result was
+found in 73 cases, the existing checks suffice. Thicken: no invalid solid either, but an offset that passes through the body gives
+a valid, probably unintended solid (open, see ADR-0122).
 
 == Verification
 

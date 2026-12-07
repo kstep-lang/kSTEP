@@ -4,6 +4,8 @@
 #   --spike     build and run the OCCT history spike (scripts/interop/spike_face_ops_history.cpp --g3-naming)
 #   --spike-g5a the Welle-G5a measurements (ADR-0111): rotated and open pockets
 #   --spike-g5b the Welle-G5b measurements (ADR-0112): draft of curved faces and recess, one process per case
+#   --spike-h2  the Welle-H2 measurements (ADR-0122): is the draft of planar faces valid? One process per case,
+#               result in spike-h2.txt (BRepCheck, BRepAlgoAPI_Check, argument analyzer, analytic volume, mesh checks)
 #   --baseline  export every export-*.kstep.kts of a master worktree with that CLI and with this tree and compare the STEP
 #               files (time stamp normalised): existing behaviour must be byte-identical. BASE_REF (default 3e2d7b5).
 # Prerequisites: OpenCascade (Homebrew); for --baseline also installDist of kstep-cli.
@@ -38,6 +40,15 @@ case "${1:-}" in
         ./spike_face_ops_history --g5b --g5b-case "$c" || echo "CRASH $c (exit $?)"
       done 2>&1 | tee spike-g5b.txt)
     ;;
+  --spike-h2)
+    (cd "$OUT" && c++ -std=c++17 -I"$P/include/opencascade" -L"$P/lib" -Wl,-rpath,"$P/lib" \
+      "$ROOT/scripts/interop/spike_face_ops_history.cpp" -o spike_face_ops_history \
+      -lTKDESTEP -lTKXSBase -lTKernel -lTKMath -lTKBRep -lTKTopAlgo -lTKPrim -lTKBO -lTKGeomBase -lTKG3d -lTKGeomAlgo \
+      -lTKShHealing -lTKOffset -lTKFillet -lTKMesh
+      for c in $(./spike_face_ops_history --h2 --h2-case list); do
+        ./spike_face_ops_history --h2 --h2-case "$c" || echo "H2 $c CRASH (exit $?)"
+      done 2>&1 | tee spike-h2.txt)
+    ;;
   --baseline)
     BASE_REF="${BASE_REF:-3e2d7b5}"
     WT="$OUT/baseline"
@@ -61,7 +72,7 @@ case "${1:-}" in
     exit $FAIL
     ;;
   *)
-    echo "usage: $0 --spike | --spike-g5a | --spike-g5b | --baseline" >&2
+    echo "usage: $0 --spike | --spike-g5a | --spike-g5b | --spike-h2 | --baseline" >&2
     exit 2
     ;;
 esac

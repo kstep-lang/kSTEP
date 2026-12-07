@@ -737,6 +737,12 @@ scan before either lands.
   (`OcctTinyFeatureCrashTest`). No crash or hang; known limit without a guard: a boolean cut with a tool of about 1e-5 or smaller is accepted but inaccurate (cavity dropped, notch lost); no new size limit, the outcomes are pinned as
   regression expectations. The ADR-0108 crashes are specific to MakePipe and ThruSections. Verified on macOS arm64
   with OCCT required (CI is the binding proof).
+* Welle H2 (ADR-0122, unreleased): validity of the draft of planar faces. A matrix of 73 cases (thin walls, box frustums with
+  exact volumes, fillet neighbours, direction reversal, angle limits, concave and convex walls, stacked drafts, thicken as a
+  measurement) runs each case in its own child JVM (`OcctDraftValidityMatrixTest`); a C++ spike (`--spike-h2`) adds OCCT's
+  own checkers. Nothing wrong is accepted: OCCT refuses most crossing drafts, `BRepCheck_Analyzer` catches the rest; no new
+  check. The angle is absolute, so stacked drafts do not get past 45 degrees. Open: `thicken` with an offset through the
+  body gives a valid but probably unintended solid. Verified on macOS arm64 with OCCT required (CI is the binding proof).
 * Welle G12 (ADR-0120, unreleased): opt-in import limits for library callers. `StepImportOptions(maxBytes, maxEntities,
   timeout)` and two new `StepImporter.read` overloads; size is checked before any scan, the entity count in the Kotlin
   prescan, the deadline cooperatively (prescan, expansion, build loop, before and after the native read). Errors reuse

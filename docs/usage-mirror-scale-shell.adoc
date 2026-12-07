@@ -115,7 +115,10 @@ val taller = thicken(box, top, 2.0)
 * *Draft.* `1e-3 <= |angle| < 45` degrees, at most 64 faces per call: planar faces, or cylinders whose axis is parallel to
   the pull direction (ADR-0112). Positive narrows the material along the pull
   direction of the neutral plane, negative widens it. OCCT refuses a face parallel to the neutral plane and an angle that
-  makes a face vanish: `KSTEP-S-003` (`hello-draft-invalid.kstep.kts`). Feature: `DraftFeature`.
+  makes a face vanish: `KSTEP-S-003` (`hello-draft-invalid.kstep.kts`). The angle is absolute against the pull direction, not
+  cumulative: drafting a face that is already drafted by the same angle changes nothing and is refused. A draft whose faces
+  would cross (a thin wall, slot walls moving towards each other) is refused by OCCT or by the validity check, never returned
+  as a broken solid (73 cases measured, ADR-0122). Feature: `DraftFeature`.
 * *Thicken.* Distance > 0, planar faces; the faces move along their outward normal and their neighbours are extended.
   Feature: `ThickenFeature`.
 * *Recess.* `recess(shape, faces, depth)`, depth > 0: planar faces move inward, material is only removed. Refused when the
@@ -129,7 +132,8 @@ val taller = thicken(box, top, 2.0)
 * Limits (measured, ADR-0040): pocket input up to 400 faces, profile up to 1024 points; draft, thicken and recess input up to
   200 faces.
 * Not covered: face names, names for the edges of drafted or offset faces, pockets on
-  curved faces, draft of cones and free-form faces, recess of curved faces. See ADR-0040, ADR-0109, ADR-0111 and ADR-0112.
+  curved faces, draft of cones and free-form faces, recess of curved faces; `thicken` with an offset that passes through
+  the body is not refused and gives a valid but probably unintended solid (ADR-0122). See ADR-0040, ADR-0109, ADR-0111 and ADR-0112.
 
 `scripts/interop/verify-face-ops-2.sh` re-checks the six example exports with OCCT and FreeCAD (`--spike` runs the
 standalone spike, `--baseline` compares the older examples byte for byte with the previous commit). No new OCCT toolkit is

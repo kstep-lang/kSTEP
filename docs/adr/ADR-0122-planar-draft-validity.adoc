@@ -1,0 +1,127 @@
+= ADR-0122: Validity of the draft of planar faces
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle H2, unreleased). Closes the open point of ADR-0112 ("whether planar-only drafts ... can
+produce self-intersecting solids like DC4w has not been examined"). Result: nothing reproduced, no new check, regression
+tests only.
+
+== Context
+
+ADR-0112 found that a draft of cylindrical faces can return a solid that intersects itself without any OCCT checker
+noticing (spikes DC4w, DC4two), and added a clearance rule, `BRepAlgoAPI_Check` and a volume bound for the curved path.
+The planar path was left as it was: `draftShapeImpl` runs `BRepCheck_Analyzer` and a volume test (`runSolidChecks`),
+bounds, a "did the body change" test and the sign rule of ADR-0040 (D1). The question: can a draft of planar faces return a
+solid that is wrong (self-intersecting, on the wrong side, with an inconsistent volume) and still pass these checks?
+
+== Decision
+
+No guard is added. A measurement over 73 cases found no input that the product accepts and that is wrong. The existing
+checks stay as they are; the measurement stays as a regression test (`OcctDraftValidityMatrixTest`).
+
+What protects the planar path, as measured:
+
+* OCCT itself refuses most of the cases that would cross (`BRepOffsetAPI_DraftAngle` reports `IsDone() == false`,
+  20 of 73 cases), and the bridge turns that into `OcctGeometryException` (`KSTEP-S-003`).
+* Where OCCT does return a solid for faces that cross (9 cases: thin wall with fillets, slot walls moving towards each other, a pocket wall with a 0.5 mm web next to the outer wall,
+  two pockets with a 0.5 mm web, filleted box at 20 and 44.9 degrees), `BRepCheck_Analyzer` reports the solid as invalid, and `runSolidChecks` already refuses it. In every one of these cases
+  `BRepAlgoAPI_Check` and the argument analyzer agree, so DC4w's blind spot (a self-intersecting solid that every OCCT checker accepts) did not occur for planar faces.
+* A draft by 1e-3 degrees leaves the body unchanged (volume equal to 12 digits, although the analytic change would be about 0.5); the "did not change the body" test refuses it.
+* Every other case is consistent in all checks (41 of 73 in the spike).
+
+A planar counterpart of the clearance rule (ADR-0112 C4) would refuse harmless inputs and is not needed. An additional
+post-check (`BRepAlgoAPI_Check`, containment cut) would cost 0.1 to 0.3 s per call on large bodies without finding anything.
+
+== Measurements
+
+macOS arm64, OCCT 7.9.3. Neutral plane z = 0 and pull +Z unless stated. The spike
+(`scripts/interop/verify-face-ops-naming.sh --spike-h2`, one process per case, three identical runs) judges every result with
+`BRepCheck_Analyzer`, `BRepAlgoAPI_Check`, `BOPAlgo_ArgumentAnalyzer` (all modes), the sign rule, the volume bound, the analytic volume
+where one exists, the volume of `common(result, copy)`, containment (`cut(result, original)` empty for a shrinking draft) and a
+mesh check (closed, manifold, oriented, no triangle intersections, mesh volume). The Kotlin matrix repeats the checks that need no
+new native API (volume, mesh, containment, self-common) through the product API and also runs the STEP writer.
+
+[cols="2,3,2"]
+|===
+| Group | Cases | Result
+
+| W: wall 40 x 2 x 40, both long sides
+  | +1, +1.4 (just below the crossing angle 1.432), +1.5, +5, +20, +44.9, -5, -44.9, one side only, neutral plane at the top (+5, -5) and in the middle (+-5, +-20)
+  | +1, +1.4, -5, -44.9, top +5: consistent, volume equals the analytic value to 1e-15; the other 10: refused by OCCT (crossing faces; mixed sides in the middle)
+
+| A: box 40 x 30 x 20, four sides
+  | +-5, +-30, +-44.9, box 40 x 10 x 20 at +20
+  | consistent, exact volume `ab h - k (a+b) h^2 + 4/3 k^2 h^3` (k = tan angle); +44.9 and the crossing box refused by OCCT
+
+| F: neighbours of fillets
+  | vertical edges r 4 at +5, +20, +44.9; top edge r 4 with one side face; thin wall with fillets r 0.9
+  | +5 consistent; +20, +44.9 and the thin wall: OCCT returns an invalid solid (`BRepCheck` false, negative volume for the wall), refused by the bridge; the single face next to a fillet: refused by OCCT
+
+| R: direction reversal
+  | pull +Z +5; pull -Z -5 and +5; pull tilted by 10 degrees
+  | +Z/+5 and -Z/-5 give the same volume (21631.9629...) to 1e-9; the tilted pull is consistent
+
+| L: limits
+  | 1e-3, 1.0001e-3 and 44.999 on the box; -44.999; box 1 x 1 x 1 at 44.999; neutral plane at z = -1000 with 1e-3 and 5
+  | -44.999 consistent (exact volume); 44.999, the small box and the far plane at 5 degrees refused by OCCT; 1e-3 and 1.0001e-3 leave the body unchanged and are refused by the bridge
+
+| K: concave and convex
+  | L-shaped prism, outer and inner walls +-10, +-30, inner +-44.9; U body, slot walls -10, -20, -44.9, +10; pocket 0.5 mm from the outer wall +-5, +-30; two pockets with a 0.5 mm web +-5, +-30
+  | all non-crossing cases consistent; slot walls -20, -44.9, pocket +5 and +30, web +5 and +30: invalid solid from OCCT, refused by the bridge; the rest refused by OCCT
+
+| S: stacked drafts
+  | 30 + 30, 20 + 20 + 20, 30 then -30, wall 1 + 1 and 1 + 1 + 1
+  | the angle is absolute against the pull direction, not cumulative: drafting an already drafted face by the same angle changes nothing (bridge: refused, "did not change the body"), 30 then -30 equals a single -30. A stack therefore cannot get past the 45 degree limit.
+
+| T: thicken (measurement only)
+  | slot floor 2, 10, 15, 20; slot wall 4, 10, 12
+  | no invalid result; a floor or wall pushed beyond the opposite wall gives a valid but surprising body (see Limits)
+|===
+
+Totals of the spike: 41 consistent, 20 refused by OCCT, 12 judged wrong by at least one check. All 12 are refused by the
+product (9 by `BRepCheck_Analyzer`, 3 because the draft did not change the body), none is accepted. Kotlin matrix
+(`OcctDraftValidityMatrixTest`, each case in its own JVM): 37 consistent, 36 `GEOMETRY_ERROR`, no crash, no hang, no wrong result accepted. The four stacked
+drafts that are consistent in the spike are refused in Kotlin by the existing "did not change the body" test.
+
+== Limits
+
+* The measurement covers macOS arm64, OCCT 7.9.3 and the angle raster above. A Linux CI run and other OCCT versions are the binding proof; the matrix names a case that changes.
+* Planar faces parallel to the pull direction at 0 degrees to the neutral plane, free-form faces and imported solids are not covered.
+* The mesh check ignores triangles that share a vertex and coplanar overlaps; it finds a proper crossing, not every possible defect. The Kotlin matrix has no access to the OCCT checkers (`BRepAlgoAPI_Check`, argument analyzer); those run in the spike only. No new public API was added for them.
+* Thicken (open point): no invalid solid was produced, but a floor offset that goes beyond the top (`T.floor.20`, volume 30000 = whole box height 25) and a wall offset beyond the opposite wall (`T.wall.12`, volume 24000) give valid solids that are probably not what the caller meant. Whether `thicken` should refuse an offset that passes through the body is open; this is a candidate for its own wave (H3).
+* A draft of 1e-3 degrees is silently a no-op in OCCT; the bridge refuses it only through the change test.
+
+== Security
+
+[cols="1,3"]
+|===
+| Risk | Measure
+
+| Process crash | no crash found; matrix cases run in child JVMs, so a regression fails the test instead of killing it
+| DoS | child timeout 90 s, test timeout 900 s; the Kotlin self-intersection test is sweep-and-prune and stops at the first hit; no new load in the product path
+| Hostile native arguments | unchanged, the existing argument checks of `draftShapeImpl` apply
+| Resource leaks | result and original shapes are closed (`use`); no new native allocation in the product
+| Logging | messages contain numbers and indices only
+| Licence | OCCT only, no new dependency
+|===
+
+== Rejected alternatives
+
+* The curved-path clearance rule (ADR-0112 C4) for planar faces: it would refuse inputs that OCCT builds correctly (for example a box where the faces move towards each other but do not cross), a behaviour change for valid input without a case to justify it.
+* `BRepAlgoAPI_Check` plus a containment cut after every planar draft: no measured defect to find, 0.1 to 0.3 s per call on bodies with 200 faces.
+* A mesh self-intersection test in the product path: expensive, depends on the tessellation tolerance and gives false positives at seams.
+* A cumulative angle limit for stacked drafts: not needed, the angle is absolute.
+
+== Consequences
+
+* No behaviour change, no migration. Stored feature histories (ADR-0117) are unaffected.
+* If a later OCCT version or a Linux CI run produces a wrong planar result, the matrix names the case; the fix is a post-check in `draftShapeImpl` (not curved path only) and a pin in `NativeCodeContractTest`, as in ADR-0112.
+* `MeshValidity` (test code) is available for later waves that need to judge a mesh.
+
+== Verification
+
+macOS arm64, OCCT 7.9.3, `./gradlew clean check -Pkstep.occt.require=true -Pkstep.planegcs.require=true --no-build-cache`:
+build successful (11.5 minutes, 5288 tests in all modules, 0 failures). `OcctDraftValidityMatrixTest` (1 test, 73 child JVMs) and `MeshValidityTest`
+(5 tests) are not skipped; the matrix was identical in two runs. Spike: `scripts/interop/verify-face-ops-naming.sh --spike-h2`
+(three identical runs). The Linux and macOS CI jobs "OCCT + PlaneGCS required" are the binding proof and were not run by this wave (nothing was pushed).
