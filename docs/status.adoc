@@ -734,7 +734,7 @@ scan before either lands.
 * Welle H1 (ADR-0121, unreleased): tiny-feature check for extrude, revolve and the other feature operations. A matrix of 326
   cases (sizes 1e-3 to 2e-7; extrude, revolve, primitives, fillet, chamfer, shell, thicken, recess, hole, pocket,
   booleans, draft, scale, mirror, feature rebuild, direct native calls) runs each case in its own child JVM
-  (`OcctTinyFeatureCrashTest`). No crash or hang; known limit without a guard: a boolean cut with a tool of about 1e-5 or smaller is accepted but inaccurate (cavity dropped, notch lost); no new size limit, the outcomes are pinned as
+  (`OcctTinyFeatureCrashTest`). No crash or hang; a boolean cut with a tool of about 1e-5 or smaller was accepted but inaccurate (addressed in Welle H1b, ADR-0125); no new size limit, the outcomes are pinned as
   regression expectations. The ADR-0108 crashes are specific to MakePipe and ThruSections. Verified on macOS arm64
   with OCCT required (CI is the binding proof).
 * Welle H2 (ADR-0122, unreleased): validity of the draft of planar faces. A matrix of 73 cases (thin walls, box frustums with
@@ -743,6 +743,15 @@ scan before either lands.
   own checkers. Nothing wrong is accepted: OCCT refuses most crossing drafts, `BRepCheck_Analyzer` catches the rest; no new
   check. The angle is absolute, so stacked drafts do not get past 45 degrees. Open: `thicken` with an offset through the
   body gives a valid but probably unintended solid. Verified on macOS arm64 with OCCT required (CI is the binding proof).
+* Welle H1b (ADR-0125, unreleased): silent errors of booleans with a tiny tool. A boolean with an operand below 1e-3 is
+  verified against the operands (volume bounds and sample-point classification, only when no face of the tiny operand
+  survives); a lost tool is rejected with `OcctGeometryException` (cut with cavity tool 1e-5 / 1e-6, notch tool 1e-6).
+  Matrix of 213 cases, each in its own child JVM (`OcctTinyBooleanMatrixTest`); valid small cases unchanged (corner cut
+  at 1e-4, hole of diameter 1e-6, hole of 1e-4 in a body of 1000). The cause is the boolean itself (absolute fuzzy
+  tolerance of about 1e-7), not `SimplifyResult`. Cost +2 to +4 ms on 200 faces. Residual limit: tools of about 2e-7 are
+  still accepted wrongly (nine cases pinned); not covered: cuts inside `pocket` and `recess`. Side finding: the
+  empty-result rule compares a volume with the length tolerance 1e-7 and rejects a correct tiny common. Verified on
+  macOS arm64 with OCCT required (CI is the binding proof).
 * Welle H4 (ADR-0124, unreleased): spike on model highlight and roll-back for the Features panel of Welle G10b
   (ADR-0118). No code change. Blockers: the model view shows the worker's script preview, not the opened history; the
   in-process rebuild returns only a verdict; the GLB carries no face or feature ranges; face names do not exist; no

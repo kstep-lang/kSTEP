@@ -3,6 +3,8 @@ package dev.kstep.tests
 /**
  * Measured outcome per probe case (ADR-0121; macOS arm64, OCCT 7.9.3, each case in its own JVM).
  * No case crashes, hangs or yields a silently invalid shape; everything OCCT cannot build is rejected with a typed exception.
+ * Boolean outcomes updated by ADR-0125: a tool that OCCT silently dropped is now rejected (cut.inside at 1e-5 and
+ * 1e-6, cut.edge at 1e-6); the two cases at 2e-7 stay VALID (documented residual limit, see TinyBooleanExpectations).
  */
 internal object TinyFeatureExpectations {
     val expected: Map<String, TinyOutcome> =
@@ -282,7 +284,7 @@ internal object TinyFeatureExpectations {
             "op.hole.diameter1000.1e-5" to TinyOutcome.VALID,
             "op.pocket.rect.1e-5" to TinyOutcome.GEOMETRY_ERROR,
             "op.pocket.depth.1e-5" to TinyOutcome.VALID,
-            "op.boolean.cut.inside.1e-5" to TinyOutcome.VALID,
+            "op.boolean.cut.inside.1e-5" to TinyOutcome.GEOMETRY_ERROR,
             "op.boolean.cut.edge.1e-5" to TinyOutcome.VALID,
             "op.boolean.fuse.edge.1e-5" to TinyOutcome.VALID,
             "op.boolean.common.edge.1e-5" to TinyOutcome.GEOMETRY_ERROR,
@@ -297,8 +299,8 @@ internal object TinyFeatureExpectations {
             "op.hole.diameter1000.1e-6" to TinyOutcome.VALID,
             "op.pocket.rect.1e-6" to TinyOutcome.REJECTED,
             "op.pocket.depth.1e-6" to TinyOutcome.VALID,
-            "op.boolean.cut.inside.1e-6" to TinyOutcome.VALID,
-            "op.boolean.cut.edge.1e-6" to TinyOutcome.VALID,
+            "op.boolean.cut.inside.1e-6" to TinyOutcome.GEOMETRY_ERROR,
+            "op.boolean.cut.edge.1e-6" to TinyOutcome.GEOMETRY_ERROR,
             "op.boolean.fuse.edge.1e-6" to TinyOutcome.GEOMETRY_ERROR,
             "op.boolean.common.edge.1e-6" to TinyOutcome.GEOMETRY_ERROR,
             "op.mirror.1e-6" to TinyOutcome.VALID,

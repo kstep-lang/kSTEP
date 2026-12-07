@@ -82,6 +82,7 @@
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <Geom_Circle.hxx>
 #include <BRepClass_FaceClassifier.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <Geom_Curve.hxx>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
@@ -433,6 +434,12 @@ constexpr double kMaxChamferDistance = 1e7;
 constexpr int kMaxChamferEdges = 64;
 constexpr int kMaxChamferInputFaces = 150;  // 64-edge chamfer: 113 ms @102 faces, 317 ms @200 faces (OCCT 7.9.3)
 constexpr int kMaxBooleanInputFaces = 200;  // worst boolean at 200 faces: 132 ms (OCCT 7.9.3)
+// Welle H1b (ADR-0125): a boolean whose smaller operand has a bounding-box edge below this is verified against the
+// operands at sample points (BRepAlgoAPI loses tools of about 1e-5 and smaller without any error).
+constexpr double kBooleanVerifyExtent = 1e-3;
+// Relative volume tolerance of the same check: |V(result) - V(operands)| must satisfy the CSG volume bounds up to
+// this fraction of the larger operand (measured noise of valid results: below 1e-12).
+constexpr double kBooleanVolumeTolerance = 1e-9;
 constexpr double kMinRevolveAngleDeg = 1e-4;
 constexpr double kMaxRevolveAngleDeg = 360.0;
 constexpr int kMaxRevolveProfilePoints = 512;  // 360 deg revolve of 512 points: 44 ms, 26 774 triangles
@@ -4025,6 +4032,166 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeSphere(
     return 0;
 }
 
+// ---- Welle H1b (ADR-0125): consistency check of a boolean with a tiny operand ----
+// BRepAlgoAPI_Fuse/Cut/Common silently drop a tool (or a notch) of about 1e-5 and smaller: they report success and
+// return the unchanged body. The result is therefore compared with the operands at sample points inside the tiny
+// operand (CSG semantics: fuse = A or B, cut = A and not B, common = A and B). Points that are ON a boundary of
+// an operand decide nothing and are skipped.
+constexpr double kBooleanClassifyTolerance = 1e-9;
+constexpr int kBooleanVerifyGrid = 3;        // 3 x 3 x 3 sample points in the box of the smaller operand
+constexpr int kBooleanVerifyCommonGrid = 5;  // 5 x 5 x 5 sample points in the common part of both boxes
+
+static TopAbs_State classifyPointInShape(const TopoDS_Shape& shape, const gp_Pnt& p) {
+    bool on = false;
+    for (TopExp_Explorer ex(shape, TopAbs_SOLID); ex.More(); ex.Next()) {
+        BRepClass3d_SolidClassifier classifier(ex.Current(), p, kBooleanClassifyTolerance);
+        const TopAbs_State state = classifier.State();
+        if (state == TopAbs_IN) {
+            return TopAbs_IN;
+        }
+        if (state == TopAbs_ON) {
+            on = true;
+        }
+    }
+    return on ? TopAbs_ON : TopAbs_OUT;
+}
+
+// Smallest bounding-box edge; a void or infinite box counts as "not tiny" (returns a huge value).
+static double smallestBoxEdge(const TopoDS_Shape& shape, Bnd_Box& box) {
+    BRepBndLib::Add(shape, box);
+    if (box.IsVoid() || box.IsOpen()) {
+        return 1e300;
+    }
+    double x0, y0, z0, x1, y1, z1;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    return std::min({x1 - x0, y1 - y0, z1 - z0});
+}
+
+// true when the CSG semantics of `op` and the result disagree at `p` (points ON an operand boundary decide nothing).
+static bool booleanDisagreesAt(
+    int op, const TopoDS_Shape& a, const TopoDS_Shape& b, const TopoDS_Shape& result, const gp_Pnt& p) {
+    const TopAbs_State inA = classifyPointInShape(a, p);
+    const TopAbs_State inB = classifyPointInShape(b, p);
+    TopAbs_State expected = TopAbs_ON;  // ON = undecided
+    if (op == 0) {
+        expected = (inA == TopAbs_IN || inB == TopAbs_IN) ? TopAbs_IN
+                   : (inA == TopAbs_OUT && inB == TopAbs_OUT) ? TopAbs_OUT : TopAbs_ON;
+    } else if (op == 1) {
+        expected = inA == TopAbs_OUT ? TopAbs_OUT
+                   : (inA == TopAbs_IN && inB == TopAbs_IN) ? TopAbs_OUT
+                   : (inA == TopAbs_IN && inB == TopAbs_OUT) ? TopAbs_IN : TopAbs_ON;
+    } else {
+        expected = (inA == TopAbs_OUT || inB == TopAbs_OUT) ? TopAbs_OUT
+                   : (inA == TopAbs_IN && inB == TopAbs_IN) ? TopAbs_IN : TopAbs_ON;
+    }
+    if (expected == TopAbs_ON) {
+        return false;
+    }
+    const TopAbs_State actual = classifyPointInShape(result, p);
+    return (expected == TopAbs_IN && actual == TopAbs_OUT) || (expected == TopAbs_OUT && actual == TopAbs_IN);
+}
+
+static bool booleanDisagreesInBox(
+    int op, const TopoDS_Shape& a, const TopoDS_Shape& b, const TopoDS_Shape& result, const double lo[3],
+    const double hi[3], int grid) {
+    for (int i = 0; i < grid; ++i) {
+        for (int j = 0; j < grid; ++j) {
+            for (int k = 0; k < grid; ++k) {
+                const double fx = (i + 1.0) / (grid + 1.0);
+                const double fy = (j + 1.0) / (grid + 1.0);
+                const double fz = (k + 1.0) / (grid + 1.0);
+                const gp_Pnt p(lo[0] + fx * (hi[0] - lo[0]), lo[1] + fy * (hi[1] - lo[1]), lo[2] + fz * (hi[2] - lo[2]));
+                if (booleanDisagreesAt(op, a, b, result, p)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+static double shapeVolume(const TopoDS_Shape& shape) {
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(shape, props);
+    return props.Mass();
+}
+
+// Volume bounds every correct boolean satisfies: cut V(A)-V(B) <= V(R) <= V(A); fuse max(V(A),V(B)) <= V(R) <=
+// V(A)+V(B); common 0 <= V(R) <= min(V(A),V(B)). Catches a result whose volume changed although the tool is tiny.
+static bool booleanViolatesVolumeBounds(
+    int op, const TopoDS_Shape& a, const TopoDS_Shape& b, const TopoDS_Shape& result) {
+    const double va = shapeVolume(a);
+    const double vb = shapeVolume(b);
+    const double vr = shapeVolume(result);
+    const double tol = kBooleanVolumeTolerance * std::max(va, vb);
+    if (op == 0) {
+        return vr < std::max(va, vb) - tol || vr > va + vb + tol;
+    }
+    if (op == 1) {
+        return vr < va - vb - tol || vr > va + tol;
+    }
+    return vr < -tol || vr > std::min(va, vb) + tol;
+}
+
+// true when the result contradicts the operands at a sample point. Runs inside g_mutex (shared TShapes).
+// Samples the box of the smaller operand and the common part of both boxes (the region where a cut or common
+// differs from the body; for a tool centred on a body corner that is only an eighth of the tool box).
+// A sample disagreement only counts when the tiny operand left no face in the result at all (a correct cut or fuse
+// shows the tool's faces as walls of the notch or hole): the point classifier alone is not reliable on very thin,
+// long features (a 1e-4 hole through a 1000 body is correct but classified wrongly at some points).
+static bool anyFaceSurvives(BRepAlgoAPI_BooleanOperation& algo, const TopoDS_Shape& source, const TopoDS_Shape& result) {
+    TopTools_IndexedMapOfShape resultFaces;
+    TopExp::MapShapes(result, TopAbs_FACE, resultFaces);
+    TopTools_IndexedMapOfShape sourceFaces;
+    TopExp::MapShapes(source, TopAbs_FACE, sourceFaces);
+    for (int i = 1; i <= sourceFaces.Extent(); ++i) {
+        const TopoDS_Shape& face = sourceFaces(i);
+        if (resultFaces.Contains(face)) {
+            return true;
+        }
+        for (TopTools_ListIteratorOfListOfShape it(algo.Modified(face)); it.More(); it.Next()) {
+            if (resultFaces.Contains(it.Value())) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool booleanResultContradictsOperands(
+    BRepAlgoAPI_BooleanOperation& algo, int op, const TopoDS_Shape& a, const TopoDS_Shape& b,
+    const TopoDS_Shape& result) {
+    Bnd_Box boxA;
+    Bnd_Box boxB;
+    const double edgeA = smallestBoxEdge(a, boxA);
+    const double edgeB = smallestBoxEdge(b, boxB);
+    if (std::min(edgeA, edgeB) >= kBooleanVerifyExtent) {
+        return false;  // nothing tiny: not verified (no extra cost, no false alarms on ordinary parts)
+    }
+    double loA[3], hiA[3], loB[3], hiB[3];
+    boxA.Get(loA[0], loA[1], loA[2], hiA[0], hiA[1], hiA[2]);
+    boxB.Get(loB[0], loB[1], loB[2], hiB[0], hiB[1], hiB[2]);
+    if (booleanViolatesVolumeBounds(op, a, b, result)) {
+        return true;
+    }
+    const bool aSmaller = edgeA <= edgeB;
+    if (anyFaceSurvives(algo, aSmaller ? a : b, result)) {
+        return false;
+    }
+    if (booleanDisagreesInBox(op, a, b, result, aSmaller ? loA : loB, aSmaller ? hiA : hiB, kBooleanVerifyGrid)) {
+        return true;
+    }
+    double lo[3], hi[3];
+    for (int i = 0; i < 3; ++i) {
+        lo[i] = std::max(loA[i], loB[i]);
+        hi[i] = std::min(hiA[i], hiB[i]);
+        if (!(hi[i] > lo[i])) {
+            return false;  // the boxes do not overlap: the operands share no volume
+        }
+    }
+    return booleanDisagreesInBox(op, a, b, result, lo, hi, kBooleanVerifyCommonGrid);
+}
+
 static jlong booleanOpImpl(
     JNIEnv* env, jint op, jlong left, jlong right, jobjectArray outHistory,
     const std::vector<DerivedQuery>* queries = nullptr, jobjectArray outMap = nullptr) {
@@ -4050,6 +4217,7 @@ static jlong booleanOpImpl(
         std::vector<jint> map;
         bool historyTooLarge = false;
         bool badQuery = false;
+        bool inconsistent = false;
         TopoDS_Shape result;
         {
             // BOTH lookups and the whole boolean run in ONE critical section (left == right is
@@ -4114,6 +4282,9 @@ static jlong booleanOpImpl(
                             shells = countShells(result);
                             if (shells == 1 && volume > Precision::Confusion()) {
                                 check = runSolidChecks(result);
+                                if (check.valid && check.positiveVolume) {
+                                    inconsistent = booleanResultContradictsOperands(*algo, op, *a, *b, result);
+                                }
                                 if (outHistory != nullptr) {
                                     historyTooLarge = !encodeEdgeHistory(*algo, {a, b}, result, history);
                                 }
@@ -4181,6 +4352,15 @@ static jlong booleanOpImpl(
         }
         if (!check.positiveVolume) {
             throwJava(env, "java/lang/IllegalStateException", "nativeBooleanOp: resulting solid has zero volume");
+            return 0;
+        }
+        if (inconsistent) {
+            throwJava(
+                env, "java/lang/IllegalStateException",
+                std::string(opName) +
+                    ": the result contradicts the operands (volume bounds or a sample point) with an operand smaller than " +
+                    std::to_string(kBooleanVerifyExtent) +
+                    "; the tiny feature was lost below the modelling tolerance, so the result would be silently wrong");
             return 0;
         }
         if (historyTooLarge) {

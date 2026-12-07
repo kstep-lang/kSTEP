@@ -4,7 +4,7 @@
 == Status
 
 Accepted, implemented (kSTEP Welle H1). Closes the open point of ADR-0108 ("the same tiny-feature crash was not
-examined for extrude and revolve"). Result: nothing reproduced, no new limit, regression tests only.
+examined for extrude and revolve"). Result: nothing reproduced, no new limit, regression tests only. The boolean limit found by the measurement (a lost tiny tool) is addressed in ADR-0125 (Welle H1b).
 
 == Context
 
@@ -34,7 +34,7 @@ result without volume or triangles fails the test (the probe cannot see a wrong 
 
 == Limits
 
-None new. For orientation, what the existing validation accepts and rejects:
+None new (the boolean limit in the table below is addressed in ADR-0125). For orientation, what the existing validation accepts and rejects:
 
 [cols="2,1"]
 |===

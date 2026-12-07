@@ -306,6 +306,19 @@ object OcctKernel {
     const val MAX_HISTORY_INTS: Int = 2_000_000
 
     /**
+     * A boolean whose smaller operand has a bounding-box edge below this value (model units) is verified against the
+     * operands at sample points; a result that silently lost the tiny feature is rejected (ADR-0125). Measured: OCCT
+     * 7.9.3 drops tools of about 1e-5 and smaller without an error, the margin to this value is two orders.
+     */
+    const val BOOLEAN_VERIFY_EXTENT: Double = 1e-3
+
+    /**
+     * Relative volume tolerance of the same check (fraction of the larger operand's volume). Measured noise of valid
+     * results is below 1e-12; a lost tool corner changed the volume by 1e-7 in a unit body (ADR-0125).
+     */
+    const val BOOLEAN_VOLUME_TOLERANCE: Double = 1e-9
+
+    /**
      * Whether the native bridge is available on this JVM, and diagnostic detail either way.
      * Resolved once per process and cached -- see [OcctNativeLibrary.availability].
      */
@@ -1015,8 +1028,9 @@ object OcctKernel {
      * @throws OcctUnavailableException if the native bridge is not available.
      * @throws OcctEmptyResultException if the result contains no volume (e.g. the common of two
      *   disjoint solids, or `cut(a, a)`).
-     * @throws OcctGeometryException if OCCT fails, the result has several disjoint solids, or the
-     *   result has an internal void.
+     * @throws OcctGeometryException if OCCT fails, the result has several disjoint solids, the
+     *   result has an internal void, or an operand is smaller than [BOOLEAN_VERIFY_EXTENT] and the result
+     *   silently lost it (OCCT drops tools of about 1e-5 and smaller without an error; ADR-0125).
      */
     fun boolean(
         op: BooleanOperation,

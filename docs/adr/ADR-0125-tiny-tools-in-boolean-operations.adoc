@@ -1,0 +1,116 @@
+= ADR-0125: Tiny tools in boolean operations
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Welle H1b). Follow-up of ADR-0121, which found that a boolean with a tool of about 1e-5
+or smaller is accepted but wrong and left it without a guard.
+
+== Context
+
+`BRepAlgoAPI_Fuse`, `Cut` and `Common` report success and return a shape that has silently lost a tiny tool: a cut
+with a tool strictly inside the body returns the unchanged body instead of a body with an internal void (rejected as
+"internal void" at larger sizes), a cut with a tool at a corner, edge or face returns the body without the notch (at
+1e-6 with a volume that is off by about 1e-7 instead of 1e-19). The result passes `BRepCheck_Analyzer` and the volume
+check, so nothing in the bridge noticed.
+
+All three entry points (`nativeBooleanOp`, `nativeBooleanOpTracked`, `nativeBooleanOpNamed`) and `hole` run through the
+single function `booleanOpImpl`; a check there covers `OcctKernel.boolean`, `cut`, `union`, `common`,
+`booleanWithHistory`, `booleanNamed` and `hole`.
+
+== Decision
+
+`booleanOpImpl` verifies the result when one operand has a bounding-box edge below `BOOLEAN_VERIFY_EXTENT = 1e-3`
+(pinned against `kBooleanVerifyExtent`). Larger operands are not verified: no extra cost, no risk of a false alarm on
+ordinary parts. The check runs after the existing rejections (empty result, several solids, internal void, validity,
+volume), so every existing message stays the same, and inside the existing `g_mutex` block (the result shares TShapes
+with the operands). Two tests, both on the final result:
+
+. Volume bounds, which every correct boolean satisfies: cut `V(A) - V(B) <= V(R) <= V(A)`, fuse
+  `max(V(A), V(B)) <= V(R) <= V(A) + V(B)`, common `0 <= V(R) <= min(V(A), V(B))`, with the relative tolerance
+  `BOOLEAN_VOLUME_TOLERANCE = 1e-9` of the larger operand (pinned against `kBooleanVolumeTolerance`; measured noise of
+  valid results is below 1e-12).
+. CSG consistency at sample points (`BRepClass3d_SolidClassifier`, 27 points in the box of the smaller operand and 125
+  in the common part of both boxes): at a point strictly inside or outside both operands, the result must be on the
+  side the operation demands (fuse: A or B, cut: A and not B, common: A and B). Points on a boundary decide nothing.
+  A disagreement only counts when no face of the tiny operand survives in the result (the face itself or any image
+  from `Modified`); a correct cut or fuse always shows the tool's faces as walls.
+
+A rejected result raises `IllegalStateException` natively, which `OcctKernel` turns into the existing
+`OcctGeometryException` ("... the result contradicts the operands ... the tiny feature was lost below the modelling
+tolerance, so the result would be silently wrong"). No new JNI signature, no change of the public API; the KDoc of
+`OcctKernel.boolean` names the new reason.
+
+== Limits
+
+Measured on macOS arm64, OCCT 7.9.3 (matrix of 213 cases, each in its own child JVM, `OcctTinyBooleanMatrixTest`;
+tool = cube of edge s, unit body, ladder 1e-3 to 2e-7). The OCCT threshold is absolute (about 1e-5 for a cavity, 1e-6
+for a notch), not relative to the body: it is the same for bodies of 0.01, 1 and 1000.
+
+[cols="2,5"]
+|===
+| Case (ladder 1e-3, 1e-4, 5e-5, 3e-5, 2e-5, 1.5e-5, 1e-5, 5e-6, 1e-6, 2e-7) | Result (C correct or correctly rejected, g rejected by this guard, W wrong and accepted, G other typed error, E empty result)
+
+| cut, tool inside | `CCCCCCCCCW`: rejected as internal void down to 2e-5; 1e-5 to 1e-6 are rejected by this guard (before: the unchanged body was accepted); 2e-7 is still accepted unchanged
+| cut, tool on a corner / face / edge | `CCCCCCCCgW`, `CCCCCCCCgG`, `CCCCCCCCgW`: the notch at 1e-6 is now rejected by the guard (before: accepted without the notch); at 2e-7 corner and edge are still accepted wrongly
+| cut, prism or cylinder through | correct on the whole ladder (a cylinder of diameter 1e-6 or a hole of 1e-6 is built correctly: 7 faces, exact volume)
+| fuse, tool on corner / face / edge | correct down to 1e-5; 1e-6 and 2e-7 end in "disjoint solids" or (face, 1e-6) in the guard (rejected, never wrong); fuse through at 2e-7 is accepted wrongly (8 instead of 16 faces)
+| common | always E (volume below `Precision::Confusion`, see Consequences), a correct common is not accepted wrongly
+|===
+
+Residual limit (pinned in `TinyBooleanExpectations.knownWrongAccepted`, nine cases): tools of about 2e-7 (twice
+`MIN_DIMENSION`, the order of OCCT's own tolerance of 1e-7, which swallows the tool in the tolerance of the result
+and of the classifier), and a corner tool of 1e-6 in a body of 1000 (volume error of 1e-10, relative below the volume
+tolerance). Below about 5e-7 the guard cannot tell a lost tool from a correct result; such tools should not be modelled
+with booleans.
+
+Valid small cases are unchanged: all cases that were correct before are correct now (corner cut and fuse at 1e-4 and
+1e-5, `hole` with diameter 1e-6 in a unit body, 1e-4 to 1e-6 in a body of 1000).
+
+== Measurements
+
+Cause (temporary instrumentation, not committed): the volume, face and shell counts before and after `SimplifyResult`
+are identical for all lost-tool cases; the loss happens in the boolean operation itself (its fuzzy tolerance, absolute
+1e-7), not in the face merging. A comparison before and after `SimplifyResult` therefore detects nothing.
+
+Cost of the check (200-face prism, cut with a cube of 1.0 / 1e-4 / 1e-5 at the rim, 7 runs each): 41 ms without
+verification (large tool), 42 ms and 44 ms with it, i.e. +2 to +4 ms, far below the limit of +50 %. The classifier runs
+only on 27 + 125 points and only when an operand is smaller than 1e-3.
+
+== Security
+
+[cols="1,3"]
+|===
+| Risk | Measure
+
+| Process crash | the new native code only reads shapes (classifier, volume, bounding box) inside the existing lock; the matrix runs each case in its own child JVM and found no crash or hang
+| DoS | at most 152 sample points with up to three classifications each, plus 3 volume integrals,, only for operands below 1e-3; measured +2 to +4 ms on 200 faces, the lock stays held for under 50 ms
+| Hostile native arguments | no new JNI signature; the existing face limit and solid checks run first
+| Resource leaks | a rejected result is thrown before `registerShape`, so no shape is registered; nothing allocated on the Java side
+| Logging | the message contains the extent limit only, no shape data
+| Licence | OCCT only, no new dependency
+|===
+
+SSRF and cryptography do not apply.
+
+== Rejected alternatives
+
+* A floor on the tool size (as in ADR-0108): it would reject results that are correct (a corner cut at 1e-5, a hole of
+  diameter 1e-6) without a crash to justify it.
+* Comparing the shape before and after `SimplifyResult`: the loss happens earlier (see Measurements).
+* Switching `SimplifyResult` off or a fuzzy value (`SetFuzzyValue`): both change the result of valid inputs (face counts,
+  tolerances).
+* Sample points alone: on a thin, long tool the classifier is unreliable (a hole of diameter 1e-4 through a body of
+  1000 is built correctly but classified wrongly at some points); the face-survival condition removes this false alarm.
+
+== Consequences
+
+* A stored feature history (ADR-0117) whose boolean silently lost a tool now fails at rebuild with a
+  `FeatureRebuildException` (not at load). Valid histories are unaffected; the existing boolean, hole and feature tests
+  are unchanged.
+* Not covered: the cuts inside `pocket` and `recess` (their own `BRepAlgoAPI_Cut` calls, not `booleanOpImpl`), bodies
+  with several tiny features, imported STEP files, the residual limit above, and other platforms until the CI has run
+  (the expectations are measured on macOS arm64; a deviation on Linux means the OCCT build differs).
+* Side finding, unchanged: the empty-result rule compares a volume with `Precision::Confusion()` (1e-7, a length
+  tolerance). A correct common of two small cubes with a volume below 1e-7 is therefore rejected as "empty", and so is a
+  cut that leaves less than 1e-7. This is a wrong rejection, not a wrong acceptance; it is left for its own welle.

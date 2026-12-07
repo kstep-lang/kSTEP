@@ -90,6 +90,8 @@ class NativeCodeContractTest :
             fun constant(name: String) =
                 Regex("""constexpr\s+\w+\s+$name\s*=\s*([0-9.eE+-]+);""").find(cpp)!!.groupValues[1].toDouble()
             constant("kMinSweepLoftFeature") shouldBe OcctKernel.MIN_SWEEP_LOFT_FEATURE
+            constant("kBooleanVerifyExtent") shouldBe OcctKernel.BOOLEAN_VERIFY_EXTENT
+            constant("kBooleanVolumeTolerance") shouldBe OcctKernel.BOOLEAN_VOLUME_TOLERANCE
             constant("kMaxSweepPathSegments") shouldBe OcctKernel.MAX_SWEEP_PATH_SEGMENTS.toDouble()
             constant("kMaxSweepLateralFaces") shouldBe OcctKernel.MAX_SWEEP_LATERAL_FACES.toDouble()
             constant("kMaxSweepSlenderness") shouldBe OcctKernel.MAX_SWEEP_SLENDERNESS
