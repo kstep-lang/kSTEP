@@ -15,7 +15,7 @@ import java.io.File
 
 // Shared script prelude: contexts plus a pd(id) helper building a product definition (see
 // AssemblyTestModel for the in-process twin of this).
-private const val VALIDATE_PRELUDE =
+internal const val VALIDATE_PRELUDE =
     """
     val appCtx = applicationContext { application = "config control" }.getOrThrow()
     val prodCtx = productContext { name = "e"; frameOfReference = appCtx; disciplineType = "m" }.getOrThrow()
@@ -33,7 +33,7 @@ private const val VALIDATE_PRELUDE =
         }.getOrThrow()
     """
 
-private const val CYCLE_BODY =
+internal const val CYCLE_BODY =
     """
     val a = pd("A")
     val b = pd("B")

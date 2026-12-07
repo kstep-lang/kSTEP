@@ -10,6 +10,9 @@ import dev.kstep.preview.PreviewSource
 import dev.kstep.preview.RenderFormat
 import dev.kstep.render.text.TextCardRenderer
 import dev.kstep.script.KStepScriptOutcome
+import dev.kstep.script.KStepScriptOutcomeCodes
+import dev.kstep.script.ModelValidationOutcome
+import dev.kstep.script.failureText
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.Files
@@ -28,6 +31,8 @@ data class AsciidocOptions(
     val height: Int = PreviewDefaults.HEIGHT_PX,
     val requireGeometry: Boolean = false,
     val onError: OnErrorPolicy = OnErrorPolicy.FAIL,
+    /** Run the opt-in model validation (ADR-0024) per block; a violation always fails the run, whatever [onError] says. */
+    val validateModel: Boolean = false,
 )
 
 data class AsciidocDocument(
@@ -169,6 +174,7 @@ class AsciidocRewriter(
                 height = height,
                 withStep = false,
                 outPathHint = null,
+                validateModel = options.validateModel,
             )
 
         val bytes: ByteArray
@@ -183,6 +189,15 @@ class AsciidocRewriter(
         try {
             when (val outcome = PreviewRenderer.render(request)) {
                 is PreviewOutcome.InvalidRequest -> return BlockResult.Failure(outcome.message)
+                is PreviewOutcome.ModelValidationFailed ->
+                    // Fail closed regardless of --on-error: a card must never stand in for the diagram of an invalid model.
+                    return BlockResult.Failure(
+                        when (val verdict = outcome.outcome) {
+                            is ModelValidationOutcome.Checked -> verdict.result.failureText()
+                            is ModelValidationOutcome.Unavailable ->
+                                "${verdict.failureText()} [${KStepScriptOutcomeCodes.MODEL_VALIDATION_UNAVAILABLE}]"
+                        },
+                    )
                 is PreviewOutcome.ScriptFailed -> {
                     if (options.onError == OnErrorPolicy.FAIL) {
                         return BlockResult.Failure(scriptFailureMessage(outcome.outcome))

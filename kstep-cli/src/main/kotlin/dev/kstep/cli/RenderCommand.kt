@@ -15,7 +15,9 @@ import dev.kstep.preview.RenderedTreeNode
 import dev.kstep.preview.deriveRenderOutputPath
 import dev.kstep.render.export.MeshExportResult
 import dev.kstep.render.gltf.GlbWriteResult
+import dev.kstep.script.ModelValidationOutcome
 import dev.kstep.script.ScriptInputLimits
+import dev.kstep.script.passedText
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -55,6 +57,7 @@ fun runRender(
             outPathHint = command.outPath,
             meshToleranceMm = command.toleranceMm,
             requireWatertight = command.requireWatertight,
+            validateModel = command.validate,
         )
     // ImageIO.write has no registered PNG writer on some stripped-down jlink runtime images (see
     // PreviewEncodingException's own KDoc) -- caught here so that failure mode degrades into the
@@ -85,6 +88,15 @@ fun runRender(
                 // ADR-0080: the desktop worker also reports the input files a failed script named.
                 extra = if (includeParts) ({ putDependencies(outcome.dependencies) }) else null,
             )
+        is PreviewOutcome.ModelValidationFailed -> {
+            // RenderExit, not exitProcess: a warm desktop worker must survive a failed validation.
+            when (val verdict = outcome.outcome) {
+                is ModelValidationOutcome.Checked ->
+                    printModelValidationFailure(command.jsonOutput, verdict.result, "render", RenderExit::exit)
+                is ModelValidationOutcome.Unavailable ->
+                    printModelValidationUnavailable(command.jsonOutput, verdict, "render", RenderExit::exit)
+            }
+        }
         is PreviewOutcome.Rendered -> handleRendered(command, outcome, includeParts)
     }
 }
@@ -148,6 +160,7 @@ private fun reportSuccess(
         println(successJson(outPath, outcome, command.toleranceMm, includeParts).toString())
     } else {
         println("Wrote $outPath")
+        outcome.validation?.let { println(it.passedText()) }
     }
 }
 
@@ -279,6 +292,7 @@ internal fun successJson(
         }
         putOcct(outcome.occt)
         put("rootCount", outcome.model?.rootCount ?: 0)
+        outcome.validation?.let { put("validation", validationSummaryJson(it)) }
         outcome.glb?.let { glbResult -> putGlb(glbResult) }
         if (includeParts) {
             // ADR-0080: always present for the desktop worker (also empty), so "no report" is distinguishable.

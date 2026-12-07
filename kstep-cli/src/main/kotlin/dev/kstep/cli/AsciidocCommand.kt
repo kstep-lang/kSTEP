@@ -18,6 +18,7 @@ fun runAsciidoc(command: CliCommand.Asciidoc) {
             height = command.height,
             requireGeometry = command.requireGeometry,
             onError = command.onError,
+            validateModel = command.validate,
         )
     val processor = AsciidocProcessor(options)
     val report =

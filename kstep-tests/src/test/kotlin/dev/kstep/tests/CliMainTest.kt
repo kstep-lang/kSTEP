@@ -10,6 +10,7 @@ import dev.kstep.preview.RenderFormat
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
 
 // resolveCommand only -- never main() itself, since main()'s error path calls exitProcess, which
 // would tear down this whole test JVM (and every other test running in it) rather than just
@@ -578,5 +579,45 @@ class CliMainTest :
             USAGE_TEXT shouldContain "--output json"
             USAGE_TEXT shouldContain "--title <text>"
             USAGE_TEXT shouldContain "--tag <tag>"
+        }
+        "render parses --validate, alone and combined with -f glb and --output json" {
+            resolveCommand(
+                arrayOf("render", "a.kstep.kts", "--validate"),
+            ).shouldBeInstanceOf<CliCommand.Render>().validate shouldBe
+                true
+            resolveCommand(arrayOf("render", "a.kstep.kts")).shouldBeInstanceOf<CliCommand.Render>().validate shouldBe
+                false
+            val combined =
+                resolveCommand(arrayOf("render", "a.kstep.kts", "--validate", "-f", "glb", "--output", "json"))
+                    .shouldBeInstanceOf<CliCommand.Render>()
+            combined.validate shouldBe true
+            combined.format shouldBe RenderFormat.GLB
+            combined.jsonOutput shouldBe true
+        }
+
+        "render --validate without a script and a valued --validate=true resolve to ShowUsage" {
+            resolveCommand(arrayOf("render", "--validate")) shouldBe CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("render", "a.kstep.kts", "--validate=true")) shouldBe CliCommand.ShowUsage(1)
+        }
+
+        "asciidoc parses --validate in single-file and tree mode" {
+            resolveCommand(arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--validate"))
+                .shouldBeInstanceOf<CliCommand.Asciidoc>()
+                .validate shouldBe true
+            resolveCommand(arrayOf("asciidoc", "--input-dir", "in", "--output-dir", "out", "--validate"))
+                .shouldBeInstanceOf<CliCommand.Asciidoc>()
+                .validate shouldBe true
+            resolveCommand(arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc"))
+                .shouldBeInstanceOf<CliCommand.Asciidoc>()
+                .validate shouldBe false
+            resolveCommand(arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--validate=true")) shouldBe
+                CliCommand.ShowUsage(1)
+        }
+
+        "USAGE_TEXT documents --validate under render and asciidoc" {
+            val renderPart = USAGE_TEXT.substringAfter("kstep render").substringBefore("kstep import")
+            renderPart shouldContain "--validate"
+            val asciidocPart = USAGE_TEXT.substringAfter("kstep asciidoc").substringBefore("kstep convert")
+            asciidocPart shouldContain "--validate"
         }
     })

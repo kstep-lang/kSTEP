@@ -145,11 +145,10 @@ the state after Semantic core Welle D, ADR-0023; see ADR-0004 and
 xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
 
 * Model-level validation (`Ap242ModelValidator`: `USEDIN`/`INVERSE`/`UNIQUE`
-  rules and the acyclic usage check) is opt-in via `kstep export --validate`
-  (ADR-0024); by default, and in `KStepScriptHost` itself, it is not run, and
-  `kstep render` / `kstep asciidoc` have no such flag yet. A cyclic structure
-  built through the DSL can therefore still be exported without the flag; the
-  MCP server refuses to build it (`acyclic_relationship_violated`).
+  rules and the acyclic usage check) is opt-in via `kstep export|render|asciidoc --validate`
+  (ADR-0024); by default, and in `KStepScriptHost` itself, it is not run.
+  A cyclic structure built through the DSL can therefore still be exported,
+  rendered or embedded without the flag; the MCP server refuses to build it (`acyclic_relationship_violated`).
 * `product_definition_occurrence` is an excerpt: `quantity`
   (`measure_with_unit`), the DERIVE `descendant_occurrences`, the INVERSE
   `child_occurrences` and the WHERE rules `WR1`/`WR3` are not vendored (the

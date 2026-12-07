@@ -1,5 +1,6 @@
 package dev.kstep.preview
 
+import dev.kstep.core.ap242.ModelValidationResult
 import dev.kstep.generated.ap242v1.NextAssemblyUsageOccurrence
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.geometry.ColoredMesh
@@ -33,7 +34,10 @@ import dev.kstep.script.KStepModel
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepScriptOutcomeCodes
+import dev.kstep.script.ModelValidationOutcome
 import dev.kstep.script.RecordedEvaluation
+import dev.kstep.script.UnavailableKind
+import dev.kstep.script.validateModel
 import dev.kstep.shape.AssemblyInstanceExpander
 import dev.kstep.shape.PlacedInstance
 import dev.kstep.shape.ShapeAssignment
@@ -252,7 +256,21 @@ object PreviewRenderer {
                 if (outcome.exceptionClass == OCCT_UNAVAILABLE_EXCEPTION_CLASS ||
                     outcome.code == KStepScriptOutcomeCodes.SKETCH_SOLVER_UNAVAILABLE
                 ) {
-                    renderNoModelOcctFallback(request, outcome, dependencies)
+                    if (request.validateModel) {
+                        // No model exists, so no verdict is possible; never read as valid (ADR-0024).
+                        PreviewOutcome.ModelValidationFailed(
+                            ModelValidationOutcome.Unavailable(
+                                kind = UnavailableKind.EVALUATION_FAILED,
+                                message =
+                                    "the script could not run (native geometry kernel unavailable); " +
+                                        "there is no model to validate",
+                                exceptionClass = outcome.exceptionClass,
+                            ),
+                            dependencies,
+                        )
+                    } else {
+                        renderNoModelOcctFallback(request, outcome, dependencies)
+                    }
                 } else {
                     PreviewOutcome.ScriptFailed(outcome, dependencies)
                 }
@@ -275,6 +293,19 @@ object PreviewRenderer {
         dependencies: List<String>,
     ): PreviewOutcome {
         try {
+            var validation: ModelValidationResult? = null
+            if (request.validateModel) {
+                when (val verdict = model.validateModel()) {
+                    is ModelValidationOutcome.Checked ->
+                        if (verdict.result.isValid) {
+                            validation = verdict.result
+                        } else {
+                            return PreviewOutcome.ModelValidationFailed(verdict, dependencies)
+                        }
+                    is ModelValidationOutcome.Unavailable ->
+                        return PreviewOutcome.ModelValidationFailed(verdict, dependencies)
+                }
+            }
             val occt = OcctKernel.availability()
             val (content, warnings) =
                 resolveContent(
@@ -284,7 +315,7 @@ object PreviewRenderer {
                     request.height,
                     request.meshToleranceMm,
                 )
-            return finishRender(request, content, model, occt, warnings, dependencies)
+            return finishRender(request, content, model, occt, warnings, dependencies, validation)
         } finally {
             closeShapes(model)
         }
@@ -326,6 +357,7 @@ object PreviewRenderer {
         occt: OcctAvailability,
         warnings: List<String>,
         dependencies: List<String>,
+        validation: ModelValidationResult? = null,
     ): PreviewOutcome {
         val scriptName = request.source.displayName
         val format = resolveFormat(request, content)
@@ -374,6 +406,7 @@ object PreviewRenderer {
             tree = tree,
             exportTargets = model?.exportTargets.orEmpty().map { RenderedExportTarget(it.format.id, it.fileName) },
             dependencies = dependencies,
+            validation = validation,
         )
     }
 

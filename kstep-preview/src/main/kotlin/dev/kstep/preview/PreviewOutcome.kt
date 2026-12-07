@@ -1,9 +1,11 @@
 package dev.kstep.preview
 
+import dev.kstep.core.ap242.ModelValidationResult
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.render.export.MeshExportResult
 import dev.kstep.render.gltf.GlbWriteResult
 import dev.kstep.script.KStepScriptOutcome
+import dev.kstep.script.ModelValidationOutcome
 
 enum class PreviewContentKind { GEOMETRY, SUMMARY, NOTICE }
 
@@ -104,6 +106,18 @@ sealed interface PreviewOutcome {
         /** File names declared by the script's `export { }` block (ADR-0063); empty without a block. */
         val exportTargets: List<RenderedExportTarget> = emptyList(),
         /** Input files the script read through `inputFile`/`readInput` (ADR-0080): relative, sorted; empty for none. */
+        val dependencies: List<String> = emptyList(),
+        /** The clean validation result; non-null only when the request asked for `validateModel` (ADR-0024). */
+        val validation: ModelValidationResult? = null,
+    ) : PreviewOutcome
+
+    /**
+     * `validateModel` was requested and the model has population-level violations ([ModelValidationOutcome.Checked]
+     * with an invalid result) or no verdict could be reached ([ModelValidationOutcome.Unavailable]; fail closed).
+     * Nothing was rendered.
+     */
+    class ModelValidationFailed(
+        val outcome: ModelValidationOutcome,
         val dependencies: List<String> = emptyList(),
     ) : PreviewOutcome
 

@@ -83,3 +83,41 @@ private fun Exception.unavailable(kind: UnavailableKind): ModelValidationOutcome
         message = message ?: "model validation failed",
         exceptionClass = this::class.qualifiedName ?: "unknown",
     )
+
+/** Human-readable failure text shared by `kstep export|render|asciidoc --validate`. */
+fun ModelValidationResult.failureText(): String =
+    buildString {
+        append("Model validation failed: ${findings.size} instance(s) violate population-level constraints:")
+        for (finding in findings) {
+            for (v in finding.violations) {
+                val rule = v.ruleLabel?.let { " ($it)" } ?: ""
+                append("\n  [${v.code}] ${finding.entityName}$rule: ${v.message}")
+            }
+        }
+        append(
+            "\nChecked $instanceCount instance(s); indeterminate: $indeterminateCount; " +
+                "suppressed: $suppressedFindingCount; assumptions applied: ${assumptions.size}",
+        )
+        append("\nNothing was written.")
+    }
+
+/** Human-readable text for a run that reached no verdict (fail closed). */
+fun ModelValidationOutcome.Unavailable.failureText(): String {
+    val reason = kind.name.lowercase().replace('_', ' ')
+    return "Model validation could not be completed ($reason): $message. Nothing was written."
+}
+
+/** Success-path text of a clean run. */
+fun ModelValidationResult.passedText(): String =
+    buildString {
+        append(
+            "Model validation passed ($instanceCount instance(s) checked, " +
+                "indeterminate: $indeterminateCount, suppressed: $suppressedFindingCount)",
+        )
+        if (indeterminateCount + suppressedFindingCount > 0) {
+            append(
+                "\nNote: ${indeterminateCount + suppressedFindingCount} rule(s) could not be decided " +
+                    "(indeterminate or suppressed); they are neither findings nor passes.",
+            )
+        }
+    }

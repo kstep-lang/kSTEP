@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle E). Amends ADR-0022 and ADR-0023: both left the population-level
+Accepted, implemented (kSTEP Welle E). Amended by kSTEP wave I1 (`kstep render --validate`, `kstep asciidoc --validate`, see below). Amends ADR-0022 and ADR-0023: both left the population-level
 checks (`Ap242ModelValidator`) without a CLI entry point on the export path. This ADR adds one, opt-in.
 
 == Context
@@ -59,9 +59,32 @@ later.
 
 * Only `root(...)` entities are validated. Registered `shape(...)` assignments are no AP242 entity type
   and are not covered.
-* `kstep render` and `kstep asciidoc` have no `--validate` yet.
+* (Struck by wave I1: `kstep render` and `kstep asciidoc` now have `--validate`, see below.)
 * `KStepScriptHost` itself still does not validate.
 * ADR-0001 acceptance criterion #2 (interoperability with an external tool) is unaffected by this ADR.
+
+== Render and asciidoc (wave I1)
+
+No new decision, the same opt-in check on two more entry points.
+
+* *Placement.* Render and asciidoc never hold the model in the CLI; `PreviewRenderer` evaluates the
+  script itself. The check therefore runs inside `kstep-preview`, right after a successful evaluation
+  and before `resolveContent` (the tessellation), via `PreviewRequest.validateModel` (default off).
+  Compile errors and script failures keep their existing paths.
+* *Outcome.* `PreviewOutcome.ModelValidationFailed` carries the `ModelValidationOutcome` (`Checked` with
+  findings, or `Unavailable`); on success `PreviewOutcome.Rendered.validation` holds the clean result.
+  Shapes are closed on every path. `validateModel` stays a standalone extension, not a
+  `KStepScriptOutcome` case.
+* *One format.* The report text lives in `kstep-script` (`failureText`, `passedText`); the JSON printers
+  of `ExportValidation.kt` take a `command` (`export` or `render`) and an exit function. `render`
+  passes `RenderExit.exit`, so a warm desktop worker ends only the request, not the process.
+* *No model, no verdict.* If the script cannot run because the native kernel is missing, there is no
+  model; with the flag that is `model_validation_unavailable` (exit 1, no file), never the text-card
+  fallback ("no verdict is never read as valid").
+* *Asciidoc.* `AsciidocOptions.validateModel`; a violation is a block failure that always aborts, also
+  with `--on-error card` (a card must not stand in for the diagram of an invalid model). Single-file
+  mode writes nothing; tree mode may already have written earlier files, as for any failure.
+* Not covered: `shape(...)` assignments; MCP `render` tools and kSTEP Desktop do not set the flag.
 
 == Alternatives considered
 

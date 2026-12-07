@@ -635,6 +635,19 @@ any `shape(...)` call at all (like `bracket.kstep.kts` above) renders a
 product-structure summary card the same way, `content = summary`, exit 0
 — `kstep render` never requires geometry to succeed.
 
+`--validate` runs the same opt-in population-level model validation as
+`kstep export --validate` (`USEDIN`/`INVERSE`/`UNIQUE` rules and the acyclic usage
+check, ADR-0024; see the export section for the semantics) after the script has run and
+before any rendering work. On findings the command prints the same report as export and
+exits with status 1; if no verdict can be reached it fails closed with `KSTEP-S-005`. No
+file is written and an existing output file stays untouched. With `--output json` the
+documents are those of export with `"command":"render"`; a passing run prints
+`Model validation passed (...)` after `Wrote <path>` and adds a `validation` object to the
+success document. Without the flag the output is unchanged. If the script cannot run at all
+(for example the native kernel is missing), there is no model and thus no verdict: with
+`--validate` that is a failure, not the text-card fallback. Only `root(...)` entities are
+validated, not `shape(...)`.
+
 PNG output (and the desktop viewer) decide visibility per pixel with a depth buffer. SVG output is still sorted per
 triangle, so long or interpenetrating triangles can be drawn in the wrong order there; use PNG when that matters
 (ADR-0105).
@@ -688,6 +701,14 @@ kstep asciidoc --input-dir docs/src --output-dir docs/build --format png
 # (images, includes, ...) is copied unchanged. Symlinks are skipped and
 # reported, never followed.
 ----
+
+`kstep asciidoc --validate` validates every `kstep` block (and every macro-referenced script) with the
+opt-in model validation of ADR-0024 before it is rendered. Any violation, or a missing verdict
+(`KSTEP-S-005`), aborts the run with exit 1 and a message such as
+`Error: page.adoc:12: Model validation failed: ...`, whatever `--on-error` says: a card never
+stands in for the diagram of an invalid model. In single-file mode nothing is written. In tree mode
+files that were processed before the failing file may already have been written (as for every
+other failure). Without the flag nothing changes.
 
 Only `svg`/`png` are accepted as a block's image format (`auto`/`text`/`glb`
 are rejected outright — an embeddable image is the only sensible container

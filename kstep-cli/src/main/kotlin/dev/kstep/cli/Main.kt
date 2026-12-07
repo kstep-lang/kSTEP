@@ -6,6 +6,7 @@ import dev.kstep.preview.RenderFormat
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepScriptOutcomeCodes
+import dev.kstep.script.passedText
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -57,6 +58,8 @@ Usage:
                                             never finer than bounding-box diagonal / 2000)
           --require-watertight             stl/3mf only: fail (exit 1), writing nothing, if a part mesh is
                                             not closed and consistently oriented
+          --validate                       Run model-level validation (USEDIN/INVERSE/UNIQUE, acyclic
+                                            assemblies); exit 1 on violations, nothing is written
           --output json                    Emit the result as a JSON document instead of text
   kstep import <file.step> [opts]          Read a STEP file (kSTEP, OCCT, FreeCAD, ...) and report
                                             its product structure and per-part geometry
@@ -78,6 +81,9 @@ Usage:
           --height <px>                    Default image height, 16..4096 (default: 768)
           --require-geometry               Fail instead of embedding a geometry-unavailable card
           --on-error <fail|card>           Invalid script: abort (default) or embed an error card
+          --validate                       Run model-level validation (USEDIN/INVERSE/UNIQUE, acyclic
+                                            assemblies) on every kstep block before rendering; any
+                                            violation aborts the run (exit 1), nothing is written
   kstep convert <file|dir> --to okf|kts [opts] Convert between a script and a Markdown note
       --to okf                             Wrap a *.kstep.kts script as a note (front matter title/tags,
                                             one ```kstep block)
@@ -132,6 +138,7 @@ sealed interface CliCommand {
         val jsonOutput: Boolean,
         val toleranceMm: Double? = null,
         val requireWatertight: Boolean = false,
+        val validate: Boolean = false,
     ) : CliCommand
 
     data class Import(
@@ -150,6 +157,7 @@ sealed interface CliCommand {
         val height: Int,
         val requireGeometry: Boolean,
         val onError: OnErrorPolicy,
+        val validate: Boolean = false,
     ) : CliCommand
 
     data class Convert(
@@ -426,9 +434,14 @@ private fun resolveRenderCommand(rest: List<String>): CliCommand {
     var jsonOutput = false
     var toleranceMm: Double? = null
     var requireWatertight = false
+    var validate = false
     var i = 0
     while (i < rest.size) {
         when (rest[i]) {
+            "--validate" -> {
+                validate = true
+                i += 1
+            }
             "--tolerance" -> {
                 toleranceMm = rest.getOrNull(i + 1)?.toDoubleOrNull() ?: return CliCommand.ShowUsage(1)
                 i += 2
@@ -488,6 +501,7 @@ private fun resolveRenderCommand(rest: List<String>): CliCommand {
         jsonOutput = jsonOutput,
         toleranceMm = toleranceMm,
         requireWatertight = requireWatertight,
+        validate = validate,
     )
 }
 
@@ -511,9 +525,14 @@ private fun resolveAsciidocCommand(rest: List<String>): CliCommand {
     var height = DEFAULT_RENDER_HEIGHT
     var requireGeometry = false
     var onError = OnErrorPolicy.FAIL
+    var validate = false
     var i = 0
     while (i < rest.size) {
         when (rest[i]) {
+            "--validate" -> {
+                validate = true
+                i += 1
+            }
             "--input" -> {
                 inputPath = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
                 i += 2
@@ -595,6 +614,7 @@ private fun resolveAsciidocCommand(rest: List<String>): CliCommand {
         height = height,
         requireGeometry = requireGeometry,
         onError = onError,
+        validate = validate,
     )
 }
 
@@ -735,7 +755,7 @@ private fun exportModel(
         )
     } else {
         println(stepSuccessText(model.roots.size, shapeCount, geometry, outPath))
-        if (validation != null) println(validationSummaryText(validation))
+        if (validation != null) println(validation.passedText())
     }
 }
 

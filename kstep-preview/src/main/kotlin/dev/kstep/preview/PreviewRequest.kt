@@ -60,4 +60,9 @@ data class PreviewRequest(
     val meshToleranceMm: Double? = null,
     /** Fail instead of writing a mesh that is not closed/consistently oriented (ADR-0049 D4). Applied by the caller. */
     val requireWatertight: Boolean = false,
+    /**
+     * Run the opt-in model validation (ADR-0024) after evaluation and before any rendering work; a violation or a
+     * missing verdict yields [PreviewOutcome.ModelValidationFailed]. Off by default.
+     */
+    val validateModel: Boolean = false,
 )

@@ -18,6 +18,7 @@ import dev.kstep.script.KStepScriptOutcomeCodes
 import dev.kstep.script.ScriptExportFormat
 import dev.kstep.script.ScriptExportNames
 import dev.kstep.script.ScriptExportTarget
+import dev.kstep.script.passedText
 import dev.kstep.step21.Part21EncodingException
 import dev.kstep.step21.Part21LimitExceededException
 import dev.kstep.step21.Part21WriteException
@@ -296,6 +297,9 @@ internal fun produceMeshTarget(
         is PreviewOutcome.InvalidRequest ->
             MeshProduction.Failed(ExportTargetsErrorKind.INVALID_REQUEST, outcome.message.removePrefix("Error: "))
         is PreviewOutcome.ScriptFailed -> MeshProduction.ScriptFailed(outcome.outcome)
+        // Unreachable: this request never sets validateModel (validation runs earlier, on the model).
+        is PreviewOutcome.ModelValidationFailed ->
+            MeshProduction.Failed(ExportTargetsErrorKind.INVALID_REQUEST, "model validation failed")
         is PreviewOutcome.Rendered -> {
             val unavailable =
                 outcome.contentKind != PreviewContentKind.GEOMETRY ||
@@ -555,6 +559,6 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
                 println("Wrote ${w.path}")
             }
         }
-        if (validation != null) println(validationSummaryText(validation))
+        if (validation != null) println(validation.passedText())
     }
 }

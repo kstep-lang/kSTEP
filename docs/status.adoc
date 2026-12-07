@@ -115,7 +115,7 @@ this writing:
   bound (an `application_context` that no `product_context` /
   `product_definition_context` refers to). Opt-in entry points:
   `Part21Reader.read(source, validateModel = true)` and the MCP tool
-  `validate_model`, and since Welle E `kstep export --validate` (ADR-0024;
+  `validate_model`, and since Welle E `kstep export --validate` (wave I1: also `kstep render` and `kstep asciidoc`; ADR-0024;
   off by default). Builders and `KStepScriptHost` itself still do not run it.
 * (Semantic core Welle D, ADR-0023) Occurrences, attribute entities, derived
   values, UNIQUE and acyclic usages -- the last wave of the semantic core.
