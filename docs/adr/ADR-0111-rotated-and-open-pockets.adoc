@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle G5a, unreleased). Covers two follow-ups of ADR-0040 and ADR-0109. All numbers come
+Accepted, implemented (kSTEP Welle G5a, v0.8.0). Covers two follow-ups of ADR-0040 and ADR-0109. All numbers come
 from `scripts/interop/spike_face_ops_history.cpp --g5a` (OCCT 7.9.3, macOS arm64; reproduce with
 `scripts/interop/verify-face-ops-naming.sh --spike-g5a`). Body: box 40 x 30 x 20, top face, centroid (20, 15, 20).
 

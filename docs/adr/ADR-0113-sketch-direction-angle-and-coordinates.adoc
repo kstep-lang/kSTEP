@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle G6, unreleased). Extends ADR-0032 (sketch extensions, kinds 7-12), ADR-0014 and ADR-0007.
+Accepted, implemented (kSTEP Welle G6, v0.8.0). Extends ADR-0032 (sketch extensions, kinds 7-12), ADR-0014 and ADR-0007.
 
 == Context
 

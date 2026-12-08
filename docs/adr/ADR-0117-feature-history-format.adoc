@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle G10a, unreleased). Builds on ADR-0015 (feature history), ADR-0032 (external features),
+Accepted, implemented (kSTEP Welle G10a, v0.8.0). Builds on ADR-0015 (feature history), ADR-0032 (external features),
 ADR-0033/0034 (names) and ADR-0108 to ADR-0112 (the later feature kinds). Library API only.
 
 == Context

@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle G11, unreleased). Closes the open point "face colours in the preview" of ADR-0039
+Accepted, implemented (kSTEP Welle G11, v0.8.0). Closes the open point "face colours in the preview" of ADR-0039
 and the roadmap. Builds on ADR-0039 (face colours in the export), ADR-0044 to ADR-0046 (instance colours, opacity) and
 ADR-0018 (the header-prefixed triangle layout).
 

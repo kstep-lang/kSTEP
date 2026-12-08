@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle G12, unreleased). Closes the open point "a time/memory bound for library callers of
+Accepted, implemented (kSTEP Welle G12, v0.8.0). Closes the open point "a time/memory bound for library callers of
 the importer" of ADR-0038 and the roadmap, as far as it can be closed in-process (see "Not covered").
 
 == Context

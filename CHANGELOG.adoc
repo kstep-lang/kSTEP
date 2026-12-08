@@ -7,6 +7,17 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+== 0.8.0 — 2026-12-08 (pre-release)
+
+Highlights:
+
+* New geometry: sweep and loft, cones and spheres, revolve about any line in the profile plane, rotated and open pockets, `recess`, draft of cylindrical faces, and more persistent names (ADR-0107 to ADR-0112); kSTEP Desktop and the viewer draw STEP transparency (ADR-0106).
+* Sketches: angle, coordinate and tangent-at-end constraints, an interactive drag solver and AP242 export of solved sketches (ADR-0113 to ADR-0116); stored feature histories and a Features panel in kSTEP Desktop (ADR-0117, ADR-0118).
+* Face colours in `kstep render` and in `kstep import --render`; `kstep render --validate` and `kstep asciidoc --validate`.
+* EXPRESS `QUERY` and user-declared `FUNCTION`s in WHERE rules. No vendored rule uses either yet; they matter for schemas added later (ADR-0126, ADR-0127).
+* A boolean cut whose tiny tool would be lost silently is now rejected (ADR-0125).
+* Not verified: Windows (no run of the new geometry, sketch and validation features), Linuxbrew, Scoop on Windows. The native archives remain unsigned and not notarized.
+
 === Added
 
 * User-declared EXPRESS `FUNCTION`s in WHERE rules: `SchemaFunctionLibrary.fromSchema(schema)` (or `fromFunctions(list)`) turns calls `f(x)` into evaluated calls, with the parameter types INTEGER, REAL, NUMBER, STRING, BOOLEAN and unbounded LIST/SET/BAG/AGGREGATE OF those, `LOCAL`s, `RETURN`, `IF`/`ELSE`, assignment, `BEGIN`/`END`, recursion, `TRUE`/`FALSE` and `QUERY` over an aggregate parameter. New library API: `SchemaFunctionLibrary`, `FunctionEvaluationLimits`, `BuildOptions.functions`, `WhereRuleValidator.validate(entityName, rules, values, functions)`, an optional `functions` parameter of the graph `validate`, `prepareForInstanceGraph` and `SchemaRulePreparer.prepareAll`, `ExpressParserFactory.parseFunctionDecl`, AST nodes `FunctionCall`, `LocalRef`, `BooleanLiteral`. Without a library every call stays unsupported; DERIVE initializers and code generation never accept a function call. A body sees only its parameters, locals and query variables (no `SELF`, no attributes). A function outside the subset fails the rule when it is built or prepared, naming the call chain; an unused unsupported function is harmless. The four AP242 schema functions stay fixed intrinsics and win over a schema declaration of the same name. Budgets: call depth 32 (cap 64), 100,000 statements per evaluation (cap 1,000,000) and a total evaluation nesting of 512; exceeding one is a `WhereRuleEvaluationException`, never a verdict. No vendored rule declares or calls a user function, so no existing rule becomes evaluable; `kstep-core` is not wired. Not covered: `PROCEDURE`, `REPEAT`, `CASE`, `ALIAS`, `ESCAPE`, arithmetic, `LOGICAL`, `BINARY`, named `TYPE` and entity parameters, `ARRAY`, function calls in DERIVE. See ADR-0127.

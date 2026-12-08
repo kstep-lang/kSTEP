@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle G10b, unreleased). Builds on ADR-0117 (stored feature history) and ADR-0054 (assembly
+Accepted, implemented (kSTEP Welle G10b, v0.8.0). Builds on ADR-0117 (stored feature history) and ADR-0054 (assembly
 tree panel). Desktop only; no change to `kstep-geometry`.
 
 == Context

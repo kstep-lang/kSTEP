@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle H2, unreleased). Closes the open point of ADR-0112 ("whether planar-only drafts ... can
+Accepted, implemented (kSTEP Welle H2, v0.8.0). Closes the open point of ADR-0112 ("whether planar-only drafts ... can
 produce self-intersecting solids like DC4w has not been examined"). Result: nothing reproduced, no new check, regression
 tests only.
 

@@ -60,7 +60,7 @@ afterwards as an optional layer.
 
 == Status
 
-The current release is **v0.7.0** (2026-12-04), a pre-release; changes on
+The current release is **v0.8.0** (2026-12-08), a pre-release; changes on
 the `master` branch after it are listed under "Unreleased" in the
 link:CHANGELOG.adoc[CHANGELOG]. What is in place:
 
@@ -68,7 +68,7 @@ link:CHANGELOG.adoc[CHANGELOG]. What is in place:
   AP242 V1 entity layer (`kstep-core`) and STEP Part 21 export/import.
 * A Kotlin scripting host for `*.kstep.kts` files, the `kstep` command-line
   tool (`export`, `import`, `render`, `asciidoc`, `mcp`) and an MCP server.
-* Optional geometry: an OpenCascade (OCCT) bridge (primitives, booleans, holes,
+* Optional geometry: an OpenCascade (OCCT) bridge (primitives incl. cone and sphere, sweep and loft, revolve about any line in the profile plane, booleans, holes,
   fillet/chamfer, mirror, uniform scale, shell, pocket or hole from a face, draft,
   thickening and recess, edge/face/vertex selection, persistent edge names including the inner
   wall of an INWARD shell, a feature history with undo/redo), a PlaneGCS sketch
@@ -77,8 +77,8 @@ link:CHANGELOG.adoc[CHANGELOG]. What is in place:
   system libraries (Linux x86-64 or macOS arm64) and are part of neither the
   release zip nor the Maven Central jars.
 
-Not yet available: PMI, names for pocket walls and drafted or thickened faces, Windows and
-Intel Mac support for the native bridges, and interoperability checks beyond
+Not yet available: PMI, face names (edge names exist for pocket walls and through draft and
+thicken since v0.8.0), Windows and Intel Mac support for the native bridges, and interoperability checks beyond
 OpenCascade-based readers (OCCT, FreeCAD).
 
 The wave-by-wave log is in link:docs/status.adoc[Status]; open points are in

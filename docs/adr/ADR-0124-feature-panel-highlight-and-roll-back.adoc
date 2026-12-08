@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted (kSTEP Welle H4, unreleased). Spike only: *no code change*. Examines the two follow-ups that ADR-0118 (Features
+Accepted (kSTEP Welle H4, v0.8.0). Spike only: *no code change*. Examines the two follow-ups that ADR-0118 (Features
 panel, Welle G10b) left open: (a) highlighting the selected feature's result in the model view and (b) roll-back, that is
 a rebuild up to feature N. Both stay open and move to Welle G10c with the preconditions listed below.
 

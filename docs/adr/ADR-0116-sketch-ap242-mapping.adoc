@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle G9, unreleased). Builds on ADR-0009 (shape assignment and Part-21 merge), ADR-0031
+Accepted, implemented (kSTEP Welle G9, v0.8.0). Builds on ADR-0009 (shape assignment and Part-21 merge), ADR-0031
 (sketch DSL) and ADR-0115 (drag).
 
 == Context

@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle G4, unreleased). Builds on ADR-0032 (multi-body), ADR-0033 (sweep naming),
+Accepted, implemented (kSTEP Welle G4, v0.8.0). Builds on ADR-0032 (multi-body), ADR-0033 (sweep naming),
 ADR-0037 (shell) and ADR-0041 (shell naming). All numbers come from `scripts/interop/spike_g4_naming.cpp`
 (OCCT 7.9.3, macOS arm64; reproduce with `scripts/interop/verify-g4-naming.sh --spike`).
 

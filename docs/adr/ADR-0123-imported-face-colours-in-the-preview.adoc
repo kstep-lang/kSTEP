@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle H3, unreleased). Closes the open point "imported face colours in the preview" of
+Accepted, implemented (kSTEP Welle H3, v0.8.0). Closes the open point "imported face colours in the preview" of
 ADR-0119 for the one path where it exists, `kstep import --render`.
 
 == Context

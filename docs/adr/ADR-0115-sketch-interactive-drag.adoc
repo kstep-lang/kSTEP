@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle G8, unreleased). Extends ADR-0032 and ADR-0113.
+Accepted, implemented (kSTEP Welle G8, v0.8.0). Extends ADR-0032 and ADR-0113.
 
 == Context
 

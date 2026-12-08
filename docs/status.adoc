@@ -710,34 +710,34 @@ scan before either lands.
   for byte). Not covered: names for pocket walls and drafted or offset faces, rotated or open pockets, pockets on curved
   faces, draft of non-planar faces, negative thickening; tracking an edge through draft or thicken was refused until
   Welle G3 (ADR-0109).
-* Welle G3 (ADR-0109, unreleased): persistent names for pocket corners and walls (`PocketCorner`, `PocketWall`,
+* Welle G3 (ADR-0109, v0.8.0): persistent names for pocket corners and walls (`PocketCorner`, `PocketWall`,
   `OcctKernel.pocketNamed`) and edge tracking through draft and thicken. Verified on macOS arm64; spike and export
   comparison in `scripts/interop/verify-face-ops-naming.sh`. Not covered: face names.
-* Welle G6 (ADR-0113, unreleased): sketch constraints `angle(a, b, degrees)` (direction, PlaneGCS P2PAngle) and
+* Welle G6 (ADR-0113, v0.8.0): sketch constraints `angle(a, b, degrees)` (direction, PlaneGCS P2PAngle) and
   `coordinateX`/`coordinateY`, native kinds 13-15. Verified on macOS arm64 (spike measurements in the ADR). Not covered:
   PlaneGCS's diagnosis API, distances to axes (the interactive solver followed in Welle G8).
-* Welle G7 (ADR-0114, unreleased): sketch constraints `tangentAtEnd(line, arc)` and `tangentAtEnd(arcA, arcB)`, mapped to
+* Welle G7 (ADR-0114, v0.8.0): sketch constraints `tangentAtEnd(line, arc)` and `tangentAtEnd(arcA, arcB)`, mapped to
   the existing native kinds 6 and 4 (no native change). Verified on macOS arm64 (CI is the binding proof). Not covered:
   automatic merging of coincident points, an orientation parameter.
-* Welle G8 (ADR-0115, unreleased): interactive drag solver for sketch points, `SolvedSketch.drag(point, x, y)` with the
+* Welle G8 (ADR-0115, v0.8.0): interactive drag solver for sketch points, `SolvedSketch.drag(point, x, y)` with the
   statuses `REACHED`, `CONSTRAINED`, `LIMITED`, `BLOCKED`; no native change. Verified on macOS arm64 (CI is the binding
   proof). Not covered: a UI, drag of radii, soft/weighted constraints, PlaneGCS's diagnosis API.
-* Welle G9 (ADR-0116, unreleased): a solved sketch as AP242 wireframe geometry, `Ap242SketchExporter` and
+* Welle G9 (ADR-0116, v0.8.0): a solved sketch as AP242 wireframe geometry, `Ap242SketchExporter` and
   `SolvedSketch.curves()` (lines, circles and arcs on z = 0 in millimetres, `GEOMETRIC_CURVE_SET`); no native change.
   Verified on macOS arm64 against OCCT's STEP reader (CI is the binding proof). Not covered: constraints, construction
   geometry, planes other than z = 0, script/CLI/MCP wiring, import of curve sets.
-* Welle G11 (ADR-0119, unreleased): face colours in the preview. `styleFaces` colours now show in `kstep render` (SVG,
+* Welle G11 (ADR-0119, v0.8.0): face colours in the preview. `styleFaces` colours now show in `kstep render` (SVG,
   PNG, GLB) and in the viewer and desktop: face colour over instance colour over part colour, transparency through the
   existing opacity path. A new JNI function `nativeShapeTrianglesWithFaceCounts` returns the triangles per face from the
   same meshing run; the other two triangle functions are unchanged. Verified on macOS arm64 (CI is the binding proof).
   Imported face colours followed in Welle H3 (ADR-0123, `kstep import --render` only). Not covered: face colours in STL/3MF parts, edge colours and layers in the preview.
-* Welle H1 (ADR-0121, unreleased): tiny-feature check for extrude, revolve and the other feature operations. A matrix of 326
+* Welle H1 (ADR-0121, v0.8.0): tiny-feature check for extrude, revolve and the other feature operations. A matrix of 326
   cases (sizes 1e-3 to 2e-7; extrude, revolve, primitives, fillet, chamfer, shell, thicken, recess, hole, pocket,
   booleans, draft, scale, mirror, feature rebuild, direct native calls) runs each case in its own child JVM
   (`OcctTinyFeatureCrashTest`). No crash or hang; a boolean cut with a tool of about 1e-5 or smaller was accepted but inaccurate (addressed in Welle H1b, ADR-0125); no new size limit, the outcomes are pinned as
   regression expectations. The ADR-0108 crashes are specific to MakePipe and ThruSections. Verified on macOS arm64
   with OCCT required (CI is the binding proof).
-* Welle J1 (ADR-0126, unreleased): EXPRESS `QUERY(v <* source | condition)` in WHERE rules, with `SIZEOF(QUERY(...))`.
+* Welle J1 (ADR-0126, v0.8.0): EXPRESS `QUERY(v <* source | condition)` in WHERE rules, with `SIZEOF(QUERY(...))`.
   Opt-in `BuildOptions.allowQuery` (set by `WhereRuleValidator` in both paths; DERIVE and codegen never accept it).
   Sources: `SELF.attr`, a bare attribute, an enclosing QUERY variable, `USEDIN(SELF, '<role>')` with the graph opt-in.
   New values `WhereRuleValue.ValueAggregate` (LIST/BAG/SET of primitives) and `AggregateKind.LIST`. A bare identifier
@@ -746,7 +746,7 @@ scan before either lands.
   1,000,000 element iterations per evaluation bounds nested queries. No vendored rule uses QUERY yet (`git grep` over
   the three `.exp` files finds none), so this wave makes no existing rule evaluable. Not covered: `v.attr` navigation,
   `TYPEOF`/`IN`, ARRAY sources, aggregate initialisers as source, DERIVE (user-defined functions: see J2).
-* Welle J2 (ADR-0127, unreleased): user-declared EXPRESS FUNCTIONs in WHERE rules. `SchemaFunctionLibrary` (from `ExpressSchema.functions`)
+* Welle J2 (ADR-0127, v0.8.0): user-declared EXPRESS FUNCTIONs in WHERE rules. `SchemaFunctionLibrary` (from `ExpressSchema.functions`)
   is the opt-in (`BuildOptions.functions`; `WhereRuleValidator` overloads, `prepareForInstanceGraph`, `SchemaRulePreparer.prepareAll`;
   DERIVE and codegen never). Subset: INTEGER/REAL/NUMBER/STRING/BOOLEAN and unbounded LIST/SET/BAG/AGGREGATE OF those; LOCALs;
   RETURN, IF/ELSE, assignment, BEGIN/END; calls (also recursive), TRUE/FALSE, QUERY over a parameter. Lexical scoping (no SELF, no
@@ -754,13 +754,13 @@ scan before either lands.
   100,000 steps, total nesting 512) end in `WhereRuleEvaluationException`, never a verdict. The AP242 intrinsics keep precedence.
   No vendored schema declares or calls a user function (spike over the three `.exp` files), so no existing rule becomes
   evaluable. Not covered: PROCEDURE, REPEAT, CASE, ALIAS, arithmetic, LOGICAL, named TYPE parameters, wiring of kstep-core.
-* Welle H2 (ADR-0122, unreleased): validity of the draft of planar faces. A matrix of 73 cases (thin walls, box frustums with
+* Welle H2 (ADR-0122, v0.8.0): validity of the draft of planar faces. A matrix of 73 cases (thin walls, box frustums with
   exact volumes, fillet neighbours, direction reversal, angle limits, concave and convex walls, stacked drafts, thicken as a
   measurement) runs each case in its own child JVM (`OcctDraftValidityMatrixTest`); a C++ spike (`--spike-h2`) adds OCCT's
   own checkers. Nothing wrong is accepted: OCCT refuses most crossing drafts, `BRepCheck_Analyzer` catches the rest; no new
   check. The angle is absolute, so stacked drafts do not get past 45 degrees. Open: `thicken` with an offset through the
   body gives a valid but probably unintended solid. Verified on macOS arm64 with OCCT required (CI is the binding proof).
-* Welle H1b (ADR-0125, unreleased): silent errors of booleans with a tiny tool. A boolean with an operand below 1e-3 is
+* Welle H1b (ADR-0125, v0.8.0): silent errors of booleans with a tiny tool. A boolean with an operand below 1e-3 is
   verified against the operands (volume bounds and sample-point classification, only when no face of the tiny operand
   survives); a lost tool is rejected with `OcctGeometryException` (cut with cavity tool 1e-5 / 1e-6, notch tool 1e-6).
   Matrix of 213 cases, each in its own child JVM (`OcctTinyBooleanMatrixTest`); valid small cases unchanged (corner cut
@@ -769,32 +769,32 @@ scan before either lands.
   still accepted wrongly (nine cases pinned); not covered: cuts inside `pocket` and `recess`. Side finding: the
   empty-result rule compares a volume with the length tolerance 1e-7 and rejects a correct tiny common. Verified on
   macOS arm64 with OCCT required (CI is the binding proof).
-* Welle H4 (ADR-0124, unreleased): spike on model highlight and roll-back for the Features panel of Welle G10b
+* Welle H4 (ADR-0124, v0.8.0): spike on model highlight and roll-back for the Features panel of Welle G10b
   (ADR-0118). No code change. Blockers: the model view shows the worker's script preview, not the opened history; the
   in-process rebuild returns only a verdict; the GLB carries no face or feature ranges; face names do not exist; no
   supervised rebuild path for histories exists. A verdict-only prefix rebuild repeats the full rebuild's verdict or can
   contradict it (the tracking plan of early features depends on later consumers) and would add native work in the
   desktop process. Moved to Welle G10c with ordered preconditions (worker history request with a step limit, labelled
   history view, then face ranges and face provenance).
-* Welle G12 (ADR-0120, unreleased): opt-in import limits for library callers. `StepImportOptions(maxBytes, maxEntities,
+* Welle G12 (ADR-0120, v0.8.0): opt-in import limits for library callers. `StepImportOptions(maxBytes, maxEntities,
   timeout)` and two new `StepImporter.read` overloads; size is checked before any scan, the entity count in the Kotlin
   prescan, the deadline cooperatively (prescan, expansion, build loop, before and after the native read). Errors reuse
   `FILE_TOO_LARGE` and `LIMIT_EXCEEDED`; existing overloads and `kstep import` are unchanged; no native change. Verified
   on macOS arm64 with OCCT required (CI is the binding proof). Not covered: interrupting the native transfer (a timeout
   can overrun by its duration), a heap bound in-process.
-* Welle G10a (ADR-0117, unreleased): a stored feature history. `FeatureHistoryFormat.encode`/`decode` write and read a
+* Welle G10a (ADR-0117, v0.8.0): a stored feature history. `FeatureHistoryFormat.encode`/`decode` write and read a
   `FeatureSequence` as version-1 JSON (hand-written codec on the JSON tree API, deterministic text, bit-exact doubles,
   hostile-input limits), `ExternalFeatureCodec` carries external features, `SketchFeatureCodec` stores sketches as
   "definition by key" (the caller registers the definitions again on load). `kstep-geometry` now depends on
   `kotlinx-serialization-json`; no native change. Verified on macOS arm64 (CI is the binding proof). Not covered: file
   I/O, CLI/MCP/script wiring, a feature-tree UI, storing the history in STEP, self-contained ("frozen") sketches.
-* Welle G5b (ADR-0112, unreleased): draft of cylindrical faces parallel to the pull direction and `recess`
+* Welle G5b (ADR-0112, v0.8.0): draft of cylindrical faces parallel to the pull direction and `recess`
   (`RecessFeature`), edges followed one-to-one. Verified on macOS arm64; spike via `verify-face-ops-naming.sh --spike-g5b`.
   Not covered: draft of cones and free-form faces, recess of curved faces, recess that changes the topology.
-* Welle G5a (ADR-0111, unreleased): rotated pocket rectangles and open pockets (`PocketBoundary.OPEN`) with names where
+* Welle G5a (ADR-0111, v0.8.0): rotated pocket rectangles and open pockets (`PocketBoundary.OPEN`) with names where
   unambiguous. Verified on macOS arm64; spike via `verify-face-ops-naming.sh --spike-g5a`. Not covered: `RIM_EXIT` of open
   pockets, pockets on curved faces, face names.
-* Welle G4 (ADR-0110, unreleased): persistent names for multi-body sweeps and sketches and for the outer skin of an
+* Welle G4 (ADR-0110, v0.8.0): persistent names for multi-body sweeps and sketches and for the outer skin of an
   OUTWARD shell; fillet and chamfer now work on an OUTWARD shell. Verified on macOS arm64
   (`scripts/interop/verify-g4-naming.sh`). Not covered: tracking through an OUTWARD shell, face names.
 * Welle T (ADR-0041): persistent names for the inner wall of an INWARD shell (`ShellInnerEdges`, `ShellInnerFaces`,
@@ -1027,7 +1027,8 @@ scan before either lands.
   locally). The `maven-central` job of `release.yml` runs after the GitHub release, gated on secrets and idempotent;
   `ci.yml` stages and verifies the artifacts on every PR. `kstep-cli`, `kstep-viewer` and `kstep-tests` are not
   published.
-* Release v0.7.0 (2026-12-04, pre-release) fixes hidden-surface drawing in PNG output and the viewer (ADR-0105) and raises
+* Release v0.8.0 (2026-12-08, pre-release) adds sweep/loft, cones, spheres, recess, more persistent names, sketch constraints and a drag solver, stored feature histories with a Features panel, face colours in render and import, `--validate` for `render` and `asciidoc`, and EXPRESS `QUERY` and `FUNCTION` in WHERE rules (ADR-0106 to ADR-0127).
+  Release v0.7.0 (2026-12-04, pre-release) fixes hidden-surface drawing in PNG output and the viewer (ADR-0105) and raises
   the Part 21 reader limits (ADR-0104).
   Release v0.6.0 (2026-11-29, pre-release) is the first release that carries native archives (linux-x86-64, macos-aarch64), a Debian
   package, a container image variant with OCCT and the Homebrew/APT/Scoop update paths (ADR-0100 to ADR-0103); the new jobs are exercised for the
@@ -1041,15 +1042,15 @@ scan before either lands.
 
 A native runtime archive for the host platform exists (ADR-0050): macOS arm64 verified locally, Linux x86-64 verified by a CI step on the archive. v0.6.0 is the first release that carries native archives (linux-x86-64, macos-aarch64; unsigned, not notarized), a Debian package (`kstep_0.6.0_amd64.deb`, Ubuntu 26.04 amd64, `Depends` on OCCT 7.9 and OpenJDK 21) and container images (`ghcr.io/kstep-lang/kstep-cli:0.6.0`, JVM-only, amd64 and arm64; `:0.6.0-occt`, amd64, OCCT 7.9 from unmodified Ubuntu packages, LGPL material in `/usr/share/doc/kstep`, ADR-0100 to ADR-0103). The jobs `native`, `deb`, `apt-repo`, `docker-build` and `docker-publish` ran on GitHub for the first time with this release (the `deb` gate failed once on `lintian` errors, was fixed, and the second run passed; `apt-repo` and `homebrew-tap` were skipped because their secrets were not set then; the Maven Central upload ran and the twelve library modules of 0.6.0 are on Maven Central); before that they were verified locally on Apple Silicon only (scripts with self-tests, `actionlint`/`yamllint`, arm64 image natively, amd64 images and the `occt` stage under emulation with stand-in bridges, the `.deb` with real `dpkg-deb`/`lintian` and an emulated installation). Published: GitHub pre-release assets and both image tags on `ghcr.io` (package public; an anonymous pull of both tags was confirmed, and the `-occt` image reports `occt: available 7.9.2` under amd64 emulation). The three channel repositories are public: `kstep-lang/apt` (served at `https://apt.kstep.dev`, installation checked in a clean Ubuntu 26.04 container), `kstep-lang/homebrew-kstep` (formula updated to 0.6.0 by its workflow; `brew install`, `brew test`, `brew linkage` and `brew audit --strict` passed on macOS arm64) and `kstep-lang/scoop-kstep` (manifest updated to 0.6.0 by its workflow, hash equal to the release digest). Not verified: Linux with Linuxbrew, Scoop on Windows (never run there), the automatic repository update after a release (`APT_DISPATCH_TOKEN` and `HOMEBREW_TAP_TOKEN` are set since 2026-11-29 but unproven; the Scoop bucket polls instead). The release `.deb` itself was installed in a clean Ubuntu 26.04 container (amd64, emulated) and reported `occt: available 7.9.2`, then exported and re-imported a boolean-cut part. A STEP export with geometry from the `-occt` image (amd64, emulated) and its re-import were checked once (volume 3000 mm3, 8 faces, no AP242 findings). The wording of the LGPL source offer (`SOURCE-OFFER.txt`) is a first version, not legal advice.
 
-Since ADR-0107 (unreleased) the geometry kernel builds cones, truncated cones and spheres and revolves profiles about an
+Since ADR-0107 (v0.8.0) the geometry kernel builds cones, truncated cones and spheres and revolves profiles about an
 arbitrary line in the profile plane. Verified on macOS arm64 with OCCT 7.9.3; Linux only after the CI run. Full solids
 only; cone and sphere edges have no persistent names.
 
-Since ADR-0108 (unreleased) the geometry kernel sweeps a profile along a planar path and lofts through parallel
+Since ADR-0108 (v0.8.0) the geometry kernel sweeps a profile along a planar path and lofts through parallel
 sections, within documented limits and without persistent edge names. Verified on macOS arm64 with OCCT 7.9.3; Linux
 only after the CI run.
 
-Since ADR-0106 (unreleased) kSTEP Desktop and `kstep-viewer` draw the transparency of STEP part and occurrence colours.
+Since ADR-0106 (v0.8.0) kSTEP Desktop and `kstep-viewer` draw the transparency of STEP part and occurrence colours.
 Not checked by hand in the live window.
 
 Since ADR-0105 (v0.7.0) PNG output and the desktop viewer use a per-pixel depth-buffer rasterizer; SVG output stays
