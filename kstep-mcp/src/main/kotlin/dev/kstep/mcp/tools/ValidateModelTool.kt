@@ -1,12 +1,5 @@
 package dev.kstep.mcp.tools
 
-import dev.kstep.core.ap242.Ap242ModelValidator
-import dev.kstep.express.semantic.SemanticModelException
-import dev.kstep.express.validation.InstanceGraphException
-import dev.kstep.express.validation.UnsupportedInverseException
-import dev.kstep.express.validation.UnsupportedUniqueRuleException
-import dev.kstep.express.validation.UnsupportedWhereExpressionException
-import dev.kstep.express.validation.WhereRuleEvaluationException
 import dev.kstep.mcp.EntityStore
 import dev.kstep.mcp.mcpToolCall
 import dev.kstep.mcp.modelValidationFailedError
@@ -44,28 +37,11 @@ fun registerValidateModelTool(
     ) { _ ->
         mcpToolCall(TOOL_NAME) {
             val snapshot = store.consistentSnapshot()
-            val handles = HashMap<Any, String>()
-            for ((id, entry) in snapshot.entries.sortedBy { it.key }) {
-                handles.putIfAbsent(
-                    IdentityKey(entry.rawValue),
-                    id,
-                )
-            }
+            val handles = handlesOf(snapshot)
             val result =
-                try {
-                    Ap242ModelValidator.validate(snapshot.values.map { it.rawValue })
-                } catch (e: InstanceGraphException) {
-                    return@mcpToolCall modelValidationFailedError(e.message)
-                } catch (e: UnsupportedWhereExpressionException) {
-                    return@mcpToolCall modelValidationFailedError(e.message)
-                } catch (e: WhereRuleEvaluationException) {
-                    return@mcpToolCall modelValidationFailedError(e.message)
-                } catch (e: UnsupportedInverseException) {
-                    return@mcpToolCall modelValidationFailedError(e.message)
-                } catch (e: UnsupportedUniqueRuleException) {
-                    return@mcpToolCall modelValidationFailedError(e.message)
-                } catch (e: SemanticModelException) {
-                    return@mcpToolCall modelValidationFailedError(e.message)
+                when (val verdict = validatePopulation(snapshot.values.map { it.rawValue })) {
+                    is ValidationVerdict.Unavailable -> return@mcpToolCall modelValidationFailedError(verdict.message)
+                    is ValidationVerdict.Checked -> verdict.result
                 }
             val text =
                 buildString {
@@ -77,7 +53,7 @@ fun registerValidateModelTool(
                         },
                     )
                     for (finding in result.findings) {
-                        val handle = handles[IdentityKey(finding.instance)]
+                        val handle = handleOf(handles, finding.instance)
                         for (violation in finding.violations) {
                             append(
                                 "\n- ${handle ?: "(unnamed ${finding.entityName})"}: [${violation.code}] ${violation.message}",
@@ -101,7 +77,7 @@ fun registerValidateModelTool(
                                 for (finding in result.findings) {
                                     add(
                                         buildJsonObject {
-                                            val handle = handles[IdentityKey(finding.instance)]
+                                            val handle = handleOf(handles, finding.instance)
                                             put("id", handle?.let { JsonPrimitive(it) } ?: JsonNull)
                                             put("entityType", finding.entityName)
                                             put(
@@ -142,14 +118,4 @@ fun registerValidateModelTool(
             )
         }
     }
-}
-
-// Identity-keyed wrapper: the generated entities are data classes, so a plain HashMap would merge
-// two structurally equal but distinct instances.
-private class IdentityKey(
-    private val value: Any,
-) {
-    override fun equals(other: Any?): Boolean = other is IdentityKey && other.value === value
-
-    override fun hashCode(): Int = System.identityHashCode(value)
 }

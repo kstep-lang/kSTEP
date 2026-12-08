@@ -7,6 +7,10 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added
+
+* MCP `export_part21` takes an optional boolean `validate_model` (default `false`): the population-level checks of `validate_model` run over the exported roots and everything reachable from them before any Part 21 text is produced; a violation, or a check that cannot be completed, returns a `model_validation_failed` error with the violating handles and no file text. A non-boolean value is rejected. Without the flag nothing changes. The CLI `KSTEP-*` codes are not used (kstep-mcp does not depend on kstep-script). Not covered: kSTEP Desktop MCP tools, `shape(...)` assignments. See ADR-0024 (amended).
+
 == 0.8.0 — 2026-12-08 (pre-release)
 
 Highlights:

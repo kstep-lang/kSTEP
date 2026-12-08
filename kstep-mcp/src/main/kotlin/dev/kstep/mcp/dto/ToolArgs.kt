@@ -134,6 +134,7 @@ data class ExportPart21Args(
     val author: List<String> = emptyList(),
     val organization: List<String> = emptyList(),
     @SerialName("schema_identifiers") val schemaIdentifiers: List<String>? = null,
+    @SerialName("validate_model") val validateModel: Boolean = false,
 )
 
 @Serializable

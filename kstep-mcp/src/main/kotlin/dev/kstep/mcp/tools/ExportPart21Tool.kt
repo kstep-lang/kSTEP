@@ -1,10 +1,13 @@
 package dev.kstep.mcp.tools
 
 import dev.kstep.mcp.EntityStore
+import dev.kstep.mcp.ToolInputException
 import dev.kstep.mcp.UnknownReference
 import dev.kstep.mcp.dto.ExportPart21Args
+import dev.kstep.mcp.exportBlockedByValidationError
 import dev.kstep.mcp.exportFailedError
 import dev.kstep.mcp.mcpToolCall
+import dev.kstep.mcp.modelValidationFailedError
 import dev.kstep.mcp.requireBoundedList
 import dev.kstep.mcp.requireBoundedString
 import dev.kstep.mcp.unknownReferenceError
@@ -20,6 +23,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
@@ -57,6 +61,7 @@ private val INPUT_SCHEMA =
                     put("type", "array")
                     putJsonObject("items") { put("type", "string") }
                 }
+                putJsonObject("validate_model") { put("type", "boolean") }
             },
         required = listOf("root_ids", "file_name", "timestamp"),
     )
@@ -75,11 +80,23 @@ fun registerExportPart21Tool(
                 "omitted. An unknown root id returns a structured unknown_reference error (every bad root is " +
                 "collected, not just the first). A non-ASCII/control character anywhere in a referenced " +
                 "entity's string fields — legal at build time, not at export time — returns a structured " +
-                "export_failed error.",
+                "export_failed error. Optional validate_model (boolean, default false): when true, the " +
+                "population-level constraints (same checks as validate_model) are evaluated over the " +
+                "exported roots and everything reachable from them first; any violation, or a check that " +
+                "cannot be completed, returns a model_validation_failed error and NO Part 21 text. " +
+                "Without the flag the export is not validated.",
         inputSchema = INPUT_SCHEMA,
     ) { request ->
         mcpToolCall(TOOL_NAME) {
-            val args = Json.decodeFromJsonElement<ExportPart21Args>(request.arguments ?: JsonObject(emptyMap()))
+            val rawArguments = request.arguments ?: JsonObject(emptyMap())
+            // kotlinx-serialization's Boolean decoding accepts the quoted string "true"; a flag that gates a
+            // safety check must be a genuine JSON boolean, never silently reinterpreted.
+            rawArguments["validate_model"]?.let { flag ->
+                if (flag !is JsonPrimitive || flag.isString || flag.booleanOrNull == null) {
+                    throw ToolInputException("validate_model must be a JSON boolean")
+                }
+            }
+            val args = Json.decodeFromJsonElement<ExportPart21Args>(rawArguments)
             requireBoundedList("root_ids", args.rootIds)
             requireBoundedString("file_name", args.fileName)
             requireBoundedString("timestamp", args.timestamp)
@@ -92,10 +109,13 @@ fun registerExportPart21Tool(
             args.schemaIdentifiers?.let { requireBoundedList("schema_identifiers", it) }
             args.schemaIdentifiers?.forEach { requireBoundedString("schema_identifiers[]", it) }
 
+            // One snapshot for resolution, validation and export: no check-then-write gap under
+            // concurrent tool calls.
+            val snapshot = store.consistentSnapshot()
             val roots = mutableListOf<Any>()
             val unknownRefs = mutableListOf<UnknownReference>()
             for (rootId in args.rootIds) {
-                val entry = store.get(rootId)
+                val entry = snapshot[rootId]
                 if (entry == null) {
                     unknownRefs += UnknownReference("root_ids", rootId, null)
                 } else {
@@ -103,6 +123,26 @@ fun registerExportPart21Tool(
                 }
             }
             if (unknownRefs.isNotEmpty()) return@mcpToolCall unknownReferenceError(unknownRefs)
+
+            if (args.validateModel) {
+                when (val verdict = validatePopulation(roots)) {
+                    is ValidationVerdict.Unavailable -> return@mcpToolCall modelValidationFailedError(verdict.message)
+                    is ValidationVerdict.Checked -> {
+                        val result = verdict.result
+                        if (!result.isValid) {
+                            val handles = handlesOf(snapshot)
+                            val lines =
+                                result.findings.flatMap { finding ->
+                                    val handle =
+                                        handleOf(handles, finding.instance)
+                                            ?: "(unnamed ${finding.entityName})"
+                                    finding.violations.map { "$handle: [${it.code}] ${it.message}" }
+                                }
+                            return@mcpToolCall exportBlockedByValidationError(lines, result.instanceCount)
+                        }
+                    }
+                }
+            }
 
             val header =
                 Part21Header(

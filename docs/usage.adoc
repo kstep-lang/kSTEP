@@ -253,6 +253,12 @@ println(invalid.structuredContent)
 // ]}
 ----
 
+`export_part21` takes an optional boolean `validate_model` (wave K1, default `false`). With `true` the
+population-level checks of the `validate_model` tool run over the exported roots and everything reachable
+from them; on a violation (or a check that cannot be completed) the call returns an `isError` result with
+`errorKind` `model_validation_failed` and no Part 21 text. Without the flag the export is not validated.
+The `KSTEP-*` CLI codes are not used there, and the kSTEP Desktop MCP tools do not validate yet (ADR-0024).
+
 To run the server for real, `kstep-cli` wraps this directly (M2 Welle 3):
 
 [source,shell]

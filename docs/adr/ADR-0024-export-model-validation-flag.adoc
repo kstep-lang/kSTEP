@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle E). Amended by kSTEP wave I1 (`kstep render --validate`, `kstep asciidoc --validate`, see below). Amends ADR-0022 and ADR-0023: both left the population-level
+Accepted, implemented (kSTEP Welle E). Amended by kSTEP wave I1 (`kstep render --validate`, `kstep asciidoc --validate`, see below) and by wave K1 (MCP `export_part21`, see below). Amends ADR-0022 and ADR-0023: both left the population-level
 checks (`Ap242ModelValidator`) without a CLI entry point on the export path. This ADR adds one, opt-in.
 
 == Context
@@ -84,7 +84,27 @@ No new decision, the same opt-in check on two more entry points.
 * *Asciidoc.* `AsciidocOptions.validateModel`; a violation is a block failure that always aborts, also
   with `--on-error card` (a card must not stand in for the diagram of an invalid model). Single-file
   mode writes nothing; tree mode may already have written earlier files, as for any failure.
-* Not covered: `shape(...)` assignments; MCP `render` tools and kSTEP Desktop do not set the flag.
+* Not covered: `shape(...)` assignments; kSTEP Desktop (its MCP tools `kstep_desktop_run`, `kstep_desktop_export`,
+  `kstep_desktop_screenshot`, `kstep_desktop_save`) does not set the flag. `kstep-mcp` has no render tools and no
+  script evaluation; the earlier wording "MCP render tools" referred to the Desktop tools.
+
+== MCP `export_part21` (wave K1)
+
+* *Parameter.* `export_part21` takes an optional boolean `validate_model` (default `false`, not in `required`).
+  A non-boolean value, including the string `"true"`, is a malformed-input error; it is never reinterpreted.
+  Without the flag the response is unchanged.
+* *Population.* The check runs over the export roots (`root_ids`) and everything reachable from them, not over the
+  whole store, so unrelated entities in the session cannot block an export. Consequence: `USEDIN` rules see only
+  the referrers inside that graph, so the verdict can differ from `validate_model` over the whole store (an
+  `application_context` referred to only from outside the roots is reported).
+* *Order, fail closed.* Arguments, roots, validation, then `Part21Writer`. A violation or an `Unavailable` check
+  (limit, unsupported rule, evaluation or schema error) returns `isError` with no Part 21 text. The store is
+  snapshotted once and used for resolution, validation and export.
+* *Codes.* The MCP result uses the existing `errorKind` `model_validation_failed` (with `valid=false`, `violations`
+  and the store handle for a violating entity) and the per-violation codes of `Ap242ModelValidator`. The CLI codes
+  `KSTEP-S-005` and the other `KSTEP-*` codes exist only in `kstep-script`/the CLI; `kstep-mcp` does not depend on
+  that module, so they are not reproduced here. This deviates from "same codes as the CLI" on purpose.
+* *Shared code.* `validate_model` and `export_part21` share one helper (`validatePopulation`).
 
 == Alternatives considered
 

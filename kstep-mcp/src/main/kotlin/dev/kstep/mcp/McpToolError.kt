@@ -6,11 +6,13 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 const val MAX_STRING_FIELD_LENGTH = 4096
 const val MAX_LIST_ITEMS = 64
@@ -415,6 +417,38 @@ fun modelValidationFailedError(message: String?): CallToolResult {
             buildJsonObject {
                 put("errorKind", "model_validation_failed")
                 put("message", sanitized)
+            },
+    )
+}
+
+/**
+ * `export_part21` with `validate_model=true` found population-level violations in the export roots. The
+ * Part-21 text is deliberately absent (fail closed). Shares errorKind `model_validation_failed` with
+ * [modelValidationFailedError]; the structured `valid=false` and `findings` tell the two apart.
+ */
+fun exportBlockedByValidationError(
+    rawFindingLines: List<String>,
+    instanceCount: Int,
+): CallToolResult {
+    val findingLines = rawFindingLines.map { sanitizeMessage(it) }
+    return CallToolResult(
+        content =
+            listOf(
+                TextContent(
+                    text =
+                        "Export refused: ${findingLines.size} population-level violation(s) in the exported " +
+                            "model (validate_model=true); no Part 21 text produced:\n" +
+                            findingLines.joinToString("\n") { "- $it" },
+                ),
+            ),
+        isError = true,
+        structuredContent =
+            buildJsonObject {
+                put("errorKind", "model_validation_failed")
+                put("valid", false)
+                put("instanceCount", instanceCount)
+                put("violationCount", findingLines.size)
+                putJsonArray("violations") { findingLines.forEach { add(JsonPrimitive(it)) } }
             },
     )
 }

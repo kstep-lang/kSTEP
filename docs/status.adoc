@@ -450,7 +450,9 @@ See xref:roadmap.adoc#roadmap[Roadmap] for the full divergence inventory and wha
   `build_product_definition_formation`, `build_product_definition`,
   `build_next_assembly_usage_occurrence`, `build_approval`,
   `export_part21`, `list_entities`, `get_entity` (Semantic core Welle C adds
-  `validate_model`). Because every MCP
+  `validate_model`; wave K1: `export_part21` takes an optional `validate_model`
+  flag, off by default, over the export roots; the kSTEP Desktop MCP tools do not
+  validate yet). Because every MCP
   tool call is stateless (JSON in, JSON out) but five of the six V1
   builders take entity-typed Kotlin references
   (`ProductDefinitionFormation.ofProduct: Product`, etc.), `kstep-mcp`
