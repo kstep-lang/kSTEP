@@ -278,7 +278,9 @@ class PlaneGcsSketchDragTest :
         "sketch solve fails predictably when the native bridge is unavailable".config(enabled = !available) {
             shouldThrow<SketchSolverUnavailableException> {
                 val (s, _) = circleSlider()
-                s.solve()
+                // The sketch is under-constrained on purpose: the solver itself must report the
+                // missing bridge, not the up-front degrees-of-freedom check.
+                s.solve(requireFullyConstrained = false)
             }
         }
     })
