@@ -142,7 +142,7 @@ this writing:
   `IndeterminateDerivedValueException` instead of answering `null`.
   NAUO's `product_definition_occurrence_id` is a nullable getter (an `as?`
   chain over the SELECT). The schema functions are a fixed registry of
-  intrinsics, not a function interpreter. *Rules:* WHERE rules inherited from
+  intrinsics (user-declared pure FUNCTIONs are interpreted only in WHERE rules, behind an opt-in library, ADR-0127). *Rules:* WHERE rules inherited from
   supertypes are now evaluated (`product_definition_usage.WR1` on NAUO);
   the five `USEDIN` rules are real now (the three attribute roles are
   modelled); `UNIQUE` is evaluated on population level (`KSTEP-U-001`,
@@ -230,7 +230,7 @@ this writing:
   `Map<String, WhereRuleValue>`; `WhereRuleValidator` ties both
   together into a `(entityName, rules, attributeValues) ->
   List<WhereRuleViolation>` API. Anything outside the supported subset
-  (other function calls, `SIZEOF()`/`USEDIN()` except in the opt-in
+  (other function calls except the opt-in user FUNCTIONs of ADR-0127, `SIZEOF()`/`USEDIN()` except in the opt-in
   `SIZEOF(USEDIN(SELF, '<role>'))` form of Semantic core Welle C,
   aggregate/set operations, `QUERY` other than the ADR-0126 form, arithmetic operators, the tri-state
   `LOGICAL` type, ...) raises a structured `UnsupportedWhereExpressionException`
@@ -745,7 +745,15 @@ scan before either lands.
   scope). An `Unset` element read by the condition is an evaluation error (no three-valued logic). A budget of
   1,000,000 element iterations per evaluation bounds nested queries. No vendored rule uses QUERY yet (`git grep` over
   the three `.exp` files finds none), so this wave makes no existing rule evaluable. Not covered: `v.attr` navigation,
-  `TYPEOF`/`IN`, ARRAY sources, aggregate initialisers as source, user-defined functions (J2), DERIVE.
+  `TYPEOF`/`IN`, ARRAY sources, aggregate initialisers as source, DERIVE (user-defined functions: see J2).
+* Welle J2 (ADR-0127, unreleased): user-declared EXPRESS FUNCTIONs in WHERE rules. `SchemaFunctionLibrary` (from `ExpressSchema.functions`)
+  is the opt-in (`BuildOptions.functions`; `WhereRuleValidator` overloads, `prepareForInstanceGraph`, `SchemaRulePreparer.prepareAll`;
+  DERIVE and codegen never). Subset: INTEGER/REAL/NUMBER/STRING/BOOLEAN and unbounded LIST/SET/BAG/AGGREGATE OF those; LOCALs;
+  RETURN, IF/ELSE, assignment, BEGIN/END; calls (also recursive), TRUE/FALSE, QUERY over a parameter. Lexical scoping (no SELF, no
+  attributes in a body). A function outside the subset fails the rule when it is built, naming the call chain; budgets (call depth 32,
+  100,000 steps, total nesting 512) end in `WhereRuleEvaluationException`, never a verdict. The AP242 intrinsics keep precedence.
+  No vendored schema declares or calls a user function (spike over the three `.exp` files), so no existing rule becomes
+  evaluable. Not covered: PROCEDURE, REPEAT, CASE, ALIAS, arithmetic, LOGICAL, named TYPE parameters, wiring of kstep-core.
 * Welle H2 (ADR-0122, unreleased): validity of the draft of planar faces. A matrix of 73 cases (thin walls, box frustums with
   exact volumes, fillet neighbours, direction reversal, angle limits, concave and convex walls, stacked drafts, thicken as a
   measurement) runs each case in its own child JVM (`OcctDraftValidityMatrixTest`); a C++ spike (`--spike-h2`) adds OCCT's

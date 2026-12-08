@@ -7,9 +7,10 @@ package dev.kstep.express.validation
  * [WhereRuleExpressionBuilder.BuildOptions.allowInstanceGraphFunctions] is set — the
  * instance-graph form `SIZEOF(USEDIN(SELF, '<role>'))` (ADR-0022) — plus, behind their own opt-in
  * options, multi-hop `SELF\a.x\b.y` chains and the fixed AP242 schema-function intrinsics (ADR-0023). This is deliberately not a
- * general EXPRESS expression AST: constructs outside this subset (other built-in/user-defined
- * function calls, aggregate/set operations, ...) never reach this type — `QUERY` only with the opt-in
- * [WhereRuleExpressionBuilder.BuildOptions.allowQuery] (ADR-0126) —
+ * general EXPRESS expression AST: constructs outside this subset (other built-in functions,
+ * aggregate/set operations, ...) never reach this type — `QUERY` only with the opt-in
+ * [WhereRuleExpressionBuilder.BuildOptions.allowQuery] (ADR-0126), calls of user-declared schema
+ * `FUNCTION`s only with [WhereRuleExpressionBuilder.BuildOptions.functions] (ADR-0127) —
  * [WhereRuleExpressionBuilder] throws [UnsupportedWhereExpressionException] for them instead of
  * modeling them.
  */
@@ -130,6 +131,35 @@ sealed interface WhereRuleExpression {
         val specificRelation: String,
     ) : WhereRuleExpression
 
+    /**
+     * A call of a user-declared schema `FUNCTION` (ADR-0127); only with
+     * [WhereRuleExpressionBuilder.BuildOptions.functions]. [name] is the function name as written.
+     * Identity-free on purpose: equality and hashing look at [name] and [arguments] only, never at the
+     * (possibly recursive) function body.
+     */
+    class FunctionCall internal constructor(
+        internal val function: UserFunction,
+        val name: String,
+        val arguments: List<WhereRuleExpression>,
+    ) : WhereRuleExpression {
+        override fun equals(other: Any?): Boolean =
+            other is FunctionCall && other.name == name && other.arguments == arguments
+
+        override fun hashCode(): Int = 31 * name.hashCode() + arguments.hashCode()
+
+        override fun toString(): String = "FunctionCall($name, $arguments)"
+    }
+
+    /** A parameter or `LOCAL` variable of the enclosing `FUNCTION` ([name] lower-case); only inside function bodies. */
+    data class LocalRef(
+        val name: String,
+    ) : WhereRuleExpression
+
+    /** `TRUE` / `FALSE` — only with [WhereRuleExpressionBuilder.BuildOptions.functions] (`UNKNOWN` stays unsupported). */
+    data class BooleanLiteral(
+        val value: Boolean,
+    ) : WhereRuleExpression
+
     data class StringLiteral(
         val value: String,
     ) : WhereRuleExpression
@@ -181,6 +211,9 @@ private fun WhereRuleExpression.requiresInstanceGraph(depth: Int): Boolean {
         is WhereRuleExpression.SizeOf -> operand.requiresInstanceGraph(depth + 1)
         is WhereRuleExpression.Query ->
             source.requiresInstanceGraph(depth + 1) || condition.requiresInstanceGraph(depth + 1)
+        is WhereRuleExpression.FunctionCall -> arguments.any { it.requiresInstanceGraph(depth + 1) }
+        is WhereRuleExpression.LocalRef,
+        is WhereRuleExpression.BooleanLiteral,
         is WhereRuleExpression.VariableRef,
         is WhereRuleExpression.SelfAttribute,
         is WhereRuleExpression.QualifiedSelfAttribute,

@@ -49,12 +49,32 @@ object WhereRuleExpressionBuilder {
         val schemaFunctionIntrinsics: SchemaFunctionIntrinsicSet = SchemaFunctionIntrinsicSet.NONE,
         /** Recognise `QUERY(variable <* source | condition)` over `SELF.attr`, an outer QUERY variable or `USEDIN` (ADR-0126). */
         val allowQuery: Boolean = false,
+        /**
+         * Recognise calls of the user-declared `FUNCTION`s of this library, and `TRUE`/`FALSE` (ADR-0127).
+         * Only [WhereRuleValidator] and [SchemaRulePreparer] pass one; DERIVE initializers never do.
+         */
+        val functions: SchemaFunctionLibrary? = null,
     )
 
     fun build(
         tree: ExpressParser.ExpressionContext,
         options: BuildOptions = BuildOptions(),
-    ): WhereRuleExpression = Walker(options).buildExpression(tree, 0)
+    ): WhereRuleExpression {
+        val calls = LinkedHashSet<UserFunction>()
+        val result = Walker(options, emptyList(), null, calls).buildExpression(tree, 0)
+        // Fail while preparing, never half-way through an evaluation: every function the expression can
+        // reach, directly or transitively, must be inside the supported FUNCTION subset.
+        if (calls.isNotEmpty()) options.functions?.requireCompiled(calls)
+        return result
+    }
+
+    /** Builds one expression of a function body in lexical [scope]; the callees are collected into [calls]. */
+    internal fun buildFunctionExpression(
+        tree: ExpressParser.ExpressionContext,
+        options: BuildOptions,
+        scope: FunctionScope,
+        calls: MutableSet<UserFunction>,
+    ): WhereRuleExpression = Walker(options, emptyList(), scope, calls).buildExpression(tree, 0)
 
     private fun checkDepth(depth: Int) {
         if (depth > MAX_EXPRESSION_NESTING_DEPTH) {
@@ -63,6 +83,10 @@ object WhereRuleExpressionBuilder {
             )
         }
     }
+
+    private const val MAX_LISTED_FUNCTIONS = 10
+
+    private fun unsupported2(message: String): Nothing = throw UnsupportedWhereExpressionException(message)
 
     private fun unsupported(construct: String): Nothing =
         throw UnsupportedWhereExpressionException(
@@ -75,6 +99,10 @@ object WhereRuleExpressionBuilder {
         private val options: BuildOptions,
         // Lower-case names of the enclosing QUERY variables, outermost first; the innermost binding wins.
         private val scope: List<String> = emptyList(),
+        // Non-null while building a FUNCTION body (ADR-0127): lexical scoping, no SELF, no attributes.
+        private val function: FunctionScope? = null,
+        // The user functions called by the expression being built (shared by all walkers of one build).
+        private val calls: MutableSet<UserFunction> = LinkedHashSet(),
     ) {
         // expression : simpleExpression (relOpExtended simpleExpression)? — the grammar permits
         // at most one comparison per `expression`; `a > 0 AND b < 1` is not legal EXPRESS without
@@ -185,18 +213,83 @@ object WhereRuleExpressionBuilder {
             ctx.simpleFactorExpression()?.let { return buildSimpleFactorExpression(it, depth + 1) }
             ctx.simpleFactorUnaryExpression()?.let { return buildUnary(it, depth + 1) }
             if (ctx.aggregateInitializer() != null) unsupported("aggregate initializer '[...]'")
-            ctx.entityConstructor()?.let { constructor ->
-                if (options.schemaFunctionIntrinsics == SchemaFunctionIntrinsicSet.AP242) {
-                    return buildSchemaFunction(constructor)
-                }
-                unsupported("function call or entity constructor '${ctx.text}'")
-            }
+            ctx.entityConstructor()?.let { constructor -> return buildConstructorOrCall(constructor, depth + 1) }
             if (ctx.interval() != null) unsupported("interval expression '{...}'")
             ctx.queryExpression()?.let {
                 if (options.allowQuery) return buildQuery(it, depth + 1)
                 unsupported("QUERY expression")
             }
             error("simpleFactor matched none of its seven alternatives — grammar/generated-code mismatch")
+        }
+
+        // `name(args)` parses as entityConstructor. Precedence (ADR-0127): a fixed AP242 intrinsic always wins
+        // (a schema declaration of the same name is never executed in its place), then a user function of the
+        // library, then the unchanged messages.
+        private fun buildConstructorOrCall(
+            constructor: ExpressParser.EntityConstructorContext,
+            depth: Int,
+        ): WhereRuleExpression {
+            val intrinsics = options.schemaFunctionIntrinsics == SchemaFunctionIntrinsicSet.AP242
+            val name = constructor.entityRef().text
+            if (intrinsics && name.lowercase() in SchemaFunctionIntrinsics.ALL_NAMES) {
+                return buildSchemaFunction(constructor)
+            }
+            val library = options.functions
+            if (library != null) {
+                library
+                    .signature(
+                        name,
+                    )?.let { return buildUserCall(it, name, constructor.expression(), constructor.text, depth) }
+                unsupported(
+                    "call of undeclared function '${clipForMessage(constructor.text)}' (declared functions: " +
+                        declaredFunctions(
+                            library,
+                        ) + (if (intrinsics) "; schema functions: ${intrinsicNames()}" else "") +
+                        ")",
+                )
+            }
+            if (intrinsics) return buildSchemaFunction(constructor)
+            unsupported("function call or entity constructor '${constructor.text}'")
+        }
+
+        private fun intrinsicNames(): String = SchemaFunctionIntrinsics.ALL_NAMES.sorted().joinToString()
+
+        private fun declaredFunctions(library: SchemaFunctionLibrary): String {
+            val names = library.functionNames.sorted()
+            val shown = names.take(MAX_LISTED_FUNCTIONS).joinToString { clipForMessage(it, 60) }
+            return when {
+                names.isEmpty() -> "none"
+                names.size > MAX_LISTED_FUNCTIONS -> "$shown, ... (${names.size} in total)"
+                else -> shown
+            }
+        }
+
+        // A call of a user FUNCTION: arity is checked statically, the arguments are built in the *current*
+        // scope (a QUERY variable bound to a primitive may be passed), the callee is only recorded here —
+        // its body is compiled afterwards by requireCompiled (no recursion over the call graph).
+        private fun buildUserCall(
+            callee: UserFunction,
+            name: String,
+            arguments: List<ExpressParser.ExpressionContext>,
+            text: String,
+            depth: Int,
+        ): WhereRuleExpression {
+            checkDepth(depth)
+            callee.failure?.let {
+                unsupported2(
+                    "function '${clipForMessage(callee.name)}' (line ${callee.sourceLine}) is outside the " +
+                        "supported FUNCTION subset: ${clipForMessage(it, 400)}",
+                )
+            }
+            if (arguments.size != callee.parameters.size) {
+                unsupported2(
+                    "function '${clipForMessage(callee.name)}' expects ${callee.parameters.size} arguments " +
+                        "but got ${arguments.size} ('${clipForMessage(text)}')",
+                )
+            }
+            val built = arguments.map { buildExpression(it, depth + 1) }
+            calls += callee
+            return WhereRuleExpression.FunctionCall(callee, name.lowercase(), built)
         }
 
         // enumerationReference : (typeRef '.')? enumerationRef — empirically verified (see
@@ -222,7 +315,16 @@ object WhereRuleExpressionBuilder {
         // (case-insensitively, shadowing a same-named attribute), else a SELF attribute (ADR-0126).
         private fun attributeOrVariable(name: String): WhereRuleExpression {
             val key = name.lowercase()
-            return if (key in scope) WhereRuleExpression.VariableRef(key) else WhereRuleExpression.SelfAttribute(name)
+            if (key in scope) return WhereRuleExpression.VariableRef(key)
+            if (function != null) {
+                if (key in function.names) return WhereRuleExpression.LocalRef(key)
+                unsupported2(
+                    "unknown identifier '${clipForMessage(name)}' in FUNCTION ${clipForMessage(function.owner)} " +
+                        "(a body sees only its parameters, LOCALs and QUERY variables; no SELF attributes, " +
+                        "no caller scope) (outside the supported FUNCTION subset, ADR-0127)",
+                )
+            }
+            return WhereRuleExpression.SelfAttribute(name)
         }
 
         private fun rejectVariableNavigation(
@@ -249,6 +351,7 @@ object WhereRuleExpressionBuilder {
             val sourceAllowed =
                 source is WhereRuleExpression.SelfAttribute ||
                     source is WhereRuleExpression.VariableRef ||
+                    source is WhereRuleExpression.LocalRef ||
                     source is WhereRuleExpression.UsedIn
             if (!sourceAllowed) {
                 unsupported(
@@ -257,7 +360,7 @@ object WhereRuleExpressionBuilder {
                 )
             }
             val condition =
-                Walker(options, scope + variable)
+                Walker(options, scope + variable, function, calls)
                     .buildExpression(ctx.logicalExpression().expression(), depth + 1)
             return WhereRuleExpression.Query(variable, source, condition)
         }
@@ -372,6 +475,12 @@ object WhereRuleExpressionBuilder {
         ): WhereRuleExpression {
             val builtIn = ctx.builtInFunction()
             val params = ctx.actualParameterList()?.parameter() ?: emptyList()
+            if (function != null && builtIn != null && (builtIn.EXISTS() != null || builtIn.USEDIN() != null)) {
+                unsupported2(
+                    "'${clipForMessage(ctx.text)}' in a FUNCTION body (EXISTS and USEDIN need entity attributes " +
+                        "or an instance graph) (outside the supported FUNCTION subset, ADR-0127)",
+                )
+            }
             if (builtIn != null && builtIn.EXISTS() != null && params.size == 1) {
                 val argument = buildExpression(params[0].expression(), depth + 1)
                 if (argument is WhereRuleExpression.VariableRef) {
@@ -415,6 +524,11 @@ object WhereRuleExpressionBuilder {
                     return WhereRuleExpression.UsedIn(WhereRuleExpression.SelfInstance, role)
                 }
             }
+            val functionRef = ctx.functionRef()
+            val callee = if (functionRef != null) options.functions?.signature(functionRef.text) else null
+            if (functionRef != null && callee != null) {
+                return buildUserCall(callee, functionRef.text, params.map { it.expression() }, ctx.text, depth + 1)
+            }
             unsupported(
                 "function call '${ctx.text}' (only EXISTS(<attribute>)" +
                     (if (options.allowInstanceGraphFunctions) " and SIZEOF(USEDIN(SELF, '<role>'))" else "") +
@@ -456,7 +570,12 @@ object WhereRuleExpressionBuilder {
                     ?: unsupported("'${ctx.text}': second argument is not an aggregate initializer; expected $form")
             val relatives =
                 elements.singleOrNull()?.takeIf { it.repetition() == null }?.expression()?.let {
-                    Walker(options.copy(allowGroupQualifiedSelf = true)).buildExpression(it, 0)
+                    Walker(
+                        options.copy(allowGroupQualifiedSelf = true),
+                        emptyList(),
+                        null,
+                        calls,
+                    ).buildExpression(it, 0)
                 }
             val expected =
                 relatives as? WhereRuleExpression.QualifiedSelfAttribute
@@ -533,6 +652,12 @@ object WhereRuleExpressionBuilder {
         ): WhereRuleExpression {
             val builtIn = ctx.builtInConstant()
             if (builtIn != null && builtIn.SELF() != null) {
+                if (function != null) {
+                    unsupported2(
+                        "SELF inside FUNCTION ${clipForMessage(function.owner)} (a body has no entity instance) " +
+                            "(outside the supported FUNCTION subset, ADR-0127)",
+                    )
+                }
                 buildChainOrNull(qualifiers)?.let { return it }
                 val first = qualifiers.getOrNull(0)
                 val second = qualifiers.getOrNull(1)
@@ -611,7 +736,17 @@ object WhereRuleExpressionBuilder {
             ctx.IntegerLiteral()?.let { return WhereRuleExpression.IntegerLiteral(it.text.toLong()) }
             ctx.RealLiteral()?.let { return WhereRuleExpression.RealLiteral(it.text.toDouble()) }
             ctx.stringLiteral()?.let { return buildStringLiteral(it) }
-            ctx.logicalLiteral()?.let { unsupported("logical literal '${it.text}' (TRUE/FALSE/UNKNOWN)") }
+            ctx.logicalLiteral()?.let {
+                if (options.functions != null && it.UNKNOWN() == null) {
+                    return WhereRuleExpression.BooleanLiteral(it.TRUE() != null)
+                }
+                if (options.functions !=
+                    null
+                ) {
+                    unsupported("logical literal 'UNKNOWN' (three-valued logic is not modelled)")
+                }
+                unsupported("logical literal '${it.text}' (TRUE/FALSE/UNKNOWN)")
+            }
             ctx.BinaryLiteral()?.let { unsupported("binary literal '${it.text}'") }
             error("literal matched none of its five alternatives — grammar/generated-code mismatch")
         }

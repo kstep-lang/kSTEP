@@ -164,8 +164,9 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
 * The inherited `product_definition_usage.UR1` is enforced on population level
   only (it cannot fire in MCP, where usage ids are unique per store).
 * `QUERY` is supported in WHERE rules over LIST/SET/BAG sources (Welle J1, ADR-0126; no
-  vendored rule uses it yet); general EXPRESS functions are unsupported (next: J2) -- only the four fixed
-  schema-function intrinsics exist; there is no generic Part 21 writer (the
+  vendored rule uses it yet); pure user-declared FUNCTIONs from the loaded schema text are evaluated in WHERE rules
+  (Welle J2, ADR-0127: parameters, locals, IF/ELSE, assignment, RETURN; no arithmetic, REPEAT or PROCEDURE; no
+  vendored schema declares one); the four AP242 schema functions remain fixed intrinsics; there is no generic Part 21 writer (the
   hand-mapped V1 writer does not emit `*` for derived positions); `RENAMED`
   redeclarations and EXPRESS three-valued logic are not modelled.
 * The acyclic walk is bounded (ancestor depth 256, 100 000 visited

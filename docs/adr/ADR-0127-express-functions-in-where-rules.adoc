@@ -1,0 +1,104 @@
+= ADR-0127: User-declared EXPRESS `FUNCTION`s in WHERE-rule evaluation
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave J2). Extends ADR-0020 to ADR-0023 (the WHERE-rule expression subset and its
+evaluator) and ADR-0126 (`QUERY`). Supersedes the "not covered: user-defined functions" notes of those records for
+the subset described here.
+
+== Context
+
+Until this wave a call `f(x)` in a WHERE rule was unsupported unless `f` was one of the four fixed AP242 schema
+functions kSTEP implements natively (ADR-0023). `ExpressSemanticModelBuilder` already captures every `FUNCTION`
+declaration of a schema as `ExpressFunction(name, rawText, sourceLine)`, but nothing interpreted the text.
+
+=== Spike findings
+
+The spike is reproducible with `git ls-files '*.exp'` (exactly three files) followed by
+`grep -n -i -E 'FUNCTION|PROCEDURE|END_FUNCTION'` and a call-shape grep (`[a-z_]+ ?\(`) over them.
+
+* `kstep-express/src/main/resources/dev/kstep/express/codegen/ap242-v1-entities.exp` (263 lines) has *no*
+  `FUNCTION` or `PROCEDURE` declaration; "FUNCTION" only occurs in header comments. It *calls* schema functions:
+  `get_description_value(SELF)` and `get_id_value(SELF)` (DERIVE), `get_name_value(SELF)` (DERIVE), and
+  `acyclic_product_definition_relationship(SELF, [...], '...')` (WR1). Those are the four ADR-0023 intrinsics; their
+  bodies are not vendored. Otherwise only the built-ins `EXISTS`, `SIZEOF` and `USEDIN` occur.
+* Rules whose text is not in the repository and which therefore stay absent and unsupported (no text is invented):
+  the DERIVE `descendant_occurrences` of `product_definition_occurrence` (it calls `get_descendant_occurrences`), and
+  WR1 and WR3 of `product_definition_occurrence`.
+* `kstep-tests/src/test/resources/ap242-subset.exp` (57 lines) has no `FUNCTION` declaration and no function call.
+* `kstep-tests/src/test/express/derive-codegen-fixture.exp` (48 lines) has no `FUNCTION` declaration; its only
+  built-in is `EXISTS`.
+
+Conclusions:
+
+. No vendored WHERE or DERIVE rule calls a non-intrinsic function whose body is in the repository, so this wave
+  makes no existing rule newly evaluable. Its value is the capability for schemas supplied by users or vendored
+  later (the same situation as ADR-0126).
+. The intrinsics stay intrinsics. A schema `FUNCTION` with an intrinsic's name is never executed in their place.
+. DERIVE parity needs no codegen change: DERIVE and code generation stay unchanged (they never receive a function
+  library) and `DerivedAttributeRuntimeParityTest` stays green.
+. No `REPEAT` is needed, because no function body exists in the repository.
+
+== Decision
+
+. *Opt-in through a library.* `SchemaFunctionLibrary` (`fromSchema(schema)` / `fromFunctions(list)`) is the only way
+  to switch function calls on: `BuildOptions.functions`. Only `WhereRuleValidator` (the plain overload with a library
+  parameter, the graph overloads with an optional `functions` parameter, `prepareForInstanceGraph`) and
+  `SchemaRulePreparer.prepareAll` accept one; DERIVE never does. Without a library the builder behaves
+  byte-for-byte as before. `kstep-core` (`Ap242V1SchemaContext`) is *not* wired: the V1 excerpt declares no function,
+  so wiring would be a no-op today.
+. *Supported subset.* Parameters and results of type `INTEGER`, `REAL` (no precision), `NUMBER`, `STRING` (no width),
+  `BOOLEAN`, and unbounded `LIST`/`SET`/`BAG`/`AGGREGATE OF` one of those. `LOCAL` variables of the same types with an
+  optional initializer (`?` when absent). Statements: `RETURN (expr);`, `IF ... THEN ... [ELSE ...] END_IF;`,
+  `local := expr;`, `BEGIN ... END;` and the null statement. Expressions are the existing WHERE subset plus
+  parameter/local references, calls of other (or the same) user functions, `TRUE`/`FALSE`, `QUERY` over a
+  parameter/local aggregate and `SIZEOF(QUERY(...))`. `INTEGER` is accepted for a `REAL` or `NUMBER` parameter.
+. *Lexical scoping.* A body sees only its parameters, its `LOCAL`s and its own `QUERY` variables. It has no `SELF`,
+  no attributes and no caller `QUERY` variables; an unknown identifier is an unsupported-construct error at build
+  time, never a silent attribute lookup. In a WHERE rule, a parameter or `LOCAL` shadows nothing there; a function
+  name is only a call when followed by `(`, a bare name stays an attribute.
+. *Precedence.* An AP242 intrinsic name always wins (with `SchemaFunctionIntrinsicSet.AP242`); otherwise a declared
+  function of the library; otherwise the unchanged unsupported message (which lists up to ten declared functions).
+. *Static checks at build time.* Arity is checked when the rule is built. The compiler resolves bodies with an
+  explicit worklist (no recursion over the call graph, so `f -> f` and `f -> g -> f` cannot loop) and the builder
+  calls `requireCompiled` on every function a rule reaches, transitively. A function outside the subset makes the rule
+  fail with `UnsupportedWhereExpressionException` *when it is built or prepared*, naming the call chain; a rule is
+  never half-evaluated. A function that is never called is harmless, so a schema full of complex functions still
+  loads.
+. *Errors at evaluation time.* Argument, return and assignment type mismatches, an unassigned local read, a
+  non-boolean `IF` condition, a missing `RETURN` and an `Unset` argument are `WhereRuleEvaluationException`.
+  kSTEP has no three-valued logic: reading `?` is an error, as in ADR-0126.
+. *Budgets (never a verdict).* Call depth 32 (`FunctionEvaluationLimits.maxCallDepth`, hard cap 64), executed
+  statements 100,000 per evaluation (`maxSteps`, hard cap 1,000,000), and a total evaluation nesting of 512 that
+  includes call bodies (it replaces the former evaluation constant of 128; the builder still caps a pure WHERE
+  expression at 128, so no existing behaviour changes). Callers can only tighten the limits. Exceeding a budget throws
+  `WhereRuleEvaluationException`; it propagates uncaught through `WhereRuleValidator` and `SchemaRulePreparer`, the same
+  channel as the existing data errors, and is never turned into a violation or a pass.
+. *Compile limits.* Statement nesting 32, statements per body 1,000, parameters 64, parameters plus locals 320,
+  type nesting 16, 10,000 functions per library; duplicate names (case-insensitive) are refused.
+. *Thread safety.* Compilation is synchronized and a compiled body is published once (`@Volatile`); frames and the
+  evaluation trace are per call, so a `PreparedWhereRule` stays shareable.
+. *AST.* `WhereRuleExpression` gains `FunctionCall`, `LocalRef` and `BooleanLiteral`. `FunctionCall` has equality on
+  name and arguments only (a recursive function would make a derived `equals`/`toString` loop). The exhaustive
+  `when`s of `DerivedAttributeCodeGen` treat the three as unsupported; they are unreachable but never accepted silently.
+. *Security.* Only this interpreter runs schema text: no reflection, no code generation. Messages are clipped.
+
+== Consequences
+
+* No vendored rule declares or calls a user function (see the spike), so no existing rule becomes evaluable. The wave
+  adds the capability for schemas added later.
+* The four AP242 functions remain fixed intrinsics, whatever a schema declares under their names.
+* Arithmetic is not part of the subset (unchanged from before), so terminating recursion can only be expressed through
+  boolean or aggregate parameters; most real EXPRESS functions need arithmetic and `REPEAT` and will be refused by name.
+
+== Not covered
+
+`PROCEDURE` and procedure calls (including `INSERT`/`REMOVE`); `REPEAT`, `CASE`, `ALIAS`, `ESCAPE`, `SKIP`; nested
+declarations or `CONSTANT` in a function head; arithmetic (`+ - * / DIV MOD **`); `LOGICAL`/`UNKNOWN`, `BINARY`,
+`GENERIC`, entity and named (`TYPE`) parameter types, `ARRAY`, bounds, `UNIQUE`, `STRING` width, `REAL` precision;
+`SELF`, attribute access, `EXISTS` and `USEDIN` inside a body; assignment to a parameter or with qualifiers; `RETURN;`
+without a value; zero-argument calls without parentheses; function calls in DERIVE initializers and in code
+generation; wiring of `kstep-core`.
+
+See also ADR-0020 to ADR-0023 and ADR-0126.

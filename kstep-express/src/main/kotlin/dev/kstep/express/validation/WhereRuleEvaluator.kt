@@ -9,7 +9,12 @@ package dev.kstep.express.validation
  * or an incompatible-type comparison).
  */
 object WhereRuleEvaluator {
-    private const val MAX_EVALUATION_DEPTH = 128
+    /**
+     * Total nesting of one evaluation, *including* user FUNCTION calls and statements (ADR-0127): a call
+     * body is evaluated one level deeper than its call site and the counter is never reset, so stack
+     * safety holds by construction. Pure WHERE expressions are capped at 128 by the builder anyway.
+     */
+    private const val MAX_TOTAL_EVALUATION_DEPTH = 512
 
     /** Total number of `QUERY` element iterations per evaluation (ADR-0126), bounding nested queries. */
     private const val MAX_QUERY_ITERATIONS = 1_000_000
@@ -33,7 +38,7 @@ object WhereRuleEvaluator {
         ruleLabel: String? = null,
     ): WhereRuleEvaluationResult {
         val trace = EvaluationTrace(context, ruleLabel)
-        val result = evaluateValue(expression, attributeValues, trace, 0, null)
+        val result = evaluateValue(expression, attributeValues, trace, 0, null, null)
         val booleanResult =
             result as? WhereRuleValue.BooleanValue
                 ?: throw WhereRuleEvaluationException(
@@ -64,10 +69,10 @@ object WhereRuleEvaluator {
         expression: WhereRuleExpression,
         attributeValues: Map<String, WhereRuleValue>,
         context: InstanceEvaluationContext?,
-    ): WhereRuleValue = evaluateValue(expression, attributeValues, EvaluationTrace(context, null), 0, null)
+    ): WhereRuleValue = evaluateValue(expression, attributeValues, EvaluationTrace(context, null), 0, null, null)
 
     // Per-call, never shared: holds the optional graph context and collects assumptions.
-    private class EvaluationTrace(
+    internal class EvaluationTrace(
         val context: InstanceEvaluationContext?,
         val ruleLabel: String?,
     ) {
@@ -76,48 +81,56 @@ object WhereRuleEvaluator {
         var cycleFound = false
         val details = mutableListOf<String>()
         var queryIterations = 0
+
+        // User FUNCTION budgets (ADR-0127): statements executed in total and the current call nesting.
+        var functionSteps = 0
+        var callDepth = 0
     }
 
     // An immutable chain of QUERY variable bindings; the innermost (first) match wins. The value is a
     // WhereRuleValue or an InstanceReference; [position] is the element index, for messages only.
-    private class Binding(
+    internal class Binding(
         val name: String,
         val value: Any,
         val position: Int,
         val parent: Binding?,
     )
 
-    private fun evaluateValue(
+    internal fun evaluateValue(
         expression: WhereRuleExpression,
         attributeValues: Map<String, WhereRuleValue>,
         trace: EvaluationTrace,
         depth: Int,
         bindings: Binding?,
+        frame: Frame?,
     ): WhereRuleValue {
-        if (depth > MAX_EVALUATION_DEPTH) {
-            throw WhereRuleEvaluationException(
-                "WHERE-rule expression evaluation exceeds $MAX_EVALUATION_DEPTH levels of nesting",
-            )
-        }
+        checkDepth(depth)
+        val sub = { e: WhereRuleExpression -> evaluateValue(e, attributeValues, trace, depth + 1, bindings, frame) }
         return when (expression) {
             is WhereRuleExpression.Comparison -> {
-                val left = evaluateValue(expression.left, attributeValues, trace, depth + 1, bindings)
-                val right = evaluateValue(expression.right, attributeValues, trace, depth + 1, bindings)
+                val left = sub(expression.left)
+                val right = sub(expression.right)
                 WhereRuleValue.BooleanValue(evaluateComparison(expression.operator, left, right))
             }
             is WhereRuleExpression.And -> {
-                val left = requireBoolean(evaluateValue(expression.left, attributeValues, trace, depth + 1, bindings))
-                val right = requireBoolean(evaluateValue(expression.right, attributeValues, trace, depth + 1, bindings))
+                val left =
+                    requireBoolean(sub(expression.left))
+                val right =
+                    requireBoolean(sub(expression.right))
                 WhereRuleValue.BooleanValue(left && right)
             }
             is WhereRuleExpression.Or -> {
-                val left = requireBoolean(evaluateValue(expression.left, attributeValues, trace, depth + 1, bindings))
-                val right = requireBoolean(evaluateValue(expression.right, attributeValues, trace, depth + 1, bindings))
+                val left =
+                    requireBoolean(sub(expression.left))
+                val right =
+                    requireBoolean(sub(expression.right))
                 WhereRuleValue.BooleanValue(left || right)
             }
             is WhereRuleExpression.Not -> {
                 val operand =
-                    requireBoolean(evaluateValue(expression.operand, attributeValues, trace, depth + 1, bindings))
+                    requireBoolean(
+                        sub(expression.operand),
+                    )
                 WhereRuleValue.BooleanValue(!operand)
             }
             is WhereRuleExpression.SelfAttribute -> lookupSelfAttribute(expression.name, attributeValues)
@@ -141,7 +154,7 @@ object WhereRuleEvaluator {
             is WhereRuleExpression.AcyclicCall -> evaluateAcyclic(expression, trace)
             is WhereRuleExpression.QualifiedChain -> evaluateChain(expression, trace)
             is WhereRuleExpression.SizeOf -> {
-                val operand = evaluateValue(expression.operand, attributeValues, trace, depth + 1, bindings)
+                val operand = sub(expression.operand)
                 val size =
                     when (operand) {
                         is WhereRuleValue.InstanceAggregate -> operand.size
@@ -150,9 +163,39 @@ object WhereRuleEvaluator {
                     }
                 WhereRuleValue.IntegerValue(size.toLong())
             }
-            is WhereRuleExpression.Query -> evaluateQuery(expression, attributeValues, trace, depth, bindings)
+            is WhereRuleExpression.Query -> evaluateQuery(expression, attributeValues, trace, depth, bindings, frame)
             is WhereRuleExpression.VariableRef -> lookupVariable(expression.name, bindings)
+            is WhereRuleExpression.BooleanLiteral -> WhereRuleValue.BooleanValue(expression.value)
+            is WhereRuleExpression.LocalRef -> lookupLocal(expression.name, frame)
+            is WhereRuleExpression.FunctionCall ->
+                FunctionInterpreter.call(expression, attributeValues, trace, depth, bindings, frame)
         }
+    }
+
+    private fun checkDepth(depth: Int) {
+        if (depth > MAX_TOTAL_EVALUATION_DEPTH) {
+            throw WhereRuleEvaluationException(
+                "WHERE-rule evaluation exceeds $MAX_TOTAL_EVALUATION_DEPTH levels of nesting " +
+                    "(including FUNCTION calls)",
+            )
+        }
+    }
+
+    private fun lookupLocal(
+        name: String,
+        frame: Frame?,
+    ): WhereRuleValue {
+        val current = frame ?: error("function-local reference '$name' evaluated outside a FUNCTION call")
+        val value =
+            current.values[name]
+                ?: error("function-local reference '$name' is not a parameter or LOCAL of ${current.function.name}")
+        if (value is WhereRuleValue.Unset) {
+            throw WhereRuleEvaluationException(
+                "local '${clipForMessage(name)}' of FUNCTION ${clipForMessage(current.function.name)} is `?` " +
+                    "(never assigned)",
+            )
+        }
+        return value
     }
 
     // QUERY(v <* source | condition): the elements of source for which condition holds, in source order,
@@ -163,8 +206,9 @@ object WhereRuleEvaluator {
         trace: EvaluationTrace,
         depth: Int,
         bindings: Binding?,
+        frame: Frame?,
     ): WhereRuleValue {
-        val source = evaluateValue(expression.source, attributeValues, trace, depth + 1, bindings)
+        val source = evaluateValue(expression.source, attributeValues, trace, depth + 1, bindings, frame)
         val variable = clipForMessage(expression.variable)
         val (kind, elements) =
             when (source) {
@@ -182,7 +226,7 @@ object WhereRuleEvaluator {
                 )
             }
             val inner = Binding(expression.variable, element, position, bindings)
-            val outcome = evaluateValue(expression.condition, attributeValues, trace, depth + 1, inner)
+            val outcome = evaluateValue(expression.condition, attributeValues, trace, depth + 1, inner, frame)
             val holds =
                 (outcome as? WhereRuleValue.BooleanValue)?.value
                     ?: throw WhereRuleEvaluationException(

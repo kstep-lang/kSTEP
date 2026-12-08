@@ -14,13 +14,14 @@ object SchemaRulePreparer {
         resolvedEntities: Collection<ResolvedEntity>,
         intrinsics: SchemaFunctionIntrinsicSet,
         schemaLabel: String,
+        functions: SchemaFunctionLibrary? = null,
     ): Map<ResolvedWhereRule, PreparedWhereRule> {
         val prepared = LinkedHashMap<ResolvedWhereRule, PreparedWhereRule>()
         for (entity in resolvedEntities) {
             for (rule in entity.flattenedWhereRules) {
                 if (rule in prepared) continue
                 val spec = WhereRuleSpec(rule.rule.label, rule.rule.expressionText, rule.rule.sourceLine)
-                when (val outcome = WhereRuleValidator.prepareForInstanceGraph(spec, intrinsics)) {
+                when (val outcome = WhereRuleValidator.prepareForInstanceGraph(spec, intrinsics, functions)) {
                     is PreparationOutcome.Prepared -> prepared[rule] = outcome.rule
                     is PreparationOutcome.Unsupported ->
                         throw IllegalStateException(

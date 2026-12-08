@@ -61,11 +61,34 @@ object WhereRuleValidator {
         entityName: String,
         rules: List<WhereRuleSpec>,
         attributeValues: Map<String, WhereRuleValue>,
+    ): List<WhereRuleViolation> = validateRules(entityName, rules, attributeValues, null)
+
+    /**
+     * As the plain overload, but calls of the user-declared `FUNCTION`s of [functions] are evaluated
+     * (ADR-0127). A function outside the supported FUNCTION subset makes the rule fail with
+     * [UnsupportedWhereExpressionException]; an exhausted evaluation budget (call depth, steps) or a
+     * type mismatch throws [WhereRuleEvaluationException] — never a violation or a pass.
+     */
+    fun validate(
+        entityName: String,
+        rules: List<WhereRuleSpec>,
+        attributeValues: Map<String, WhereRuleValue>,
+        functions: SchemaFunctionLibrary,
+    ): List<WhereRuleViolation> = validateRules(entityName, rules, attributeValues, functions)
+
+    private fun validateRules(
+        entityName: String,
+        rules: List<WhereRuleSpec>,
+        attributeValues: Map<String, WhereRuleValue>,
+        functions: SchemaFunctionLibrary?,
     ): List<WhereRuleViolation> =
         rules.mapNotNull { rule ->
             val tree = ExpressParserFactory.parseExpression(rule.expressionText)
             val expression =
-                WhereRuleExpressionBuilder.build(tree, WhereRuleExpressionBuilder.BuildOptions(allowQuery = true))
+                WhereRuleExpressionBuilder.build(
+                    tree,
+                    WhereRuleExpressionBuilder.BuildOptions(allowQuery = true, functions = functions),
+                )
             val satisfied = WhereRuleEvaluator.evaluate(expression, attributeValues)
             if (satisfied) {
                 null
@@ -84,10 +107,11 @@ object WhereRuleValidator {
         rules: List<WhereRuleSpec>,
         attributeValues: Map<String, WhereRuleValue>,
         context: InstanceEvaluationContext,
+        functions: SchemaFunctionLibrary? = null,
     ): WhereRuleValidationReport {
         val prepared =
             rules.map {
-                when (val outcome = prepareForInstanceGraph(it)) {
+                when (val outcome = prepareForInstanceGraph(it, SchemaFunctionIntrinsicSet.NONE, functions)) {
                     is PreparationOutcome.Prepared -> outcome.rule
                     is PreparationOutcome.Unsupported ->
                         throw UnsupportedWhereExpressionException(
@@ -104,11 +128,14 @@ object WhereRuleValidator {
      * functions of [intrinsics], ADR-0023) so a population-wide validation does not re-parse the same
      * text per instance. A rule outside the supported subset is reported as
      * [PreparationOutcome.Unsupported] with the reason — never dropped silently (ADR-0023); callers
-     * decide whether that is an error. A syntactically invalid rule still throws.
+     * decide whether that is an error. A syntactically invalid rule still throws. With a [functions] library
+     * (ADR-0127) the rule may call user-declared FUNCTIONs; one outside the supported FUNCTION subset makes
+     * the rule [PreparationOutcome.Unsupported] here, not at evaluation time.
      */
     fun prepareForInstanceGraph(
         rule: WhereRuleSpec,
         intrinsics: SchemaFunctionIntrinsicSet = SchemaFunctionIntrinsicSet.NONE,
+        functions: SchemaFunctionLibrary? = null,
     ): PreparationOutcome {
         val tree = ExpressParserFactory.parseExpression(rule.expressionText)
         val expression =
@@ -119,6 +146,7 @@ object WhereRuleValidator {
                         allowInstanceGraphFunctions = true,
                         schemaFunctionIntrinsics = intrinsics,
                         allowQuery = true,
+                        functions = functions,
                     ),
                 )
             } catch (e: UnsupportedWhereExpressionException) {

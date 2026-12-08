@@ -102,6 +102,9 @@ internal object DerivedAttributeCodeGen {
     private const val INSTANCE_GRAPH_UNSUPPORTED =
         "SIZEOF/USEDIN need an instance graph and are unsupported in DERIVE codegen (ADR-0022)"
 
+    private const val FUNCTION_UNSUPPORTED =
+        "user-defined FUNCTION calls are not supported in DERIVE initializers (ADR-0127)"
+
     private fun unsupported(reason: String): Nothing = throw DeriveUnsupported(reason)
 
     private sealed interface Parsed {
@@ -324,6 +327,11 @@ internal object DerivedAttributeCodeGen {
             is WhereRuleExpression.Query,
             is WhereRuleExpression.VariableRef,
             -> throw DeriveUnsupported("QUERY is not supported in DERIVE initializers")
+            // Equally unreachable (DERIVE never passes a function library, ADR-0127).
+            is WhereRuleExpression.FunctionCall,
+            is WhereRuleExpression.LocalRef,
+            is WhereRuleExpression.BooleanLiteral,
+            -> throw DeriveUnsupported(FUNCTION_UNSUPPORTED)
         }
 
     private class PlanContext(
@@ -620,6 +628,10 @@ internal object DerivedAttributeCodeGen {
                 is WhereRuleExpression.Query,
                 is WhereRuleExpression.VariableRef,
                 -> unsupported("QUERY is not supported in DERIVE initializers")
+                is WhereRuleExpression.FunctionCall,
+                is WhereRuleExpression.LocalRef,
+                is WhereRuleExpression.BooleanLiteral,
+                -> unsupported(FUNCTION_UNSUPPORTED)
                 is WhereRuleExpression.QualifiedChain ->
                     unsupported("a multi-hop SELF chain is only supported as the whole DERIVE initializer")
                 is WhereRuleExpression.GetAttributeValue ->

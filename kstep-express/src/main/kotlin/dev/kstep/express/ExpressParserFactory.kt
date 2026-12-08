@@ -48,6 +48,24 @@ object ExpressParserFactory {
         return tree
     }
 
+    /**
+     * Parses a single EXPRESS `functionDecl` (the verbatim
+     * [dev.kstep.express.semantic.ExpressFunction.rawText], ADR-0127). Like [parseExpression] it
+     * checks that every token was consumed and throws [ExpressSyntaxException] otherwise.
+     */
+    fun parseFunctionDecl(source: String): ExpressParser.FunctionDeclContext {
+        val parser = newParser(source)
+        val tree = runCatchingStackOverflow { parser.functionDecl() }
+        val trailing = parser.currentToken
+        if (trailing.type != Token.EOF) {
+            throw ExpressSyntaxException(
+                "unexpected trailing input after FUNCTION declaration, starting at line ${trailing.line}:" +
+                    "${trailing.charPositionInLine} '${trailing.text}'",
+            )
+        }
+        return tree
+    }
+
     // Shared lexer/parser setup with the throwing error listener, so a future fix to error
     // handling (or the StackOverflow guard below) automatically applies to every entry
     // point instead of only the one it happened to be added to first.
