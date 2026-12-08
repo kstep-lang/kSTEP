@@ -1,0 +1,81 @@
+= ADR-0128: `PROCEDURE`, `REPEAT`, `CASE`, `ESCAPE` and `SKIP` in the user-`FUNCTION` interpreter
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave K2, unreleased). Extends ADR-0127 (user-declared `FUNCTION`s in WHERE rules); the
+opt-in, the scoping rules, the error channel and the budgets of ADR-0127 are unchanged unless stated here.
+
+== Context
+
+ADR-0127 interprets a small pure subset of `FUNCTION` bodies and refuses `PROCEDURE`, `REPEAT`, `CASE`, `ESCAPE` and
+`SKIP` by name. Real EXPRESS function libraries use all of them. The grammar already parses every construct; the
+semantic model captured `FUNCTION`s only.
+
+The expression subset has no arithmetic, no aggregate indexing and no aggregate construction, and this wave does not add
+any. Consequently a loop variable can be compared but not computed with, and an accumulator cannot be counted up. The
+constructs are structurally complete; their practical value for real schemas is limited until a later wave adds
+arithmetic and indexing. No vendored schema declares or calls a procedure, so no existing rule becomes evaluable.
+
+== Decision
+
+. *One routine type for both kinds.* `UserFunction` gets a `kind` (`FUNCTION` or `PROCEDURE`); the result type is
+  `null` exactly for a procedure. Worklist compilation, call graph, call-chain messages, budgets and frames are reused,
+  so function -> procedure -> function cycles are handled by the same code. `ExpressSchema` gets
+  `procedures: List<ExpressProcedure>` (a new last constructor parameter with a default) and
+  `SchemaFunctionLibrary.fromDeclarations(functions, procedures)` builds the library; `fromSchema` uses it.
+  Functions and procedures share one schema namespace: a name declared twice across both kinds is an
+  `IllegalArgumentException` (invalid EXPRESS that used to load). `MAX_FUNCTIONS` counts both. A procedure named like an
+  AP242 intrinsic is marked unusable, as for a function.
+. *Call rules.* A procedure is callable only as a statement; using its name in an expression is an
+  `UnsupportedWhereExpressionException`, as is calling a function as a statement. The arity is checked when the body is
+  built (`p;` with no arguments is allowed). `INSERT` and `REMOVE` stay unsupported and are named: kSTEP has no model
+  for mutating an aggregate. `RETURN;` without a value is allowed only in a procedure, `RETURN (x);` only in a function.
+. *`VAR` is copy-in/copy-out; aliasing is a build error.* A `VAR` argument must be a bare identifier naming a `LOCAL`
+  of the calling function or a `LOCAL` or `VAR` parameter of the calling procedure: never a literal, an expression,
+  a function parameter, a non-`VAR` procedure parameter, a loop variable or a qualified target. The same variable at two
+  `VAR` positions of one call is refused. The caller's current value goes in (`?` is allowed, the usual out-parameter
+  pattern; the type check is skipped for `?`), and the final value is written back when the body ends normally
+  (including `RETURN;`), type-checked again against the caller's variable. A body sees no caller scope, so with no
+  aliasing this is indistinguishable from reference passing, and `Frame` stays a plain map. Aggregates are immutable, so
+  sharing the reference is safe. Assignable in a procedure: `LOCAL`s and `VAR` parameters; plain parameters stay
+  read-only as in ADR-0127.
+. *`REPEAT` (ISO 10303-11, 13.9).* The start bound, end bound and increment (default 1) are evaluated once, before the
+  first iteration, in the enclosing scope, and must be `INTEGER`; an increment of 0 is an evaluation error.
+  Per iteration: the bound check, then `WHILE`, then the body, then `UNTIL` (it runs after `SKIP`, not after `ESCAPE` or
+  `RETURN`), then the variable advances. Running past the bound by overflow ends the loop (no exception). The loop
+  variable is an implicit `INTEGER`, visible in the body, in `WHILE` and in `UNTIL`, read-only, and removed from the frame
+  afterwards, also on an exception. It may not reuse the name of a parameter, a `LOCAL` or an enclosing loop variable
+  (a build error: no shadowing). `ESCAPE` leaves the innermost loop, `SKIP` jumps to the end of the iteration; both are
+  accepted only lexically inside a `REPEAT` of the same body and never cross a routine boundary. An empty control
+  (`REPEAT;`) is an endless loop that only the step budget ends.
+. *`CASE`.* The selector is evaluated once, the labels in order and lazily; the first equal label wins and the later
+  ones are not evaluated. Equality is the `=` of the WHERE subset (`INTEGER` and `REAL` compare numerically; `STRING` and
+  `BOOLEAN` compare with their own kind; mixed kinds or an aggregate are an evaluation error). `OTHERWISE` runs when
+  nothing matches; without it nothing happens.
+. *Budgets: no new limit.* Every executed statement, every loop iteration (one extra step per iteration, so even an
+  empty or huge loop is bounded) and every evaluated `CASE` label is charged to `FunctionEvaluationLimits.maxSteps`.
+  Procedure calls count against `maxCallDepth` together with function calls; nesting uses the existing total of 512.
+  Statements and `CASE` labels share the compile limit of 1,000. Every violation is a `WhereRuleEvaluationException`,
+  never a verdict. `ESCAPE`, `SKIP` and `RETURN` are outcomes of the interpreter, not exceptions.
+. *Unsupported stays harmless.* Constructs outside the subset fail only a rule that reaches them, with the call chain
+  (for example `f -> p`); an unused unsupported procedure loads without error.
+
+== Consequences
+
+* No vendored schema declares or calls a procedure, so no existing rule becomes evaluable. The wave adds capability for
+  schemas supplied later. `kstep-core` is not wired; DERIVE and code generation never receive a library.
+* `ExpressSchema` is a data class: `copy` and `componentN` change binary signature (version 0.x, not on Maven Central).
+* A schema declaring a `FUNCTION` and a `PROCEDURE` of the same name is now refused in `SchemaFunctionLibrary` (it was
+  not checked before).
+* Without arithmetic and indexing, loops and `VAR` parameters are mostly useful for boolean search patterns; a follow-up
+  wave should add both.
+
+== Not covered
+
+`INSERT`/`REMOVE`; `ALIAS`; arithmetic and aggregate indexing, aggregate construction; `REAL` loop bounds; nested
+declarations and `CONSTANT` in a routine head; assignment to a plain (non-`VAR`) parameter; `VAR` on qualified targets or
+aggregate elements; procedures in DERIVE initializers or code generation; wiring of `kstep-core`; `LOGICAL`/`UNKNOWN`
+(a `WHILE`/`UNTIL` condition of `UNKNOWN` is not modelled).
+
+See also ADR-0127.

@@ -102,7 +102,7 @@ println(violations)
 ----
 
 A WHERE-rule expression using a construct outside the supported subset
-(`QUERY` other than the `SIZEOF(QUERY(...))` form of ADR-0126 (it is also allowed inside user-declared FUNCTION bodies, ADR-0127), a call of a user-declared FUNCTION without a `SchemaFunctionLibrary` (ADR-0127), arithmetic, `SIZEOF()`/`USEDIN()` without the Semantic core
+(`QUERY` other than the `SIZEOF(QUERY(...))` form of ADR-0126 (it is also allowed inside user-declared FUNCTION bodies, ADR-0127), a call of a user-declared FUNCTION without a `SchemaFunctionLibrary` (ADR-0127), arithmetic, `INSERT`/`REMOVE`/`ALIAS` inside FUNCTION or PROCEDURE bodies (PROCEDURE calls, REPEAT and CASE are supported there, ADR-0128), `SIZEOF()`/`USEDIN()` without the Semantic core
 Welle C opt-in, ...) throws
 `UnsupportedWhereExpressionException`; a genuine evaluation-time
 problem (a missing attribute, a non-boolean result, an

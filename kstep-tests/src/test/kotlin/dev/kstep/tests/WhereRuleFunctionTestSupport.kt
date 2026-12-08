@@ -58,3 +58,39 @@ internal fun intList(
     vararg values: Long,
     kind: AggregateKind = AggregateKind.LIST,
 ) = WhereRuleValue.ValueAggregate.of(kind, values.map { WhereRuleValue.IntegerValue(it) })
+
+/** The message of the [dev.kstep.express.validation.WhereRuleEvaluationException] a rule evaluation throws. */
+internal fun fnEvalError(
+    text: String,
+    attributes: Map<String, WhereRuleValue>,
+    library: SchemaFunctionLibrary,
+): String =
+    shouldThrow<dev.kstep.express.validation.WhereRuleEvaluationException> {
+        ruleHolds(text, attributes, library)
+    }.message.orEmpty()
+
+/** A `FUNCTION name(params) : result;` declaration text; [locals] is the body of a `LOCAL ... END_LOCAL;` block. */
+internal fun fnDecl(
+    name: String,
+    body: String,
+    params: String = "x : INTEGER",
+    result: String = "BOOLEAN",
+    locals: String = "",
+): String {
+    val localBlock = if (locals.isEmpty()) "" else "LOCAL $locals END_LOCAL;\n"
+    return "FUNCTION $name($params) : $result;\n$localBlock$body\nEND_FUNCTION;"
+}
+
+/** A `PROCEDURE name(params);` declaration text (ADR-0128); `VAR` is part of [params]. */
+internal fun procDecl(
+    name: String,
+    body: String,
+    params: String = "",
+    locals: String = "",
+): String {
+    val head = if (params.isEmpty()) "PROCEDURE $name;" else "PROCEDURE $name($params);"
+    val localBlock = if (locals.isEmpty()) "" else "LOCAL $locals END_LOCAL;\n"
+    return "$head\n$localBlock$body\nEND_PROCEDURE;"
+}
+
+internal fun nAttr(value: Long): Map<String, WhereRuleValue> = mapOf("n" to intValue(value))

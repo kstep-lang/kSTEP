@@ -78,8 +78,8 @@ class WhereRuleFunctionBuilderTest :
         "constructs outside the subset are refused with a specific message" {
             val cases =
                 mapOf(
-                    "REPEAT" to fn("f", "REPEAT i := 1 TO 3; ; END_REPEAT; RETURN (TRUE);"),
-                    "CASE" to fn("f", "CASE x OF 1 : RETURN (TRUE); END_CASE; RETURN (FALSE);"),
+                    "ALIAS" to fn("f", "ALIAS a FOR x; ; END_ALIAS; RETURN (TRUE);"),
+                    "INSERT" to fn("f", "INSERT(x, x, 1); RETURN (TRUE);"),
                     "ESCAPE" to fn("f", "ESCAPE; RETURN (TRUE);"),
                     "SKIP" to fn("f", "SKIP; RETURN (TRUE);"),
                     "procedure call" to fn("f", "proc(x); RETURN (TRUE);"),
@@ -106,7 +106,7 @@ class WhereRuleFunctionBuilderTest :
         }
 
         "an unsupported function that is never called does not break other calls" {
-            val lib = functionLibrary(IS_POS, fn("bad", "REPEAT i := 1 TO 3; ; END_REPEAT; RETURN (TRUE);"))
+            val lib = functionLibrary(IS_POS, fn("bad", "ALIAS a FOR x; ; END_ALIAS; RETURN (TRUE);"))
             (fnExpr("is_pos(SELF.n)", lib) is WhereRuleExpression.FunctionCall) shouldBe true
         }
 

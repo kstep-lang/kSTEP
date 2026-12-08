@@ -191,7 +191,8 @@ object WhereRuleEvaluator {
                 ?: error("function-local reference '$name' is not a parameter or LOCAL of ${current.function.name}")
         if (value is WhereRuleValue.Unset) {
             throw WhereRuleEvaluationException(
-                "local '${clipForMessage(name)}' of FUNCTION ${clipForMessage(current.function.name)} is `?` " +
+                "local '${clipForMessage(name)}' of ${current.function.kind.keyword} " +
+                    "${clipForMessage(current.function.name)} is `?` " +
                     "(never assigned)",
             )
         }
@@ -430,13 +431,25 @@ object WhereRuleEvaluator {
     // comparison purposes, a subtype of REAL) — promote instead of type-erroring on a
     // mixed-numeric-kind comparison, even though none of the ap242-subset fixture's own
     // rules currently need it.
+
+    /** `=` semantics of two values (numeric promotion; aggregates and mixed kinds throw); used by CASE (ADR-0128). */
+    internal fun valuesEqual(
+        left: WhereRuleValue,
+        right: WhereRuleValue,
+    ): Boolean = compareValues(left, right) == 0
+
     private fun compareValues(
         left: WhereRuleValue,
         right: WhereRuleValue,
     ): Int =
         when {
             isAggregate(left) || isAggregate(right) ->
-                throw WhereRuleEvaluationException("cannot compare aggregate $left with $right — use SIZEOF()")
+                throw WhereRuleEvaluationException(
+                    "cannot compare aggregate ${clipForMessage(
+                        left.toString(),
+                    )} with ${clipForMessage(right.toString())} " +
+                        "— use SIZEOF()",
+                )
             left is WhereRuleValue.StringValue && right is WhereRuleValue.StringValue ->
                 left.value.compareTo(
                     right.value,
@@ -448,7 +461,8 @@ object WhereRuleEvaluator {
             isNumeric(left) && isNumeric(right) -> asDouble(left).compareTo(asDouble(right))
             else ->
                 throw WhereRuleEvaluationException(
-                    "cannot compare $left with $right — incompatible value kinds",
+                    "cannot compare ${clipForMessage(left.toString())} with ${clipForMessage(right.toString())} — " +
+                        "incompatible value kinds",
                 )
         }
 

@@ -94,7 +94,7 @@ Conclusions:
 
 == Not covered
 
-`PROCEDURE` and procedure calls (including `INSERT`/`REMOVE`); `REPEAT`, `CASE`, `ALIAS`, `ESCAPE`, `SKIP`; nested
+`PROCEDURE`, `REPEAT`, `CASE`, `ESCAPE`, `SKIP` (now covered, see ADR-0128; `INSERT`/`REMOVE` and `ALIAS` remain out); nested
 declarations or `CONSTANT` in a function head; arithmetic (`+ - * / DIV MOD **`); `LOGICAL`/`UNKNOWN`, `BINARY`,
 `GENERIC`, entity and named (`TYPE`) parameter types, `ARRAY`, bounds, `UNIQUE`, `STRING` width, `REAL` precision;
 `SELF`, attribute access, `EXISTS` and `USEDIN` inside a body; assignment to a parameter or with qualifiers; `RETURN;`

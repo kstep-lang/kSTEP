@@ -755,7 +755,14 @@ scan before either lands.
   attributes in a body). A function outside the subset fails the rule when it is built, naming the call chain; budgets (call depth 32,
   100,000 steps, total nesting 512) end in `WhereRuleEvaluationException`, never a verdict. The AP242 intrinsics keep precedence.
   No vendored schema declares or calls a user function (spike over the three `.exp` files), so no existing rule becomes
-  evaluable. Not covered: PROCEDURE, REPEAT, CASE, ALIAS, arithmetic, LOGICAL, named TYPE parameters, wiring of kstep-core.
+  evaluable. Not covered: ALIAS, arithmetic, LOGICAL, named TYPE parameters, wiring of kstep-core (PROCEDURE, REPEAT, CASE: Welle K2).
+* Welle K2 (ADR-0128, unreleased): `PROCEDURE` (statement calls, `VAR` copy-in/copy-out, aliasing refused at build time),
+  `REPEAT` with increment/`WHILE`/`UNTIL`, `ESCAPE`, `SKIP` and `CASE`/`OTHERWISE` in the user-`FUNCTION` interpreter of J2.
+  `ExpressSchema.procedures`, `SchemaFunctionLibrary.fromDeclarations`/`procedureNames`, `ExpressParserFactory.parseProcedureDecl`.
+  Every loop iteration and `CASE` label is charged to the existing step budget (no new limit); `INTEGER` loop bounds only.
+  FUNCTION and PROCEDURE share one namespace (a duplicate is refused). No vendored schema uses any of it, and without
+  arithmetic the practical value is limited (boolean search patterns); no existing rule becomes evaluable. Not covered:
+  `INSERT`/`REMOVE`, `ALIAS`, arithmetic, indexing, `REAL` bounds, assignment to plain parameters.
 * Welle H2 (ADR-0122, v0.8.0): validity of the draft of planar faces. A matrix of 73 cases (thin walls, box frustums with
   exact volumes, fillet neighbours, direction reversal, angle limits, concave and convex walls, stacked drafts, thicken as a
   measurement) runs each case in its own child JVM (`OcctDraftValidityMatrixTest`); a C++ spike (`--spike-h2`) adds OCCT's

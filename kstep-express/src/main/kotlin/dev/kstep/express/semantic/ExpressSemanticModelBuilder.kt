@@ -61,12 +61,23 @@ object ExpressSemanticModelBuilder {
                         sourceLine = it.start.line,
                     )
                 }
+        val procedures =
+            bodyDeclarations
+                .mapNotNull { it.declaration()?.procedureDecl() }
+                .map {
+                    ExpressProcedure(
+                        name = it.procedureHead().procedureId().text,
+                        rawText = verbatim(it, source),
+                        sourceLine = it.start.line,
+                    )
+                }
         return ExpressSchema(
             name = name,
             entities = entities,
             definedTypes = definedTypes,
             sourceLine = ctx.start.line,
             functions = functions,
+            procedures = procedures,
         )
     }
 

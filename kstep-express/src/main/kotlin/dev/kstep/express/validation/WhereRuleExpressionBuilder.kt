@@ -76,6 +76,14 @@ object WhereRuleExpressionBuilder {
         calls: MutableSet<UserFunction>,
     ): WhereRuleExpression = Walker(options, emptyList(), scope, calls).buildExpression(tree, 0)
 
+    /** Builds a `numericExpression`/`simpleExpression` (REPEAT bounds, ADR-0128) in lexical [scope]. */
+    internal fun buildFunctionSimpleExpression(
+        tree: ExpressParser.SimpleExpressionContext,
+        options: BuildOptions,
+        scope: FunctionScope,
+        calls: MutableSet<UserFunction>,
+    ): WhereRuleExpression = Walker(options, emptyList(), scope, calls).buildSimpleExpressionPublic(tree)
+
     private fun checkDepth(depth: Int) {
         if (depth > MAX_EXPRESSION_NESTING_DEPTH) {
             throw UnsupportedWhereExpressionException(
@@ -109,6 +117,9 @@ object WhereRuleExpressionBuilder {
         // parenthesizing each comparison (`(a > 0) AND (b < 1)`), so AND/OR/NOT combinators are
         // only ever reached here through buildSimpleExpression/buildTerm/buildUnary on
         // parenthesized sub-expressions, never by looping at this level.
+        fun buildSimpleExpressionPublic(ctx: ExpressParser.SimpleExpressionContext): WhereRuleExpression =
+            buildSimpleExpression(ctx, 0)
+
         fun buildExpression(
             ctx: ExpressParser.ExpressionContext,
             depth: Int,
@@ -275,6 +286,12 @@ object WhereRuleExpressionBuilder {
             depth: Int,
         ): WhereRuleExpression {
             checkDepth(depth)
+            if (callee.kind == RoutineKind.PROCEDURE) {
+                unsupported2(
+                    "PROCEDURE '${clipForMessage(callee.name)}' (line ${callee.sourceLine}) cannot be used in an " +
+                        "expression; a procedure is only callable as a statement (ADR-0128)",
+                )
+            }
             callee.failure?.let {
                 unsupported2(
                     "function '${clipForMessage(callee.name)}' (line ${callee.sourceLine}) is outside the " +
@@ -319,7 +336,9 @@ object WhereRuleExpressionBuilder {
             if (function != null) {
                 if (key in function.names) return WhereRuleExpression.LocalRef(key)
                 unsupported2(
-                    "unknown identifier '${clipForMessage(name)}' in FUNCTION ${clipForMessage(function.owner)} " +
+                    "unknown identifier '${clipForMessage(
+                        name,
+                    )}' in ${function.keyword} ${clipForMessage(function.owner)} " +
                         "(a body sees only its parameters, LOCALs and QUERY variables; no SELF attributes, " +
                         "no caller scope) (outside the supported FUNCTION subset, ADR-0127)",
                 )

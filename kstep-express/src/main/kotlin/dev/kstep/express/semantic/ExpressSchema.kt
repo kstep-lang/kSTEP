@@ -11,6 +11,16 @@ data class ExpressFunction(
     val sourceLine: Int,
 )
 
+/**
+ * An EXPRESS `PROCEDURE` declaration, captured by name and verbatim text (ADR-0128). Like
+ * [ExpressFunction] it exists so a rule's `FUNCTION` call can reach it through the schema function library.
+ */
+data class ExpressProcedure(
+    val name: String,
+    val rawText: String,
+    val sourceLine: Int,
+)
+
 /** An EXPRESS `schemaDecl` — one independent symbol-table namespace (no cross-schema resolution in V1). */
 data class ExpressSchema(
     val name: String,
@@ -18,4 +28,5 @@ data class ExpressSchema(
     val definedTypes: List<ExpressDefinedType>,
     val sourceLine: Int,
     val functions: List<ExpressFunction> = emptyList(),
+    val procedures: List<ExpressProcedure> = emptyList(),
 )

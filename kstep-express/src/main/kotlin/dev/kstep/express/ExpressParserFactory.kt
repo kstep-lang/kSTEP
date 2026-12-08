@@ -53,13 +53,24 @@ object ExpressParserFactory {
      * [dev.kstep.express.semantic.ExpressFunction.rawText], ADR-0127). Like [parseExpression] it
      * checks that every token was consumed and throws [ExpressSyntaxException] otherwise.
      */
-    fun parseFunctionDecl(source: String): ExpressParser.FunctionDeclContext {
+    fun parseFunctionDecl(source: String): ExpressParser.FunctionDeclContext =
+        parseWhole(source, "FUNCTION") { it.functionDecl() }
+
+    /** Parses one verbatim `PROCEDURE ... END_PROCEDURE;` declaration (ADR-0128); same checks as [parseFunctionDecl]. */
+    fun parseProcedureDecl(source: String): ExpressParser.ProcedureDeclContext =
+        parseWhole(source, "PROCEDURE") { it.procedureDecl() }
+
+    private fun <T> parseWhole(
+        source: String,
+        what: String,
+        rule: (ExpressParser) -> T,
+    ): T {
         val parser = newParser(source)
-        val tree = runCatchingStackOverflow { parser.functionDecl() }
+        val tree = runCatchingStackOverflow { rule(parser) }
         val trailing = parser.currentToken
         if (trailing.type != Token.EOF) {
             throw ExpressSyntaxException(
-                "unexpected trailing input after FUNCTION declaration, starting at line ${trailing.line}:" +
+                "unexpected trailing input after $what declaration, starting at line ${trailing.line}:" +
                     "${trailing.charPositionInLine} '${trailing.text}'",
             )
         }

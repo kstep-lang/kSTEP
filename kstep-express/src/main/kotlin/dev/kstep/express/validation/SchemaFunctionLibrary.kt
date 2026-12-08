@@ -4,6 +4,7 @@ import dev.kstep.express.ExpressParserFactory
 import dev.kstep.express.ExpressSyntaxException
 import dev.kstep.express.grammar.ExpressParser
 import dev.kstep.express.semantic.ExpressFunction
+import dev.kstep.express.semantic.ExpressProcedure
 import dev.kstep.express.semantic.ExpressSchema
 
 /**
@@ -13,7 +14,8 @@ import dev.kstep.express.semantic.ExpressSchema
  * ([WhereRuleExpressionBuilder.BuildOptions.functions]) turns a call `f(x)` into a
  * [WhereRuleExpression.FunctionCall]; without it such a call stays unsupported. Only the small, pure
  * FUNCTION subset documented in the ADR is interpreted (parameters, `LOCAL`s, `IF`/`ELSE`, assignment,
- * `RETURN`, `BEGIN`/`END`, calls, `QUERY`). A function outside that subset is *registered but unusable*:
+ * `RETURN`, `BEGIN`/`END`, calls, `QUERY`; from wave K2 also `REPEAT`/`ESCAPE`/`SKIP`, `CASE` and calls of
+ * user `PROCEDURE`s with `VAR` parameters, ADR-0128). A function outside that subset is *registered but unusable*:
  * loading a schema full of complex functions works, and only a rule that actually calls one fails, naming
  * the construct. The fixed AP242 intrinsics (ADR-0023) are never executed from schema text.
  *
@@ -21,13 +23,26 @@ import dev.kstep.express.semantic.ExpressSchema
  * the library.
  */
 class SchemaFunctionLibrary private constructor(
-    private val declarations: Map<String, ExpressFunction>,
+    private val declarations: Map<String, Declaration>,
     val limits: FunctionEvaluationLimits,
 ) {
+    // A FUNCTION or PROCEDURE declaration by verbatim text; both share one schema namespace (ADR-0128).
+    internal class Declaration(
+        val name: String,
+        val rawText: String,
+        val sourceLine: Int,
+        val kind: RoutineKind,
+    )
+
     private val resolved = HashMap<String, UserFunction>()
 
-    /** The lower-case names of all declared functions. */
-    val functionNames: Set<String> get() = declarations.keys
+    /** The lower-case names of all declared functions (procedures are listed in [procedureNames]). */
+    val functionNames: Set<String> get() =
+        declarations.filterValues { it.kind == RoutineKind.FUNCTION }.keys
+
+    /** The lower-case names of all declared procedures (ADR-0128). */
+    val procedureNames: Set<String> get() =
+        declarations.filterValues { it.kind == RoutineKind.PROCEDURE }.keys
 
     /** The parsed signature of [name] (case-insensitive), or `null` when no such function is declared. */
     internal fun signature(name: String): UserFunction? =
@@ -38,7 +53,7 @@ class SchemaFunctionLibrary private constructor(
         }
 
     private fun resolve(
-        declaration: ExpressFunction,
+        declaration: Declaration,
         key: String,
     ): UserFunction {
         if (key in SchemaFunctionIntrinsics.ALL_NAMES) {
@@ -49,12 +64,19 @@ class SchemaFunctionLibrary private constructor(
             )
         }
         return try {
-            val tree = ExpressParserFactory.parseFunctionDecl(declaration.rawText)
-            val head = tree.functionHead()
-            val parameters = FunctionBodyCompiler.parameters(head)
-            val returnType = FunctionBodyCompiler.mapType(head.parameterType(), 0)
-            UserFunction(declaration.name, declaration.sourceLine, parameters, returnType, limits).also {
-                it.tree = tree
+            if (declaration.kind == RoutineKind.PROCEDURE) {
+                val tree = ExpressParserFactory.parseProcedureDecl(declaration.rawText)
+                val parameters = FunctionBodyCompiler.procedureParameters(tree.procedureHead())
+                UserFunction(declaration.name, declaration.sourceLine, parameters, null, limits, RoutineKind.PROCEDURE)
+                    .also { it.procedureTree = tree }
+            } else {
+                val tree = ExpressParserFactory.parseFunctionDecl(declaration.rawText)
+                val head = tree.functionHead()
+                val parameters = FunctionBodyCompiler.parameters(head)
+                val returnType = FunctionBodyCompiler.mapType(head.parameterType(), 0)
+                UserFunction(declaration.name, declaration.sourceLine, parameters, returnType, limits).also {
+                    it.tree = tree
+                }
             }
         } catch (e: UnsupportedWhereExpressionException) {
             UserFunction.failed(declaration, limits, e.message ?: "outside the supported FUNCTION subset")
@@ -84,9 +106,15 @@ class SchemaFunctionLibrary private constructor(
     }
 
     private fun compile(function: UserFunction) {
-        val tree = function.tree ?: return
+        val functionTree = function.tree
+        val procedureTree = function.procedureTree
+        if (functionTree == null && procedureTree == null) return
         try {
-            FunctionBodyCompiler(this, function).compile(tree)
+            if (procedureTree != null) {
+                FunctionBodyCompiler(this, function).compile(procedureTree.algorithmHead(), procedureTree.stmt())
+            } else if (functionTree != null) {
+                FunctionBodyCompiler(this, function).compile(functionTree.algorithmHead(), functionTree.stmt())
+            }
         } catch (e: UnsupportedWhereExpressionException) {
             function.failure = clipForMessage(e.message ?: "outside the supported FUNCTION subset", 600)
         } catch (e: ExpressSyntaxException) {
@@ -98,6 +126,7 @@ class SchemaFunctionLibrary private constructor(
                 "cannot be compiled (${e.javaClass.simpleName}: ${clipForMessage(e.message ?: "", 300)})"
         } finally {
             function.tree = null
+            function.procedureTree = null
         }
     }
 
@@ -116,9 +145,9 @@ class SchemaFunctionLibrary private constructor(
                 val via = if (chain.size > 1) " via ${chain.joinToString(" -> ") { it.name }}" else ""
                 val prefix =
                     if (function === root) {
-                        "function '${root.name}' (line ${root.sourceLine})"
+                        "${root.kind.lower} '${root.name}' (line ${root.sourceLine})"
                     } else {
-                        "function '${root.name}' (line ${root.sourceLine}) calls '${function.name}' " +
+                        "${root.kind.lower} '${root.name}' (line ${root.sourceLine}) calls '${function.name}' " +
                             "(line ${function.sourceLine})$via, which"
                     }
                 throw UnsupportedWhereExpressionException(
@@ -144,7 +173,7 @@ class SchemaFunctionLibrary private constructor(
         fun fromSchema(
             schema: ExpressSchema,
             limits: FunctionEvaluationLimits = FunctionEvaluationLimits(),
-        ): SchemaFunctionLibrary = fromFunctions(schema.functions, limits)
+        ): SchemaFunctionLibrary = fromDeclarations(schema.functions, schema.procedures, limits)
 
         /**
          * @throws IllegalArgumentException on a duplicate (case-insensitive) function name, or more than
@@ -153,19 +182,34 @@ class SchemaFunctionLibrary private constructor(
         fun fromFunctions(
             functions: List<ExpressFunction>,
             limits: FunctionEvaluationLimits = FunctionEvaluationLimits(),
+        ): SchemaFunctionLibrary = fromDeclarations(functions, emptyList(), limits)
+
+        /**
+         * A library of [functions] and [procedures] (ADR-0128); both kinds share one namespace.
+         *
+         * @throws IllegalArgumentException on a name declared twice (case-insensitive, across both kinds), or
+         *   more than [MAX_FUNCTIONS] declarations in total.
+         */
+        fun fromDeclarations(
+            functions: List<ExpressFunction>,
+            procedures: List<ExpressProcedure>,
+            limits: FunctionEvaluationLimits = FunctionEvaluationLimits(),
         ): SchemaFunctionLibrary {
-            require(functions.size <= MAX_FUNCTIONS) {
-                "a schema may declare at most $MAX_FUNCTIONS functions but declares ${functions.size}"
+            val total = functions.size.toLong() + procedures.size
+            require(total <= MAX_FUNCTIONS) {
+                "a schema may declare at most $MAX_FUNCTIONS functions and procedures but declares $total"
             }
-            val byName = LinkedHashMap<String, ExpressFunction>()
-            for (function in functions) {
-                val key = function.name.lowercase()
-                val previous = byName.put(key, function)
+            val byName = LinkedHashMap<String, Declaration>()
+
+            fun add(declaration: Declaration) {
+                val previous = byName.put(declaration.name.lowercase(), declaration)
                 require(previous == null) {
-                    "FUNCTION '${clipForMessage(function.name)}' is declared twice (lines " +
-                        "${previous?.sourceLine} and ${function.sourceLine})"
+                    "FUNCTION/PROCEDURE '${clipForMessage(declaration.name)}' is declared twice (lines " +
+                        "${previous?.sourceLine} and ${declaration.sourceLine})"
                 }
             }
+            functions.forEach { add(Declaration(it.name, it.rawText, it.sourceLine, RoutineKind.FUNCTION)) }
+            procedures.forEach { add(Declaration(it.name, it.rawText, it.sourceLine, RoutineKind.PROCEDURE)) }
             return SchemaFunctionLibrary(byName, limits)
         }
     }
@@ -190,9 +234,20 @@ internal sealed interface FunctionValueType {
     ) : FunctionValueType
 }
 
+/** Whether a [UserFunction] is a `FUNCTION` or (ADR-0128) a `PROCEDURE`; both share one namespace. */
+internal enum class RoutineKind(
+    val keyword: String,
+    val lower: String,
+) {
+    FUNCTION("FUNCTION", "function"),
+    PROCEDURE("PROCEDURE", "procedure"),
+}
+
 internal class FunctionParameter(
     val name: String,
     val type: FunctionValueType,
+    /** `true` for a `VAR` parameter of a PROCEDURE (copy-in/copy-out, ADR-0128). */
+    val isVar: Boolean = false,
 )
 
 internal class LocalVariable(
@@ -213,8 +268,9 @@ internal sealed interface FunctionStatement {
         val otherwise: List<FunctionStatement>,
     ) : FunctionStatement
 
+    /** `RETURN(value)` of a FUNCTION; [value] is `null` for the plain `RETURN;` of a PROCEDURE. */
     class Return(
-        val value: WhereRuleExpression,
+        val value: WhereRuleExpression?,
     ) : FunctionStatement
 
     class Block(
@@ -222,52 +278,112 @@ internal sealed interface FunctionStatement {
     ) : FunctionStatement
 
     data object Null : FunctionStatement
+
+    /** A call of a user PROCEDURE as a statement (ADR-0128). */
+    class ProcedureCall(
+        val procedure: UserFunction,
+        val arguments: List<ProcedureArgument>,
+    ) : FunctionStatement
+
+    class Repeat(
+        val increment: IncrementControl?,
+        val whileCondition: WhereRuleExpression?,
+        val untilCondition: WhereRuleExpression?,
+        val body: List<FunctionStatement>,
+    ) : FunctionStatement
+
+    class Case(
+        val selector: WhereRuleExpression,
+        val actions: List<CaseAction>,
+        val otherwise: FunctionStatement?,
+    ) : FunctionStatement
+
+    data object Escape : FunctionStatement
+
+    data object Skip : FunctionStatement
 }
 
-/** Lexical scope of a function body: its parameters and `LOCAL`s (lower-case). */
+/** An actual parameter of a procedure call: an evaluated value or, for a `VAR` formal, the caller's variable. */
+internal sealed interface ProcedureArgument {
+    class Value(
+        val expression: WhereRuleExpression,
+    ) : ProcedureArgument
+
+    class Variable(
+        val name: String,
+    ) : ProcedureArgument
+}
+
+internal class IncrementControl(
+    val variable: String,
+    val from: WhereRuleExpression,
+    val to: WhereRuleExpression,
+    val by: WhereRuleExpression?,
+)
+
+internal class CaseAction(
+    val labels: List<WhereRuleExpression>,
+    val statement: FunctionStatement,
+)
+
+/** Lexical scope of a routine body: its parameters, `LOCAL`s and loop variables (lower-case). */
 internal class FunctionScope(
     val names: Set<String>,
     val owner: String,
+    val keyword: String = "FUNCTION",
 )
 
 /**
- * A declared function: identity semantics (never a data class — recursive functions make the structure
- * cyclic, and a derived `toString`/`equals` would not terminate).
+ * A declared function or procedure: identity semantics (never a data class — recursive routines make the
+ * structure cyclic, and a derived `toString`/`equals` would not terminate).
  */
 internal class UserFunction(
     val name: String,
     val sourceLine: Int,
     val parameters: List<FunctionParameter>,
-    val returnType: FunctionValueType,
+    /** The result type; `null` exactly for a PROCEDURE. */
+    val returnType: FunctionValueType?,
     val limits: FunctionEvaluationLimits,
+    val kind: RoutineKind = RoutineKind.FUNCTION,
 ) {
-    /** Why the function is unusable (`null` while usable). */
+    /** Why the routine is unusable (`null` while usable). */
     @Volatile var failure: String? = null
 
-    /** The compiled body; set once. */
+    /** The compiled body; set once, last (a non-null body is the publication signal). */
     @Volatile var body: List<FunctionStatement>? = null
 
     @Volatile var locals: List<LocalVariable> = emptyList()
+
+    /** The variables a statement may assign: LOCALs and, in a PROCEDURE, its `VAR` parameters. */
+    @Volatile var assignable: Map<String, FunctionValueType> = emptyMap()
 
     @Volatile var callees: Set<UserFunction> = emptySet()
 
     /** The parse tree between signature resolution and compilation. */
     var tree: ExpressParser.FunctionDeclContext? = null
 
+    var procedureTree: ExpressParser.ProcedureDeclContext? = null
+
     override fun toString(): String = "UserFunction($name)"
 
     companion object {
-        fun failed(
-            declaration: ExpressFunction,
+        internal fun failed(
+            declaration: SchemaFunctionLibrary.Declaration,
             limits: FunctionEvaluationLimits,
             reason: String,
         ): UserFunction =
-            UserFunction(declaration.name, declaration.sourceLine, emptyList(), FunctionValueType.Bool, limits)
-                .also { it.failure = clipForMessage(reason, 600) }
+            UserFunction(
+                declaration.name,
+                declaration.sourceLine,
+                emptyList(),
+                if (declaration.kind == RoutineKind.FUNCTION) FunctionValueType.Bool else null,
+                limits,
+                declaration.kind,
+            ).also { it.failure = clipForMessage(reason, 600) }
     }
 }
 
-/** Translates a `functionDecl` parse tree into the restricted [FunctionStatement] model. */
+/** Translates a `functionDecl`/`procedureDecl` parse tree into the restricted [FunctionStatement] model. */
 internal class FunctionBodyCompiler(
     private val library: SchemaFunctionLibrary,
     private val function: UserFunction,
@@ -275,11 +391,23 @@ internal class FunctionBodyCompiler(
     private val calls = LinkedHashSet<UserFunction>()
     private var statementCount = 0
     private val options = WhereRuleExpressionBuilder.BuildOptions(allowQuery = true, functions = library)
+    private val isProcedure = function.kind == RoutineKind.PROCEDURE
+    private val keyword = function.kind.keyword
 
-    fun compile(tree: ExpressParser.FunctionDeclContext) {
-        val head = tree.algorithmHead()
+    private class StatementContext(
+        val scope: FunctionScope,
+        val assignable: Set<String>,
+        // Loop variables: readable, never assignable (ISO 10303-11 section 13.9).
+        val readOnly: Set<String>,
+        val loopDepth: Int,
+    )
+
+    fun compile(
+        head: ExpressParser.AlgorithmHeadContext,
+        statements: List<ExpressParser.StmtContext>,
+    ) {
         if (head.declaration().isNotEmpty() || head.constantDecl() != null) {
-            fail("nested declarations or CONSTANT in a FUNCTION head")
+            fail("nested declarations or CONSTANT in a $keyword head")
         }
         val names = LinkedHashSet<String>()
         function.parameters.forEach { names += it.name }
@@ -291,7 +419,7 @@ internal class FunctionBodyCompiler(
                     WhereRuleExpressionBuilder.buildFunctionExpression(
                         it,
                         options,
-                        FunctionScope(names.toSet(), function.name),
+                        FunctionScope(names.toSet(), function.name, keyword),
                         calls,
                     )
                 }
@@ -304,57 +432,206 @@ internal class FunctionBodyCompiler(
             }
             added.forEach { locals += LocalVariable(it, type, initializer) }
         }
-        val scope = FunctionScope(names.toSet(), function.name)
-        val localNames = locals.map { it.name }.toSet()
-        val body = tree.stmt().map { compileStatement(it, scope, localNames, 0) }
+        val assignableTypes = LinkedHashMap<String, FunctionValueType>()
+        function.parameters.filter { it.isVar }.forEach { assignableTypes[it.name] = it.type }
+        locals.forEach { assignableTypes[it.name] = it.type }
+        val context =
+            StatementContext(FunctionScope(names.toSet(), function.name, keyword), assignableTypes.keys, emptySet(), 0)
+        val body = statements.map { compileStatement(it, context, 0) }
         function.locals = locals
+        function.assignable = assignableTypes
         function.callees = calls.toSet()
         function.body = body
     }
 
     private fun compileStatement(
         ctx: ExpressParser.StmtContext,
-        scope: FunctionScope,
-        localNames: Set<String>,
+        sc: StatementContext,
         depth: Int,
     ): FunctionStatement {
         if (depth > MAX_STATEMENT_NESTING) fail("statement nesting exceeds $MAX_STATEMENT_NESTING levels")
         if (++statementCount > MAX_STATEMENTS) fail("more than $MAX_STATEMENTS statements")
+        val scope = sc.scope
         ctx.returnStmt()?.let {
-            val expression = it.expression() ?: fail("RETURN without a value")
-            return FunctionStatement.Return(expr(expression, scope))
+            val expression = it.expression()
+            if (isProcedure) {
+                if (expression != null) fail("RETURN with a value in a PROCEDURE")
+                return FunctionStatement.Return(null)
+            }
+            return FunctionStatement.Return(expr(expression ?: fail("RETURN without a value"), scope))
         }
         ctx.assignmentStmt()?.let {
             val target = it.generalRef().text.lowercase()
             if (it.qualifier().isNotEmpty()) fail("assignment to a qualified target '${clipForMessage(it.text)}'")
-            if (target !in localNames) {
-                fail("assignment target '${clipForMessage(target)}' is not a declared LOCAL variable")
+            if (target in sc.readOnly) fail("assignment to the REPEAT variable '${clipForMessage(target)}' (read-only)")
+            if (target !in sc.assignable) {
+                fail(
+                    "assignment target '${clipForMessage(target)}' is not a declared LOCAL variable" +
+                        if (isProcedure) " or VAR parameter" else "",
+                )
             }
             return FunctionStatement.Assign(target, expr(it.expression(), scope))
         }
         ctx.ifStmt()?.let {
             val condition = expr(it.logicalExpression().expression(), scope)
-            val then = it.ifStmtStatements().stmt().map { s -> compileStatement(s, scope, localNames, depth + 1) }
-            val otherwise =
-                it.ifStmtElseStatements()?.stmt()?.map { s -> compileStatement(s, scope, localNames, depth + 1) }
+            val then = it.ifStmtStatements().stmt().map { s -> compileStatement(s, sc, depth + 1) }
+            val otherwise = it.ifStmtElseStatements()?.stmt()?.map { s -> compileStatement(s, sc, depth + 1) }
             return FunctionStatement.If(condition, then, otherwise.orEmpty())
         }
         ctx.compoundStmt()?.let {
-            return FunctionStatement.Block(it.stmt().map { s -> compileStatement(s, scope, localNames, depth + 1) })
+            return FunctionStatement.Block(it.stmt().map { s -> compileStatement(s, sc, depth + 1) })
         }
         if (ctx.nullStmt() != null) return FunctionStatement.Null
+        ctx.repeatStmt()?.let { return compileRepeat(it, sc, depth) }
+        ctx.caseStmt()?.let { return compileCase(it, sc, depth) }
+        if (ctx.escapeStmt() != null) {
+            if (sc.loopDepth == 0) fail("ESCAPE outside a REPEAT statement")
+            return FunctionStatement.Escape
+        }
+        if (ctx.skipStmt() != null) {
+            if (sc.loopDepth == 0) fail("SKIP outside a REPEAT statement")
+            return FunctionStatement.Skip
+        }
+        ctx.procedureCallStmt()?.let { return compileProcedureCall(it, sc) }
         val kind =
             when {
                 ctx.aliasStmt() != null -> "ALIAS"
-                ctx.caseStmt() != null -> "CASE"
-                ctx.escapeStmt() != null -> "ESCAPE"
-                ctx.procedureCallStmt() != null -> "procedure call"
-                ctx.repeatStmt() != null -> "REPEAT"
-                ctx.skipStmt() != null -> "SKIP"
                 else -> "statement"
             }
         fail("$kind statements are not supported")
     }
+
+    private fun compileRepeat(
+        ctx: ExpressParser.RepeatStmtContext,
+        sc: StatementContext,
+        depth: Int,
+    ): FunctionStatement {
+        val control = ctx.repeatControl()
+        var bodyScope = sc.scope
+        var readOnly = sc.readOnly
+        var increment: IncrementControl? = null
+        control.incrementControl()?.let { ic ->
+            val variable = ic.variableId().text.lowercase()
+            if (variable in sc.scope.names || variable in sc.readOnly) {
+                fail(
+                    "REPEAT variable '${clipForMessage(variable)}' collides with a parameter, LOCAL or enclosing " +
+                        "REPEAT variable",
+                )
+            }
+            // The bounds and the increment are evaluated in the enclosing scope, before the variable exists.
+            val from = simple(ic.bound1().numericExpression().simpleExpression(), sc.scope)
+            val to = simple(ic.bound2().numericExpression().simpleExpression(), sc.scope)
+            val by = ic.increment()?.let { simple(it.numericExpression().simpleExpression(), sc.scope) }
+            increment = IncrementControl(variable, from, to, by)
+            bodyScope = FunctionScope(sc.scope.names + variable, sc.scope.owner, sc.scope.keyword)
+            readOnly = sc.readOnly + variable
+        }
+        val whileCondition = control.whileControl()?.let { expr(it.logicalExpression().expression(), bodyScope) }
+        val untilCondition = control.untilControl()?.let { expr(it.logicalExpression().expression(), bodyScope) }
+        val inner = StatementContext(bodyScope, sc.assignable, readOnly, sc.loopDepth + 1)
+        val body = ctx.stmt().map { compileStatement(it, inner, depth + 1) }
+        return FunctionStatement.Repeat(increment, whileCondition, untilCondition, body)
+    }
+
+    private fun compileCase(
+        ctx: ExpressParser.CaseStmtContext,
+        sc: StatementContext,
+        depth: Int,
+    ): FunctionStatement {
+        val selector = expr(ctx.selector().expression(), sc.scope)
+        val actions =
+            ctx.caseAction().map { action ->
+                val labels =
+                    action.caseLabel().map { label ->
+                        if (++statementCount > MAX_STATEMENTS) fail("more than $MAX_STATEMENTS statements")
+                        expr(label.expression(), sc.scope)
+                    }
+                CaseAction(labels, compileStatement(action.stmt(), sc, depth + 1))
+            }
+        val otherwise = ctx.stmt()?.let { compileStatement(it, sc, depth + 1) }
+        return FunctionStatement.Case(selector, actions, otherwise)
+    }
+
+    private fun compileProcedureCall(
+        ctx: ExpressParser.ProcedureCallStmtContext,
+        sc: StatementContext,
+    ): FunctionStatement {
+        ctx.builtInProcedure()?.let {
+            fail("built-in procedure ${it.text.uppercase()} (aggregate mutation is not modelled)")
+        }
+        val name = ctx.procedureRef().text
+        val callee =
+            library.signature(name)
+                ?: fail("procedure call to undeclared PROCEDURE '${clipForMessage(name)}'")
+        if (callee.kind != RoutineKind.PROCEDURE) {
+            fail("FUNCTION '${clipForMessage(callee.name)}' cannot be called as a statement (procedure call)")
+        }
+        callee.failure?.let {
+            fail(
+                "PROCEDURE '${clipForMessage(
+                    callee.name,
+                )}' (line ${callee.sourceLine}) is unusable: ${clipForMessage(it, 300)}",
+            )
+        }
+        val actuals = ctx.actualParameterList()?.parameter().orEmpty()
+        if (actuals.size != callee.parameters.size) {
+            fail(
+                "PROCEDURE '${clipForMessage(callee.name)}' expects ${callee.parameters.size} arguments " +
+                    "but got ${actuals.size}",
+            )
+        }
+        val varTargets = HashSet<String>()
+        val arguments =
+            actuals.mapIndexed { index, actual ->
+                val formal = callee.parameters[index]
+                if (!formal.isVar) return@mapIndexed ProcedureArgument.Value(expr(actual.expression(), sc.scope))
+                val variable =
+                    bareIdentifier(actual.expression())
+                        ?: fail(
+                            "argument ${index + 1} of '${clipForMessage(callee.name)}' is a VAR parameter and " +
+                                "must be a plain variable, not '${clipForMessage(actual.text)}'",
+                        )
+                if (variable in sc.readOnly) {
+                    fail("VAR argument '${clipForMessage(variable)}' is a REPEAT variable (read-only)")
+                }
+                if (variable !in sc.assignable) {
+                    fail(
+                        "VAR argument '${clipForMessage(variable)}' of '${clipForMessage(callee.name)}' must be a " +
+                            "LOCAL" + (if (isProcedure) " or VAR parameter" else "") + " of the caller",
+                    )
+                }
+                if (!varTargets.add(variable)) {
+                    fail("variable '${clipForMessage(variable)}' is passed twice as a VAR argument (aliasing)")
+                }
+                ProcedureArgument.Variable(variable)
+            }
+        calls += callee
+        return FunctionStatement.ProcedureCall(callee, arguments)
+    }
+
+    // A bare identifier parses as simpleFactor -> enumerationReference without a typeRef (see the builder's
+    // note); `(x)`, `-x`, `x[1]` and `x + 0` take other paths and are not plain variables.
+    private fun bareIdentifier(ctx: ExpressParser.ExpressionContext): String? {
+        if (ctx.relOpExtended() != null) return null
+        val simple = ctx.simpleExpression(0)
+        if (simple.term().size != 1) return null
+        val term = simple.term(0)
+        if (term.factor().size != 1) return null
+        val factor = term.factor(0)
+        if (factor.simpleFactor().size != 1) return null
+        val reference = factor.simpleFactor(0).enumerationReference() ?: return null
+        if (reference.typeRef() != null) return null
+        return reference
+            .enumerationRef()
+            .enumerationId()
+            .text
+            .lowercase()
+    }
+
+    private fun simple(
+        ctx: ExpressParser.SimpleExpressionContext,
+        scope: FunctionScope,
+    ): WhereRuleExpression = WhereRuleExpressionBuilder.buildFunctionSimpleExpression(ctx, options, scope, calls)
 
     private fun expr(
         ctx: ExpressParser.ExpressionContext,
@@ -382,6 +659,22 @@ internal class FunctionBodyCompiler(
                     val name = id.text.lowercase()
                     if (!seen.add(name)) fail("duplicate parameter name '${clipForMessage(name)}'")
                     result += FunctionParameter(name, type)
+                }
+            }
+            if (result.size > MAX_PARAMETERS) fail("more than $MAX_PARAMETERS parameters")
+            return result
+        }
+
+        fun procedureParameters(head: ExpressParser.ProcedureHeadContext): List<FunctionParameter> {
+            val result = mutableListOf<FunctionParameter>()
+            val seen = HashSet<String>()
+            for (parameter in head.procedureHeadParameter()) {
+                val formal = parameter.formalParameter()
+                val type = mapType(formal.parameterType(), 0)
+                for (id in formal.parameterId()) {
+                    val name = id.text.lowercase()
+                    if (!seen.add(name)) fail("duplicate parameter name '${clipForMessage(name)}'")
+                    result += FunctionParameter(name, type, parameter.VAR() != null)
                 }
             }
             if (result.size > MAX_PARAMETERS) fail("more than $MAX_PARAMETERS parameters")
