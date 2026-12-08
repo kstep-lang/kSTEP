@@ -1397,4 +1397,4 @@ The path starts at z = 0 along +Z, lies in one plane containing Z, has no corner
 at least 1.05 times the largest distance of the profile from the path start, and distant parts of the path stay apart.
 A loft takes 2 to 16 hole-free loops at increasing z; OCCT decides which start points correspond.
 Profile features, path segments and section gaps are at least 1e-3; at most 256 lateral faces. Results that intersect
-themselves are rejected. Neither operation names edges; use selectors. All limits: ADR-0108.
+themselves are rejected. Their edges can be named (`sweepRegionNamed`, `loftNamed`, `LoftVertex`, `LoftEdge`, see `usage-naming.adoc` and ADR-0129). All limits: ADR-0108.

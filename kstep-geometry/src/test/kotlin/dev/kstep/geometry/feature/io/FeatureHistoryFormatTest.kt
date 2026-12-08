@@ -7,7 +7,9 @@ import dev.kstep.geometry.ExternalGenerationSource
 import dev.kstep.geometry.GeneratedRole
 import dev.kstep.geometry.GenerationSource
 import dev.kstep.geometry.HoleWall
+import dev.kstep.geometry.LoftEdge
 import dev.kstep.geometry.LoftSection
+import dev.kstep.geometry.LoftVertex
 import dev.kstep.geometry.MultiRegionEdge
 import dev.kstep.geometry.MultiRegionVertex
 import dev.kstep.geometry.NeutralPlane
@@ -174,6 +176,8 @@ class FeatureHistoryFormatTest :
                 RegionEdge(0, 1),
                 MultiRegionVertex(1, 0, 2),
                 MultiRegionEdge(2, 1, 0),
+                LoftVertex(1, 2),
+                LoftEdge(0, 1),
                 PointAt(1.5, -2.5),
                 SegmentAt(0.0, 1.0, 2.0, 3.0),
                 OperandEdges(1, Edges.longest()),

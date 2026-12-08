@@ -67,4 +67,22 @@ class GenerationMapDecodeTest :
             b.vertex(v0, 0.0, 0.0)
             shouldThrow<IllegalArgumentException> { b.vertex(v0, 1.0, 1.0) }
         }
+
+        "a loft map (ADR-0129) decodes: a first-section edge has only START images, a vertex only SIDE" {
+            val lv = LoftVertex(1, 0)
+            val le = LoftEdge(0, 0)
+            val loft =
+                LoftNamingQueries(
+                    NamingQueries(listOf(lv), doubleArrayOf(1.0, 1.0), listOf(le), DoubleArray(6)),
+                    intArrayOf(1),
+                    intArrayOf(0),
+                )
+            val map = decodeGenerationMap(intArrayOf(1, 1, 2, 1, 2, 2, 0, 0), loft.base, 3)
+            map.images(lv, GeneratedRole.SIDE) shouldBe listOf(2)
+            map.images(le, GeneratedRole.START) shouldBe listOf(2, 0)
+            map.images(le, GeneratedRole.END) shouldBe emptyList()
+            shouldThrow<IllegalStateException> {
+                LoftNamingQueries(loft.base, intArrayOf(1, 1), intArrayOf(0))
+            }
+        }
     })

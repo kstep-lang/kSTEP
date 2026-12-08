@@ -763,6 +763,15 @@ scan before either lands.
   FUNCTION and PROCEDURE share one namespace (a duplicate is refused). No vendored schema uses any of it, and without
   arithmetic the practical value is limited (boolean search patterns); no existing rule becomes evaluable. Not covered:
   `INSERT`/`REMOVE`, `ALIAS`, arithmetic, indexing, `REAL` bounds, assignment to plain parameters.
+* Welle K3 (ADR-0129, unreleased): persistent edge names for sweep and loft. `OcctKernel.sweepRegionNamed` (`RegionVertex`/`PointAt` ->
+  `SIDE`, the chain of one edge per path segment; `RegionEdge`/`SegmentAt` -> `START`/`END`) and `OcctKernel.loftNamed` (`LoftVertex` ->
+  `SIDE`; `LoftEdge` of the first section -> `START`, of the last -> `END`; edges OCCT split to make sections compatible have several
+  images); `SweepRegionFeature` and `LoftFeature` are `GeneratedEdges` generators. Measured first (spike
+  `scripts/interop/spike_sweep_loft_naming.cpp`; `MakePipe` has no per-edge start/end images, they are found as cap edges inside the
+  generated lateral faces). Plain and named builds share one implementation (identical edges). New `GenerationSource` subtypes `LoftVertex`
+  and `LoftEdge`; history format stays version 1 with additive kinds (a history with loft names is unreadable for v0.8.0). Not covered: joint
+  edges at inner path vertices, intermediate-section edges, face names, sketch sources for sweep/loft, spatial paths. Verified on macOS arm64
+  with OCCT 7.9.3 (unit tests and OCCT tests); Linux and OCCT 7.9.2 only after the CI run.
 * Welle H2 (ADR-0122, v0.8.0): validity of the draft of planar faces. A matrix of 73 cases (thin walls, box frustums with
   exact volumes, fillet neighbours, direction reversal, angle limits, concave and convex walls, stacked drafts, thicken as a
   measurement) runs each case in its own child JVM (`OcctDraftValidityMatrixTest`); a C++ spike (`--spike-h2`) adds OCCT's
@@ -1056,8 +1065,8 @@ arbitrary line in the profile plane. Verified on macOS arm64 with OCCT 7.9.3; Li
 only; cone and sphere edges have no persistent names.
 
 Since ADR-0108 (v0.8.0) the geometry kernel sweeps a profile along a planar path and lofts through parallel
-sections, within documented limits and without persistent edge names. Verified on macOS arm64 with OCCT 7.9.3; Linux
-only after the CI run.
+sections, within documented limits. Their edges are named since ADR-0129 (unreleased, see below). Verified on macOS arm64
+with OCCT 7.9.3; Linux only after the CI run.
 
 Since ADR-0106 (v0.8.0) kSTEP Desktop and `kstep-viewer` draw the transparency of STEP part and occurrence colours.
 Not checked by hand in the live window.

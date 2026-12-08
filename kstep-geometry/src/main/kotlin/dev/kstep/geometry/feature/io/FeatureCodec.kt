@@ -5,6 +5,8 @@ import dev.kstep.geometry.BooleanSection
 import dev.kstep.geometry.ExternalGenerationSource
 import dev.kstep.geometry.GenerationSource
 import dev.kstep.geometry.HoleWall
+import dev.kstep.geometry.LoftEdge
+import dev.kstep.geometry.LoftVertex
 import dev.kstep.geometry.MultiRegionEdge
 import dev.kstep.geometry.MultiRegionVertex
 import dev.kstep.geometry.OperandEdges
@@ -108,6 +110,8 @@ internal object BuiltInKinds {
             "region-edge",
             "multi-region-vertex",
             "multi-region-edge",
+            "loft-vertex",
+            "loft-edge",
             "point-at",
             "segment-at",
             "operand-edges",
@@ -424,6 +428,16 @@ internal class FeatureEncoder(
                 obj("multi-region-edge") {
                     put("region", s.region)
                     put("loop", s.loop)
+                    put("segment", s.segment)
+                }
+            is LoftVertex ->
+                obj("loft-vertex") {
+                    put("section", s.section)
+                    put("segment", s.segment)
+                }
+            is LoftEdge ->
+                obj("loft-edge") {
+                    put("section", s.section)
                     put("segment", s.segment)
                 }
             is PointAt ->
@@ -764,6 +778,14 @@ internal class FeatureDecoder(
             "multi-region-edge" -> {
                 r.requireOnlyKeys(o, "region", "loop", "segment")
                 MultiRegionEdge(r.int(o, "region"), r.int(o, "loop"), r.int(o, "segment"))
+            }
+            "loft-vertex" -> {
+                r.requireOnlyKeys(o, "section", "segment")
+                LoftVertex(r.int(o, "section"), r.int(o, "segment"))
+            }
+            "loft-edge" -> {
+                r.requireOnlyKeys(o, "section", "segment")
+                LoftEdge(r.int(o, "section"), r.int(o, "segment"))
             }
             "point-at" -> {
                 r.requireOnlyKeys(o, "x", "y")

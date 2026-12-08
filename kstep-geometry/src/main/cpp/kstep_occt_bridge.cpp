@@ -114,6 +114,7 @@
 #include <STEPCAFControl_Writer.hxx>
 #include <Quantity_ColorRGBA.hxx>
 #include <set>
+#include <type_traits>
 #include <Standard_Failure.hxx>
 #include <Standard_Version.hxx>
 #include <TopAbs_ShapeEnum.hxx>
@@ -1405,6 +1406,73 @@ int findNamingVertex(const TopTools_IndexedMapOfShape& verts, double x, double y
 }
 
 /**
+ * Finds the unique edge of `edges` whose end vertices (both in `verts`) are the vertices at the segment query
+ * `d` = (sx, sy, ex, ey, mx, my) and, if the midpoint is given, that passes within tolerance of (mx, my, z). 0 = found;
+ * 2 with `error` set when nothing or several edges match.
+ */
+int matchProfileSegment(
+    const TopTools_IndexedMapOfShape& verts, const TopTools_IndexedMapOfShape& edges, const double* d, double z,
+    size_t queryIndex, TopoDS_Edge& matched, std::string& error) {
+    int vs = 0;
+    int ve = 0;
+    int a = findNamingVertex(verts, d[0], d[1], vs);
+    int b = findNamingVertex(verts, d[2], d[3], ve);
+    if (a != 0 || b != 0) {
+        error = std::string("segment query ") + std::to_string(queryIndex) +
+            " has an end point that matches no unique vertex of the profile face";
+        return 2;
+    }
+    const bool hasMid = !std::isnan(d[4]);
+    int matches = 0;
+    for (int e = 1; e <= edges.Extent(); ++e) {
+        const TopoDS_Edge edge = TopoDS::Edge(edges(e));
+        TopoDS_Vertex v1;
+        TopoDS_Vertex v2;
+        TopExp::Vertices(edge, v1, v2);
+        if (v1.IsNull() || v2.IsNull()) continue;
+        int i1 = verts.FindIndex(v1);
+        int i2 = verts.FindIndex(v2);
+        if (!((i1 == vs && i2 == ve) || (i1 == ve && i2 == vs))) continue;
+        if (hasMid) {
+            BRepBuilderAPI_MakeVertex midMaker(gp_Pnt(d[4], d[5], z));
+            BRepExtrema_DistShapeShape dist(edge, midMaker.Vertex());
+            if (!dist.IsDone() || dist.Value() > kNamingTolerance) continue;
+        }
+        ++matches;
+        matched = edge;
+    }
+    if (matches != 1) {
+        error = std::string("segment query ") + std::to_string(queryIndex) +
+            (matches == 0 ? " matches no edge of the profile face" : " is ambiguous (several edges match)");
+        return 2;
+    }
+    return 0;
+}
+
+/** The result edges of the shapes `Generated(edge)` made by `maker` that also lie in the first / last cap. */
+template <class Maker>
+void collectCapImages(
+    Maker& maker, const TopoDS_Edge& edge, const TopTools_IndexedMapOfShape& resultEdges, std::vector<jint>& starts,
+    std::vector<jint>& ends) {
+    std::vector<jint> lateral;
+    const TopTools_ListOfShape& generated = maker.Generated(edge);
+    for (TopTools_ListIteratorOfListOfShape it(generated); it.More(); it.Next()) {
+        collectResultEdges(it.Value(), resultEdges, lateral);
+    }
+    std::vector<jint> first;
+    std::vector<jint> last;
+    collectResultEdges(maker.FirstShape(), resultEdges, first);
+    collectResultEdges(maker.LastShape(), resultEdges, last);
+    auto contains = [](const std::vector<jint>& v, jint x) { return std::find(v.begin(), v.end(), x) != v.end(); };
+    for (jint i : first) {
+        if (contains(lateral, i)) starts.push_back(i);
+    }
+    for (jint i : last) {
+        if (contains(lateral, i)) ends.push_back(i);
+    }
+}
+
+/**
  * Encodes, for a freshly swept `face`, the images of the queried vertices (SIDE edges, `Generated(vertex)`) and
  * segments (START / END copies, `FirstShape(edge)` / `LastShape(edge)`) as indices into the edge map of `result`.
  * Layout: [vCount, (n, idx...)*, sCount, (nStart, idx..., nEnd, idx...)*]. The face and the freshly built sweep share no
@@ -1446,44 +1514,19 @@ int encodeGeneration(
     out.push_back(static_cast<jint>(sCount));
     for (size_t i = 0; i < sCount; ++i) {
         const double* d = &q.segments[i * 6];
-        int vs = 0;
-        int ve = 0;
-        int a = findNamingVertex(faceVerts, d[0], d[1], vs);
-        int b = findNamingVertex(faceVerts, d[2], d[3], ve);
-        if (a != 0 || b != 0) {
-            error = std::string("segment query ") + std::to_string(i) +
-                " has an end point that matches no unique vertex of the profile face";
-            return 2;
-        }
-        const bool hasMid = !std::isnan(d[4]);
-        int matches = 0;
         TopoDS_Edge matched;
-        for (int e = 1; e <= faceEdges.Extent(); ++e) {
-            const TopoDS_Edge edge = TopoDS::Edge(faceEdges(e));
-            TopoDS_Vertex v1;
-            TopoDS_Vertex v2;
-            TopExp::Vertices(edge, v1, v2);
-            if (v1.IsNull() || v2.IsNull()) continue;
-            int i1 = faceVerts.FindIndex(v1);
-            int i2 = faceVerts.FindIndex(v2);
-            if (!((i1 == vs && i2 == ve) || (i1 == ve && i2 == vs))) continue;
-            if (hasMid) {
-                BRepBuilderAPI_MakeVertex midMaker(gp_Pnt(d[4], d[5], 0.0));
-                BRepExtrema_DistShapeShape dist(edge, midMaker.Vertex());
-                if (!dist.IsDone() || dist.Value() > kNamingTolerance) continue;
-            }
-            ++matches;
-            matched = edge;
-        }
-        if (matches != 1) {
-            error = std::string("segment query ") + std::to_string(i) +
-                (matches == 0 ? " matches no edge of the profile face" : " is ambiguous (several edges match)");
-            return 2;
-        }
+        if (matchProfileSegment(faceVerts, faceEdges, d, 0.0, i, matched, error) != 0) return 2;
         std::vector<jint> starts;
         std::vector<jint> ends;
-        collectResultEdges(maker.FirstShape(matched), resultEdges, starts);
-        collectResultEdges(maker.LastShape(matched), resultEdges, ends);
+        if constexpr (std::is_same<Maker, BRepOffsetAPI_MakePipe>::value) {
+            // MakePipe has no FirstShape(edge) / LastShape(edge): the start and end copies of a profile edge are
+            // the edges of the first / last cap that also belong to the lateral faces generated from that edge
+            // (ADR-0129, spike S1..S7).
+            collectCapImages(maker, matched, resultEdges, starts, ends);
+        } else {
+            collectResultEdges(maker.FirstShape(matched), resultEdges, starts);
+            collectResultEdges(maker.LastShape(matched), resultEdges, ends);
+        }
         out.push_back(static_cast<jint>(starts.size()));
         for (jint image : starts) out.push_back(image);
         out.push_back(static_cast<jint>(ends.size()));
@@ -6002,22 +6045,185 @@ static bool wireThickEnough(const TopoDS_Wire& wire) {
     return 2.0 * std::abs(areaProps.Mass()) / lineProps.Mass() >= kMinSweepLoftFeature * 0.98;
 }
 
-/** Common end of sweep and loft: one solid, BRepCheck, positive volume, no self-interference, register. */
-static jlong finishSweptSolid(JNIEnv* env, TopoDS_Shape result, const char* fnName) {
+/**
+ * Common checks of sweep and loft: one solid, BRepCheck, positive volume, no self-interference. `inOut` is replaced by
+ * the unwrapped solid; nothing is registered, so a named build can encode its generation map against exactly the shape
+ * that is registered afterwards (ADR-0129).
+ */
+static bool checkSweptSolid(JNIEnv* env, TopoDS_Shape& inOut, const char* fnName) {
     const std::string fn(fnName);
-    if (countSolids(result) != 1) {
+    if (countSolids(inOut) != 1) {
         throwJava(env, "java/lang/IllegalArgumentException", fn + ": the result is not exactly one solid");
-        return 0;
+        return false;
     }
-    result = unwrapSingleSolid(result);
-    if (!postCheckSolid(env, result, fnName, "java/lang/IllegalArgumentException")) return 0;
+    inOut = unwrapSingleSolid(inOut);
+    if (!postCheckSolid(env, inOut, fnName, "java/lang/IllegalArgumentException")) return false;
     // BRepCheck does not find intersecting faces. The result is fresh (shares nothing registered): no lock.
-    BRepAlgoAPI_Check check(result, Standard_True, Standard_True);
+    BRepAlgoAPI_Check check(inOut, Standard_True, Standard_True);
     if (!check.IsValid()) {
         throwJava(env, "java/lang/IllegalArgumentException", fn + ": resulting solid intersects itself");
-        return 0;
+        return false;
     }
-    return registerShape(std::move(result));
+    return true;
+}
+
+/** Reports a failed generation-map encoding (1 = too large, 2 = a query matches nothing) as IAE. */
+static bool reportGenerationStatus(JNIEnv* env, int status, const std::string& error) {
+    if (status == 1) {
+        throwJava(env, "java/lang/IllegalArgumentException", "generation map exceeds the size limit");
+        return false;
+    }
+    if (status == 2) {
+        throwJava(env, "java/lang/IllegalArgumentException", "generation map: " + error);
+        return false;
+    }
+    return true;
+}
+
+/** Layout strides of the loft naming queries, hand-synchronized with OcctKernel (ADR-0129). */
+constexpr int kLoftVertexQueryStride = 3;   // section, x, y
+constexpr int kLoftSegmentQueryStride = 7;  // section, sx, sy, ex, ey, mx, my
+
+/** Coordinate queries of one named loft: vertices (section x y) and segments (section sx sy ex ey mx my). */
+struct LoftNamingQuery {
+    std::vector<double> vertices;
+    std::vector<double> segments;
+};
+
+/** Reads and validates the loft query arrays; `sections` is the loft's section count. Pending exception on false. */
+static bool readLoftNamingQuery(
+    JNIEnv* env, jdoubleArray verticesArr, jdoubleArray segmentsArr, const char* fnName, int sections,
+    LoftNamingQuery& out) {
+    const std::string fn(fnName);
+    if (verticesArr == nullptr || segmentsArr == nullptr) {
+        throwJava(env, "java/lang/NullPointerException", fn + ": naming queries must not be null");
+        return false;
+    }
+    const jsize vLen = env->GetArrayLength(verticesArr);
+    const jsize sLen = env->GetArrayLength(segmentsArr);
+    if (vLen % kLoftVertexQueryStride != 0 || vLen / kLoftVertexQueryStride > kMaxNamingVertices) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            fn + ": vertex query must be section,x,y triples with at most " + std::to_string(kMaxNamingVertices) +
+                " points");
+        return false;
+    }
+    if (sLen % kLoftSegmentQueryStride != 0 || sLen / kLoftSegmentQueryStride > kMaxNamingSegments) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            fn + ": segment query must be 7 values per segment with at most " + std::to_string(kMaxNamingSegments) +
+                " segments");
+        return false;
+    }
+    if (vLen + sLen == 0) {
+        throwJava(env, "java/lang/IllegalArgumentException", fn + ": naming query must not be empty");
+        return false;
+    }
+    out.vertices.assign(static_cast<size_t>(vLen), 0.0);
+    out.segments.assign(static_cast<size_t>(sLen), 0.0);
+    if (vLen > 0) env->GetDoubleArrayRegion(verticesArr, 0, vLen, out.vertices.data());
+    if (sLen > 0) env->GetDoubleArrayRegion(segmentsArr, 0, sLen, out.segments.data());
+    if (env->ExceptionCheck()) return false;
+    auto bad = [](double v) { return !std::isfinite(v) || std::abs(v) > kMaxAbsCoordinate; };
+    auto badSection = [&](double v) { return !std::isfinite(v) || v != std::floor(v) || v < 0.0 || v >= sections; };
+    auto reject = [&](const char* what) {
+        throwJava(env, "java/lang/IllegalArgumentException", fn + ": " + what);
+        return false;
+    };
+    for (size_t v = 0; v + 2 < out.vertices.size(); v += kLoftVertexQueryStride) {
+        if (badSection(out.vertices[v])) return reject("naming query section must be an integer within the loft");
+        if (bad(out.vertices[v + 1]) || bad(out.vertices[v + 2])) {
+            return reject("naming query coordinates must be finite and bounded");
+        }
+    }
+    for (size_t s = 0; s + 6 < out.segments.size(); s += kLoftSegmentQueryStride) {
+        if (badSection(out.segments[s])) return reject("naming query section must be an integer within the loft");
+        for (size_t k = 1; k <= 4; ++k) {
+            if (bad(out.segments[s + k])) return reject("naming query coordinates must be finite and bounded");
+        }
+        const double mx = out.segments[s + 5];
+        const double my = out.segments[s + 6];
+        const bool midAbsent = std::isnan(mx) && std::isnan(my);
+        if (!midAbsent && (bad(mx) || bad(my))) return reject("naming query midpoint must be finite or absent");
+    }
+    return true;
+}
+
+/**
+ * Encodes the images of the queried section vertices (SIDE: `Generated(vertex)` edges) and section edges (START: edges
+ * of the first cap that lie in the faces generated from a section-0 edge; END: the same for the last section) as
+ * indices into the edge map of `result`. Same layout as encodeGeneration. A segment query on an inner section is an
+ * error (it has no image of its own). Returns 0, 1 (too large) or 2 (`error` set). Fresh shapes: no lock needed.
+ */
+static int encodeLoftGeneration(
+    BRepOffsetAPI_ThruSections& maker, const std::vector<TopoDS_Wire>& wires, const LoftNamingQuery& q,
+    const TopoDS_Shape& result, std::vector<jint>& out, std::string& error) {
+    TopTools_IndexedMapOfShape resultEdges;
+    TopExp::MapShapes(result, TopAbs_EDGE, resultEdges);
+    std::vector<TopTools_IndexedMapOfShape> verts(wires.size());
+    std::vector<TopTools_IndexedMapOfShape> edges(wires.size());
+    std::vector<double> zs(wires.size(), 0.0);
+    for (size_t k = 0; k < wires.size(); ++k) {
+        TopExp::MapShapes(wires[k], TopAbs_VERTEX, verts[k]);
+        TopExp::MapShapes(wires[k], TopAbs_EDGE, edges[k]);
+        if (verts[k].Extent() > 0) zs[k] = BRep_Tool::Pnt(TopoDS::Vertex(verts[k](1))).Z();
+    }
+    out.clear();
+    const size_t vCount = q.vertices.size() / kLoftVertexQueryStride;
+    out.push_back(static_cast<jint>(vCount));
+    for (size_t i = 0; i < vCount; ++i) {
+        const double* d = &q.vertices[i * kLoftVertexQueryStride];
+        const size_t k = static_cast<size_t>(d[0]);
+        int vi = 0;
+        int status = findNamingVertex(verts[k], d[1], d[2], vi);
+        if (status != 0) {
+            error = std::string("vertex query ") + std::to_string(i) +
+                (status == 1 ? " matches no vertex of its loft section" : " is ambiguous (two vertices within tolerance)");
+            return 2;
+        }
+        std::vector<jint> images;
+        const TopTools_ListOfShape& generated = maker.Generated(verts[k](vi));
+        for (TopTools_ListIteratorOfListOfShape it(generated); it.More(); it.Next()) {
+            if (it.Value().ShapeType() != TopAbs_EDGE) continue;
+            collectResultEdges(it.Value(), resultEdges, images);
+        }
+        out.push_back(static_cast<jint>(images.size()));
+        for (jint image : images) out.push_back(image);
+        if (out.size() > kMaxHistoryInts) return 1;
+    }
+    const size_t sCount = q.segments.size() / kLoftSegmentQueryStride;
+    out.push_back(static_cast<jint>(sCount));
+    for (size_t i = 0; i < sCount; ++i) {
+        const double* d = &q.segments[i * kLoftSegmentQueryStride];
+        const size_t k = static_cast<size_t>(d[0]);
+        if (k != 0 && k + 1 != wires.size()) {
+            error = std::string("segment query ") + std::to_string(i) +
+                " names an inner loft section (only the first and the last section have START / END images)";
+            return 2;
+        }
+        TopoDS_Edge matched;
+        if (matchProfileSegment(verts[k], edges[k], d + 1, zs[k], i, matched, error) != 0) return 2;
+        std::vector<jint> lateral;
+        const TopTools_ListOfShape& generated = maker.Generated(matched);
+        for (TopTools_ListIteratorOfListOfShape it(generated); it.More(); it.Next()) {
+            collectResultEdges(it.Value(), resultEdges, lateral);
+        }
+        std::vector<jint> cap;
+        collectResultEdges(k == 0 ? maker.FirstShape() : maker.LastShape(), resultEdges, cap);
+        std::vector<jint> images;
+        for (jint c : cap) {
+            if (std::find(lateral.begin(), lateral.end(), c) != lateral.end()) images.push_back(c);
+        }
+        const std::vector<jint> none;
+        const std::vector<jint>& starts = k == 0 ? images : none;
+        const std::vector<jint>& ends = k == 0 ? none : images;
+        out.push_back(static_cast<jint>(starts.size()));
+        for (jint image : starts) out.push_back(image);
+        out.push_back(static_cast<jint>(ends.size()));
+        for (jint image : ends) out.push_back(image);
+        if (out.size() > kMaxHistoryInts) return 1;
+    }
+    return 0;
 }
 
 struct PathInfo {
@@ -6143,9 +6349,10 @@ static void copyRegionArrays(
     env->GetDoubleArrayRegion(dataArr, 0, static_cast<jsize>(data.size()), data.data());
 }
 
+/** The ONE construction path of sweepRegion (plain, query == nullptr) and sweepRegionNamed (ADR-0129). */
 static jlong sweepRegionImpl(
     JNIEnv* env, jintArray loopSizes, jintArray segKinds, jdoubleArray segData, jdoubleArray pathStart,
-    jintArray pathKinds, jdoubleArray pathData) {
+    jintArray pathKinds, jdoubleArray pathData, const NamingQuery* query, jobjectArray outMap) {
     try {
         TopoDS_Face face;
         std::vector<gp_Pnt> samples;
@@ -6188,7 +6395,16 @@ static jlong sweepRegionImpl(
             throwJava(env, "java/lang/IllegalStateException", "OCCT could not sweep the region");
             return 0;
         }
-        return finishSweptSolid(env, maker.Shape(), "nativeSweepRegion");
+        TopoDS_Shape result = maker.Shape();
+        if (!checkSweptSolid(env, result, "nativeSweepRegion")) return 0;
+        if (query != nullptr) {
+            std::vector<jint> map;
+            std::string error;
+            const int status = encodeGeneration(maker, face, *query, result, map, error);
+            if (!reportGenerationStatus(env, status, error)) return 0;
+            if (outMap != nullptr && !publishHistory(env, outMap, map)) return 0;
+        }
+        return registerShape(std::move(result));
     } catch (const Standard_Failure& e) {
         throwJava(env, "java/lang/IllegalStateException", std::string("OCCT error sweeping region: ") + e.GetMessageString());
     } catch (const std::exception& e) {
@@ -6199,8 +6415,10 @@ static jlong sweepRegionImpl(
     return 0;
 }
 
+/** The ONE construction path of loft (plain, query == nullptr) and loftNamed (ADR-0129). */
 static jlong loftImpl(
-    JNIEnv* env, jintArray sizesArr, jintArray kindsArr, jdoubleArray dataArr, jdoubleArray zsArr, jboolean ruled) {
+    JNIEnv* env, jintArray sizesArr, jintArray kindsArr, jdoubleArray dataArr, jdoubleArray zsArr, jboolean ruled,
+    const LoftNamingQuery* query, jobjectArray outMap) {
     auto fail = [&](const std::string& msg) {
         throwJava(env, "java/lang/IllegalArgumentException", "nativeLoft: " + msg);
         return false;
@@ -6247,6 +6465,7 @@ static jlong loftImpl(
             if (kinds[s] == 2 && data[static_cast<size_t>(s) * kSegmentRecord + 2] > kMaxDimension) return fail("radius too large");
         }
         BRepOffsetAPI_ThruSections maker(Standard_True, ruled == JNI_TRUE, 1e-6);
+        std::vector<TopoDS_Wire> sectionWires;
         int segIndex = 0;
         double smallest = 0.0;
         double largest = 0.0;
@@ -6272,6 +6491,7 @@ static jlong loftImpl(
             TopoDS_Wire wire = loop.wire;
             if (loop.signedArea < 0.0) wire.Reverse();
             maker.AddWire(wire);
+            sectionWires.push_back(wire);
         }
         if (largest > kMaxLoftScaleRatio * smallest * kSweepLoftNativeSlack) return fail("section sizes differ too much");
         if (span > kMaxLoftSlenderness * smallest * kSweepLoftNativeSlack) return fail("the loft is too slender");
@@ -6281,7 +6501,16 @@ static jlong loftImpl(
             throwJava(env, "java/lang/IllegalStateException", "OCCT could not loft the sections");
             return 0;
         }
-        return finishSweptSolid(env, maker.Shape(), "nativeLoft");
+        TopoDS_Shape result = maker.Shape();
+        if (!checkSweptSolid(env, result, "nativeLoft")) return 0;
+        if (query != nullptr) {
+            std::vector<jint> map;
+            std::string error;
+            const int status = encodeLoftGeneration(maker, sectionWires, *query, result, map, error);
+            if (!reportGenerationStatus(env, status, error)) return 0;
+            if (outMap != nullptr && !publishHistory(env, outMap, map)) return 0;
+        }
+        return registerShape(std::move(result));
     } catch (const Standard_Failure& e) {
         throwJava(env, "java/lang/IllegalStateException", std::string("OCCT error lofting: ") + e.GetMessageString());
     } catch (const std::exception& e) {
@@ -6296,14 +6525,41 @@ JNIEXPORT jlong JNICALL
 Java_dev_kstep_geometry_occt_OcctBridge_nativeSweepRegion(
     JNIEnv* env, jobject /*self*/, jintArray loopSizes, jintArray segKinds, jdoubleArray segData, jdoubleArray pathStart,
     jintArray pathKinds, jdoubleArray pathData) {
-    return sweepRegionImpl(env, loopSizes, segKinds, segData, pathStart, pathKinds, pathData);
+    return sweepRegionImpl(env, loopSizes, segKinds, segData, pathStart, pathKinds, pathData, nullptr, nullptr);
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeSweepRegionNamed(
+    JNIEnv* env, jobject /*self*/, jintArray loopSizes, jintArray segKinds, jdoubleArray segData, jdoubleArray pathStart,
+    jintArray pathKinds, jdoubleArray pathData, jdoubleArray vertexXy, jdoubleArray segQuery, jobjectArray outMap) {
+    if (!checkHistoryHolder(env, outMap, "nativeSweepRegionNamed")) return 0;
+    NamingQuery query;
+    if (!readNamingQuery(env, vertexXy, segQuery, "nativeSweepRegionNamed", query)) return 0;
+    return sweepRegionImpl(env, loopSizes, segKinds, segData, pathStart, pathKinds, pathData, &query, outMap);
 }
 
 JNIEXPORT jlong JNICALL
 Java_dev_kstep_geometry_occt_OcctBridge_nativeLoft(
     JNIEnv* env, jobject /*self*/, jintArray loopSizes, jintArray segKinds, jdoubleArray segData, jdoubleArray zs,
     jboolean ruled) {
-    return loftImpl(env, loopSizes, segKinds, segData, zs, ruled);
+    return loftImpl(env, loopSizes, segKinds, segData, zs, ruled, nullptr, nullptr);
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeLoftNamed(
+    JNIEnv* env, jobject /*self*/, jintArray loopSizes, jintArray segKinds, jdoubleArray segData, jdoubleArray zs,
+    jboolean ruled, jdoubleArray vertexQuery, jdoubleArray segQuery, jobjectArray outMap) {
+    if (!checkHistoryHolder(env, outMap, "nativeLoftNamed")) return 0;
+    if (loopSizes == nullptr) {
+        throwJava(env, "java/lang/NullPointerException", "nativeLoftNamed: arrays must not be null");
+        return 0;
+    }
+    LoftNamingQuery query;
+    if (!readLoftNamingQuery(
+            env, vertexQuery, segQuery, "nativeLoftNamed", static_cast<int>(env->GetArrayLength(loopSizes)), query)) {
+        return 0;
+    }
+    return loftImpl(env, loopSizes, segKinds, segData, zs, ruled, &query, outMap);
 }
 
 static jlong revolveRegionImpl(

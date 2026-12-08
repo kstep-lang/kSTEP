@@ -836,6 +836,23 @@ object OcctBridge {
         pathData: DoubleArray,
     ): Long
 
+    /**
+     * Same as [nativeSweepRegion] plus the generation map in `outMap[0]` (ADR-0129): `vertexXy` holds x,y pairs (SIDE
+     * images, the chain of edges swept from the profile vertex) and `segQuery` sx,sy,ex,ey,mx,my sextuples (START / END
+     * images, the copies of the profile edge in the first / last cap).
+     */
+    external fun nativeSweepRegionNamed(
+        loopSizes: IntArray,
+        segKinds: IntArray,
+        segData: DoubleArray,
+        pathStart: DoubleArray,
+        pathKinds: IntArray,
+        pathData: DoubleArray,
+        vertexXy: DoubleArray,
+        segQuery: DoubleArray,
+        outMap: Array<IntArray?>,
+    ): Long
+
     /** Lofts through one loop per section (`loopSizes[i]` segments at height `zs[i]`) (ADR-0108). */
     external fun nativeLoft(
         loopSizes: IntArray,
@@ -843,6 +860,22 @@ object OcctBridge {
         segData: DoubleArray,
         zs: DoubleArray,
         ruled: Boolean,
+    ): Long
+
+    /**
+     * Same as [nativeLoft] plus the generation map in `outMap[0]` (ADR-0129): `vertexQuery` holds section,x,y triples
+     * (SIDE images) and `segQuery` section,sx,sy,ex,ey,mx,my septuples (START for section 0, END for the last
+     * section).
+     */
+    external fun nativeLoftNamed(
+        loopSizes: IntArray,
+        segKinds: IntArray,
+        segData: DoubleArray,
+        zs: DoubleArray,
+        ruled: Boolean,
+        vertexQuery: DoubleArray,
+        segQuery: DoubleArray,
+        outMap: Array<IntArray?>,
     ): Long
 
     /** Number of shapes currently registered in the native handle registry (test-only handle hygiene). */

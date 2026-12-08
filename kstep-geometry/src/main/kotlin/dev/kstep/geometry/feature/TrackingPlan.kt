@@ -6,13 +6,18 @@ import dev.kstep.geometry.DerivedGenerationSource
 import dev.kstep.geometry.GeneratedRole
 import dev.kstep.geometry.GenerationSource
 import dev.kstep.geometry.HoleWall
+import dev.kstep.geometry.LoftEdge
+import dev.kstep.geometry.LoftVertex
 import dev.kstep.geometry.MultiRegionEdge
 import dev.kstep.geometry.MultiRegionVertex
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.OperandEdges
 import dev.kstep.geometry.OperandFaces
 import dev.kstep.geometry.PointAt
+import dev.kstep.geometry.ProfileSegment
+import dev.kstep.geometry.RegionEdge
 import dev.kstep.geometry.RegionValidation
+import dev.kstep.geometry.RegionVertex
 import dev.kstep.geometry.SegmentAt
 import dev.kstep.geometry.ShellDirection
 import dev.kstep.geometry.ShellInnerEdges
@@ -113,8 +118,8 @@ internal object TrackingPlanner {
                     "mirror/scale copy edges but generate none; name the edge at its generator before the step -- " +
                         "GeneratedEdges(featureIndex = <generator>) is followed through the mirror/scale step"
                 } else {
-                    "it generates no named edges (only extrude/revolve of a profile or region, external features " +
-                        "that support naming, pocket, fillet, chamfer, boolean, hole and shell can be generators)"
+                    "it generates no named edges (only extrude/revolve of a profile or region, sweep, loft, " +
+                        "external features that support naming, pocket, fillet, chamfer, boolean, hole and shell can be generators)"
                 }
             "feature[$consumer] GeneratedEdges.featureIndex $generator ($name) cannot be a generator: $why"
         }
@@ -130,7 +135,7 @@ internal object TrackingPlanner {
     }
 
     /** What a generator feature produces names for (ADR-0033 sweeps, ADR-0034 derived features). */
-    private enum class GeneratorKind { SWEEP, BLEND, BOOLEAN, HOLE, SHELL, POCKET, NONE }
+    private enum class GeneratorKind { SWEEP, PATH_SWEEP, LOFT, BLEND, BOOLEAN, HOLE, SHELL, POCKET, NONE }
 
     private fun generatorKind(feature: Feature): GeneratorKind =
         when (feature) {
@@ -139,6 +144,9 @@ internal object TrackingPlanner {
             is ExtrudeRegionsFeature, is RevolveRegionsFeature,
             ->
                 GeneratorKind.SWEEP
+            // A path sweep and a loft name their lateral and cap edges (ADR-0129).
+            is SweepRegionFeature -> GeneratorKind.PATH_SWEEP
+            is LoftFeature -> GeneratorKind.LOFT
             is ExternalRootFeature ->
                 if (feature.supportsGeneratedNaming) GeneratorKind.SWEEP else GeneratorKind.NONE
             is FilletFeature, is ChamferFeature, is SelectedFilletFeature, is SelectedChamferFeature ->
@@ -158,9 +166,6 @@ internal object TrackingPlanner {
             is ConeFeature,
             is SphereFeature,
             is TranslateFeature,
-            // Naming the edges of a sweep or loft is a follow-up (ADR-0108).
-            is SweepRegionFeature,
-            is LoftFeature,
             -> GeneratorKind.NONE
         }
 
@@ -187,6 +192,14 @@ internal object TrackingPlanner {
                 "$where is a sweep: role $role only fits derived features (sweeps have SIDE, START and END images)"
             }
             requireRegionSourcesFit(where, generatorFeature, reference.sources)
+            return
+        }
+        if (kind == GeneratorKind.PATH_SWEEP) {
+            requirePathSweepSourcesFit(where, generatorFeature as SweepRegionFeature, reference)
+            return
+        }
+        if (kind == GeneratorKind.LOFT) {
+            requireLoftSourcesFit(where, generatorFeature as LoftFeature, reference)
             return
         }
         require(reference.sources.all { it is DerivedGenerationSource }) {
@@ -225,7 +238,13 @@ internal object TrackingPlanner {
                         source == BooleanSection ||
                             source == HoleWall ||
                             (source is OperandFaces && source.operand in 0..1)
-                    GeneratorKind.SWEEP, GeneratorKind.SHELL, GeneratorKind.POCKET, GeneratorKind.NONE -> false
+                    GeneratorKind.SWEEP,
+                    GeneratorKind.PATH_SWEEP,
+                    GeneratorKind.LOFT,
+                    GeneratorKind.SHELL,
+                    GeneratorKind.POCKET,
+                    GeneratorKind.NONE,
+                    -> false
                 }
             require(fits) { "$where cannot be named by ${source.describe()}" }
         }
@@ -304,6 +323,104 @@ internal object TrackingPlanner {
                         "$where has several regions: say which one, MultiRegionVertex(region, loop, segment) or " +
                             "MultiRegionEdge; ${source.describe()} does not"
                     }
+            }
+        }
+    }
+
+    /**
+     * The path-sweep rows (ADR-0129): [RegionVertex] / [PointAt] with SIDE, [RegionEdge] / [SegmentAt] with START or END.
+     * The old profile and multi-region sources and the loft sources are refused structurally.
+     */
+    private fun requirePathSweepSourcesFit(
+        where: String,
+        sweep: SweepRegionFeature,
+        reference: GeneratedEdges,
+    ) {
+        require(reference.sources.none { it is DerivedGenerationSource }) {
+            "$where generates profile edges; its sources must be profile sources, not derived ones"
+        }
+        val role = reference.role
+        require(role == GeneratedRole.SIDE || role == GeneratedRole.START || role == GeneratedRole.END) {
+            "$where is a sweep: role $role only fits derived features (sweeps have SIDE, START and END images)"
+        }
+        val loops = listOf(sweep.region.outer) + sweep.region.holes
+        reference.sources.forEach { source ->
+            val vertexSource =
+                when (source) {
+                    is RegionVertex, is PointAt -> true
+                    is RegionEdge, is SegmentAt -> false
+                    else ->
+                        throw IllegalArgumentException(
+                            "$where (a path sweep of one region) cannot be named by ${source.describe()}; use " +
+                                "RegionVertex / RegionEdge or PointAt / SegmentAt (ADR-0129)",
+                        )
+                }
+            val loop = (source as? RegionVertex)?.loop ?: (source as? RegionEdge)?.loop
+            val segment = (source as? RegionVertex)?.segment ?: (source as? RegionEdge)?.segment
+            if (loop != null && segment != null) {
+                require(loop in loops.indices && segment in loops[loop].segments.indices) {
+                    "$where: ${source.describe()}: loop or segment is out of range"
+                }
+                require(source !is RegionVertex || loops[loop].segments[segment] !is ProfileSegment.Circle) {
+                    "$where: ${source.describe()}: a circle has no corner vertex"
+                }
+            }
+            require(vertexSource == (role == GeneratedRole.SIDE)) {
+                "$where: role $role does not fit ${source.describe()} (SIDE names vertices, START / END name edges)"
+            }
+        }
+    }
+
+    /**
+     * The loft rows (ADR-0129): [LoftVertex] with SIDE, [LoftEdge] of the first section with START, [LoftEdge] of the
+     * last section with END; indices are checked against the sections.
+     */
+    private fun requireLoftSourcesFit(
+        where: String,
+        loft: LoftFeature,
+        reference: GeneratedEdges,
+    ) {
+        val role = reference.role
+        require(role == GeneratedRole.SIDE || role == GeneratedRole.START || role == GeneratedRole.END) {
+            "$where is a loft: role $role only fits derived features (lofts have SIDE, START and END images)"
+        }
+        val last = loft.sections.size - 1
+        reference.sources.forEach { source ->
+            val section: Int
+            val segment: Int
+            when (source) {
+                is LoftVertex -> {
+                    require(role == GeneratedRole.SIDE) {
+                        "$where: role $role does not fit ${source.describe()} (LoftVertex has SIDE images)"
+                    }
+                    section = source.section
+                    segment = source.segment
+                }
+                is LoftEdge -> {
+                    require(role == GeneratedRole.START || role == GeneratedRole.END) {
+                        "$where: role $role does not fit ${source.describe()} (LoftEdge has START / END images)"
+                    }
+                    section = source.section
+                    segment = source.segment
+                    require(section == if (role == GeneratedRole.START) 0 else last) {
+                        "$where: ${source.describe()} has no $role image: START belongs to section 0, END to " +
+                            "section $last"
+                    }
+                }
+                else ->
+                    throw IllegalArgumentException(
+                        "$where (a loft) cannot be named by ${source.describe()}; use LoftVertex / LoftEdge (ADR-0129)",
+                    )
+            }
+            require(section in loft.sections.indices) {
+                "$where: ${source.describe()}: section is out of range 0..$last"
+            }
+            val segments = loft.sections[section].loop.segments
+            require(segment in segments.indices) {
+                "$where: ${source.describe()}: segment is out of range 0..${segments.size - 1}"
+            }
+            require(source !is LoftVertex || segments[segment] !is ProfileSegment.Circle) {
+                "$where: ${source.describe()}: a circle has no corner vertex"
             }
         }
     }

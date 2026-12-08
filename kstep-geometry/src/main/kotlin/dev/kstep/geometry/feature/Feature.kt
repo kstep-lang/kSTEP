@@ -73,13 +73,19 @@ data class FilletFeature(
     override val baseIndices: List<Int> get() = listOf(baseIndex)
 }
 
-/** Replays [dev.kstep.geometry.OcctKernel.sweepRegion] (ADR-0108). A root feature without persistent names. */
+/**
+ * Replays [dev.kstep.geometry.OcctKernel.sweepRegion] (ADR-0108). A root feature; with [dev.kstep.geometry.GeneratedEdges]
+ * it names its edges through [dev.kstep.geometry.OcctKernel.sweepRegionNamed] (ADR-0129).
+ */
 data class SweepRegionFeature(
     val region: ProfileRegion,
     val path: SweepPath,
 ) : Feature
 
-/** Replays [dev.kstep.geometry.OcctKernel.loft] (ADR-0108). A root feature without persistent names. */
+/**
+ * Replays [dev.kstep.geometry.OcctKernel.loft] (ADR-0108). A root feature; with [dev.kstep.geometry.GeneratedEdges] it
+ * names its edges through [dev.kstep.geometry.OcctKernel.loftNamed] (ADR-0129).
+ */
 data class LoftFeature(
     val sections: List<LoftSection>,
     val ruled: Boolean = false,

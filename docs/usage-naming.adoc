@@ -25,8 +25,8 @@ OcctKernel.extrudeProfileNamed(profile, 10.0, GenerationSources.profileVertices(
 ----
 
 A revolve about a `RevolveAxisLine` names its edges exactly like a revolve about X or Y. Cones and spheres generate no
-names (like cylinders); choose their edges with selectors (ADR-0107). Sweeps and lofts are not generators either
-(ADR-0108).
+names (like cylinders); choose their edges with selectors (ADR-0107). Sweeps and lofts name their edges since ADR-0129,
+see "Sweeps and lofts" below.
 
 A vertex source has `SIDE` images, an edge source (`ProfileEdge`, `SketchEdgeOf`) has `START` and `END` copies. Nothing is
 guessed: a source without an image (a vertex on the axis of a full revolve), a deleted edge or a wrong `expected`
@@ -51,6 +51,43 @@ val shape = history.rebuild().final
 
 Adding, removing and moving keep the indices of later features consistent; removing a feature that a later one
 still refers to is refused with the dependents listed. The history lives in memory only (`export-feature-history-undo.kstep.kts`).
+
+== Sweeps and lofts (Welle K3, ADR-0129)
+
+`SweepRegionFeature` and `LoftFeature` are generators too. A sweep names the profile of the region AS GIVEN, a loft the
+sections AS GIVEN:
+
+[cols="2,2,3",options="header"]
+|===
+| Generator | Source | Role: image
+| sweep | `RegionVertex(loop, segment)`, `PointAt` | `SIDE`: the CHAIN of edges swept from the corner, one per path segment
+| sweep | `RegionEdge(loop, segment)`, `SegmentAt` | `START` / `END`: the copy of the profile edge in the first / last cap
+| loft | `LoftVertex(section, segment)` | `SIDE`: the lateral edge lofted from the corner (a chain over several ruled spans)
+| loft | `LoftEdge(0, segment)` / `LoftEdge(last, segment)` | `START` / `END`: the cap edges of the section edge; several if OCCT had to split it
+|===
+
+[source,kotlin]
+----
+val features =
+    FeatureSequence(
+        listOf(
+            SweepRegionFeature(region, SweepPath(Point3(0.0, 0.0, 0.0), listOf(PathSegment.Line(Point3(0.0, 0.0, 100.0))))),
+            SelectedFilletFeature(0, GeneratedEdges(0, (0..3).map { RegionVertex(0, it) }, GeneratedRole.SIDE, expected = 4), 2.0),
+        ),
+    )
+// 40 x 30 rectangle, 100 long: volume 120000 - 4 (1 - pi/4) 2^2 100; width 60 keeps the names
+
+// Directly on the kernel:
+OcctKernel.loftNamed(sections, ruled = true, sources = (0..3).map { LoftEdge(1, it) }).use { named ->
+    OcctKernel.fillet(named, (0..3).map { LoftEdge(1, it) }, 2.0, GeneratedRole.END, expected = 4)
+}
+----
+
+Along a bent path SIDE is a chain (3 edges for line, arc, line), so `expected` counts the whole chain; the joint edges at the
+inner path vertices and the edges of inner loft sections get no name. A loft over three sections reports the same edge for
+the corner of every section. With different segment counts a section edge may have several cap images; a parameter change
+that adds or removes a split is an `EdgeNamingException` when `expected` no longer matches. `START` belongs to section 0 and
+`END` to the last section only; sketch sources are not available for sweeps and lofts yet.
 
 == Naming the edges of fillets, booleans and holes (Welle N2)
 

@@ -24,7 +24,9 @@ import dev.kstep.constraints.TangentLineCircleConstraint
 import dev.kstep.constraints.VerticalConstraint
 import dev.kstep.geometry.ExternalGenerationSource
 import dev.kstep.geometry.GenerationSource
+import dev.kstep.geometry.LoftEdge
 import dev.kstep.geometry.LoftSection
+import dev.kstep.geometry.LoftVertex
 import dev.kstep.geometry.MultiRegionEdge
 import dev.kstep.geometry.MultiRegionVertex
 import dev.kstep.geometry.NamedShape
@@ -917,6 +919,11 @@ class SolvedSketch internal constructor(
                         SegmentAt(a.x, a.y, b.x, b.y)
                     }
                     is MultiRegionVertex, is MultiRegionEdge -> throw indexSource(source, regions.size)
+                    is LoftVertex, is LoftEdge ->
+                        throw SketchException(
+                            SketchErrorKind.INVALID_INPUT,
+                            "$source names a loft section, not a sketch profile",
+                        )
                     is RegionVertex, is RegionEdge ->
                         if (regions.size == 1) source else throw indexSource(source, regions.size)
                     is ExternalGenerationSource ->

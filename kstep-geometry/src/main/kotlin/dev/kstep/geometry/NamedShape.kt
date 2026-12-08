@@ -140,6 +140,42 @@ internal class NamingQueries(
     val segQuery: DoubleArray,
 )
 
+/**
+ * The queries of a named loft (ADR-0129): the 2D coordinate queries plus the section each one belongs to. The native
+ * layout is section,x,y per vertex and section,sx,sy,ex,ey,mx,my per segment.
+ */
+internal class LoftNamingQueries(
+    val base: NamingQueries,
+    val vertexSection: IntArray,
+    val segmentSection: IntArray,
+) {
+    init {
+        check(vertexSection.size * 2 == base.vertexXy.size && segmentSection.size * 6 == base.segQuery.size) {
+            "loft query sections do not match the coordinate queries"
+        }
+    }
+
+    /** `section, x, y` per vertex query. */
+    fun vertexQuery(): DoubleArray =
+        DoubleArray(vertexSection.size * 3) { i ->
+            val v = i / 3
+            when (i % 3) {
+                0 -> vertexSection[v].toDouble()
+                else -> base.vertexXy[2 * v + (i % 3) - 1]
+            }
+        }
+
+    /** `section, sx, sy, ex, ey, mx, my` per segment query. */
+    fun segmentQuery(): DoubleArray =
+        DoubleArray(segmentSection.size * 7) { i ->
+            val s = i / 7
+            when (i % 7) {
+                0 -> segmentSection[s].toDouble()
+                else -> base.segQuery[6 * s + (i % 7) - 1]
+            }
+        }
+}
+
 /** Collects the queries of a list of sources, validating counts and duplicates. */
 internal class NamingQueryBuilder {
     private val vertexSources = ArrayList<GenerationSource>()

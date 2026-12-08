@@ -53,6 +53,26 @@ data class MultiRegionEdge(
 ) : GenerationSource
 
 /**
+ * Start point of segment [segment] of section [section] of a loft (`List<LoftSection>`), as given (ADR-0129). A
+ * circle has no corner and is rejected. Image: a SIDE edge (the lateral edge OCCT lofts from that vertex; for a
+ * loft over several sections with ruled faces, the chain of edges from section 0 to the last section).
+ */
+data class LoftVertex(
+    val section: Int,
+    val segment: Int,
+) : GenerationSource
+
+/**
+ * Segment [segment] of section [section] of a loft, as given (ADR-0129). Only the first section (image: START) and
+ * the last section (image: END) have images; the edge of a section may be split into several edges when the sections
+ * have different segment counts.
+ */
+data class LoftEdge(
+    val section: Int,
+    val segment: Int,
+) : GenerationSource
+
+/**
  * The profile vertex at ([x], [y]), matched with a tolerance of 1e-6 (or the vertex tolerance). For
  * resolvers such as sketches that know coordinates but no index. Image: a SIDE edge.
  */
@@ -133,6 +153,17 @@ object GenerationSources {
         return List(pointCount) { ProfileVertex(it) }
     }
 
+    /** [LoftVertex] for every corner of section [section] of [sections] (a circle section is rejected). */
+    fun loftVertices(
+        sections: List<LoftSection>,
+        section: Int,
+    ): List<GenerationSource> {
+        require(section in sections.indices) { "section $section is out of range 0..${sections.size - 1}" }
+        val segments = sections[section].loop.segments
+        require(segments.none { it is ProfileSegment.Circle }) { "section $section is a circle and has no corner" }
+        return segments.indices.map { LoftVertex(section, it) }
+    }
+
     /** [RegionVertex] for every corner of loop [loop] of [region] (a circle loop has no corner and is rejected). */
     fun loopVertices(
         region: ProfileRegion,
@@ -154,6 +185,8 @@ internal fun GenerationSource.describe(): String =
         is RegionEdge -> "RegionEdge(loop=$loop, segment=$segment)"
         is MultiRegionVertex -> "MultiRegionVertex(region=$region, loop=$loop, segment=$segment)"
         is MultiRegionEdge -> "MultiRegionEdge(region=$region, loop=$loop, segment=$segment)"
+        is LoftVertex -> "LoftVertex(section=$section, segment=$segment)"
+        is LoftEdge -> "LoftEdge(section=$section, segment=$segment)"
         is PointAt -> "PointAt($x, $y)"
         is SegmentAt -> "SegmentAt($startX, $startY -> $endX, $endY)"
         is ExternalGenerationSource -> description

@@ -181,17 +181,18 @@ class SweepLoftValidationTest :
             rejectLoft("factor", listOf(LoftSection(circle(0.002), 0.0), LoftSection(circle(2.5), 1.0)))
         }
 
-        "sweep and loft features are roots without naming" {
+        "sweep and loft features are roots without operands" {
             val sweep = SweepRegionFeature(profile, path(line(0.0, 10.0)))
             val loft = LoftFeature(listOf(LoftSection(circle(1.0), 0.0), LoftSection(circle(1.0), 1.0)))
             sweep.referencedIndices() shouldBe emptyList()
             loft.referencedIndices() shouldBe emptyList()
-            listOf(sweep, loft).forEach { root ->
-                val consumer = SelectedFilletFeature(0, GeneratedEdges(0, listOf(PointAt(0.0, 0.0))), 0.1)
+            // Since ADR-0129 they are generators: a reference that names nothing they have is refused structurally.
+            listOf(sweep to "profile sources", loft to "cannot be named by").forEach { (root, fragment) ->
+                val consumer = SelectedFilletFeature(0, GeneratedEdges(0, listOf(BlendedEdges)), 0.1)
                 shouldThrow<IllegalArgumentException> {
                     dev.kstep.geometry.feature.FeatureRebuilder
-                        .rebuild(FeatureSequence(listOf(root, consumer)))
-                }.message!! shouldContain "cannot be a generator"
+                        .validateStructure(FeatureSequence(listOf(root, consumer)))
+                }.message!! shouldContain fragment
             }
         }
     })

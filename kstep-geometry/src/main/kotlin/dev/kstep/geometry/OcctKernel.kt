@@ -2530,8 +2530,8 @@ object OcctKernel {
      * stays rigid in the moving frame of the planar path. The path must start at z = 0 with tangent +Z, be tangent
      * continuous, open and planar (its plane contains Z). Limits: [MAX_SWEEP_PATH_SEGMENTS],
      * [MAX_SWEEP_LATERAL_FACES], [MAX_SWEEP_SLENDERNESS], [SWEEP_BEND_CLEARANCE], [MIN_SWEEP_LOFT_FEATURE], and
-     * parts of the path far apart must stay more than twice the profile reach apart (conservative). No persistent
-     * edge names are produced.
+     * parts of the path far apart must stay more than twice the profile reach apart (conservative). Persistent
+     * edge names: see [sweepRegionNamed] (ADR-0129).
      *
      * @throws IllegalArgumentException for an invalid region or path, or a result that intersects itself.
      * @throws OcctUnavailableException if the native bridge is not available.
@@ -2544,6 +2544,17 @@ object OcctKernel {
         SweepLoftValidation.validateSweep(region, path)
         requireAvailable()
         val encoded = RegionValidation.encode(RegionValidation.normalized(region))
+        val (kinds, data) = encodePath(path)
+        val start = doubleArrayOf(path.start.x, path.start.y, path.start.z)
+        return OcctShape(
+            nativeSweep("sweep a region along ${kinds.size} path segments") {
+                OcctBridge.nativeSweepRegion(encoded.loopSizes, encoded.kinds, encoded.data, start, kinds, data)
+            },
+        )
+    }
+
+    /** Path segment kinds (0 line, 1 arc) and `mid xyz, end xyz` data of the native sweep encoding. */
+    private fun encodePath(path: SweepPath): Pair<IntArray, DoubleArray> {
         val kinds = IntArray(path.segments.size)
         val data = DoubleArray(path.segments.size * 6)
         path.segments.forEachIndexed { i, segment ->
@@ -2562,12 +2573,42 @@ object OcctKernel {
             data[i * 6 + 4] = end.y
             data[i * 6 + 5] = end.z
         }
+        return kinds to data
+    }
+
+    /**
+     * [sweepRegion] with a generation map (ADR-0129): [RegionVertex] / [PointAt] -> SIDE (the chain of edges swept
+     * from the corner, one per path segment), [RegionEdge] / [SegmentAt] -> START / END (the copies of the profile
+     * edge in the first and the last cap). The sources refer to the region AS GIVEN. Edge order and geometry are
+     * identical to [sweepRegion]. Joint edges at inner path vertices get no name.
+     */
+    fun sweepRegionNamed(
+        region: ProfileRegion,
+        path: SweepPath,
+        sources: List<GenerationSource>,
+    ): NamedShape {
+        SweepLoftValidation.validateSweep(region, path)
+        val queries = resolveRegionSources(region, sources)
+        requireAvailable()
+        val encoded = RegionValidation.encode(RegionValidation.normalized(region))
+        val (kinds, data) = encodePath(path)
         val start = doubleArrayOf(path.start.x, path.start.y, path.start.z)
-        return OcctShape(
+        val holder = arrayOfNulls<IntArray>(1)
+        val handle =
             nativeSweep("sweep a region along ${kinds.size} path segments") {
-                OcctBridge.nativeSweepRegion(encoded.loopSizes, encoded.kinds, encoded.data, start, kinds, data)
-            },
-        )
+                OcctBridge.nativeSweepRegionNamed(
+                    encoded.loopSizes,
+                    encoded.kinds,
+                    encoded.data,
+                    start,
+                    kinds,
+                    data,
+                    queries.vertexXy,
+                    queries.segQuery,
+                    holder,
+                )
+            }
+        return namedResult(handle, holder, queries)
     }
 
     /**
@@ -2576,7 +2617,7 @@ object OcctKernel {
      * [ruled] the faces between neighbouring sections are ruled, otherwise one smooth surface runs through all of
      * them. OCCT (not the caller) decides which start points correspond. Limits: [MAX_LOFT_SECTIONS],
      * [MAX_LOFT_SEGMENTS], [MAX_LOFT_LATERAL_FACES], [MAX_LOFT_SLENDERNESS], [MAX_LOFT_SCALE_RATIO],
-     * [MIN_SWEEP_LOFT_FEATURE]. No persistent edge names are produced.
+     * [MIN_SWEEP_LOFT_FEATURE]. Persistent edge names: see [loftNamed] (ADR-0129).
      *
      * @throws IllegalArgumentException for invalid sections, or a result that is invalid or intersects itself.
      * @throws OcctUnavailableException if the native bridge is not available.
@@ -2588,17 +2629,63 @@ object OcctKernel {
     ): OcctShape {
         SweepLoftValidation.validateLoft(sections)
         requireAvailable()
-        val encoded =
-            sections.map { RegionValidation.encode(RegionValidation.normalized(ProfileRegion(it.loop))) }
-        val sizes = IntArray(sections.size) { encoded[it].kinds.size }
-        val kinds = encoded.flatMap { it.kinds.asList() }.toIntArray()
-        val data = encoded.flatMap { it.data.asList() }.toDoubleArray()
-        val zs = DoubleArray(sections.size) { sections[it].z }
+        val encoded = encodeSections(sections)
         return OcctShape(
             nativeSweep("loft through ${sections.size} sections") {
-                OcctBridge.nativeLoft(sizes, kinds, data, zs, ruled)
+                OcctBridge.nativeLoft(encoded.sizes, encoded.kinds, encoded.data, encoded.zs, ruled)
             },
         )
+    }
+
+    /** The native encoding of loft sections (one loop each): segment counts, kinds, data and heights. */
+    private class LoftEncoding(
+        val sizes: IntArray,
+        val kinds: IntArray,
+        val data: DoubleArray,
+        val zs: DoubleArray,
+    )
+
+    private fun encodeSections(sections: List<LoftSection>): LoftEncoding {
+        val encoded =
+            sections.map { RegionValidation.encode(RegionValidation.normalized(ProfileRegion(it.loop))) }
+        return LoftEncoding(
+            IntArray(sections.size) { encoded[it].kinds.size },
+            encoded.flatMap { it.kinds.asList() }.toIntArray(),
+            encoded.flatMap { it.data.asList() }.toDoubleArray(),
+            DoubleArray(sections.size) { sections[it].z },
+        )
+    }
+
+    /**
+     * [loft] with a generation map (ADR-0129): [LoftVertex] -> SIDE (the lateral edge lofted from that vertex; a chain
+     * over several ruled spans), [LoftEdge] on the first section -> START and on the last section -> END (the copies
+     * of the section edge in the cap; an edge OCCT had to split to make the sections compatible has several images).
+     * The sources refer to the sections AS GIVEN. Edge order and geometry are identical to [loft].
+     */
+    fun loftNamed(
+        sections: List<LoftSection>,
+        ruled: Boolean = false,
+        sources: List<GenerationSource>,
+    ): NamedShape {
+        SweepLoftValidation.validateLoft(sections)
+        val queries = resolveLoftSources(sections, sources)
+        requireAvailable()
+        val encoded = encodeSections(sections)
+        val holder = arrayOfNulls<IntArray>(1)
+        val handle =
+            nativeSweep("loft through ${sections.size} sections") {
+                OcctBridge.nativeLoftNamed(
+                    encoded.sizes,
+                    encoded.kinds,
+                    encoded.data,
+                    encoded.zs,
+                    ruled,
+                    queries.vertexQuery(),
+                    queries.segmentQuery(),
+                    holder,
+                )
+            }
+        return namedResult(handle, holder, queries.base)
     }
 
     /**

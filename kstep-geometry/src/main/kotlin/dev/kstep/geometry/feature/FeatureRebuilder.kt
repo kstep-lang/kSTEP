@@ -388,6 +388,8 @@ object FeatureRebuilder {
             is ExtrudeRegionsFeature -> OcctKernel.extrudeRegionsNamed(feature.regions, feature.height, list)
             is RevolveRegionsFeature ->
                 OcctKernel.revolveRegionsNamed(feature.regions, feature.angleDegrees, feature.axis, list)
+            is SweepRegionFeature -> OcctKernel.sweepRegionNamed(feature.region, feature.path, list)
+            is LoftFeature -> OcctKernel.loftNamed(feature.sections, feature.ruled, list)
             is ExternalRootFeature -> guardExternal(feature) { feature.buildNamedShape(list) }
             else -> error("feature[$index] (${feature::class.simpleName}) cannot be built with a generation map")
         }

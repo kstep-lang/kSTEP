@@ -26,6 +26,7 @@ internal fun resolveProfileSources(
             is RegionVertex, is RegionEdge ->
                 throw IllegalArgumentException("${source.describe()} names a region; use a region sweep")
             is MultiRegionVertex, is MultiRegionEdge -> throw multiRegionNotSupported(source)
+            is LoftVertex, is LoftEdge -> throw loftNotSupported(source)
             is ExternalGenerationSource -> throw externalNotSupported(source)
             is DerivedGenerationSource -> throw derivedNotSupported(source)
         }
@@ -86,12 +87,90 @@ internal fun resolveRegionSources(
             is ProfileVertex, is ProfileEdge ->
                 throw IllegalArgumentException("${source.describe()} names a polygon profile; use a profile sweep")
             is MultiRegionVertex, is MultiRegionEdge -> throw multiRegionNotSupported(source)
+            is LoftVertex, is LoftEdge -> throw loftNotSupported(source)
             is ExternalGenerationSource -> throw externalNotSupported(source)
             is DerivedGenerationSource -> throw derivedNotSupported(source)
         }
     }
     return b.build()
 }
+
+/**
+ * Translates loft sources into coordinate queries (ADR-0129), pure and before any native call. The coordinates are those of
+ * the section AS GIVEN; the native side matches them against the section wire, so orientation is harmless.
+ *
+ * @throws IllegalArgumentException for sources that do not name a loft section, an out-of-range index, a circle
+ * corner, a [LoftEdge] on an inner section, or duplicates / too many sources.
+ */
+internal fun resolveLoftSources(
+    sections: List<LoftSection>,
+    sources: List<GenerationSource>,
+): LoftNamingQueries {
+    val b = NamingQueryBuilder()
+    val sectionOfVertex = ArrayList<Int>()
+    val sectionOfSegment = ArrayList<Int>()
+
+    fun segmentOf(
+        source: GenerationSource,
+        section: Int,
+        segment: Int,
+    ): ProfileSegment {
+        require(section in sections.indices) { "${source.describe()}: section is out of range 0..${sections.size - 1}" }
+        val segments = sections[section].loop.segments
+        require(segment in segments.indices) {
+            "${source.describe()}: segment is out of range 0..${segments.size - 1}"
+        }
+        return segments[segment]
+    }
+    sources.forEach { source ->
+        when (source) {
+            is LoftVertex -> {
+                val seg = segmentOf(source, source.section, source.segment)
+                require(seg !is ProfileSegment.Circle) { "${source.describe()}: a circle has no corner vertex" }
+                val p = seg.startPoint()
+                b.vertex(source, p.x, p.y)
+                sectionOfVertex.add(source.section)
+            }
+            is LoftEdge -> {
+                val seg = segmentOf(source, source.section, source.segment)
+                require(source.section == 0 || source.section == sections.size - 1) {
+                    "${source.describe()}: only the first (0) and the last (${sections.size - 1}) section have " +
+                        "START / END images"
+                }
+                val s = seg.startPoint()
+                val e = seg.endPoint()
+                when (seg) {
+                    is ProfileSegment.Line ->
+                        b.segment(
+                            source,
+                            s.x,
+                            s.y,
+                            e.x,
+                            e.y,
+                            (s.x + e.x) / 2.0,
+                            (s.y + e.y) / 2.0,
+                        )
+                    is ProfileSegment.Arc -> b.segment(source, s.x, s.y, e.x, e.y, seg.mid.x, seg.mid.y)
+                    is ProfileSegment.Circle ->
+                        b.segment(source, s.x, s.y, e.x, e.y, seg.center.x - seg.radius, seg.center.y)
+                }
+                sectionOfSegment.add(source.section)
+            }
+            is RegionVertex, is RegionEdge, is MultiRegionVertex, is MultiRegionEdge, is ProfileVertex, is ProfileEdge,
+            is PointAt, is SegmentAt,
+            ->
+                throw IllegalArgumentException(
+                    "${source.describe()} does not name a loft section; use LoftVertex / LoftEdge",
+                )
+            is ExternalGenerationSource -> throw externalNotSupported(source)
+            is DerivedGenerationSource -> throw derivedNotSupported(source)
+        }
+    }
+    return LoftNamingQueries(b.build(), sectionOfVertex.toIntArray(), sectionOfSegment.toIntArray())
+}
+
+private fun loftNotSupported(source: GenerationSource) =
+    IllegalArgumentException("${source.describe()} names a loft section; use loftNamed")
 
 private fun multiRegionNotSupported(source: GenerationSource) =
     IllegalArgumentException(
@@ -209,6 +288,7 @@ internal fun assignMultiRegionSources(
                 )
             is ProfileVertex, is ProfileEdge ->
                 throw IllegalArgumentException("${source.describe()} names a polygon profile; use a profile sweep")
+            is LoftVertex, is LoftEdge -> throw loftNotSupported(source)
             is ExternalGenerationSource -> throw externalNotSupported(source)
             is DerivedGenerationSource -> throw derivedNotSupported(source)
         }

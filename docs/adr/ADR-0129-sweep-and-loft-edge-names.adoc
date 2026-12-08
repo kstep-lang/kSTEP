@@ -1,0 +1,89 @@
+= ADR-0129: Persistent edge names for sweep and loft
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave K3, unreleased). Amends ADR-0108, which left sweep and loft without names, and extends
+ADR-0033 (generation names), ADR-0110 (region sources) and ADR-0117 (history format).
+
+== Context
+
+`GeneratedEdges` named the edges of extrude, revolve, pocket, fillet, chamfer, boolean, hole and shell. A feature tree with
+a `SweepRegionFeature` or a `LoftFeature` could not round its pipe edges or the edges of its end caps by name: ADR-0108 left
+this open until `BRepOffsetAPI_MakePipe::Generated` and `BRepOffsetAPI_ThruSections::Generated` were measured. Only EDGES are
+named, as everywhere in kSTEP; face names (`GeneratedFaces`) stay out of scope (ADR-0109).
+
+== Measurements
+
+Spike `scripts/interop/spike_sweep_loft_naming.cpp` (run through `scripts/interop/verify-sweep-loft-naming.sh --spike`),
+OCCT 7.9.3, macOS arm64. It builds exactly like the bridge (`MakePipe(spine, face)` with the region face; `ThruSections(solid=true,
+ruled, 1e-6)` over the section wires with `CheckCompatibility`), then unwraps the solid.
+
+[cols="1,6",options="header"]
+|===
+| Case | Result
+| S1 (rectangle 40x30, line 100), S1b (60x30) | `Generated(profileVertex)` is exactly one edge, from the corner at z = 0 to the corner at z = 100; the same counts and corresponding edges for both widths
+| S2 | `Generated(spineVertex, profileEdge)` throws `Standard_TypeMismatch` (the two-argument overload wants a spine EDGE and returns a face). `FirstShape()` / `LastShape()` are the whole caps (a face's edges). The START copy of a profile edge is the edge of `FirstShape()` that is also an edge of the faces in `Generated(profileEdge)`; the END copy likewise with `LastShape()`. Exactly one edge each for lines and arcs
+| S3 (line + quarter arc + line) | `Generated(profileVertex)` is the chain of one edge per path segment (3); 4 corners give 12 edges. START is one edge at z = 0, END one edge in the end plane. The joint edges at the inner path vertices belong to no profile vertex and get no name
+| S4 (rectangle with a square hole) | every hole corner has one SIDE edge, every hole edge one START and one END edge
+| S5 (circle) | one START and one END edge (the circle); the seam is the SIDE image of the single vertex, which Kotlin refuses (a circle has no corner)
+| S6 (bend radius 1.05 x reach), S7 (profile off the path start) | same shape of result as S1/S3
+| S8 | the edge order of the result is identical with and without `Generated` queries (queries do not mutate the maker)
+| L1 (ruled square to square, parameters changed) | `Generated(sectionVertex)` is one edge per vertex, `Generated(sectionEdge)` is one lateral face; its edges intersected with the edges of `FirstShape()` / `LastShape()` are one cap edge per section edge
+| L2 (smooth, 3 squares) | the vertices of section 0, 1 and 2 give the SAME single edge (one continuous lateral edge); inner sections have no cap edge
+| L2b (ruled, 3 squares) | the vertices of every section give the same chain of 2 edges
+| L3 (square to triangle, square to hexagon, ruled and smooth) | the original vertices still give one edge each; `CheckCompatibility` splits section edges, so one section edge has 1 to 3 cap images (e.g. a square edge 2 images, the triangle edge that spans two corners 3 images); the union of the images is exactly the cap
+| L4 (circle to square) | the circle edge has 5 cap images; the square vertices give one edge each
+| L6 (square to a 45 degree rotated square) | OCCT rotates the start-point correspondence, yet `Generated` stays per original vertex, so names are unaffected
+|===
+
+== Decision
+
+[cols="2,2,3",options="header"]
+|===
+| Generator | Source | Role and image
+| `SweepRegionFeature` / `OcctKernel.sweepRegionNamed` | `RegionVertex`, `PointAt` | `SIDE`: the CHAIN of edges swept from the corner, one per path segment (`expected` must count the whole chain)
+| | `RegionEdge`, `SegmentAt` | `START` (copy in the first cap) and `END` (copy in the last cap)
+| `LoftFeature` / `OcctKernel.loftNamed` | `LoftVertex(section, segment)` | `SIDE`: the lateral edge lofted from that vertex (a chain over several ruled spans)
+| | `LoftEdge(0, segment)` | `START`: the cap edges of that section edge; several if OCCT split it
+| | `LoftEdge(last, segment)` | `END`, likewise
+|===
+
+* Sweep sources refer to the region AS GIVEN (the same coordinate matching as `extrudeRegionNamed`); loft sources refer to
+  the section AS GIVEN. Section 0 is the start cap, the last section the end cap; an inner section has no `START` or `END`.
+* One construction path: the plain and the named entry point share one implementation, so edge order and geometry are
+  identical (tested). The generation map is encoded against the UNWRAPPED single solid, which is the shape that is registered,
+  after all checks and before registration.
+* The loft rule needs no segment-count restriction: for different counts the images of a section edge are reported as a
+  set and a missing image is an `EdgeNamingException`. `expected` guards the count after a parameter change that adds or
+  removes a split.
+* `SweepRegionFeature` and `LoftFeature` are `GeneratedEdges` generators. The planner refuses structurally, before any
+  native call: derived sources, multi-region and polygon-profile sources and loft sources on a sweep; region and coordinate
+  sources on a loft; a role that does not fit the source (`SIDE` with an edge source, `START` with a non-first section,
+  `END` with a non-last section); out-of-range indices; a circle corner.
+* `GeneratedRole` and the codec: no new role. New `GenerationSource` subtypes `LoftVertex` and `LoftEdge`; the history format
+  keeps version 1 with the additive source kinds `loft-vertex` and `loft-edge` (a history that uses them cannot be read by
+  v0.8.0, which rejects an unknown kind with a format error). There is no database and no migration.
+* The sketch layer refuses the loft sources (a sketch has no loft section); sketch sweeps are named with `PointAt` /
+  `SegmentAt` or region sources.
+
+== Security
+
+[cols="1,4",options="header"]
+|===
+| Topic | Measure
+| DoS | at most 1024 sources (Kotlin and native); the map is bounded by the history limit; `Generated` loops are O(queries x edges) within the ADR-0108 limit of 256 lateral faces
+| Hostile native arguments | the loft query is validated natively (length multiple of 3 / 7, section integral and within the loft, finite and bounded coordinates, midpoint finite or absent, not empty); tests call `nativeLoftNamed` and `nativeSweepRegionNamed` directly with nonsense
+| Crash | the size floors and guards of ADR-0108 and ADR-0121 are unchanged because the named entry points share the implementation; `Generated` is only called on a finished maker
+| Leaks | the shape is registered only after every check and after the map is published; failing named builds leave the live-shape count unchanged (tested)
+| Logging | messages contain counts and indices only
+| Licence | OCCT only, no new dependency
+|===
+
+== Not covered
+
+* Joint edges at inner path vertices, intermediate-section edges of a ruled loft, face names.
+* `SketchCorner` / `SketchEdgeOf` for sweeps and lofts of a sketch.
+* Spatial paths, loft holes and tilted sections (ADR-0108 open points).
+* Pocket on curved faces, draft of non-planar faces and negative thicken (ADR-0109, ADR-0122): a different OCCT maker, not measured here.
+* Linux and OCCT 7.9.2 (the CI runner) were not run for this change; macOS arm64 with OCCT 7.9.3 is verified, Linux only after the CI run.

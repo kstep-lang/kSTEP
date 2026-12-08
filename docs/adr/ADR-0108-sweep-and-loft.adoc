@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle G2). Closes the sweep/loft point of ADR-0029 and ADR-0107.
+Accepted, implemented (kSTEP Welle G2). Closes the sweep/loft point of ADR-0029 and ADR-0107. Amended by ADR-0129 (persistent edge names).
 
 == Context
 
@@ -21,8 +21,9 @@ Extrude and revolve could not build pipes along a bent path or transitions betwe
 * Both return exactly one solid. Sections are normalised counter-clockwise.
 * Every result passes `BRepCheck_Analyzer`, a positive-volume check and `BRepAlgoAPI_Check` with self-interference:
   `BRepCheck` does not find intersecting faces.
-* No persistent edge names: `MakePipe` has no per-sub-shape start/end images like `MakePrism`, and a loft changes the
-  topology in `CheckCompatibility`. `GeneratedEdges` on these features is rejected.
+* (Superseded by ADR-0129.) No persistent edge names in this wave: `MakePipe` has no per-sub-shape start/end images like
+  `MakePrism`, and a loft changes the topology in `CheckCompatibility`. `GeneratedEdges` on these features was rejected;
+  ADR-0129 measured both makers and names the edges.
 * Features `SweepRegionFeature` and `LoftFeature` (roots); sketches have `SketchOperation.Sweep`, `sweep`,
   `sweepFeature` and `toLoftSection`.
 * The link line gains `TKBool` (`BRepFill_*` symbols referenced by the two builder classes). No new package.
@@ -95,6 +96,5 @@ the mandatory self check at a few seconds and a few hundred MB.
 
 * The self-approach and size rules are conservative and may reject geometry OCCT could build.
 * Examined for extrude, revolve and the other feature operations in ADR-0121 (no crash found there).
-* Open: corners, spatial paths, loft holes and tilted sections, start-point control, persistent names (spike with
-  `MakePipe::Generated`).
+* Open: corners, spatial paths, loft holes and tilted sections, start-point control. (Persistent names: ADR-0129.)
 * Verified on macOS arm64 with OCCT 7.9.3; Linux only after a CI run.

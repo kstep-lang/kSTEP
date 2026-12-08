@@ -106,10 +106,30 @@ class NativeCodeContractTest :
                 dev.kstep.geometry.occt.OcctBridge::class.java.declaredMethods
                     .map { it.name }
                     .toSet()
-            listOf("nativeSweepRegion", "nativeLoft").forEach { name ->
+            listOf("nativeSweepRegion", "nativeLoft", "nativeSweepRegionNamed", "nativeLoftNamed").forEach { name ->
                 (name in declared) shouldBe true
                 cpp.contains("Java_dev_kstep_geometry_occt_OcctBridge_$name(") shouldBe true
             }
+        }
+
+        "loft naming query strides and the naming limits match the native bridge source (ADR-0129)" {
+            val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
+
+            fun constant(name: String) =
+                Regex("""constexpr\s+\w+\s+$name\s*=\s*(\d+)""").find(cpp)!!.groupValues[1].toInt()
+            constant("kLoftVertexQueryStride") shouldBe 3
+            constant("kLoftSegmentQueryStride") shouldBe 7
+            constant("kMaxNamingVertices") shouldBe OcctKernel.MAX_NAMING_SOURCES
+            constant("kMaxNamingSegments") shouldBe OcctKernel.MAX_NAMING_SOURCES
+            val queries =
+                resolveLoftSources(
+                    listOf(
+                        LoftSection(ProfileLoop(listOf(ProfileSegment.Circle(ProfilePoint(0.0, 0.0), 1.0))), 0.0),
+                        LoftSection(ProfileLoop(listOf(ProfileSegment.Circle(ProfilePoint(0.0, 0.0), 1.0))), 1.0),
+                    ),
+                    listOf(LoftEdge(0, 0), LoftEdge(1, 0)),
+                )
+            queries.segmentQuery().size shouldBe 2 * constant("kLoftSegmentQueryStride")
         }
 
         "derived naming constants match the native bridge source" {
