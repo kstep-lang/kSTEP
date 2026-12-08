@@ -1,0 +1,35 @@
+= ADR-0130: Sketch export in the script DSL and `kstep export`
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave K4, unreleased). Builds on ADR-0115 (drag solver) and ADR-0116 (sketch export).
+
+== Context
+
+`Ap242SketchExporter` and `SolvedSketch.drag` existed only as library API. A script had no way to hand a sketch to
+`kstep export`, and the drag solver had neither a script test nor documentation for scripts.
+
+== Decisions
+
+. *Script registration.* `KStepModelBuilder.sketchShape(definition, solved, shapeName)` and
+  `sketchShape(SketchAssignment)` register the curves of a solved sketch (a snapshot via `solved.curves()`) on a new additive
+  channel `KStepModel.sketches` (with `sketchSourceLines`), like `shapes`. It never adds a `roots` entry. `hasGeometry` stays
+  `false` for a sketch, so `kstep render` and `--require-geometry` for shapes behave as before; `hasSketch` is new.
+. *CLI.* `kstep export` writes a sketch as wireframe STEP (new plan `MergeSketch`); there is no new command. It needs no OCCT,
+  so `--require-geometry` is satisfied by a sketch. The JSON `geometry` object gains `curveCount` and `sketch: true` only for a
+  sketch; the output of every other export is unchanged byte for byte.
+. *One sketch, no mixing.* At most one `sketchShape(...)` call per script (a second call is a script error), and a sketch cannot
+  be combined with `shape(...)` (`sketch_with_shapes_unsupported`, `KSTEP-S-008`, exit 1, nothing written), nor with `root(...)`, `place(...)` or instance colours (`sketch_with_roots_unsupported`, same code and exit), because the sketch export writes only the sketch's wireframe and would silently drop the product structure. The exporters each
+  produce a complete file; merging them is open work.
+. *Drag stays a library call.* `solved.drag(point, x, y)` is usable in a script as is (`dev.kstep.sketch.*` is a default import);
+  the new `SolvedSketch` of `result.solved` is what is registered. No new syntax.
+. *No subprocess.* Hostile numbers (non-finite values, magnitude above 1e7, more than 10 000 curves, degenerate curves, an
+  unusable `shapeName`) are rejected by the exporter itself with `SketchExportException`; the CLI turns every failure into
+  `geometry_export_failed` (`KSTEP-S-008`), exit 1, no file. The supervised subprocess of `import` is not needed because no foreign
+  file is parsed.
+. *Codes.* Solver errors stay `KSTEP-S-010` / `KSTEP-S-009`; no new code.
+
+== Not covered
+
+A sketch together with shapes, several sketches per script, MCP and kSTEP Desktop export of a sketch-only model.

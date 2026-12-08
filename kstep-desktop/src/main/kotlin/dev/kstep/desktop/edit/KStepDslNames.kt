@@ -20,6 +20,7 @@ object KStepDslNames {
             "styleFaces",
             "styleEdges",
             "styleInstance",
+            "sketchShape",
             "export",
             "step",
             "glb",

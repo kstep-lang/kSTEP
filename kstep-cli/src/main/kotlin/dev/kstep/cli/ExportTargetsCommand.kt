@@ -165,7 +165,16 @@ internal fun produceStepText(
     // Only probe the native bridge when geometry is actually in play.
     val occt = if (shapeCount > 0) OcctKernel.availability() else OcctAvailability.Unavailable("not queried")
     val placementCount = model.placements.size
-    val plan = planExportGeometry(shapeCount, requireGeometry, occt, placementCount, model.usageStyles.size)
+    val plan =
+        planExportGeometry(
+            shapeCount,
+            requireGeometry,
+            occt,
+            placementCount,
+            model.usageStyles.size,
+            model.sketches.size,
+            model.roots.size,
+        )
     return when (plan) {
         is ExportGeometryPlan.Fail -> StepProduction.Failed(plan.errorKind, plan.code, plan.message, null)
         is ExportGeometryPlan.Merge -> {
@@ -187,6 +196,32 @@ internal fun produceStepText(
                         occt = occt,
                         placementCount = placementCount,
                         usageCount = countPlacedUsages(text),
+                    ),
+                    emptyList(),
+                )
+            }
+        }
+        is ExportGeometryPlan.MergeSketch -> {
+            val merged = mergeSketch(model)
+            val text = merged.getOrNull()
+            if (text == null) {
+                StepProduction.Failed(
+                    "geometry_export_failed",
+                    KStepScriptOutcomeCodes.GEOMETRY_EXPORT_FAILED,
+                    merged.exceptionOrNull()?.message ?: "sketch export failed",
+                    null,
+                )
+            } else {
+                StepProduction.Ok(
+                    text,
+                    GeometryReport(
+                        merged = true,
+                        shapeCount = 0,
+                        occt = occt,
+                        curveCount =
+                            model.sketches
+                                .single()
+                                .curves.size,
                     ),
                     emptyList(),
                 )
@@ -223,7 +258,9 @@ internal fun stepSuccessText(
     geometry: GeometryReport?,
     outPath: String,
 ): String =
-    if (geometry?.merged == true) {
+    if (geometry?.merged == true && geometry.curveCount > 0) {
+        "Exported ${geometry.curveCount} sketch curve(s) as wireframe geometry to $outPath"
+    } else if (geometry?.merged == true) {
         val placed = geometry.usageCount
         val placedText = if (placed > 0) " and $placed placed usage(s)" else ""
         "Exported $rootCount root(s) with $shapeCount geometric shape(s)$placedText to $outPath"

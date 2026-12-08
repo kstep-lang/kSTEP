@@ -18,9 +18,11 @@ import dev.kstep.geometry.style.StyleException
 import dev.kstep.shape.RigidPlacement
 import dev.kstep.shape.Rotation
 import dev.kstep.shape.ShapeAssignment
+import dev.kstep.shape.SketchAssignment
 import dev.kstep.shape.UsagePlacement
 import dev.kstep.shape.UsageStyle
 import dev.kstep.shape.Vec3
+import dev.kstep.sketch.SolvedSketch
 import dev.kstep.step21.Part21Header
 
 /**
@@ -69,6 +71,13 @@ data class KStepModel(
      * them in its export dialog, nothing is written by the script.
      */
     val exportTargets: List<ScriptExportTarget> = emptyList(),
+    /**
+     * Sketch exports registered via [KStepModelBuilder.sketchShape] (ADR-0130): a separate additive channel like
+     * [shapes]. At most one entry is accepted by the builder; `kstep export` writes it as wireframe geometry.
+     */
+    val sketches: List<SketchAssignment> = emptyList(),
+    /** Like [shapeSourceLines], parallel to [sketches] (ADR-0130). */
+    val sketchSourceLines: List<Int?> = emptyList(),
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -81,6 +90,9 @@ data class KStepModel(
      * `kstep-geometry` on the classpath.
      */
     val hasGeometry: Boolean get() = shapes.isNotEmpty()
+
+    /** `true` iff the script registered a sketch via [KStepModelBuilder.sketchShape]; deliberately not part of [hasGeometry]. */
+    val hasSketch: Boolean get() = sketches.isNotEmpty()
 }
 
 /**
@@ -103,6 +115,8 @@ class KStepModelBuilder internal constructor() {
     private val registeredPlacements = mutableListOf<UsagePlacement>()
     private val registeredUsageStyles = mutableListOf<UsageStyle>()
     private val shapeLines = mutableListOf<Int?>()
+    private val registeredSketches = mutableListOf<SketchAssignment>()
+    private val sketchLines = mutableListOf<Int?>()
     private val placementLines = mutableListOf<Int?>()
 
     // Read once at construction, inside the host's evaluation on the calling thread (ADR-0091); null elsewhere.
@@ -136,6 +150,27 @@ class KStepModelBuilder internal constructor() {
         registeredShapes += assignment.copy(style = ShapeStyle.NONE)
         shapeLines += ScriptCallSite.line(scriptSourceName)
         applyStyle(assignment.productDefinition, assignment.style)
+    }
+
+    /**
+     * Registers the curves of one solved sketch for wireframe export (ADR-0130). A snapshot: later drags create a new
+     * [SolvedSketch], so pass the current one. Never adds a `roots` entry. Only one sketch per script is supported.
+     */
+    fun sketchShape(assignment: SketchAssignment) {
+        if (registeredSketches.isNotEmpty()) {
+            throw IllegalStateException("sketchShape(...) may be called at most once per script (ADR-0130)")
+        }
+        registeredSketches += assignment
+        sketchLines += ScriptCallSite.line(scriptSourceName)
+    }
+
+    /** Convenience overload: snapshots [solved] via `solved.curves()`. */
+    fun sketchShape(
+        productDefinition: ProductDefinition,
+        solved: SolvedSketch,
+        shapeName: String = "",
+    ) {
+        sketchShape(SketchAssignment(productDefinition, solved.curves(), shapeName))
     }
 
     /** Convenience overload: builds a [ShapeAssignment] from its two required parts inline,
@@ -413,6 +448,8 @@ class KStepModelBuilder internal constructor() {
             placementSourceLines = placementLines.toList(),
             usageStyles = registeredUsageStyles.toList(),
             exportTargets = declaredExportTargets.orEmpty(),
+            sketches = registeredSketches.toList(),
+            sketchSourceLines = sketchLines.toList(),
         )
 }
 

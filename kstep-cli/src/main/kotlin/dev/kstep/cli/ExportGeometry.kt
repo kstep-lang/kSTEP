@@ -6,7 +6,9 @@ import dev.kstep.geometry.OcctUnavailableException
 import dev.kstep.script.KStepModel
 import dev.kstep.script.KStepScriptOutcomeCodes
 import dev.kstep.shape.Ap242ShapeExporter
+import dev.kstep.shape.Ap242SketchExporter
 import dev.kstep.shape.ShapeExportException
+import dev.kstep.shape.SketchExportException
 import dev.kstep.step21.Part21EncodingException
 import dev.kstep.step21.Part21LimitExceededException
 import dev.kstep.step21.Part21WriteException
@@ -32,6 +34,9 @@ internal sealed interface ExportGeometryPlan {
     /** Merge every registered shape via [Ap242ShapeExporter]. */
     data object Merge : ExportGeometryPlan
 
+    /** Write the single registered sketch as wireframe geometry via [Ap242SketchExporter]; needs no OCCT (ADR-0130). */
+    data object MergeSketch : ExportGeometryPlan
+
     /** Fail closed (exit 1, nothing written). */
     data class Fail(
         val errorKind: String,
@@ -46,8 +51,32 @@ internal fun planExportGeometry(
     occt: OcctAvailability,
     placementCount: Int = 0,
     instanceColourCount: Int = 0,
+    sketchCount: Int = 0,
+    rootCount: Int = 0,
 ): ExportGeometryPlan =
     when {
+        sketchCount > 0 && shapeCount > 0 ->
+            ExportGeometryPlan.Fail(
+                "sketch_with_shapes_unsupported",
+                KStepScriptOutcomeCodes.GEOMETRY_EXPORT_FAILED,
+                "the script registers both sketchShape(...) and shape(...); combining them is not supported. " +
+                    "Nothing was written.",
+            )
+        sketchCount > 0 && (rootCount > 0 || placementCount > 0 || instanceColourCount > 0) ->
+            ExportGeometryPlan.Fail(
+                "sketch_with_roots_unsupported",
+                KStepScriptOutcomeCodes.GEOMETRY_EXPORT_FAILED,
+                "the script registers sketchShape(...) together with root(...), place(...) or instance colours; " +
+                    "a sketch export writes only the sketch's wireframe, not the product structure. " +
+                    "Nothing was written.",
+            )
+        sketchCount > 1 ->
+            ExportGeometryPlan.Fail(
+                "multiple_sketches_unsupported",
+                KStepScriptOutcomeCodes.GEOMETRY_EXPORT_FAILED,
+                "the script registers $sketchCount sketches; only one is supported. Nothing was written.",
+            )
+        sketchCount == 1 -> ExportGeometryPlan.MergeSketch
         shapeCount == 0 && requireGeometry ->
             ExportGeometryPlan.Fail(
                 "geometry_required",
@@ -97,6 +126,8 @@ internal data class GeometryReport(
     val placementCount: Int = 0,
     /** Number of assembly usages that received a placement chain (CDSR) in the merged file. */
     val usageCount: Int = 0,
+    /** Number of sketch curves written (ADR-0130); 0 when no sketch was exported. */
+    val curveCount: Int = 0,
 )
 
 /**
@@ -130,6 +161,20 @@ internal fun mergeGeometry(model: KStepModel): Result<String> =
         Result.failure(GeometryExportFailure(e.message ?: "Part 21 limit exceeded"))
     }
 
+/** Writes the model's single sketch as wireframe STEP text; fail closed like [mergeGeometry] (ADR-0130). */
+internal fun mergeSketch(model: KStepModel): Result<String> =
+    try {
+        Result.success(Ap242SketchExporter.export(model.header, model.sketches.single()))
+    } catch (e: SketchExportException) {
+        Result.failure(GeometryExportFailure(e.message ?: "sketch export failed (${e.kind})"))
+    } catch (e: Part21WriteException) {
+        Result.failure(GeometryExportFailure(e.message ?: "Part 21 write failed"))
+    } catch (e: Part21EncodingException) {
+        Result.failure(GeometryExportFailure(e.message ?: "Part 21 encoding failed"))
+    } catch (e: Part21LimitExceededException) {
+        Result.failure(GeometryExportFailure(e.message ?: "Part 21 limit exceeded"))
+    }
+
 /** Number of placed assembly usages in a merged file (one `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` instance head each; anchored at line start so string literals cannot inflate it). */
 internal fun countPlacedUsages(text: String): Int =
     Regex("^#\\d+\\s*=\\s*CONTEXT_DEPENDENT_SHAPE_REPRESENTATION\\(", RegexOption.MULTILINE).findAll(text).count()
@@ -149,6 +194,10 @@ internal fun geometryJson(report: GeometryReport): JsonElement =
         put("shapeCount", report.shapeCount)
         put("placementCount", report.placementCount)
         put("usageCount", report.usageCount)
+        if (report.curveCount > 0) {
+            put("curveCount", report.curveCount)
+            put("sketch", true)
+        }
         putJsonObject("occt") {
             when (val occt = report.occt) {
                 is OcctAvailability.Available -> {

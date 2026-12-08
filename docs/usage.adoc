@@ -427,6 +427,9 @@ kstep export bracket.kstep.kts
 A single shape may produce up to 250 000 STEP instances (12 500 000 characters), roughly 3 000 faces; above that the export fails and
 names the shape (ADR-0104).
 
+A script that calls `sketchShape(definition, solved)` writes the sketch as wireframe curves (no OCCT; `--output json` adds
+`curveCount` to `geometry`); it cannot be combined with `shape(...)`, see link:usage-sketches.adoc[usage-sketches] (ADR-0130).
+
 `--validate` additionally runs the population-level model validation
 (`USEDIN`/`INVERSE`/`UNIQUE` rules and the acyclic usage check, ADR-0024)
 before anything is written. It is off by default. On findings the command

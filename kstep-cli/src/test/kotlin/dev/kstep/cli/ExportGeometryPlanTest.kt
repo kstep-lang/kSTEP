@@ -58,3 +58,39 @@ class ExportGeometryPlanTest :
             countPlacedUsages("#1=PRODUCT_DEFINITION_SHAPE('','',#2);") shouldBe 0
         }
     })
+
+class ExportGeometryPlanSketchTest :
+    StringSpec({
+        "one sketch without shapes merges as a sketch, even with --require-geometry and no OCCT" {
+            planExportGeometry(0, false, unavailable, sketchCount = 1) shouldBe ExportGeometryPlan.MergeSketch
+            planExportGeometry(0, true, unavailable, sketchCount = 1) shouldBe ExportGeometryPlan.MergeSketch
+        }
+
+        "a sketch together with shapes fails closed" {
+            planExportGeometry(1, false, available, sketchCount = 1)
+                .shouldBeInstanceOf<ExportGeometryPlan.Fail>()
+                .errorKind shouldBe "sketch_with_shapes_unsupported"
+        }
+
+        "a sketch together with roots, placements or instance colours fails closed" {
+            planExportGeometry(0, false, unavailable, sketchCount = 1, rootCount = 2)
+                .shouldBeInstanceOf<ExportGeometryPlan.Fail>()
+                .errorKind shouldBe "sketch_with_roots_unsupported"
+            planExportGeometry(0, false, unavailable, placementCount = 1, sketchCount = 1)
+                .shouldBeInstanceOf<ExportGeometryPlan.Fail>()
+                .errorKind shouldBe "sketch_with_roots_unsupported"
+            planExportGeometry(0, false, unavailable, instanceColourCount = 1, sketchCount = 1)
+                .shouldBeInstanceOf<ExportGeometryPlan.Fail>()
+                .errorKind shouldBe "sketch_with_roots_unsupported"
+        }
+
+        "two sketches fail closed" {
+            planExportGeometry(0, false, unavailable, sketchCount = 2)
+                .shouldBeInstanceOf<ExportGeometryPlan.Fail>()
+                .errorKind shouldBe "multiple_sketches_unsupported"
+        }
+
+        "without sketches the plan is unchanged" {
+            planExportGeometry(0, false, unavailable) shouldBe ExportGeometryPlan.StructureOnly()
+        }
+    })

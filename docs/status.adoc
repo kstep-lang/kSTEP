@@ -723,11 +723,11 @@ scan before either lands.
   automatic merging of coincident points, an orientation parameter.
 * Welle G8 (ADR-0115, v0.8.0): interactive drag solver for sketch points, `SolvedSketch.drag(point, x, y)` with the
   statuses `REACHED`, `CONSTRAINED`, `LIMITED`, `BLOCKED`; no native change. Verified on macOS arm64 (CI is the binding
-  proof). Not covered: a UI, drag of radii, soft/weighted constraints, PlaneGCS's diagnosis API.
+  proof). Wave K4 (ADR-0130) documents and tests drag in scripts. Not covered: a UI, drag of radii, soft/weighted constraints, PlaneGCS's diagnosis API.
 * Welle G9 (ADR-0116, v0.8.0): a solved sketch as AP242 wireframe geometry, `Ap242SketchExporter` and
   `SolvedSketch.curves()` (lines, circles and arcs on z = 0 in millimetres, `GEOMETRIC_CURVE_SET`); no native change.
   Verified on macOS arm64 against OCCT's STEP reader (CI is the binding proof). Not covered: constraints, construction
-  geometry, planes other than z = 0, script/CLI/MCP wiring, import of curve sets.
+  geometry, planes other than z = 0, MCP wiring, import of curve sets. Wave K4 (ADR-0130) adds `sketchShape(...)` in scripts and the merge into `kstep export` (one sketch, not combinable with `shape(...)`; kSTEP Desktop and MCP open).
 * Welle G11 (ADR-0119, v0.8.0): face colours in the preview. `styleFaces` colours now show in `kstep render` (SVG,
   PNG, GLB) and in the viewer and desktop: face colour over instance colour over part colour, transparency through the
   existing opacity path. A new JNI function `nativeShapeTrianglesWithFaceCounts` returns the triangles per face from the
