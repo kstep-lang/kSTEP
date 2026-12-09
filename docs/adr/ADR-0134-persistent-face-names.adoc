@@ -1,0 +1,54 @@
+= ADR-0134: Persistent face names of a sweep (`GeneratedFaces`)
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave L4a, unreleased). Extends ADR-0033 (generation names), ADR-0034 (history), ADR-0108 and
+ADR-0129 (sweeps) and ADR-0109 (face names were out of scope there). Format version stays 1.
+
+== Context
+
+Edges of an extrude, revolve or sweep could be named by the profile definition (`GeneratedEdges`); faces could only be selected
+geometrically (`SelectFaces`), which breaks as soon as a parameter change moves or splits the face. Typical case: "open the
+top of the plate" after the plate was widened, translated or had a fillet added.
+
+== Decisions
+
+. *`GeneratedFaces(featureIndex, sources, role, expected, within, tolerance) : FaceReference`.* Sources are the existing profile
+  sources that name an EDGE (`ProfileEdge`, `SegmentAt`, `RegionEdge`, `SketchEdgeOf` ...). Roles: `SIDE` (the lateral face made
+  from the edge), `START` and `END` (the cap face the edge belongs to). Vertex sources of the kernel, derived sources (`BooleanSection` ...) and
+  roles that name no face (`BOUNDARY`, `SECTION`, `CAVITY`, `OFFSET`) are refused before any native call. An external source
+  (`ExternalGenerationSource`, for example a sketch corner) cannot be classified at planning time: if it turns out to be a
+  vertex it is refused at rebuild, after the native sweep.
+. *Generators and consumers.* Generators are extrude, revolve and single-body sweep, as for `GeneratedEdges`. Every consumer that
+  takes a `FaceReference` accepts it (shell, pocket, draft, thicken, recess).
+. *History, not geometry.* The native bridge records the fate of every face (`Modified`, then identity, then `IsDeleted`) in an
+  optional trailing section of the existing edge-history payload, and a face triple (side, start, end) per profile edge in the
+  generation payload. No new JNI entry point; old payloads and callers are unaffected. START is the cap faces of
+  `FirstShape()` that contain the edge copy and are not lateral faces, END symmetrically.
+. *Tracking.* `TrackingPlanner` follows faces through translate, mirror, scale, boolean, hole, fillet, chamfer and the inward
+  shell with the same maps as for edges (`EdgeFate` is reused). A face that was split has several images; `expected` must match
+  the count, otherwise the failure lists matched faces and candidates. A pocket needs exactly one face.
+. *Fail closed.* Multi-body sweeps (`remapped()` drops face data), loft, draft, thicken, recess and the outward shell record no
+  face history; a path through them is refused with a message, never guessed. Fillet and chamfer report `IsDeleted` unreliably, so
+  a face missing from their history is `Lost`, not `Deleted`.
+. *Errors.* `FaceNamingException` (code `KSTEP-S-011`) with the unresolved sources, matched faces and a candidate list of
+  faces; `FeatureRebuildException.faceNamingFailure`. A source whose name does not exist on the profile stays an
+  `IllegalArgumentException` from the native query.
+. *Codec.* `generated-faces` (additive, format version 1); a history that uses it is not readable by v0.8.0. Index remap and
+  `FeatureHistory.add/remove` treat the reference like `GeneratedEdges`.
+. *API.* `OcctKernel.generatedFaces(named, sources, role, expected)` for direct use, `SketchSources.edges("p0" to "p1")` for
+  sketch edges.
+
+== Verification
+
+`scripts/interop/verify-face-naming.sh --spike` runs the OCCT spike (transform, boolean, hole, pocket, fillet, chamfer, shell
+inward confirmed). `--baseline` checks that all `export-*` scripts of wave L3 (`794e12c`) export byte-identically. Tests: pure
+planning/decoder/codec tests, `OcctGeneratedFaceNamingTest`, `OcctGeneratedFaceScriptTest` (shell, draft, unresolved).
+
+== Not covered
+
+* Loft faces and pipe-specific joint faces (open; the loft bridge records no face data).
+* Face history through draft, thicken, recess and the outward shell.
+* Vertex-based face naming, multi-body sweeps, spatial paths.
+* Verified on macOS arm64 with OCCT 7.9.3; Linux and OCCT 7.9.2 only after the CI run.

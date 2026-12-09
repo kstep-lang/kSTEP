@@ -39,6 +39,7 @@ import dev.kstep.geometry.feature.FaceReference
 import dev.kstep.geometry.feature.Feature
 import dev.kstep.geometry.feature.FilletFeature
 import dev.kstep.geometry.feature.GeneratedEdges
+import dev.kstep.geometry.feature.GeneratedFaces
 import dev.kstep.geometry.feature.HoleFeature
 import dev.kstep.geometry.feature.LoftFeature
 import dev.kstep.geometry.feature.MirrorFeature
@@ -402,6 +403,15 @@ internal class FeatureEncoder(
                     put("tolerance", tolerance(r.tolerance))
                 }
             is FaceIndices -> obj("face-indices") { put("indices", ints(r.indices)) }
+            is GeneratedFaces ->
+                obj("generated-faces") {
+                    put("featureIndex", r.featureIndex)
+                    put("sources", JsonArray(r.sources.map { source(it) }))
+                    put("role", Enums.role.encode(r.role))
+                    put("expected", optInt(r.expected))
+                    put("within", if (r.within == null) JsonNull else SelectorEncoder.face(r.within))
+                    put("tolerance", tolerance(r.tolerance))
+                }
         }
 
     private fun source(s: GenerationSource): JsonObject =
@@ -744,6 +754,17 @@ internal class FeatureDecoder(
             "face-indices" -> {
                 r.requireOnlyKeys(o, "indices")
                 FaceIndices(r.ints(o, "indices"))
+            }
+            "generated-faces" -> {
+                r.requireOnlyKeys(o, "featureIndex", "sources", "role", "expected", "within", "tolerance")
+                GeneratedFaces(
+                    r.int(o, "featureIndex"),
+                    r.objects(o, "sources", ::source),
+                    Enums.role.decode(r.string(o, "role"), r, "role"),
+                    r.intOrNull(o, "expected"),
+                    SelectorDecoder.faceOrNull(o, "within", r),
+                    ValueDecoder.tolerance(o, "tolerance", r),
+                )
             }
             else -> r.fail(UNKNOWN_KIND, "unknown face reference kind ${quoteInput(k)}", "kind")
         }

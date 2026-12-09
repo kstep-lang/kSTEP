@@ -1093,3 +1093,8 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   dialog has a remembered "Check the model before saving" checkbox (fail closed) and shows sketch counts or the mesh hint. Not covered:
   only the first failing sketch is reported, sketches in the 3D preview, dragging sketch points in the Desktop, sketch status in the
   Desktop HTTP MCP; verification on Linux and Windows only after the CI run.
+* Welle L4a (ADR-0134, unreleased): persistent FACE names. `GeneratedFaces` names the lateral face (`SIDE`) or a cap (`START`/`END`) of a
+  profile edge of an extrude, revolve or single-body sweep and follows it through translate, mirror, scale, boolean, hole, fillet,
+  chamfer and the inward shell; consumers are shell, pocket, draft, thicken and recess. Native face history is an optional trailing
+  section of the existing payloads (no new JNI entry point). Fail closed for multi-body sweeps, loft, draft/thicken/recess history and
+  the outward shell. Not covered: loft faces, face history through draft/thicken/recess; verified on macOS arm64 only until the CI run.

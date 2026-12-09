@@ -790,10 +790,69 @@ constexpr int kFateDeleted = 2;
 constexpr int kFateLost = 3;
 
 /**
+ * Face counterpart of the per-edge loop of encodeEdgeHistory (ADR-0134, spike scripts/interop/spike_face_naming.cpp):
+ * appends `[operandCount, (faceCount, {status, imageCount, images...}*)*]`, 0-based indices into
+ * `TopExp::MapShapes(result, TopAbs_FACE)`. Same order as for edges: Modified, then identity, then IsDeleted (the
+ * blend algorithms report IsDeleted for surviving shapes). Returns false when the section would exceed `limit`.
+ */
+bool appendFaceFates(
+    BRepBuilderAPI_MakeShape& maker, const std::vector<const TopoDS_Shape*>& operands, const TopoDS_Shape& result,
+    size_t limit, std::vector<jint>& out) {
+    TopTools_IndexedMapOfShape resultFaces;
+    TopExp::MapShapes(result, TopAbs_FACE, resultFaces);
+    out.push_back(static_cast<jint>(operands.size()));
+    for (const TopoDS_Shape* operand : operands) {
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(*operand, TopAbs_FACE, faces);
+        out.push_back(static_cast<jint>(faces.Extent()));
+        for (int i = 1; i <= faces.Extent(); ++i) {
+            const TopoDS_Shape& face = faces(i);
+            std::vector<jint> images;
+            int status = kFateLost;
+            try {
+                const TopTools_ListOfShape& modified = maker.Modified(face);
+                for (TopTools_ListIteratorOfListOfShape it(modified); it.More(); it.Next()) {
+                    if (it.Value().ShapeType() != TopAbs_FACE) continue;
+                    int idx = resultFaces.FindIndex(it.Value());
+                    if (idx > 0) {
+                        jint image = static_cast<jint>(idx - 1);
+                        bool seen = false;
+                        for (jint known : images) seen = seen || known == image;
+                        if (!seen) images.push_back(image);
+                    }
+                }
+                if (!images.empty()) {
+                    status = kFateModified;
+                } else if (modified.IsEmpty()) {
+                    int idx = resultFaces.FindIndex(face);
+                    if (idx > 0) {
+                        status = kFateKept;
+                        images.push_back(static_cast<jint>(idx - 1));
+                    } else if (maker.IsDeleted(face)) {
+                        status = kFateDeleted;
+                    }
+                } else if (maker.IsDeleted(face)) {
+                    status = kFateDeleted;
+                }
+            } catch (const Standard_Failure&) {
+                images.clear();
+                status = kFateLost;  // a failing query makes this one face LOST, never a crash
+            }
+            out.push_back(status);
+            out.push_back(static_cast<jint>(images.size()));
+            for (jint image : images) out.push_back(image);
+            if (out.size() > limit) return false;
+        }
+    }
+    return true;
+}
+
+/**
  * Encodes, per operand edge, what the modelling algorithm `maker` did to it, expressed as 0-based
  * indices into the edge map of `result` (`TopExp::MapShapes(result, TopAbs_EDGE)`; that order is
  * deterministic for one TopoDS_Shape, and `result` is exactly the shape later registered).
- * Layout: [operandCount, (edgeCount, {status, imageCount, images...}*)*].
+ * Layout: [operandCount, (edgeCount, {status, imageCount, images...}*)*], optionally followed by the same layout for
+ * faces (ADR-0134; absent when it would not fit).
  * MUST run while g_mutex is held (operands and result share TShapes with registry shapes).
  * Returns false if the encoding would exceed kMaxHistoryInts. Never throws a Java exception.
  */
@@ -846,6 +905,10 @@ bool encodeEdgeHistory(
             if (out.size() > kMaxHistoryInts) return false;
         }
     }
+    // ADR-0134: the face section follows the edge section. It never makes the edge history fail: if it does not fit,
+    // it is cut off again and the payload simply ends after the edge section (no face history).
+    const size_t edgeSectionEnd = out.size();
+    if (!appendFaceFates(maker, operands, result, kMaxHistoryInts, out)) out.resize(edgeSectionEnd);
     return true;
 }
 
@@ -1390,6 +1453,45 @@ void collectResultEdges(const TopoDS_Shape& s, const TopTools_IndexedMapOfShape&
     }
 }
 
+/** Adds the result-face index of every face inside `s` to `images` (deduplicated). */
+void collectResultFaces(const TopoDS_Shape& s, const TopTools_IndexedMapOfShape& resultFaces, std::vector<jint>& images) {
+    for (TopExp_Explorer ex(s, TopAbs_FACE); ex.More(); ex.Next()) {
+        int idx = resultFaces.FindIndex(ex.Current());
+        if (idx <= 0) continue;
+        jint image = static_cast<jint>(idx - 1);
+        bool seen = false;
+        for (jint known : images) seen = seen || known == image;
+        if (!seen) images.push_back(image);
+    }
+}
+
+/** The result faces that have an edge of `s` on their boundary (deduplicated), via `ancestors` = EDGE -> FACE map. */
+void collectAncestorFaces(
+    const TopoDS_Shape& s, const TopTools_IndexedDataMapOfShapeListOfShape& ancestors,
+    const TopTools_IndexedMapOfShape& resultFaces, std::vector<jint>& images) {
+    for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More(); ex.Next()) {
+        int a = ancestors.FindIndex(ex.Current());
+        if (a <= 0) continue;
+        for (TopTools_ListIteratorOfListOfShape it(ancestors.FindFromIndex(a)); it.More(); it.Next()) {
+            int idx = resultFaces.FindIndex(it.Value());
+            if (idx <= 0) continue;
+            jint image = static_cast<jint>(idx - 1);
+            bool seen = false;
+            for (jint known : images) seen = seen || known == image;
+            if (!seen) images.push_back(image);
+        }
+    }
+}
+
+/** `a` without the elements of `b`. */
+std::vector<jint> withoutAny(const std::vector<jint>& a, const std::vector<jint>& b) {
+    std::vector<jint> out;
+    for (jint x : a) {
+        if (std::find(b.begin(), b.end(), x) == b.end()) out.push_back(x);
+    }
+    return out;
+}
+
 /** Finds the unique vertex of `verts` within tolerance of (x, y). 0 = found, 1 = none, 2 = ambiguous. */
 int findNamingVertex(const TopTools_IndexedMapOfShape& verts, double x, double y, int& index) {
     int found = 0;
@@ -1475,7 +1577,8 @@ void collectCapImages(
 /**
  * Encodes, for a freshly swept `face`, the images of the queried vertices (SIDE edges, `Generated(vertex)`) and
  * segments (START / END copies, `FirstShape(edge)` / `LastShape(edge)`) as indices into the edge map of `result`.
- * Layout: [vCount, (n, idx...)*, sCount, (nStart, idx..., nEnd, idx...)*]. The face and the freshly built sweep share no
+ * Layout: [vCount, (n, idx...)*, sCount, (nStart, idx..., nEnd, idx...)*, 1, (nSide, idx..., nStart, idx..., nEnd,
+ * idx...)*] (face indices into the face map of `result`, one triple per segment query, ADR-0134). The face and the freshly built sweep share no
  * TShape with a registered shape, so no lock is needed. Returns 0 on success, 1 if the encoding is too large, 2 with
  * `error` set when a query does not match the face (an unknown PointAt / SegmentAt, or ambiguous).
  */
@@ -1489,6 +1592,12 @@ int encodeGeneration(
     TopExp::MapShapes(face, TopAbs_VERTEX, faceVerts);
     TopExp::MapShapes(face, TopAbs_EDGE, faceEdges);
     TopExp::MapShapes(result, TopAbs_EDGE, resultEdges);
+    // ADR-0134: face images per segment query, appended after the edge section (see the layout above).
+    TopTools_IndexedMapOfShape resultFaces;
+    TopTools_IndexedDataMapOfShapeListOfShape edgeToFaces;
+    TopExp::MapShapes(result, TopAbs_FACE, resultFaces);
+    TopExp::MapShapesAndAncestors(result, TopAbs_EDGE, TopAbs_FACE, edgeToFaces);
+    std::vector<jint> faceBlock;
     out.clear();
     const size_t vCount = q.vertices.size() / 2;
     out.push_back(static_cast<jint>(vCount));
@@ -1532,7 +1641,38 @@ int encodeGeneration(
         out.push_back(static_cast<jint>(ends.size()));
         for (jint image : ends) out.push_back(image);
         if (out.size() > kMaxHistoryInts) return 1;
+        // SIDE = faces generated from the edge; START / END = the cap faces carrying the first / last copy of the edge.
+        // A face that carries BOTH copies (an edge on a revolve axis) is no cap of one end and is dropped (ADR-0134, G3b).
+        std::vector<jint> sideFaces;
+        const TopTools_ListOfShape& generatedFaces = maker.Generated(matched);
+        for (TopTools_ListIteratorOfListOfShape it(generatedFaces); it.More(); it.Next()) {
+            collectResultFaces(it.Value(), resultFaces, sideFaces);
+        }
+        std::vector<jint> startFaces;
+        std::vector<jint> endFaces;
+        if (!sideFaces.empty()) {
+            if constexpr (std::is_same<Maker, BRepOffsetAPI_MakePipe>::value) {
+                collectResultFaces(maker.FirstShape(), resultFaces, startFaces);
+                collectResultFaces(maker.LastShape(), resultFaces, endFaces);
+            } else {
+                std::vector<jint> firstAnc;
+                std::vector<jint> lastAnc;
+                collectAncestorFaces(maker.FirstShape(matched), edgeToFaces, resultFaces, firstAnc);
+                collectAncestorFaces(maker.LastShape(matched), edgeToFaces, resultFaces, lastAnc);
+                startFaces = withoutAny(withoutAny(firstAnc, sideFaces), lastAnc);
+                endFaces = withoutAny(withoutAny(lastAnc, sideFaces), firstAnc);
+            }
+        }
+        faceBlock.push_back(static_cast<jint>(sideFaces.size()));
+        for (jint image : sideFaces) faceBlock.push_back(image);
+        faceBlock.push_back(static_cast<jint>(startFaces.size()));
+        for (jint image : startFaces) faceBlock.push_back(image);
+        faceBlock.push_back(static_cast<jint>(endFaces.size()));
+        for (jint image : endFaces) faceBlock.push_back(image);
+        if (out.size() + 1 + faceBlock.size() > kMaxHistoryInts) return 1;
     }
+    out.push_back(1);  // face section present
+    out.insert(out.end(), faceBlock.begin(), faceBlock.end());
     return 0;
 }
 

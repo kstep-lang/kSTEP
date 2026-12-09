@@ -1,6 +1,7 @@
 package dev.kstep.geometry
 
 import dev.kstep.geometry.select.EdgeNamingException
+import dev.kstep.geometry.select.FaceNamingException
 
 /** Translates profile-level sources into coordinate queries; pure, validated before any native call. */
 internal fun resolveProfileSources(
@@ -374,6 +375,62 @@ internal fun resolveGeneratedImages(
             result.toList(),
             perSource,
             generatorShape.edges,
+        )
+    }
+    return result.toList()
+}
+
+/**
+ * Face counterpart of [resolveGeneratedImages] (ADR-0134): the FACES of the edge [sources] with [role] in
+ * [generation], sorted and distinct. Strict: every source needs at least one face image, and [expected], if set,
+ * must match the count.
+ *
+ * @throws FaceNamingException if a source has no face image or the count differs from [expected].
+ * @throws IllegalArgumentException for a vertex / derived source, a role that does not name a face, a source that
+ *   was not requested, or a generator that records no face names.
+ */
+internal fun resolveGeneratedFaceImages(
+    generation: GenerationMap,
+    sources: List<GenerationSource>,
+    role: GeneratedRole,
+    expected: Int?,
+    generatorShape: OcctShape,
+    featureIndex: Int?,
+): List<Int> {
+    require(sources.isNotEmpty()) { "at least one generation source is required" }
+    require(sources.size <= OcctKernel.MAX_NAMING_SOURCES) {
+        "at most ${OcctKernel.MAX_NAMING_SOURCES} generation sources are allowed, got ${sources.size}"
+    }
+    val perSource = LinkedHashMap<String, List<Int>>()
+    val unresolved = ArrayList<GenerationSource>()
+    val result = java.util.TreeSet<Int>()
+    sources.forEach { source ->
+        val images = generation.faceImages(source, role)
+        perSource[source.describe()] = images
+        if (images.isEmpty()) unresolved.add(source) else result.addAll(images)
+    }
+    val where = if (featureIndex == null) "" else " (consumer feature[$featureIndex])"
+    if (unresolved.isNotEmpty()) {
+        throw FaceNamingException(
+            "persistent face naming$where failed: ${unresolved.size} of ${sources.size} source(s) have no $role " +
+                "face in the generating shape: ${unresolved.joinToString { it.describe() }}\n" +
+                FaceNamingException.detail(perSource, generatorShape.faces),
+            featureIndex,
+            unresolved,
+            result.toList(),
+            perSource,
+            generatorShape.faces,
+        )
+    }
+    if (expected != null && result.size != expected) {
+        throw FaceNamingException(
+            "persistent face naming$where is ambiguous: expected $expected face(s) but ${result.size} face(s) " +
+                "were generated: ${result.toList()}\n" + FaceNamingException.detail(perSource, generatorShape.faces),
+            featureIndex,
+            sources,
+            result.toList(),
+            perSource,
+            generatorShape.faces,
         )
     }
     return result.toList()

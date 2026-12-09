@@ -3,6 +3,7 @@ package dev.kstep.geometry.feature
 import dev.kstep.geometry.BlendedEdges
 import dev.kstep.geometry.BooleanSection
 import dev.kstep.geometry.DerivedGenerationSource
+import dev.kstep.geometry.ExternalGenerationSource
 import dev.kstep.geometry.GeneratedRole
 import dev.kstep.geometry.GenerationSource
 import dev.kstep.geometry.HoleWall
@@ -14,6 +15,7 @@ import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.OperandEdges
 import dev.kstep.geometry.OperandFaces
 import dev.kstep.geometry.PointAt
+import dev.kstep.geometry.ProfileEdge
 import dev.kstep.geometry.ProfileSegment
 import dev.kstep.geometry.RegionEdge
 import dev.kstep.geometry.RegionValidation
@@ -52,6 +54,27 @@ internal object TrackingPlanner {
         val needsHistory = HashSet<Int>()
         val naming = HashMap<Int, MutableSet<GenerationSource>>()
         features.forEachIndexed { index, feature ->
+            val faceReference =
+                when (feature) {
+                    is ShellFeature -> feature.openFaces
+                    is PocketFeature -> feature.face
+                    is DraftFeature -> feature.faces
+                    is ThickenFeature -> feature.faces
+                    is RecessFeature -> feature.faces
+                    else -> null
+                }
+            if (faceReference is GeneratedFaces) {
+                planGeneratedFaces(
+                    features,
+                    index,
+                    faceReference,
+                    (feature as DerivedFeature).baseIndices[0],
+                    steps,
+                    needsHistory,
+                    naming,
+                )
+                return@forEachIndexed
+            }
             val (reference, base) =
                 when (feature) {
                     is SelectedFilletFeature -> feature.edges to feature.baseIndex
@@ -127,6 +150,111 @@ internal object TrackingPlanner {
         naming.getOrPut(generator) { LinkedHashSet() }.addAll(reference.sources)
         if (generator < base) {
             val path = findPath(features, consumer, generator, base, "GeneratedEdges.featureIndex")
+            steps[consumer] = path
+            path.forEach { needsHistory.add(it.nodeIndex) }
+        } else {
+            steps[consumer] = emptyList()
+        }
+    }
+
+    /**
+     * Plans a [GeneratedFaces] reference (ADR-0134) with the SAME maps as [GeneratedEdges]: the sources join the
+     * generator's naming set, the operation path joins [steps] / [needsHistory]. All structural refusals happen here,
+     * before any native call.
+     */
+    private fun planGeneratedFaces(
+        features: List<Feature>,
+        consumer: Int,
+        reference: GeneratedFaces,
+        base: Int,
+        steps: MutableMap<Int, List<TrackStep>>,
+        needsHistory: MutableSet<Int>,
+        naming: MutableMap<Int, MutableSet<GenerationSource>>,
+    ) {
+        val generator = reference.featureIndex
+        val where = "feature[$consumer] GeneratedFaces.featureIndex $generator"
+        require(generator in 0..base) {
+            "feature[$consumer] GeneratedFaces.featureIndex $generator must refer to a position within 0..$base " +
+                "(the baseIndex or an earlier feature)"
+        }
+        require(reference.sources.isNotEmpty()) { "feature[$consumer] GeneratedFaces needs at least one source" }
+        require(reference.sources.size <= OcctKernel.MAX_NAMING_SOURCES) {
+            "feature[$consumer] GeneratedFaces may name at most ${OcctKernel.MAX_NAMING_SOURCES} sources, " +
+                "got ${reference.sources.size}"
+        }
+        // Selector trees first and iteratively: hashing, comparing or describing a hostile deep tree recurses.
+        reference.within?.let { SelectorTree.validate(it) }
+        require(reference.sources.toSet().size == reference.sources.size) {
+            "feature[$consumer] GeneratedFaces contains duplicate sources"
+        }
+        val role = reference.role
+        require(role == GeneratedRole.SIDE || role == GeneratedRole.START || role == GeneratedRole.END) {
+            "$where: role $role does not name a face; use SIDE (lateral face), START or END (cap face) (ADR-0134)"
+        }
+        reference.sources.forEach { source ->
+            require(source !is DerivedGenerationSource) {
+                "$where: ${source.describe()} names a derived feature; face names of derived generators are not " +
+                    "covered (ADR-0134, open)"
+            }
+            require(
+                source is ProfileEdge ||
+                    source is SegmentAt ||
+                    source is RegionEdge ||
+                    source is LoftEdge ||
+                    source is MultiRegionEdge ||
+                    source is ExternalGenerationSource,
+            ) {
+                "$where: ${source.describe()} is a vertex source: a vertex generates an edge, not a face (ADR-0134)"
+            }
+        }
+        val generatorFeature = features[generator]
+        val kind = generatorKind(generatorFeature)
+        require(kind == GeneratorKind.SWEEP || kind == GeneratorKind.PATH_SWEEP) {
+            val name = generatorFeature::class.simpleName
+            val why =
+                when (kind) {
+                    GeneratorKind.LOFT -> "loft face names are not covered (ADR-0134, open)"
+                    GeneratorKind.NONE ->
+                        "it generates no named edges or faces (only extrude/revolve of a profile, region or sketch, " +
+                            "a path sweep and an external root that supports naming can be face generators)"
+                    else ->
+                        "face names of derived generators (fillet, chamfer, boolean, hole, shell, pocket) are " +
+                            "not covered (ADR-0134, open)"
+                }
+            "$where ($name) cannot be a face generator: $why"
+        }
+        require(generatorFeature !is ExtrudeRegionsFeature && generatorFeature !is RevolveRegionsFeature) {
+            "$where (${generatorFeature::class.simpleName}) is a multi-body sweep: face names of multi-body sweeps " +
+                "are not covered (ADR-0134, open)"
+        }
+        reference.sources.forEach {
+            require(it !is MultiRegionEdge) {
+                "$where: ${it.describe()} names one of several regions; multi-body face names are not covered (ADR-0134)"
+            }
+        }
+        val edgeLike =
+            GeneratedEdges(
+                featureIndex = generator,
+                sources = reference.sources,
+                // Sweep sources are checked as the edge sources of START / END: the same source kinds name a face.
+                role = if (role == GeneratedRole.SIDE) GeneratedRole.START else role,
+            )
+        if (kind == GeneratorKind.PATH_SWEEP) {
+            requirePathSweepSourcesFit(
+                "$where (${generatorFeature::class.simpleName})",
+                generatorFeature as SweepRegionFeature,
+                edgeLike,
+            )
+        } else {
+            requireRegionSourcesFit(
+                "$where (${generatorFeature::class.simpleName})",
+                generatorFeature,
+                reference.sources,
+            )
+        }
+        naming.getOrPut(generator) { LinkedHashSet() }.addAll(reference.sources)
+        if (generator < base) {
+            val path = findPath(features, consumer, generator, base, "GeneratedFaces.featureIndex", faces = true)
             steps[consumer] = path
             path.forEach { needsHistory.add(it.nodeIndex) }
         } else {
@@ -463,6 +591,7 @@ internal object TrackingPlanner {
         source: Int,
         base: Int,
         what: String,
+        faces: Boolean = false,
     ): List<TrackStep> {
         require(source in 0 until base) {
             "feature[$consumer] $what $source must refer to a position before baseIndex $base"
@@ -472,14 +601,6 @@ internal object TrackingPlanner {
         paths[source] = 1
         for (i in source + 1..base) {
             val derived = features[i] as? DerivedFeature ?: continue
-            require(supportsHistory(derived)) {
-                "feature[$i] (${derived::class.simpleName}) cannot be tracked through" +
-                    if (derived is ShellFeature) {
-                        ": an OUTWARD shell keeps the original edges as the inner edges of the cavity (ADR-0037)"
-                    } else {
-                        ""
-                    }
-            }
             var sum = 0
             derived.baseIndices.forEach { b -> if (b in source until i) sum = minOf(2, sum + paths[b]) }
             paths[i] = sum
@@ -500,6 +621,27 @@ internal object TrackingPlanner {
             node = derived.baseIndices[slot]
         }
         steps.reverse()
+        // Only the operations on the actual path matter: a sibling branch (draft, outward shell ...) is irrelevant.
+        steps.forEach { step ->
+            val derived = features[step.nodeIndex] as DerivedFeature
+            require(supportsHistory(derived)) {
+                "feature[${step.nodeIndex}] (${derived::class.simpleName}) cannot be tracked through" +
+                    if (derived is ShellFeature) {
+                        ": an OUTWARD shell keeps the original edges as the inner edges of the cavity (ADR-0037)"
+                    } else {
+                        ""
+                    }
+            }
+        }
+        if (faces) {
+            steps.forEach { step ->
+                val derived = features[step.nodeIndex] as DerivedFeature
+                require(supportsFaceHistory(derived)) {
+                    "feature[${step.nodeIndex}] (${derived::class.simpleName}) cannot be tracked through for " +
+                        "FACE names: " + faceHistoryRefusal(derived) + " (ADR-0134, open)"
+                }
+            }
+        }
         return steps
     }
 
@@ -527,5 +669,38 @@ internal object TrackingPlanner {
             // MakeThickSolid keeps every original edge by identity (ADR-0037). INWARD that is the outer skin; OUTWARD it
             // would silently follow the INNER cavity edges, so it is refused rather than guessed.
             is ShellFeature -> feature.direction == ShellDirection.INWARD
+        }
+
+    // Exhaustive and without `else`: a new derived feature forces a decision about its FACE history (ADR-0134).
+    private fun supportsFaceHistory(feature: DerivedFeature): Boolean =
+        when (feature) {
+            // Measured (spike_face_naming.cpp, H1-H5): Modified / identity / IsDeleted give a deterministic fate and
+            // geometrically plausible images, no face is claimed twice. Mirror flips the normal, which is expected.
+            is FilletFeature,
+            is ChamferFeature,
+            is SelectedFilletFeature,
+            is SelectedChamferFeature,
+            is TranslateFeature,
+            is MirrorFeature,
+            is ScaleFeature,
+            is BooleanFeature,
+            is HoleFeature,
+            is PocketFeature,
+            -> true
+            // INWARD keeps the outer faces by identity and turns an opened face into the rim (H5). OUTWARD is refused.
+            is ShellFeature -> feature.direction == ShellDirection.INWARD
+            // Measured one-to-one for a box, but their native history does not carry a face section yet.
+            is DraftFeature,
+            is ThickenFeature,
+            is RecessFeature,
+            -> false
+        }
+
+    private fun faceHistoryRefusal(feature: DerivedFeature): String =
+        when (feature) {
+            is ShellFeature -> "an OUTWARD shell re-points every face to the inner cavity"
+            is DraftFeature, is ThickenFeature, is RecessFeature ->
+                "draft, thicken and recess record no face history"
+            else -> "the operation records no face history"
         }
 }

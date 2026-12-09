@@ -29,4 +29,11 @@ data class SketchEdgeOf(
 object SketchSources {
     /** [SketchCorner] for each of [names]. */
     fun corners(vararg names: String): List<GenerationSource> = names.map { SketchCorner(it) }
+
+    /**
+     * [SketchEdgeOf] for each `from to to` pair of point names (ADR-0134): the profile edge between the two points,
+     * which names its START / END copies as edges and, with `GeneratedFaces`, the lateral face and the cap faces.
+     */
+    fun edges(vararg pairs: Pair<String, String>): List<GenerationSource> =
+        pairs.map { SketchEdgeOf(it.first, it.second) }
 }

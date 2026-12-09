@@ -100,3 +100,5 @@ Draft 5 degrees: inset 20 tan 5 = 1.749773 (30 tan 5 = 2.624660). Thicken top by
 Tests: `PocketNamingPlanningTest`, `DerivedGenerationDecodeTest`, `NativeCodeContractTest` (no OCCT),
 `OcctPocketNamingTest`, `OcctDraftThickenTrackingTest`. `verify-face-ops-naming.sh --baseline` compares the STEP export
 of the example scripts with the previous commit.
+
+NOTE: Face names (`GeneratedFaces`) were added in ADR-0134.

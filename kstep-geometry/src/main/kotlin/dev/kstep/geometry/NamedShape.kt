@@ -9,6 +9,18 @@ class GeneratedImages internal constructor(
     val side: List<Int>,
     val start: List<Int>,
     val end: List<Int>,
+    /** ADR-0134: the FACES generated from this source (an edge source only); null when the generator recorded none. */
+    internal val faces: GeneratedFaceImages? = null,
+)
+
+/**
+ * The faces generated from one edge source of a sweep (ADR-0134): [side] = the lateral faces swept from the edge,
+ * [start] / [end] = the cap face carrying the first / last copy of the edge. Indices are `OcctShape.faces` positions.
+ */
+internal class GeneratedFaceImages(
+    val side: List<Int>,
+    val start: List<Int>,
+    val end: List<Int>,
 )
 
 /**
@@ -61,7 +73,46 @@ class GenerationMap internal constructor(
         }
     }
 
-    /** A copy whose edge index `i` reads `indexMap[i]` (ADR-0110: a part of a compound). Sweep maps only. */
+    /**
+     * The FACES of [role] generated from the edge [source] (ADR-0134): SIDE = the lateral faces, START / END = the
+     * cap faces. Possibly empty (a revolve of 360 degrees has no caps).
+     *
+     * @throws IllegalArgumentException if [source] was not requested, is not an edge source, [role] is not
+     *   SIDE / START / END, or this generator recorded no face names (loft, derived, multi-body sweeps).
+     */
+    fun faceImages(
+        source: GenerationSource,
+        role: GeneratedRole,
+    ): List<Int> {
+        require(derived[source] == null) {
+            "face names are not available for ${source.describe()}: a derived source generates edges and faces " +
+                "of its own operation (ADR-0134, not covered)"
+        }
+        val images =
+            requireNotNull(bySource[source]) {
+                "source ${source.describe()} was not requested when the shape was built"
+            }
+        require(!images.vertexLike) {
+            "${source.describe()} is a vertex source: a vertex generates an edge, not a face"
+        }
+        val faces =
+            requireNotNull(images.faces) {
+                "face names are not available for this generator (ADR-0134): ${source.describe()}"
+            }
+        return when (role) {
+            GeneratedRole.SIDE -> faces.side
+            GeneratedRole.START -> faces.start
+            GeneratedRole.END -> faces.end
+            else -> throw IllegalArgumentException(
+                "role $role does not name a face: use SIDE (lateral face), START or END (cap face)",
+            )
+        }
+    }
+
+    /**
+     * A copy whose edge index `i` reads `indexMap[i]` (ADR-0110: a part of a compound). Sweep maps only. Face names
+     * are dropped (ADR-0134: a multi-body sweep fails closed for faces).
+     */
     internal fun remapped(indexMap: IntArray): GenerationMap {
         check(derived.isEmpty() && roleErrors.isEmpty()) { "only a sweep generation map can be remapped" }
 
@@ -71,7 +122,9 @@ class GenerationMap internal constructor(
                 indexMap[i]
             }
         return GenerationMap(
-            bySource.mapValues { (_, v) -> GeneratedImages(v.vertexLike, move(v.side), move(v.start), move(v.end)) },
+            bySource.mapValues { (_, v) ->
+                GeneratedImages(v.vertexLike, move(v.side), move(v.start), move(v.end), null)
+            },
         )
     }
 
@@ -228,8 +281,10 @@ internal class NamingQueryBuilder {
 }
 
 /**
- * Decodes the native generation payload `[vCount, (n, idx...)*, sCount, (nStart, idx..., nEnd, idx...)*]`. Pure
- * and OCCT-free; every length, count and index is validated before use.
+ * Decodes the native generation payload `[vCount, (n, idx...)*, sCount, (nStart, idx..., nEnd, idx...)*]`,
+ * optionally followed by `[1, (nSide, idx..., nStart, idx..., nEnd, idx...)*]` with one face triple per segment query
+ * (ADR-0134, face indices in `[0, resultFaceCount)`). Pure and OCCT-free; every length, count and index is validated
+ * before use.
  *
  * @throws IllegalStateException on any inconsistency.
  */
@@ -237,6 +292,7 @@ internal fun decodeGenerationMap(
     raw: IntArray,
     queries: NamingQueries,
     resultEdgeCount: Int,
+    resultFaceCount: Int = 0,
 ): GenerationMap {
     check(raw.isNotEmpty()) { "native generation map must carry a vertex count" }
     check(raw.size <= OcctKernel.MAX_HISTORY_INTS) {
@@ -249,14 +305,17 @@ internal fun decodeGenerationMap(
         return raw[pos++]
     }
 
-    fun readList(what: String): List<Int> {
+    fun readList(
+        what: String,
+        limit: Int = resultEdgeCount,
+    ): List<Int> {
         val count = next("$what count")
-        check(count in 0..resultEdgeCount) { "malformed generation map: $what count $count out of range" }
+        check(count in 0..limit) { "malformed generation map: $what count $count out of range" }
         val list = ArrayList<Int>(count)
         repeat(count) {
             val index = next(what)
-            check(index in 0 until resultEdgeCount) {
-                "malformed generation map: $what index $index outside [0, $resultEdgeCount)"
+            check(index in 0 until limit) {
+                "malformed generation map: $what index $index outside [0, $limit)"
             }
             list.add(index)
         }
@@ -275,10 +334,29 @@ internal fun decodeGenerationMap(
     check(sCount == queries.segmentSources.size) {
         "generation map has $sCount segments, expected ${queries.segmentSources.size}"
     }
-    queries.segmentSources.forEach { source ->
+    val edgeImages = ArrayList<Pair<List<Int>, List<Int>>>()
+    queries.segmentSources.forEach { _ ->
         val start = readList("start image")
         val end = readList("end image")
-        out[source] = GeneratedImages(false, emptyList(), start, end)
+        edgeImages.add(start to end)
+    }
+    val faceImages = ArrayList<GeneratedFaceImages>()
+    if (pos < raw.size) {
+        val flag = next("face section flag")
+        check(flag == 1) { "malformed generation map: face section flag $flag" }
+        repeat(sCount) {
+            faceImages.add(
+                GeneratedFaceImages(
+                    readList("side face", resultFaceCount),
+                    readList("start face", resultFaceCount),
+                    readList("end face", resultFaceCount),
+                ),
+            )
+        }
+    }
+    queries.segmentSources.forEachIndexed { i, source ->
+        out[source] =
+            GeneratedImages(false, emptyList(), edgeImages[i].first, edgeImages[i].second, faceImages.getOrNull(i))
     }
     check(pos == raw.size) { "malformed generation map: ${raw.size - pos} trailing ints" }
     return GenerationMap(out)

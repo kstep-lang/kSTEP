@@ -179,6 +179,12 @@ internal object SelectorDecoder {
         r: HistoryValueReader,
     ): FaceSelector = face(r.obj(parent, key), r.at(key)).also { validate(it, r.at(key)) }
 
+    fun faceOrNull(
+        parent: JsonObject,
+        key: String,
+        r: HistoryValueReader,
+    ): FaceSelector? = if (r.isNull(parent, key)) null else face(parent, key, r)
+
     private fun validate(
         root: Any,
         r: HistoryValueReader,

@@ -45,7 +45,7 @@ object KStepScriptOutcomeCodes {
 
     /** An edge, face or vertex selector matched nothing or the wrong number of sub-shapes, or a tracked
      * edge was deleted; the message lists the candidates (ADR-0031, ADR-0037). Also used when edges named
-     * by what generated them (`GeneratedEdges`) cannot be resolved (ADR-0033). The constant keeps its name
+     * by what generated them (`GeneratedEdges`, ADR-0033) or faces (`GeneratedFaces`, ADR-0134) cannot be resolved. The constant keeps its name
      * `EDGE_SELECTION_FAILED` although it now covers faces and vertices as well. */
     const val EDGE_SELECTION_FAILED = "KSTEP-S-011"
 

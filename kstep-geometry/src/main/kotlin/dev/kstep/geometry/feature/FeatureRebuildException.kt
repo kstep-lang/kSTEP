@@ -3,6 +3,7 @@ package dev.kstep.geometry.feature
 import dev.kstep.geometry.OcctShape
 import dev.kstep.geometry.select.EdgeNamingException
 import dev.kstep.geometry.select.EdgeSelectionException
+import dev.kstep.geometry.select.FaceNamingException
 
 /**
  * Thrown by [FeatureRebuilder.rebuild] when replaying a [FeatureSequence] fails -- either a
@@ -49,4 +50,11 @@ class FeatureRebuildException(
      */
     val namingFailure: EdgeNamingException?
         get() = cause as? EdgeNamingException
+
+    /**
+     * The structured naming failure of FACES (ADR-0134) when [feature] failed because a face named by a
+     * `GeneratedFaces` reference could not be resolved -- `null` for every other failure.
+     */
+    val faceNamingFailure: FaceNamingException?
+        get() = cause as? FaceNamingException
 }

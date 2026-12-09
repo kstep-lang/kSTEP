@@ -17,9 +17,11 @@ import dev.kstep.geometry.ShellOffsetEdges
 import dev.kstep.geometry.ShellOffsetFaces
 import dev.kstep.geometry.TrackedShape
 import dev.kstep.geometry.describe
+import dev.kstep.geometry.resolveGeneratedFaceImages
 import dev.kstep.geometry.resolveGeneratedImages
 import dev.kstep.geometry.select.EdgeNamingException
 import dev.kstep.geometry.select.EdgeSelectionException
+import dev.kstep.geometry.select.FaceNamingException
 import dev.kstep.geometry.select.SelectorTree
 
 /**
@@ -196,15 +198,36 @@ object FeatureRebuilder {
                 }
             }
         }
+
+        fun faces(reference: FaceReference) {
+            when (reference) {
+                is SelectFaces -> SelectorTree.validate(reference.selector)
+                is GeneratedFaces -> {
+                    reference.within?.let { SelectorTree.validate(it) }
+                    reference.sources.forEach {
+                        when (it) {
+                            is OperandEdges -> SelectorTree.validate(it.selector)
+                            is OperandFaces -> SelectorTree.validate(it.selector)
+                            is ShellInnerEdges -> SelectorTree.validate(it.selector)
+                            is ShellInnerFaces -> SelectorTree.validate(it.selector)
+                            is ShellOffsetEdges -> SelectorTree.validate(it.selector)
+                            is ShellOffsetFaces -> SelectorTree.validate(it.selector)
+                            else -> Unit
+                        }
+                    }
+                }
+                is FaceIndices -> Unit
+            }
+        }
         features.forEach { feature ->
             when (feature) {
                 is SelectedFilletFeature -> edges(feature.edges)
                 is SelectedChamferFeature -> edges(feature.edges)
-                is ShellFeature -> (feature.openFaces as? SelectFaces)?.let { SelectorTree.validate(it.selector) }
-                is PocketFeature -> (feature.face as? SelectFaces)?.let { SelectorTree.validate(it.selector) }
-                is DraftFeature -> (feature.faces as? SelectFaces)?.let { SelectorTree.validate(it.selector) }
-                is ThickenFeature -> (feature.faces as? SelectFaces)?.let { SelectorTree.validate(it.selector) }
-                is RecessFeature -> (feature.faces as? SelectFaces)?.let { SelectorTree.validate(it.selector) }
+                is ShellFeature -> faces(feature.openFaces)
+                is PocketFeature -> faces(feature.face)
+                is DraftFeature -> faces(feature.faces)
+                is ThickenFeature -> faces(feature.faces)
+                is RecessFeature -> faces(feature.faces)
                 else -> Unit
             }
         }
@@ -288,14 +311,32 @@ object FeatureRebuilder {
             is ShellFeature ->
                 OcctKernel.shell(
                     built[feature.baseIndex],
-                    resolveFaces(feature.openFaces, feature.baseIndex, built),
+                    resolveFaces(
+                        index,
+                        feature.openFaces,
+                        feature.baseIndex,
+                        built,
+                        histories,
+                        plan,
+                        features,
+                        namings,
+                    ),
                     feature.thickness,
                     feature.direction,
                 )
             is PocketFeature ->
                 OcctKernel.pocket(
                     built[feature.baseIndex],
-                    resolvePocketFace(feature.face, feature.baseIndex, built),
+                    resolvePocketFace(
+                        index,
+                        feature.face,
+                        feature.baseIndex,
+                        built,
+                        histories,
+                        plan,
+                        features,
+                        namings,
+                    ),
                     feature.profile,
                     feature.depth,
                     feature.boundary,
@@ -303,20 +344,20 @@ object FeatureRebuilder {
             is DraftFeature ->
                 OcctKernel.draft(
                     built[feature.baseIndex],
-                    resolveFaces(feature.faces, feature.baseIndex, built),
+                    resolveFaces(index, feature.faces, feature.baseIndex, built, histories, plan, features, namings),
                     feature.angleDegrees,
                     feature.neutralPlane,
                 )
             is ThickenFeature ->
                 OcctKernel.thicken(
                     built[feature.baseIndex],
-                    resolveFaces(feature.faces, feature.baseIndex, built),
+                    resolveFaces(index, feature.faces, feature.baseIndex, built, histories, plan, features, namings),
                     feature.distance,
                 )
             is RecessFeature ->
                 OcctKernel.recess(
                     built[feature.baseIndex],
-                    resolveFaces(feature.faces, feature.baseIndex, built),
+                    resolveFaces(index, feature.faces, feature.baseIndex, built, histories, plan, features, namings),
                     feature.depth,
                 )
             is ExtrudeRegionFeature -> OcctKernel.extrudeRegion(feature.region, feature.height)
@@ -458,7 +499,16 @@ object FeatureRebuilder {
             is PocketFeature ->
                 OcctKernel.pocketNamed(
                     built[feature.baseIndex],
-                    resolvePocketFace(feature.face, feature.baseIndex, built),
+                    resolvePocketFace(
+                        index,
+                        feature.face,
+                        feature.baseIndex,
+                        built,
+                        histories,
+                        plan,
+                        features,
+                        namings,
+                    ),
                     feature.profile,
                     feature.depth,
                     feature.boundary,
@@ -467,7 +517,16 @@ object FeatureRebuilder {
             is ShellFeature ->
                 OcctKernel.shellNamed(
                     built[feature.baseIndex],
-                    resolveFaces(feature.openFaces, feature.baseIndex, built),
+                    resolveFaces(
+                        index,
+                        feature.openFaces,
+                        feature.baseIndex,
+                        built,
+                        histories,
+                        plan,
+                        features,
+                        namings,
+                    ),
                     feature.thickness,
                     feature.direction,
                     list,
@@ -529,14 +588,32 @@ object FeatureRebuilder {
             is ShellFeature ->
                 OcctKernel.shellWithHistory(
                     built[feature.baseIndex],
-                    resolveFaces(feature.openFaces, feature.baseIndex, built),
+                    resolveFaces(
+                        index,
+                        feature.openFaces,
+                        feature.baseIndex,
+                        built,
+                        histories,
+                        plan,
+                        features,
+                        namings,
+                    ),
                     feature.thickness,
                     feature.direction,
                 )
             is PocketFeature ->
                 OcctKernel.pocketWithHistory(
                     built[feature.baseIndex],
-                    resolvePocketFace(feature.face, feature.baseIndex, built),
+                    resolvePocketFace(
+                        index,
+                        feature.face,
+                        feature.baseIndex,
+                        built,
+                        histories,
+                        plan,
+                        features,
+                        namings,
+                    ),
                     feature.profile,
                     feature.depth,
                     feature.boundary,
@@ -544,20 +621,20 @@ object FeatureRebuilder {
             is DraftFeature ->
                 OcctKernel.draftWithHistory(
                     built[feature.baseIndex],
-                    resolveFaces(feature.faces, feature.baseIndex, built),
+                    resolveFaces(index, feature.faces, feature.baseIndex, built, histories, plan, features, namings),
                     feature.angleDegrees,
                     feature.neutralPlane,
                 )
             is ThickenFeature ->
                 OcctKernel.thickenWithHistory(
                     built[feature.baseIndex],
-                    resolveFaces(feature.faces, feature.baseIndex, built),
+                    resolveFaces(index, feature.faces, feature.baseIndex, built, histories, plan, features, namings),
                     feature.distance,
                 )
             is RecessFeature ->
                 OcctKernel.recessWithHistory(
                     built[feature.baseIndex],
-                    resolveFaces(feature.faces, feature.baseIndex, built),
+                    resolveFaces(index, feature.faces, feature.baseIndex, built, histories, plan, features, namings),
                     feature.depth,
                 )
             is BooleanFeature ->
@@ -606,12 +683,18 @@ object FeatureRebuilder {
 
     /**
      * The ONE face a [PocketFeature] cuts into: a selector is resolved with `expected = 1` even when the feature does
-     * not say so, so a tie is an error with the candidate list instead of a silent first pick (ADR-0040).
+     * not say so, so a tie is an error with the candidate list instead of a silent first pick (ADR-0040). A
+     * [GeneratedFaces] reference that follows to several faces (a split face) is an error too (ADR-0134).
      */
     private fun resolvePocketFace(
+        index: Int,
         reference: FaceReference,
         baseIndex: Int,
         built: List<OcctShape>,
+        histories: Map<Int, EdgeHistory>,
+        plan: TrackingPlan,
+        features: List<Feature>,
+        namings: Map<Int, GenerationMap>,
     ): Int =
         when (reference) {
             is SelectFaces ->
@@ -626,19 +709,120 @@ object FeatureRebuilder {
                 }
                 reference.indices.single()
             }
+            is GeneratedFaces -> {
+                val faces =
+                    resolveGeneratedFaces(index, reference, baseIndex, built, histories, plan, features, namings)
+                if (faces.size != 1) {
+                    throw FaceNamingException(
+                        "a pocket needs exactly one face, the generated face selection from " +
+                            "feature[${reference.featureIndex}] resolves to ${faces.size} faces: $faces\n" +
+                            FaceNamingException.detail(emptyMap(), faces.map { built[baseIndex].faces[it] }),
+                        index,
+                        reference.sources,
+                        faces,
+                        emptyMap(),
+                        faces.map { built[baseIndex].faces[it] },
+                    )
+                }
+                faces.single()
+            }
         }
 
     /** Resolves the faces a [ShellFeature], [DraftFeature], [ThickenFeature] or [RecessFeature] works on against the shape of its own base feature, afresh on every rebuild. */
     private fun resolveFaces(
+        index: Int,
         reference: FaceReference,
         baseIndex: Int,
         built: List<OcctShape>,
+        histories: Map<Int, EdgeHistory>,
+        plan: TrackingPlan,
+        features: List<Feature>,
+        namings: Map<Int, GenerationMap>,
     ): List<Int> =
         when (reference) {
             is SelectFaces ->
                 OcctKernel.selectFaces(built[baseIndex], reference.selector, reference.expected, reference.tolerance)
             is FaceIndices -> reference.indices
+            is GeneratedFaces ->
+                resolveGeneratedFaces(index, reference, baseIndex, built, histories, plan, features, namings)
         }
+
+    /**
+     * Resolves a [GeneratedFaces] reference (ADR-0134): the faces of [reference]`.featureIndex`' generation map, followed
+     * through the face histories of the planned path, filtered by `within`, strictly counted.
+     */
+    private fun resolveGeneratedFaces(
+        index: Int,
+        reference: GeneratedFaces,
+        baseIndex: Int,
+        built: List<OcctShape>,
+        histories: Map<Int, EdgeHistory>,
+        plan: TrackingPlan,
+        features: List<Feature>,
+        namings: Map<Int, GenerationMap>,
+    ): List<Int> {
+        val generation =
+            checkNotNull(namings[reference.featureIndex]) { "no generation map for feature[${reference.featureIndex}]" }
+        val generatorShape = built[reference.featureIndex]
+        val initial =
+            resolveGeneratedFaceImages(generation, reference.sources, reference.role, null, generatorShape, index)
+        val steps = checkNotNull(plan.stepsByConsumer[index]) { "no tracking plan for feature[$index]" }
+        val perSource = reference.sources.associate { it.describe() to generation.faceImages(it, reference.role) }
+        val named = reference.sources.joinToString { it.describe() }
+        val (followed, holder) =
+            followSteps(
+                reference.featureIndex,
+                initial,
+                steps,
+                histories,
+                built,
+                select = { history, step ->
+                    history.faceOperands?.get(step.operandSlot)
+                        ?: throw FaceNamingException(
+                            "feature[${step.nodeIndex}] (${features[step.nodeIndex]::class.simpleName}) records no " +
+                                "face history, so the generated faces named by [$named] on " +
+                                "feature[${reference.featureIndex}] cannot be followed (ADR-0134)",
+                            index,
+                            reference.sources,
+                            emptyList(),
+                            perSource,
+                            emptyList(),
+                        )
+                },
+            ) { face, holderShape, verdict, node ->
+                throw FaceNamingException(
+                    "generated face $face of feature[${node.holder}] was $verdict by feature[${node.step}] " +
+                        "(${features[node.step]::class.simpleName}; the face no longer exists after that operation; " +
+                        "named by [$named] on feature[${reference.featureIndex}])\n" +
+                        FaceNamingException.detail(perSource, holderShape.faces),
+                    index,
+                    reference.sources,
+                    node.current,
+                    perSource,
+                    holderShape.faces,
+                )
+            }
+        val target = built[baseIndex]
+        var result = followed
+        if (reference.within != null) {
+            val inside = OcctKernel.selectFaces(target, reference.within, null, reference.tolerance).toSet()
+            result = followed.filter { it in inside }
+        }
+        val wrongCount = if (reference.expected != null) result.size != reference.expected else result.isEmpty()
+        if (wrongCount) {
+            throw FaceNamingException(
+                "generated face selection from feature[${reference.featureIndex}] is ambiguous at feature[$holder]: " +
+                    (if (reference.expected != null) "expected ${reference.expected} face(s) but " else "") +
+                    "${result.size} face(s) result: $result\n" + FaceNamingException.detail(perSource, target.faces),
+                index,
+                reference.sources,
+                result,
+                perSource,
+                target.faces,
+            )
+        }
+        return result
+    }
 
     private fun resolveEdges(
         index: Int,
@@ -724,6 +908,7 @@ object FeatureRebuilder {
         steps: List<TrackStep>,
         histories: Map<Int, EdgeHistory>,
         built: List<OcctShape>,
+        select: (EdgeHistory, TrackStep) -> List<EdgeFate> = { history, step -> history.operands[step.operandSlot] },
         onLost: (edge: Int, holderShape: OcctShape, verdict: String, at: LossPoint) -> Nothing,
     ): Pair<List<Int>, Int> {
         var current = initial
@@ -732,9 +917,10 @@ object FeatureRebuilder {
             // `current` indexes the edges of built[holder] (the intermediate shape), not of the start shape.
             val holderShape = built[holder]
             val fates =
-                checkNotNull(histories[step.nodeIndex]) {
-                    "no edge history for feature[${step.nodeIndex}]"
-                }.operands[step.operandSlot]
+                select(
+                    checkNotNull(histories[step.nodeIndex]) { "no edge history for feature[${step.nodeIndex}]" },
+                    step,
+                )
             val next = java.util.TreeSet<Int>()
             for (edge in current) {
                 val fate = fates[edge]

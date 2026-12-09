@@ -2437,7 +2437,15 @@ object OcctKernel {
         val shape = OcctShape(handle)
         try {
             val raw = checkNotNull(holder[0]) { "native bridge returned no edge history" }
-            val history = decodeEdgeHistory(raw, operands.map { it.topology.edges }, shape.topology.edges)
+            val topology = shape.topology
+            val history =
+                decodeEdgeHistory(
+                    raw,
+                    operands.map { it.topology.edges },
+                    topology.edges,
+                    operands.map { it.topology.faces },
+                    topology.faces,
+                )
             return TrackedShape(shape, history)
         } catch (e: Throwable) {
             shape.close()
@@ -3047,6 +3055,25 @@ object OcctKernel {
         expected: Int? = null,
     ): List<Int> = resolveGeneratedImages(named.generation, sources, role, expected, named.shape, null)
 
+    /**
+     * The FACE indices (into `named.shape.faces`) generated from the edge [sources] with [role] (ADR-0134), sorted and
+     * distinct. [GeneratedRole.SIDE] = the lateral faces swept from the edge, [GeneratedRole.START] /
+     * [GeneratedRole.END] = the cap face carrying the first / last copy of the edge. Strict: every source must have at
+     * least one face.
+     *
+     * @param expected if set, the number of resulting faces must equal it.
+     * @throws dev.kstep.geometry.select.FaceNamingException if a source has no face, or the count differs from
+     *   [expected].
+     * @throws IllegalArgumentException for a vertex source, a source that was not requested, a role other than
+     *   SIDE / START / END, or a generator that records no face names (loft, multi-body sweeps).
+     */
+    fun generatedFaces(
+        named: NamedShape,
+        sources: List<GenerationSource>,
+        role: GeneratedRole = GeneratedRole.SIDE,
+        expected: Int? = null,
+    ): List<Int> = resolveGeneratedFaceImages(named.generation, sources, role, expected, named.shape, null)
+
     /** [fillet] on the edges generated from [sources] (see [generatedEdges]). */
     fun fillet(
         named: NamedShape,
@@ -3436,7 +3463,14 @@ object OcctKernel {
             val rawHistory = checkNotNull(historyHolder[0]) { "native bridge returned no edge history" }
             val rawMap = checkNotNull(mapHolder[0]) { "native bridge returned no derived generation map" }
             val topology = shape.topology
-            val history = decodeEdgeHistory(rawHistory, operands.map { it.topology.edges }, topology.edges)
+            val history =
+                decodeEdgeHistory(
+                    rawHistory,
+                    operands.map { it.topology.edges },
+                    topology.edges,
+                    operands.map { it.topology.faces },
+                    topology.faces,
+                )
             val images = decodeDerivedGeneration(rawMap, queries.count, topology.edges, topology.faces)
             val (derived, roleErrors) = derivedMap(sources, queries, images, shape, operation, hole, pocket)
             return DerivedNamedShape(shape, history, GenerationMap(emptyMap(), derived, roleErrors))
@@ -3662,7 +3696,8 @@ object OcctKernel {
         val shape = OcctShape(handle)
         try {
             val raw = checkNotNull(holder[0]) { "native bridge returned no generation map" }
-            return NamedShape(shape, decodeGenerationMap(raw, queries, shape.topology.edges))
+            val topology = shape.topology
+            return NamedShape(shape, decodeGenerationMap(raw, queries, topology.edges, topology.faces))
         } catch (e: Throwable) {
             shape.close()
             throw e

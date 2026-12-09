@@ -291,3 +291,22 @@ val wider = (loaded.features[0] as SketchFeature).withParameter("width", 60.0)  
 A sketch whose definition is not in the registry cannot be stored (`UNREGISTERED_EXTERNAL`); a document loaded with a
 registry that lacks its key fails the same way. Format version 1 is the only one; a future version brings its own
 explicit migrator.
+
+== Naming faces (`GeneratedFaces`)
+
+An extrude, revolve or sweep also generates FACES: the lateral face of every profile edge (`SIDE`) and the two caps (`START`,
+`END`). `GeneratedFaces` names them by the profile edge, so the reference survives parameter changes, translate/mirror/scale,
+booleans, holes, fillets and an inward shell (ADR-0134).
+
+[source,kotlin]
+----
+// 40x20x10 plate from a sketch; open the top (END cap of edge p0-p1) and shell it by 2
+val plate = sketchFeature(mapOf("width" to 40.0), SketchOperation.Extrude(10.0), label = "plate") { p ->
+    rectangle(0.0, 0.0, p["width"], 20.0)
+}
+val shell = ShellFeature(0, GeneratedFaces(0, SketchSources.edges("p0" to "p1"), GeneratedRole.END, expected = 1), 2.0)
+----
+
+`expected` is the number of faces the name must resolve to (a boolean can split a face); a mismatch is a `KSTEP-S-011`
+failure that lists the matched faces and the candidates. A pocket needs exactly one face. Loft faces and a path through draft,
+thicken, recess or the outward shell are refused (no face history), never guessed.

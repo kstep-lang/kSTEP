@@ -2,6 +2,7 @@ package dev.kstep.script
 
 import dev.kstep.core.DslViolation
 import dev.kstep.geometry.select.EdgeNamingException
+import dev.kstep.geometry.select.FaceNamingException
 import dev.kstep.geometry.select.TopologySelectionException
 import dev.kstep.geometry.style.StyleErrorKind
 import dev.kstep.geometry.style.StyleException
@@ -276,6 +277,10 @@ object KStepScriptHost {
                     is EdgeNamingException ->
                         KStepScriptOutcomeCodes.EDGE_SELECTION_FAILED to
                             (current.message ?: "edge naming failed")
+                    // Welle L4a (ADR-0134): faces named by what generated them are the same family.
+                    is FaceNamingException ->
+                        KStepScriptOutcomeCodes.EDGE_SELECTION_FAILED to
+                            (current.message ?: "face naming failed")
                     // Welle S (ADR-0039): colours and layers of the export.
                     is StyleException ->
                         when (current.kind) {

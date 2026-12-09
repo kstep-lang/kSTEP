@@ -87,3 +87,5 @@ ruled, 1e-6)` over the section wires with `CheckCompatibility`), then unwraps th
 * Spatial paths, loft holes and tilted sections (ADR-0108 open points).
 * Pocket on curved faces, draft of non-planar faces and negative thicken (ADR-0109, ADR-0122): a different OCCT maker, not measured here.
 * Linux and OCCT 7.9.2 (the CI runner) were not run for this change; macOS arm64 with OCCT 7.9.3 is verified, Linux only after the CI run.
+
+NOTE: Face names for extrude, revolve and sweep: ADR-0134 (loft faces stay open).
