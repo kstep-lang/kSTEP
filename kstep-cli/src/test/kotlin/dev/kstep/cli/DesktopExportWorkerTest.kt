@@ -63,6 +63,25 @@ class DesktopExportWorkerTest :
             parse("a.kstep.kts", "--format", "glb", "--out", "/tmp/o\n", "--output", "json") shouldBe null
         }
 
+        "a final --validate turns on the model check for step and for the mesh formats" {
+            val step =
+                parse("a.kstep.kts", "--format", "step", "--out", "/tmp/o.step", "--output", "json", "--validate")
+            step.shouldBeInstanceOf<CliCommand.Export>().validate shouldBe true
+            val glb = parse(*ok, "--validate")
+            glb.shouldBeInstanceOf<CliCommand.Render>().validate shouldBe true
+            parse(*ok).shouldBeInstanceOf<CliCommand.Render>().validate shouldBe false
+        }
+
+        "--validate anywhere but last, spelled differently, or repeated is rejected" {
+            parse("a.kstep.kts", "--format", "glb", "--validate", "--out", "/tmp/o", "--output", "json") shouldBe null
+            parse("a.kstep.kts", "--validate", "--format", "glb", "--out", "/tmp/o", "--output", "json") shouldBe null
+            parse(*ok, "--Validate") shouldBe null
+            parse(*ok, "--validate=true") shouldBe null
+            parse(*ok, "--validate", "--validate") shouldBe null
+            parse(*ok, "--validate", "--with-step") shouldBe null
+            parse(*ok, "validate") shouldBe null
+        }
+
         "the worker's orphan watchdog outlives the export timeout (it must not halt a legitimate export)" {
             (DesktopExportWorker.ORPHAN_ARM_MILLIS > DesktopExportWorker.EXPORT_TIMEOUT_MILLIS) shouldBe true
             DesktopExportWorker.ORPHAN_ARM_MILLIS shouldBe

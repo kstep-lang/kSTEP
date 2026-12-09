@@ -388,7 +388,15 @@ object PreviewRenderer {
             } else {
                 null
             }
-        val modelStats = model?.let { PreviewModelStats(it.roots.size, it.shapes.size, it.hasGeometry) }
+        val modelStats =
+            model?.let {
+                PreviewModelStats(
+                    it.roots.size,
+                    it.shapes.size,
+                    it.hasGeometry,
+                    it.sketches.size,
+                )
+            }
 
         return PreviewOutcome.Rendered(
             bytes = bytes,

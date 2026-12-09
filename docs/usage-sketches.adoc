@@ -240,7 +240,19 @@ no OCCT the sketches are still written, the shapes are skipped with a warning on
 `--require-geometry` nothing is written. `--output json` reports `sketchCount` when there are several sketches or a sketch next
 to shapes, and `curveCount` is the total over all sketches. A single sketch alone is written exactly as before.
 
+`--output json` also lists the written sketches at the top level (Welle L3, ADR-0133): `sketchCount`, `curveCount` and `sketches[]`
+with `name`, `status` (`fully_constrained` for 0 free degrees of freedom, `under_constrained` for a sketch solved with
+`requireFullyConstrained = false`), `degreesOfFreedom` and `curveCount` (at most 64 entries, then `sketchesTruncated`). A sketch
+that fails (under- or over-constrained, solver failure, no PlaneGCS) stops the script at that sketch: the error document has
+`errorKind` `sketch_failed` (`sketch_solver_unavailable`), `code` `KSTEP-S-010` and a `sketch` block with `status`, `kind`,
+`degreesOfFreedom` and at most 20 detail lines; exit 1, nothing is written. Only the first failing sketch is reported.
+
+*MCP and kSTEP Desktop.* `kstep mcp --allow-scripts` offers `run_script`, which reports these statuses (see link:usage.adoc[usage]).
+The kSTEP Desktop export dialog has a checkbox "Check the model before saving (stop on errors)" (off by default, remembered),
+shows "Saved with N sketch(es) (M curve(s))." after a STEP export with sketches, and for GLB, STL and 3MF the hint "Sketches are
+not part of GLB. Export STEP to keep them."
+
 Failures exit with status 1 and write nothing (`geometry_export_failed`, `KSTEP-S-008`): one product definition used by two
 sketches or by a sketch and a shape, more than 10 000 curves in one sketch, 256 sketches or 50 000 curves in total, and numbers
 the exporter refuses (empty sketch, non-finite value, magnitude above 1e7; with several sketches the message starts with
-`sketch N:`). Open: placing sketch products, MCP and kSTEP Desktop.
+`sketch N:`). Open: placing sketch products, sketches in the 3D preview, dragging sketch points in kSTEP Desktop.

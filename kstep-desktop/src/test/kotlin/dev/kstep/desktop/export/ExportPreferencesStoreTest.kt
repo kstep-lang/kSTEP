@@ -256,4 +256,29 @@ class ExportPreferencesStoreTest :
                 ExportPreferencesStore(blocker.resolve("sub")).remember(ExportFormat.STL, dir, key(1), null)
             }
         }
+
+        "the model check choice round-trips and defaults to off" {
+            withDir { _, config ->
+                val store = ExportPreferencesStore(config)
+                store.load().validateModel shouldBe false
+                store.save(ExportPreferences(validateModel = true))
+                store.load().validateModel shouldBe true
+                store.remember(null, null, validateModel = false).validateModel shouldBe false
+                store.load().validateModel shouldBe false
+            }
+        }
+
+        "a manipulated validateModel value is read as off" {
+            withDir { _, config ->
+                for (bad in listOf("\"true\"", "1", "null", "[true]", "{}", "\"\"")) {
+                    Files.writeString(
+                        config.resolve(ExportPreferencesStore.FILE_NAME),
+                        "{\"version\":2,\"validateModel\":$bad}",
+                    )
+                    ExportPreferencesStore(config).load().validateModel shouldBe false
+                }
+                Files.writeString(config.resolve(ExportPreferencesStore.FILE_NAME), "{\"validateModel\":true}")
+                ExportPreferencesStore(config).load().validateModel shouldBe true
+            }
+        }
     })

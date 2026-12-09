@@ -10,6 +10,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
@@ -176,5 +177,88 @@ class CliExportSketchIntegrationTest :
             json["errorKind"]!!.jsonPrimitive.content shouldBe "geometry_export_failed"
             json["message"]!!.jsonPrimitive.content shouldContain "both a shape and a sketch"
             out.exists() shouldBe false
+        }
+
+        "an under-constrained sketch reports sketch_failed with a sketch block and writes no file" {
+            val script = copyFixture("hello-sketch-unconstrained.kstep.kts")
+            val out = File(workDir, "under.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
+            result.exitCode shouldBe 1
+            val json = Json.parseToJsonElement(result.stdout.trim()).jsonObject
+            json["errorKind"]!!.jsonPrimitive.content shouldBe "sketch_failed"
+            json["code"]!!.jsonPrimitive.content shouldBe "KSTEP-S-010"
+            val sketch = json["sketch"]!!.jsonObject
+            sketch["status"]!!.jsonPrimitive.content shouldBe "under_constrained"
+            sketch["kind"]!!.jsonPrimitive.content shouldBe "UNDER_CONSTRAINED"
+            sketch["degreesOfFreedom"]!!.jsonPrimitive.int shouldBe 2
+            out.exists() shouldBe false
+        }
+
+        "an over-constrained sketch reports sketch_failed with status over_constrained and writes no file" {
+            val script = copyFixture("export-sketch-over-constrained.kstep.kts")
+            val out = File(workDir, "over.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
+            result.exitCode shouldBe 1
+            val json = Json.parseToJsonElement(result.stdout.trim()).jsonObject
+            json["errorKind"]!!.jsonPrimitive.content shouldBe "sketch_failed"
+            json["sketch"]!!.jsonObject["status"]!!.jsonPrimitive.content shouldBe "over_constrained"
+            out.exists() shouldBe false
+        }
+
+        "render reports the same sketch_failed error document" {
+            val script = copyFixture("export-sketch-over-constrained.kstep.kts")
+            val out = File(workDir, "over-render.glb").apply { delete() }
+            val result = runner.run("render", script.name, "--out", out.name, "--output", "json")
+            result.exitCode shouldBe 1
+            val json = Json.parseToJsonElement(result.stdout.trim()).jsonObject
+            json["errorKind"]!!.jsonPrimitive.content shouldBe "sketch_failed"
+            json["command"]!!.jsonPrimitive.content shouldBe "render"
+        }
+
+        "the success report lists sketches with their status".config(enabled = planeGcs) {
+            val script = copyFixture("export-sketch-status.kstep.kts")
+            val out = File(workDir, "status.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
+            result.exitCode shouldBe 0
+            val json = Json.parseToJsonElement(result.stdout.trim()).jsonObject
+            json["sketchCount"]!!.jsonPrimitive.int shouldBe 2
+            val sketches = json["sketches"]!!.jsonArray
+            sketches.size shouldBe 2
+            sketches[0].jsonObject["status"]!!.jsonPrimitive.content shouldBe "fully_constrained"
+            sketches[0].jsonObject["name"]!!.jsonPrimitive.content shouldBe "full"
+            sketches[1].jsonObject["status"]!!.jsonPrimitive.content shouldBe "under_constrained"
+            (sketches[1].jsonObject["degreesOfFreedom"]!!.jsonPrimitive.int > 0) shouldBe true
+        }
+
+        "a hand-built sketch is listed as fully constrained" {
+            val script = copyFixture("export-sketch-handbuilt.kstep.kts")
+            val out = File(workDir, "hb-list.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
+            val json = Json.parseToJsonElement(result.stdout.trim()).jsonObject
+            json["sketchCount"]!!.jsonPrimitive.int shouldBe 1
+            json["curveCount"]!!.jsonPrimitive.int shouldBe 2
+            json["sketches"]!!
+                .jsonArray[0]
+                .jsonObject["curveCount"]!!
+                .jsonPrimitive.int shouldBe 2
+        }
+
+        "more than 64 sketches are listed up to 64 and flagged as truncated" {
+            val script = copyFixture("export-sketch-many.kstep.kts")
+            val out = File(workDir, "many.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
+            result.exitCode shouldBe 0
+            val json = Json.parseToJsonElement(result.stdout.trim()).jsonObject
+            json["sketchCount"]!!.jsonPrimitive.int shouldBe 65
+            json["sketches"]!!.jsonArray.size shouldBe 64
+            json["sketchesTruncated"]!!.jsonPrimitive.content shouldBe "true"
+        }
+
+        "render --output json carries sketchCount" {
+            val script = copyFixture("export-sketch-handbuilt.kstep.kts")
+            val out = File(workDir, "hb-render.glb").apply { delete() }
+            val result = runner.run("render", script.name, "--out", out.name, "--output", "json")
+            val json = Json.parseToJsonElement(result.stdout.trim()).jsonObject
+            json["sketchCount"]!!.jsonPrimitive.int shouldBe 1
         }
     })

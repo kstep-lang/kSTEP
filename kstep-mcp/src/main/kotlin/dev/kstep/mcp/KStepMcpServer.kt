@@ -19,6 +19,7 @@ import dev.kstep.mcp.tools.registerBuildProductTool
 import dev.kstep.mcp.tools.registerExportPart21Tool
 import dev.kstep.mcp.tools.registerGetEntityTool
 import dev.kstep.mcp.tools.registerListEntitiesTool
+import dev.kstep.mcp.tools.registerRunScriptTool
 import dev.kstep.mcp.tools.registerValidateModelTool
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.modelcontextprotocol.kotlin.sdk.server.Server
@@ -43,17 +44,23 @@ internal fun serverVersion(): String = KStepMcpServerMarker::class.java.`package
 
 private object KStepMcpServerMarker
 
+private const val BASE_TOOL_COUNT = 20
+
 /**
  * Assembles the kSTEP MCP server: all sixteen AP242 entity builders (kSTEP M2 Welle 10 — six V1
  * entities plus six support entities the codegen-generated shapes now require — plus, since ADR-0023,
  * `product_definition_occurrence` and the three `*_attribute` entities) as `build_*`
  * tools, `export_part21` (wrapping `kstep-step21`'s `Part21Writer` unmodified), and the
- * `list_entities`/`get_entity` introspection tools — all sharing one [EntityStore], scoped to
+ * `list_entities`/`get_entity` introspection tools (plus `run_script` when a [ScriptRunner] is given, ADR-0133) —
+ * all sharing one [EntityStore], scoped to
  * this [Server] instance for its process lifetime (one store per server, reset only on restart;
  * see [EntityStore]'s own KDoc for why that's the right session boundary given what the
  * `kotlin-sdk` actually exposes here).
  */
-fun buildServer(store: EntityStore = EntityStore()): Server {
+fun buildServer(
+    store: EntityStore = EntityStore(),
+    scriptRunner: ScriptRunner? = null,
+): Server {
     val server =
         Server(
             serverInfo = Implementation(name = "kstep-mcp", version = serverVersion()),
@@ -79,7 +86,14 @@ fun buildServer(store: EntityStore = EntityStore()): Server {
     registerListEntitiesTool(server, store)
     registerGetEntityTool(server, store)
     registerValidateModelTool(server, store)
-    logger.info { "kSTEP MCP server assembled: 20 tools registered" }
+    var toolCount = BASE_TOOL_COUNT
+    if (scriptRunner != null) {
+        registerRunScriptTool(server, scriptRunner)
+        toolCount++
+    } else {
+        logger.info { "run_script disabled; start with 'kstep mcp --allow-scripts' to enable" }
+    }
+    logger.info { "kSTEP MCP server assembled: $toolCount tools registered" }
     return server
 }
 
@@ -104,6 +118,12 @@ suspend fun runStdioServer(server: Server = buildServer()) {
     }
     done.join()
 }
+
+/**
+ * `kstep mcp [--allow-scripts]`: runs the server over stdio, with `run_script` only when a [scriptRunner] is given
+ * (ADR-0133). Takes no SDK type, so that `kstep-cli` needs no compile dependency on the MCP SDK.
+ */
+suspend fun runStdioServerWith(scriptRunner: ScriptRunner?) = runStdioServer(buildServer(scriptRunner = scriptRunner))
 
 // Manual dev-time entry point for running this module standalone (e.g. `./gradlew
 // :kstep-mcp:run`) without going through the `kstep mcp` subcommand kstep-cli wires up

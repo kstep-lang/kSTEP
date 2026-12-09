@@ -282,6 +282,16 @@ pre-existing SDK behavior out of scope for `kstep-cli` to work around
 whichever way the session actually closes — the process exits on its own
 with code `0`; no explicit shutdown call is needed on that path.
 
+`kstep mcp --allow-scripts` additionally offers the tool `run_script` (Welle L3, ADR-0133). It runs a `*.kstep.kts` file from the
+server's working folder, with the rights of the user who started the server, so use it only with scripts you trust. The tool
+takes `path` (relative to the working folder; a file outside it, a symbolic link on the way or another extension is refused),
+optional `validate_model` (a JSON boolean) and optional `out` (a new `.step` or `.stp` file in the working folder; an existing
+file is never replaced; without `out` nothing is kept). The script runs in a separate process like `kstep export` and is stopped
+after 120 s (`timeout`). The answer lists each sketch with `status` (`fully_constrained`, `under_constrained`,
+`over_constrained`, `failed`), `degreesOfFreedom` and `curveCount`; failures come as `sketch_failed` (with a `sketch` block),
+`sketch_solver_unavailable`, `model_validation_failed`, `model_validation_unavailable` or `script_failed`. Only the first
+failing sketch is reported. Without `--allow-scripts` the tool does not exist.
+
 (M2 Welle 4) Evaluating a `DERIVE` initializer expression works exactly
 like `WhereRuleValidator.validate` above, via `DerivedAttributeEvaluator`:
 

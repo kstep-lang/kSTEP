@@ -4,6 +4,7 @@ import dev.kstep.desktop.ai.settings.defaultConfigDir
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
@@ -21,6 +22,8 @@ data class ExportPreferences(
     val lastDir: Path? = null,
     /** Per script, keyed by [ExportPreferencesStore.scriptKey]; at most [ExportPreferencesStore.MAX_SCRIPTS]. */
     val scripts: Map<String, ScriptExportPreference> = emptyMap(),
+    /** "Check the model before saving" (ADR-0133); a missing or non-boolean value in the file means `false`. */
+    val validateModel: Boolean = false,
 )
 
 /** What was last used for one script: the format, the folder and the declared target's file name (never a typed name). */
@@ -68,6 +71,8 @@ class ExportPreferencesStore(
         ExportPreferences(
             lastFormat = text(parsed, "lastFormat")?.let(::formatOf),
             lastDir = text(parsed, "lastDir")?.let { validDir(it, MAX_PATH_CHARS) },
+            validateModel =
+                (parsed?.get("validateModel") as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true,
         )
 
     private fun formatOf(id: String): ExportFormat? = ExportFormat.ALL.firstOrNull { it.workerId == id }
@@ -112,12 +117,18 @@ class ExportPreferencesStore(
         lastDir: Path?,
         scriptKey: String? = null,
         entry: ScriptExportPreference? = null,
+        validateModel: Boolean? = null,
     ): ExportPreferences {
         val current = load()
         val scripts = LinkedHashMap(current.scripts)
         if (scriptKey != null && entry != null && KEY_PATTERN.matches(scriptKey)) scripts[scriptKey] = entry
         val merged =
-            ExportPreferences(lastFormat ?: current.lastFormat, lastDir ?: current.lastDir, prune(scripts))
+            ExportPreferences(
+                lastFormat ?: current.lastFormat,
+                lastDir ?: current.lastDir,
+                prune(scripts),
+                validateModel ?: current.validateModel,
+            )
         save(merged)
         return merged
     }
@@ -154,6 +165,7 @@ class ExportPreferencesStore(
                     put("version", 2)
                     preferences.lastFormat?.let { put("lastFormat", it.workerId) }
                     preferences.lastDir?.let { put("lastDir", it.toString()) }
+                    if (preferences.validateModel) put("validateModel", true)
                     put(
                         "scripts",
                         buildJsonObject {

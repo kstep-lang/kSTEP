@@ -1,0 +1,361 @@
+package dev.kstep.mcp.tools
+
+import dev.kstep.mcp.ScriptRunRequest
+import dev.kstep.mcp.ScriptRunResponse
+import dev.kstep.mcp.ScriptRunner
+import dev.kstep.mcp.ToolInputException
+import dev.kstep.mcp.mcpToolCall
+import dev.kstep.mcp.runScriptFailedError
+import io.github.oshai.kotlinlogging.KotlinLogging
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import java.io.IOException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
+
+private val logger = KotlinLogging.logger {}
+
+private const val TOOL_NAME = "run_script"
+private const val MAX_PATH_CHARS = 4096
+private const val MAX_RESPONSE_BYTES = 64 * 1024
+private const val MAX_SKETCHES = 64
+private const val MAX_FINDING_LINES = 20
+private const val MAX_DIAGNOSTIC_LINES = 5
+private const val SCRIPT_SUFFIX = ".kstep.kts"
+
+private val INPUT_SCHEMA =
+    ToolSchema(
+        properties =
+            buildJsonObject {
+                putJsonObject("path") {
+                    put("type", "string")
+                    put("description", "Script file (*.kstep.kts), relative to the server's working folder.")
+                }
+                putJsonObject("validate_model") {
+                    put("type", "boolean")
+                    put("description", "Check the model before reporting success (default false).")
+                }
+                putJsonObject("out") {
+                    put("type", "string")
+                    put(
+                        "description",
+                        "Optional new .step/.stp file inside the working folder; without it nothing is kept.",
+                    )
+                }
+            },
+        required = listOf("path"),
+    )
+
+/**
+ * Registers `run_script` (ADR-0133). Only called when the server was started with `--allow-scripts`. The working
+ * folder is fixed here once, as a real path; every argument is checked against it on each call.
+ */
+fun registerRunScriptTool(
+    server: Server,
+    runner: ScriptRunner,
+    workDir: Path = Path.of("").toRealPath(),
+) {
+    val root = workDir.toRealPath()
+    server.addTool(
+        name = TOOL_NAME,
+        description =
+            "Executes the script as local code with your user rights. " +
+                "Runs a *.kstep.kts script from the working folder in a separate, time-limited process, exactly like " +
+                "`kstep export`, and reports sketches (name, status fully_constrained/under_constrained, " +
+                "degrees of freedom, curve count) and the result. Without out nothing is written (dry run); with " +
+                "out a new .step/.stp file is written inside the working folder and never replaces a file. " +
+                "validate_model=true checks the model first; findings stop the run. Only the first failing sketch " +
+                "is reported. Use only scripts you trust.",
+        inputSchema = INPUT_SCHEMA,
+    ) { request ->
+        mcpToolCall(TOOL_NAME) {
+            val args = request.arguments ?: JsonObject(emptyMap())
+            val unknown = args.keys - setOf("path", "validate_model", "out")
+            if (unknown.isNotEmpty()) throw ToolInputException("unknown argument: ${unknown.first().take(40)}")
+            val validate = strictBoolean(args["validate_model"], "validate_model") ?: false
+            val script =
+                resolveScript(
+                    root,
+                    strictString(args["path"], "path") ?: throw ToolInputException("path is required"),
+                )
+            val outArg = strictString(args["out"], "out")
+            val keptOut = outArg?.let { resolveOut(root, it) }
+            val dryRunDir = if (keptOut == null) Files.createTempDirectory("kstep-mcp-run") else null
+            try {
+                val out = keptOut ?: dryRunDir!!.resolve("out.step")
+                logger.info { "run_script started: validate=$validate keepOutput=${keptOut != null}" }
+                val response = runner.run(ScriptRunRequest(script, validate, out))
+                toResult(response, validate, keptOut)
+            } finally {
+                dryRunDir?.let { deleteRecursively(it) }
+            }
+        }
+    }
+}
+
+private fun strictString(
+    value: JsonElement?,
+    field: String,
+): String? {
+    if (value == null) return null
+    if (value !is JsonPrimitive || !value.isString) throw ToolInputException("$field must be a string")
+    return value.content
+}
+
+// A flag that gates a safety check must be a genuine JSON boolean (the quoted string "true" is not one).
+private fun strictBoolean(
+    value: JsonElement?,
+    field: String,
+): Boolean? {
+    if (value == null) return null
+    if (value !is JsonPrimitive || value.isString) throw ToolInputException("$field must be a JSON boolean")
+    return value.booleanOrNull ?: throw ToolInputException("$field must be a JSON boolean")
+}
+
+private fun checkText(
+    text: String,
+    field: String,
+) {
+    if (text.isBlank() || text.length > MAX_PATH_CHARS || text.any { it.isISOControl() }) {
+        throw ToolInputException("$field is not a usable path")
+    }
+}
+
+/**
+ * The script file: inside [root], named `*.kstep.kts`, a regular file, and no link anywhere on its way (the real path
+ * must equal the normalized one; [root] is already a real path). A check before the start, not a lock: the script is
+ * local code anyway (ADR-0133).
+ */
+internal fun resolveScript(
+    root: Path,
+    arg: String,
+): Path {
+    checkText(arg, "path")
+    if (!arg.endsWith(SCRIPT_SUFFIX)) throw ToolInputException("path must end with $SCRIPT_SUFFIX")
+    val candidate = inside(root, arg, "path")
+    if (!Files.isRegularFile(
+            candidate,
+            LinkOption.NOFOLLOW_LINKS,
+        )
+    ) {
+        throw ToolInputException("path is not a regular file")
+    }
+    if (candidate.toRealPath() != candidate) throw ToolInputException("path must not contain a link")
+    return candidate
+}
+
+/** The output file: new `.step`/`.stp` inside [root], directly in an existing folder without links, never existing. */
+internal fun resolveOut(
+    root: Path,
+    arg: String,
+): Path {
+    checkText(arg, "out")
+    val lower = arg.lowercase()
+    if (!lower.endsWith(".step") && !lower.endsWith(".stp")) throw ToolInputException("out must end with .step or .stp")
+    val candidate = inside(root, arg, "out")
+    val parent = candidate.parent ?: throw ToolInputException("out has no folder")
+    if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS) || parent.toRealPath() != parent) {
+        throw ToolInputException("out must be in an existing folder without links")
+    }
+    if (Files.exists(
+            candidate,
+            LinkOption.NOFOLLOW_LINKS,
+        )
+    ) {
+        throw ToolInputException("out already exists and is never replaced")
+    }
+    return candidate
+}
+
+private fun inside(
+    root: Path,
+    arg: String,
+    field: String,
+): Path {
+    val candidate =
+        try {
+            root.resolve(arg).normalize()
+        } catch (_: java.nio.file.InvalidPathException) {
+            throw ToolInputException("$field is not a usable path")
+        }
+    if (candidate == root ||
+        !candidate.startsWith(root)
+    ) {
+        throw ToolInputException("$field must be inside the working folder")
+    }
+    return candidate
+}
+
+private fun toResult(
+    response: ScriptRunResponse,
+    validate: Boolean,
+    keptOut: Path?,
+): CallToolResult {
+    if (response.timedOut) {
+        return runScriptFailedError(
+            "timeout",
+            "the script ran longer than the limit and was stopped",
+        )
+    }
+    val json =
+        response.json
+            ?: return runScriptFailedError(
+                "script_failed",
+                "the worker produced no readable result" + (response.exitCode?.let { " (exit code $it)" } ?: ""),
+            )
+    return when (json.str("status")) {
+        "success" -> successResult(json, validate, keptOut)
+        "error" -> errorResult(json)
+        else -> runScriptFailedError("script_failed", "the worker result has no status")
+    }
+}
+
+private fun successResult(
+    json: JsonObject,
+    validate: Boolean,
+    keptOut: Path?,
+): CallToolResult {
+    val sketchCount = json.int("sketchCount") ?: 0
+    val curveCount = json.int("curveCount") ?: 0
+    val shapeCount = json.int("shapeCount") ?: 0
+    val sketches = (json["sketches"] as? JsonArray)?.take(MAX_SKETCHES)?.mapNotNull { sketchLine(it) } ?: emptyList()
+
+    fun build(withSketches: Boolean): JsonObject =
+        buildJsonObject {
+            put("status", "ok")
+            put("sketchCount", sketchCount)
+            put("curveCount", curveCount)
+            put("shapeCount", shapeCount)
+            put("validated", validate && json["validation"] != null)
+            put("written", keptOut?.toString())
+            if (withSketches) put("sketches", JsonArray(sketches)) else put("truncated", true)
+        }
+    var structured = build(true)
+    // bound the answer: the worker's JSON is hostile input
+    if (structured.toString().toByteArray(Charsets.UTF_8).size > MAX_RESPONSE_BYTES) structured = build(false)
+    val text =
+        "Script ran: $sketchCount sketch(es), $curveCount curve(s), $shapeCount shape(s)" +
+            (if (structured["validated"]?.toString() == "true") ", model checked" else "") +
+            (if (keptOut != null) ", written to $keptOut" else ", nothing written (dry run)") + "."
+    return CallToolResult(content = listOf(TextContent(text = text)), structuredContent = structured)
+}
+
+private fun sketchLine(element: JsonElement): JsonObject? {
+    val o = element as? JsonObject ?: return null
+    return buildJsonObject {
+        put("name", (o.str("name") ?: "").take(200))
+        put("status", (o.str("status") ?: "").take(40))
+        put("degreesOfFreedom", o.int("degreesOfFreedom") ?: 0)
+        put("curveCount", o.int("curveCount") ?: 0)
+    }
+}
+
+private fun errorResult(json: JsonObject): CallToolResult {
+    val kind = json.str("errorKind").orEmpty()
+    val message = json.str("message") ?: json.str("reason") ?: kind.ifBlank { "the script failed" }
+    return when (kind) {
+        "sketch_failed", "sketch_solver_unavailable" -> {
+            val sketch = json["sketch"] as? JsonObject
+            val clean =
+                sketch?.let {
+                    buildJsonObject {
+                        put("status", (it.str("status") ?: "").take(40))
+                        put("kind", it.str("kind")?.take(40))
+                        put("degreesOfFreedom", it.int("degreesOfFreedom"))
+                        put("detailsTruncated", (it["detailsTruncated"] as? JsonPrimitive)?.booleanOrNull ?: false)
+                    }
+                }
+            val details =
+                ((sketch?.get("details") as? JsonArray) ?: JsonArray(emptyList())).mapNotNull {
+                    (it as? JsonPrimitive)?.contentOrNull
+                }
+            runScriptFailedError(kind, message, clean, details)
+        }
+        "model_validation_failed" ->
+            runScriptFailedError(
+                kind,
+                "model validation found violations",
+                null,
+                findingLines(json),
+            )
+        "model_validation_unavailable" -> runScriptFailedError(kind, message)
+        "compilation_error" ->
+            runScriptFailedError(
+                "script_failed",
+                "the script did not compile",
+                null,
+                diagnosticLines(json),
+            )
+        else -> runScriptFailedError("script_failed", message)
+    }
+}
+
+private fun findingLines(json: JsonObject): List<String> =
+    (json["findings"] as? JsonArray)
+        .orEmpty()
+        .flatMap { f ->
+            val o = f as? JsonObject ?: return@flatMap emptyList()
+            val type = o.str("entityType").orEmpty()
+            (o["violations"] as? JsonArray).orEmpty().mapNotNull { v ->
+                (v as? JsonObject)?.let { "$type: [${it.str("code").orEmpty()}] ${it.str("message").orEmpty()}" }
+            }
+        }.take(MAX_FINDING_LINES)
+
+private fun diagnosticLines(json: JsonObject): List<String> =
+    (json["diagnostics"] as? JsonArray)
+        .orEmpty()
+        .mapNotNull { d ->
+            (d as? JsonObject)?.takeIf { it.str("severity") == "ERROR" }?.let {
+                (it.int("line")?.let { l -> "line $l: " } ?: "") + it.str("message").orEmpty()
+            }
+        }.take(MAX_DIAGNOSTIC_LINES)
+
+private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
+
+private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+
+/** Removes [dir] and everything below it without following links; failures are only logged (a dry-run leftover). */
+private fun deleteRecursively(dir: Path) {
+    try {
+        Files.walkFileTree(
+            dir,
+            object : SimpleFileVisitor<Path>() {
+                override fun visitFile(
+                    file: Path,
+                    attrs: BasicFileAttributes,
+                ): FileVisitResult {
+                    Files.deleteIfExists(file)
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun postVisitDirectory(
+                    dir: Path,
+                    exc: IOException?,
+                ): FileVisitResult {
+                    Files.deleteIfExists(dir)
+                    return FileVisitResult.CONTINUE
+                }
+            },
+        )
+    } catch (_: IOException) {
+        logger.warn { "could not remove the dry-run folder" }
+    }
+}

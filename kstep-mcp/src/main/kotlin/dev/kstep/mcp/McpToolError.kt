@@ -453,6 +453,46 @@ fun exportBlockedByValidationError(
     )
 }
 
+private const val RUN_ERROR_TEXT_MAX = 500
+private const val RUN_ERROR_LINES_MAX = 20
+
+private fun runErrorText(text: String): String =
+    sanitizeMessage(text.map { if (it.isISOControl()) ' ' else it }.joinToString("")).take(RUN_ERROR_TEXT_MAX)
+
+/**
+ * A `run_script` failure (ADR-0133). [errorKind] is one of `sketch_failed`, `sketch_solver_unavailable`,
+ * `model_validation_failed`, `model_validation_unavailable`, `script_failed`, `timeout`. [detail] is the small,
+ * already selected part of the worker's error document (the `sketch` block, a few finding lines); every string in it is
+ * cut and cleaned here, so a script can never push a large or odd text to the caller.
+ */
+fun runScriptFailedError(
+    errorKind: String,
+    message: String,
+    sketch: kotlinx.serialization.json.JsonObject? = null,
+    lines: List<String> = emptyList(),
+): CallToolResult {
+    val cleanMessage = runErrorText(message)
+    val cleanLines = lines.take(RUN_ERROR_LINES_MAX).map { runErrorText(it) }
+    return CallToolResult(
+        content =
+            listOf(
+                TextContent(
+                    text =
+                        "run_script failed ($errorKind): $cleanMessage" +
+                            cleanLines.joinToString("") { "\n- $it" },
+                ),
+            ),
+        isError = true,
+        structuredContent =
+            buildJsonObject {
+                put("errorKind", errorKind)
+                put("message", cleanMessage)
+                if (sketch != null) put("sketch", sketch)
+                if (cleanLines.isNotEmpty()) putJsonArray("details") { cleanLines.forEach { add(JsonPrimitive(it)) } }
+            },
+    )
+}
+
 fun internalError(exceptionClassName: String?): CallToolResult =
     CallToolResult(
         content =

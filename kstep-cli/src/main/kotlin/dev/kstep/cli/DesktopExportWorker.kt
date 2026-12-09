@@ -9,9 +9,9 @@ import kotlin.system.exitProcess
  * runner starts this class, as a separate JVM, through [ImportWorkerSupervisor]. A script is only ever evaluated in
  * that subprocess, never in the desktop's JVM.
  *
- * It accepts exactly one argument shape and nothing else (strict whitelist, [parse]):
- * `<script> --format glb|stl|3mf|step --out <path> --output json`. Any other flag, order or count ends with
- * [USAGE_EXIT_CODE]. The mesh formats run `kstep render` (which already fails closed for STL/3MF, ADR-0049), STEP runs
+ * It accepts exactly two argument shapes and nothing else (strict whitelist, [parse]):
+ * `<script> --format glb|stl|3mf|step --out <path> --output json`, optionally followed by one final `--validate`
+ * (the model check, ADR-0133). Any other flag, order or count ends with [USAGE_EXIT_CODE]. The mesh formats run `kstep render` (which already fails closed for STL/3MF, ADR-0049), STEP runs
  * `kstep export`.
  *
  * The orphan watchdog is armed with [EXPORT_TIMEOUT_MILLIS] plus the grace period and deliberately ignores
@@ -30,7 +30,8 @@ object DesktopExportWorker {
     /** The time after which an orphaned export worker halts itself. */
     const val ORPHAN_ARM_MILLIS: Long = EXPORT_TIMEOUT_MILLIS + ImportWorkerLaunch.ORPHAN_GRACE_MILLIS
 
-    private const val ARG_COUNT = 7
+    private const val BASE_ARG_COUNT = 7
+    private const val VALIDATE_FLAG = "--validate"
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -54,8 +55,10 @@ object DesktopExportWorker {
      * `step`; `null` for everything else. Pure, so it is tested without starting a process.
      */
     internal fun parse(args: List<String>): CliCommand? {
-        if (args.size != ARG_COUNT) return null
-        val (script, formatFlag, format, outFlag, out, outputFlag, json) = args
+        // the only optional part: exactly one `--validate`, and only as the very last argument
+        val validate = args.size == BASE_ARG_COUNT + 1 && args.last() == VALIDATE_FLAG
+        if (args.size != BASE_ARG_COUNT && !validate) return null
+        val (script, formatFlag, format, outFlag, out, outputFlag, json) = args.take(BASE_ARG_COUNT)
         if (formatFlag != "--format" || outFlag != "--out" || outputFlag != "--output" || json != "json") return null
         if (script.isBlank() || script.startsWith("-") || out.isBlank() || out.startsWith("-")) return null
         if (script.any { it.isISOControl() } || out.any { it.isISOControl() }) return null
@@ -64,7 +67,7 @@ object DesktopExportWorker {
                 scriptPath = script,
                 outPath = out,
                 jsonOutput = true,
-                validate = false,
+                validate = validate,
                 requireGeometry = false,
             )
         }
@@ -86,6 +89,7 @@ object DesktopExportWorker {
             jsonOutput = true,
             toleranceMm = null,
             requireWatertight = false,
+            validate = validate,
         )
     }
 

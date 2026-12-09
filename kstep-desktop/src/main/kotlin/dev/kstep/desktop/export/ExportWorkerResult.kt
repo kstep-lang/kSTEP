@@ -7,6 +7,8 @@ import java.nio.file.Path
 sealed interface ExportWorkerResult {
     data class Produced(
         val file: Path,
+        /** One plain line for the success message, e.g. the number of sketches (ADR-0133); `null` for none. */
+        val note: String? = null,
     ) : ExportWorkerResult
 
     data class Failure(

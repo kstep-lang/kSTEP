@@ -1,16 +1,18 @@
 package dev.kstep.cli
 
 import dev.kstep.asciidoc.OnErrorPolicy
-import dev.kstep.mcp.runStdioServer
+import dev.kstep.mcp.runStdioServerWith
 import dev.kstep.preview.RenderFormat
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepScriptOutcomeCodes
+import dev.kstep.script.SketchFailure
 import dev.kstep.script.passedText
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -28,7 +30,8 @@ const val USAGE_TEXT: String =
     """kSTEP CLI
 
 Usage:
-  kstep mcp                                Start the kSTEP MCP server over stdio
+  kstep mcp [--allow-scripts]              Start the kSTEP MCP server over stdio; --allow-scripts adds the
+                                            run_script tool (runs *.kstep.kts files from the working folder)
   kstep export <script.kstep.kts> [opts]   Export a *.kstep.kts script to a STEP Part 21 file
       --out <file.step>                    Output path (default: derived from the script name)
       --output json                        Emit the result as a JSON document instead of text
@@ -107,7 +110,10 @@ Usage:
 """
 
 sealed interface CliCommand {
-    data object StartMcpServer : CliCommand
+    data class StartMcpServer(
+        /** `kstep mcp --allow-scripts`: also offer the `run_script` tool (ADR-0133). */
+        val allowScripts: Boolean = false,
+    ) : CliCommand
 
     data class Export(
         val scriptPath: String,
@@ -219,7 +225,11 @@ sealed interface AsciidocMode {
 fun resolveCommand(args: Array<String>): CliCommand =
     when {
         args.isEmpty() -> CliCommand.ShowUsage(exitCode = 0)
-        args.size == 1 && args[0] == "mcp" -> CliCommand.StartMcpServer
+        args.size == 1 && args[0] == "mcp" -> CliCommand.StartMcpServer()
+        args.size == 2 && args[0] == "mcp" && args[1] == "--allow-scripts" ->
+            CliCommand.StartMcpServer(
+                allowScripts = true,
+            )
         args.size == 1 && (args[0] == "--version" || args[0] == "version") -> CliCommand.ShowVersion
         args.size == 1 && (args[0] == "help" || args[0] == "--help") -> CliCommand.ShowUsage(exitCode = 0)
         args[0] == "export" -> resolveExportCommand(args.drop(1))
@@ -645,7 +655,8 @@ fun main(args: Array<String>) {
         NativeDist.occtHintOrNull()?.let { System.err.println(it) }
     }
     when (command) {
-        CliCommand.StartMcpServer -> runBlocking { runStdioServer() }
+        is CliCommand.StartMcpServer ->
+            runBlocking { runStdioServerWith(if (command.allowScripts) McpScriptRunner() else null) }
         is CliCommand.Export -> runExport(command)
         is CliCommand.ExportTargets -> runExportTargets(command)
         is CliCommand.Render -> runRender(command)
@@ -753,6 +764,7 @@ private fun exportModel(
                 put("shapeCount", shapeCount)
                 if (validation != null) put("validation", validationSummaryJson(validation))
                 if (geometry != null) put("geometry", geometryJson(geometry))
+                putSketchReport(geometry)
             }.toString(),
         )
     } else {
@@ -865,11 +877,41 @@ private fun errorJson(outcome: KStepScriptOutcome): JsonObject =
         is KStepScriptOutcome.RuntimeError ->
             buildJsonObject {
                 put("status", "error")
-                put("errorKind", "runtime_error")
+                val sketch = outcome.sketch
+                put(
+                    "errorKind",
+                    when {
+                        sketch == null -> "runtime_error"
+                        sketch.solverUnavailable -> "sketch_solver_unavailable"
+                        else -> "sketch_failed"
+                    },
+                )
                 put("code", outcome.code)
                 put("message", outcome.message)
                 put("exceptionClass", outcome.exceptionClass)
+                if (sketch != null) put("sketch", sketchFailureJson(sketch))
             }
         is KStepScriptOutcome.Success ->
             error("errorJson must never be called with a Success outcome")
     }
+
+private const val MAX_SKETCH_DETAILS = 20
+private const val MAX_SKETCH_DETAIL_CHARS = 200
+
+/** The `sketch` block of a `sketch_failed` error document (ADR-0133): at most 20 details of at most 200 characters each. */
+internal fun sketchFailureJson(sketch: SketchFailure): JsonObject =
+    buildJsonObject {
+        put("status", sketch.status.id)
+        put("kind", sketch.kind)
+        put("degreesOfFreedom", sketch.degreesOfFreedom)
+        putJsonArray("details") {
+            sketch.details.take(MAX_SKETCH_DETAILS).forEach { add(JsonPrimitive(sanitizeSketchDetail(it))) }
+        }
+        put(
+            "detailsTruncated",
+            sketch.details.size > MAX_SKETCH_DETAILS || sketch.details.any { it.length > MAX_SKETCH_DETAIL_CHARS },
+        )
+    }
+
+private fun sanitizeSketchDetail(text: String): String =
+    text.map { if (it.isISOControl()) ' ' else it }.joinToString("").take(MAX_SKETCH_DETAIL_CHARS)

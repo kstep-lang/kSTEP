@@ -63,6 +63,39 @@ class ExportControllerTest :
             }
         }
 
+        "the note of the worker result reaches the success state" {
+            lateinit var h: Harness
+            h =
+                harness { _, _, g, _ ->
+                    ExportWorkerResult.Produced(
+                        h.produce(g).shouldBeInstanceOf<ExportWorkerResult.Produced>().file,
+                        "Saved with 1 sketch(es) (4 curve(s)).",
+                    )
+                }
+            try {
+                h.controller.begin(h.script, ExportFormat.STEP, h.out)
+                h.controller.start()
+                val done = h.awaitState { it is ExportState.Succeeded }.shouldBeInstanceOf<ExportState.Succeeded>()
+                done.note shouldBe "Saved with 1 sketch(es) (4 curve(s))."
+            } finally {
+                h.cleanup()
+            }
+        }
+
+        "the model check choice is off by default and can be changed while configuring" {
+            lateinit var h: Harness
+            h = harness { _, _, g, _ -> h.produce(g) }
+            try {
+                h.controller.validateModel shouldBe false
+                h.controller.validateModel = true
+                h.controller.validateModel shouldBe true
+                h.controller.validateModel = false
+                h.controller.validateModel shouldBe false
+            } finally {
+                h.cleanup()
+            }
+        }
+
         "a successful export writes the target atomically and removes the worker output".config(timeout = 60.seconds) {
             lateinit var h: Harness
             h = harness { _, _, g, _ -> h.produce(g) }

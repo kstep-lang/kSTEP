@@ -67,6 +67,8 @@ class ExportController(
     private val sessionDir: Path? = null,
     private val executor: ExecutorService =
         Executors.newSingleThreadExecutor { r -> Thread(r, "kstep-desktop-export").apply { isDaemon = true } },
+    /** The "check the model before saving" choice of the dialog (ADR-0133); read by the production worker per run. */
+    private val validateFlag: AtomicBoolean = AtomicBoolean(false),
 ) : AutoCloseable {
     private val lock = Any()
     private val mutableState = MutableStateFlow<ExportState>(ExportStateMachine.initial(ExportFormat.DEFAULT, null))
@@ -75,6 +77,13 @@ class ExportController(
     private var current: Pair<Long, Process>? = null
 
     val state: StateFlow<ExportState> = mutableState.asStateFlow()
+
+    /** Whether the next export checks the model first (the dialog's checkbox). Not changed by a run that is going on. */
+    var validateModel: Boolean
+        get() = validateFlag.get()
+        set(value) {
+            if (mutableState.value !is ExportState.Running) validateFlag.set(value)
+        }
 
     /**
      * The generation of the last export an agent started (ADR-0098), or -1. The window uses it to leave the user's
@@ -258,11 +267,15 @@ class ExportController(
         ok.existing?.let { if (!effect.replaceConfirmed) return PipelineOutcome.NeedsReplace(it.bytes) }
         if (!isActive(generation)) return PipelineOutcome.Cancelled
         dispatch(ExportEvent.PhaseChanged(generation, ExportPhase.RUNNING_SCRIPT))
+        var note: String? = null
         val file =
             when (val result = worker(scriptPath, effect.format, generation) { onStarted(generation, it) }) {
                 is ExportWorkerResult.Failure ->
                     return if (isActive(generation)) PipelineOutcome.Failed(result.error) else PipelineOutcome.Cancelled
-                is ExportWorkerResult.Produced -> result.file
+                is ExportWorkerResult.Produced -> {
+                    note = result.note
+                    result.file
+                }
             }
         try {
             if (!isActive(generation)) return PipelineOutcome.Cancelled
@@ -285,7 +298,7 @@ class ExportController(
                     }
             ) {
                 is WriteResult.Written ->
-                    PipelineOutcome.Success(ok.file.fileName.toString(), written.bytes, ok.dir)
+                    PipelineOutcome.Success(ok.file.fileName.toString(), written.bytes, ok.dir, note)
                 is WriteResult.NeedsReplace -> PipelineOutcome.NeedsReplace(written.existingBytes)
                 WriteResult.Cancelled -> PipelineOutcome.Cancelled
                 is WriteResult.Failed -> failed(written.code, written.message)
@@ -347,9 +360,10 @@ class ExportController(
                 Thread({ WorkerTempDir.deleteRecursively(dir) }, "kstep-desktop-export-cleanup"),
             )
             // With a sandbox (ADR-0062) the runner resolves it at the first export, in the worker thread.
+            val validate = AtomicBoolean(false)
             val runner =
                 lazy {
-                    ExportWorkerRunner(dir, sandbox = sandbox?.forSession(dir))
+                    ExportWorkerRunner(dir, sandbox = sandbox?.forSession(dir), validateModel = { validate.get() })
                 }
             return ExportController(
                 worker = {
@@ -361,6 +375,7 @@ class ExportController(
                     runner.value.run(script, format, generation, started)
                 },
                 sessionDir = dir,
+                validateFlag = validate,
             )
         }
     }

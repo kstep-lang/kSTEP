@@ -5,6 +5,7 @@ import dev.kstep.geometry.OcctGeometryException
 import dev.kstep.geometry.OcctUnavailableException
 import dev.kstep.script.KStepModel
 import dev.kstep.script.KStepScriptOutcomeCodes
+import dev.kstep.script.SketchStatus
 import dev.kstep.shape.Ap242ShapeExporter
 import dev.kstep.shape.Ap242SketchExporter
 import dev.kstep.shape.ShapeExportException
@@ -13,8 +14,10 @@ import dev.kstep.step21.Part21EncodingException
 import dev.kstep.step21.Part21LimitExceededException
 import dev.kstep.step21.Part21WriteException
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import kotlin.system.exitProcess
 
@@ -132,7 +135,49 @@ internal data class GeometryReport(
     val curveCount: Int = 0,
     /** Number of sketches written (ADR-0132); 0 when no sketch was exported. */
     val sketchCount: Int = 0,
+    /** One summary per written sketch (L3, ADR-0133); empty when no sketch was exported. */
+    val sketches: List<SketchSummary> = emptyList(),
 )
+
+/** The per-sketch line of the success report: name, status and size (ADR-0133). */
+internal data class SketchSummary(
+    val name: String,
+    val status: SketchStatus,
+    val degreesOfFreedom: Int,
+    val curveCount: Int,
+)
+
+internal fun sketchSummaries(model: KStepModel): List<SketchSummary> =
+    model.sketches.map {
+        SketchSummary(
+            it.shapeName,
+            SketchStatus.ofDegreesOfFreedom(it.degreesOfFreedom),
+            it.degreesOfFreedom,
+            it.curves.size,
+        )
+    }
+
+private const val MAX_SKETCH_SUMMARIES = 64
+
+/** Adds `sketchCount`, `curveCount`, `sketches[]` (at most 64) and `sketchesTruncated` to a success document; no-op without sketches. */
+internal fun JsonObjectBuilder.putSketchReport(geometry: GeometryReport?) {
+    if (geometry == null || geometry.sketchCount <= 0) return
+    put("sketchCount", geometry.sketchCount)
+    put("curveCount", geometry.curveCount)
+    putJsonArray("sketches") {
+        geometry.sketches.take(MAX_SKETCH_SUMMARIES).forEach { s ->
+            add(
+                buildJsonObject {
+                    put("name", s.name)
+                    put("status", s.status.id)
+                    put("degreesOfFreedom", s.degreesOfFreedom)
+                    put("curveCount", s.curveCount)
+                },
+            )
+        }
+    }
+    if (geometry.sketches.size > MAX_SKETCH_SUMMARIES) put("sketchesTruncated", true)
+}
 
 /**
  * Merges the model's shapes into one Part-21 text. Failures of the merge itself (as opposed to

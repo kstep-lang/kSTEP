@@ -168,7 +168,9 @@ class KStepModelBuilder internal constructor() {
         solved: SolvedSketch,
         shapeName: String = "",
     ) {
-        sketchShape(SketchAssignment(productDefinition, solved.curves(), shapeName))
+        sketchShape(
+            SketchAssignment(productDefinition, solved.curves(), shapeName, degreesOfFreedom = solved.degreesOfFreedom),
+        )
     }
 
     /** Convenience overload: builds a [ShapeAssignment] from its two required parts inline,

@@ -53,6 +53,8 @@ sealed interface ExportState {
         val bytes: Long,
         val dir: Path,
         override val generation: Long,
+        /** One plain extra line of the success message (sketch count, mesh hint; ADR-0133). */
+        val note: String? = null,
     ) : ExportState
 }
 
@@ -62,6 +64,7 @@ sealed interface PipelineOutcome {
         val fileName: String,
         val bytes: Long,
         val dir: Path,
+        val note: String? = null,
     ) : PipelineOutcome
 
     data class Failed(
@@ -387,7 +390,9 @@ object ExportStateMachine {
         )
         return when (outcome) {
             is PipelineOutcome.Success ->
-                ExportTransition(ExportState.Succeeded(outcome.fileName, outcome.bytes, outcome.dir, state.generation))
+                ExportTransition(
+                    ExportState.Succeeded(outcome.fileName, outcome.bytes, outcome.dir, state.generation, outcome.note),
+                )
             is PipelineOutcome.Failed -> back(Overwrite.None, null, outcome.error)
             is PipelineOutcome.NeedsReplace -> back(Overwrite.NeedsConfirm(outcome.bytes), null, null)
             PipelineOutcome.Cancelled -> back(Overwrite.None, ExportText.STOPPED_NOTICE, null)

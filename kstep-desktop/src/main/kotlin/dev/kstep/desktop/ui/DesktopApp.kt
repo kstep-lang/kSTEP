@@ -333,6 +333,9 @@ fun FrameWindowScope.DesktopApp(
     val savedExportPreferences = remember { exportPreferences.load() }
     var lastExportFormat by remember { mutableStateOf(savedExportPreferences.lastFormat ?: ExportFormat.DEFAULT) }
     var lastExportDir by remember { mutableStateOf(savedExportPreferences.lastDir) }
+    // "Check the model before saving" (ADR-0133): remembered, and handed to the export controller before each export
+    var validateExportModel by remember { mutableStateOf(savedExportPreferences.validateModel) }
+    LaunchedEffect(validateExportModel) { exporter.validateModel = validateExportModel }
     // the declared target (an `export { }` name) of the last started export, remembered per script (ADR-0070)
     var lastExportTargetName by remember { mutableStateOf<String?>(null) }
     val exportRunning = exportState is ExportState.Running
@@ -1389,9 +1392,15 @@ fun FrameWindowScope.DesktopApp(
                             saveError = exportSaveError,
                             tick = exportNow,
                             elapsedSince = exporter::elapsedSince,
+                            validateModel = validateExportModel,
                         ),
                     onFormat = exporter::chooseFormat,
                     onScriptTarget = exporter::chooseScriptTarget,
+                    onValidateModel = { checked ->
+                        validateExportModel = checked
+                        exporter.validateModel = checked
+                        exportPreferences.remember(null, null, validateModel = checked)
+                    },
                     onChoose = {
                         val current = exportState as? ExportState.Configuring
                         val start = current?.target?.parent ?: lastExportDir

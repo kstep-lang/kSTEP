@@ -5,6 +5,8 @@ import dev.kstep.desktop.run.DesktopErrorCodes
 import dev.kstep.desktop.run.ErrorParser
 import dev.kstep.desktop.run.RenderReport
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -15,6 +17,11 @@ import kotlinx.serialization.json.intOrNull
 sealed interface ExportReport {
     /** A file with the requested content was written. */
     data object Produced : ExportReport
+
+    /** A file was written and there is one short, plain line to add to the success message (ADR-0133). */
+    data class ProducedWithNote(
+        val note: String,
+    ) : ExportReport
 
     /** The script has geometry but the native bridge is missing, so no geometry could be written. */
     data class Unavailable(
@@ -50,7 +57,7 @@ object ExportReportParser {
                 null
             } ?: return ExportReport.Unreadable("the export result is not a JSON object")
         return when (obj.str("status")) {
-            "success" -> if (format == ExportFormat.STEP) stepSuccess(obj) else meshSuccess(lastLine)
+            "success" -> if (format == ExportFormat.STEP) stepSuccess(obj) else meshSuccess(obj, lastLine, format)
             "error" -> failure(obj, lastLine)
             else -> ExportReport.Unreadable("the export result has no status")
         }
@@ -64,12 +71,26 @@ object ExportReportParser {
             val reason = geometry?.str("reason") ?: (geometry?.get("occt") as? JsonObject)?.str("reason")
             return ExportReport.Unavailable(reason ?: "the native geometry bridge is unavailable")
         }
+        val sketchCount = obj.count("sketchCount")
+        if (sketchCount > 0) {
+            val curves = obj.count("curveCount")
+            return ExportReport.ProducedWithNote("Saved with $sketchCount sketch(es) ($curves curve(s)).")
+        }
         return ExportReport.Produced
     }
 
-    private fun meshSuccess(line: String): ExportReport =
+    private fun meshSuccess(
+        obj: JsonObject,
+        line: String,
+        format: ExportFormat,
+    ): ExportReport =
         when (val report = ErrorParser.parseRenderJson(line)) {
-            is RenderReport.Geometry -> ExportReport.Produced
+            is RenderReport.Geometry ->
+                if (obj.count("sketchCount") > 0) {
+                    ExportReport.ProducedWithNote("Sketches are not part of ${format.label}. Export STEP to keep them.")
+                } else {
+                    ExportReport.Produced
+                }
             RenderReport.NoGeometry -> failed("the script has no geometry")
             is RenderReport.Notice -> ExportReport.Unavailable(report.occtReason ?: report.reason)
             is RenderReport.Failed -> ExportReport.Failed(report.errors)
@@ -90,6 +111,16 @@ object ExportReportParser {
                     failed("the script has no geometry to export")
                 }
             "geometry_required" -> failed("the script has no geometry")
+            "sketch_failed" -> failed(sketchMessage(obj))
+            "sketch_solver_unavailable" ->
+                failed("Sketches need the PlaneGCS solver, which is not available. Nothing was exported.")
+            "model_validation_failed" -> failed(validationMessage(obj))
+            "model_validation_unavailable" ->
+                failed(
+                    "The model check could not be completed: ${obj.str(
+                        "message",
+                    ) ?: "no verdict"}. Nothing was exported.",
+                )
             "geometry_export_failed", "mesh_not_watertight", "mesh_export_invalid", "io_error" ->
                 failed(obj.str("message") ?: "the export failed")
             else ->
@@ -100,6 +131,48 @@ object ExportReportParser {
                 }
         }
     }
+
+    private fun sketchMessage(obj: JsonObject): String {
+        val sketch = obj["sketch"] as? JsonObject
+        val dof = (sketch?.get("degreesOfFreedom") as? JsonPrimitive)?.intOrNull
+        val head =
+            when (sketch.str("status")) {
+                "under_constrained" ->
+                    "A sketch is under-constrained" + (dof?.let { " ($it degree(s) of freedom left)" } ?: "")
+                "over_constrained" -> "A sketch is over-constrained (redundant or contradicting constraints)"
+                else -> "A sketch failed" + (sketch.str("kind")?.let { " ($it)" } ?: "")
+            }
+        val details =
+            (sketch?.get("details") as? JsonArray)
+                .orEmpty()
+                .mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.let(ErrorParser::sanitize) }
+                .take(MAX_SKETCH_DETAIL_LINES)
+        return "$head. Nothing was exported." + details.joinToString("") { " · $it" }
+    }
+
+    private fun validationMessage(obj: JsonObject): String {
+        val lines =
+            (obj["findings"] as? JsonArray).orEmpty().flatMap { finding ->
+                val f = finding as? JsonObject ?: return@flatMap emptyList()
+                val type = f.str("entityType") ?: "entity"
+                (f["violations"] as? JsonArray).orEmpty().mapNotNull { v ->
+                    (v as? JsonObject)?.let { "$type: [${it.str("code") ?: "?"}] ${it.str("message") ?: ""}" }
+                }
+            }
+        val shown = lines.take(MAX_VIOLATION_LINES)
+        val more = lines.size - shown.size
+        return "The model check found ${lines.size} violation(s). Nothing was exported." +
+            shown.joinToString("") { " · $it" } + (if (more > 0) " · …and $more more" else "")
+    }
+
+    private fun JsonObject.count(key: String): Int =
+        (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.coerceIn(0, MAX_COUNT) ?: 0
+
+    private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
+
+    private const val MAX_VIOLATION_LINES = 5
+    private const val MAX_SKETCH_DETAIL_LINES = 3
+    private const val MAX_COUNT = 1_000_000
 
     private fun failed(message: String) =
         ExportReport.Failed(

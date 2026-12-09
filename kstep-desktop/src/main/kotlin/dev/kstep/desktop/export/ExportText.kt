@@ -80,6 +80,9 @@ object ExportText {
         return (written.coerceIn(0, total).toDouble() / total.toDouble()).toFloat()
     }
 
+    /** The label of the dialog's model-check checkbox (ADR-0133). The checkbox is only shown while configuring. */
+    const val VALIDATE_LABEL: String = "Check the model before saving (stop on errors)"
+
     const val STOPPED_NOTICE: String = "Export stopped. Nothing was written."
 
     /** One line of an error for the dialog: the code and a sanitized message. */

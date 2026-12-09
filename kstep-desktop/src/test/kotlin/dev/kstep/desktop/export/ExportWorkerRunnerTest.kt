@@ -1,5 +1,6 @@
 package dev.kstep.desktop.export
 
+import dev.kstep.cli.ImportWorkerSupervisor
 import dev.kstep.cli.WorkerOutcome
 import dev.kstep.desktop.TestSupport
 import dev.kstep.desktop.run.DesktopErrorCodes
@@ -106,6 +107,109 @@ class ExportWorkerRunnerTest :
                         it.startsWith("kstep-import-")
                 } shouldBe
                     emptyList()
+            } finally {
+                dir.toFile().deleteRecursively()
+            }
+        }
+
+        "a note of the report reaches the result" {
+            val json = """{"status":"success","shapeCount":0,"sketchCount":1,"curveCount":4}"""
+            runner().judge(exited(0, stdout = json), ExportFormat.STEP, out) shouldBe
+                ExportWorkerResult.Produced(out, "Saved with 1 sketch(es) (4 curve(s)).")
+        }
+
+        "the worker gets --validate as its last argument only when the model check is chosen" {
+            val dir = TestSupport.newDir()
+            try {
+                val script = TestSupport.script(dir, "a", "x")
+                val seen = mutableListOf<List<String>>()
+
+                fun runnerWith(validate: Boolean) =
+                    ExportWorkerRunner(
+                        dir,
+                        validateModel = { validate },
+                        supervisorFactory = { timeout, base, started ->
+                            ImportWorkerSupervisor(
+                                timeout,
+                                tempBase = base,
+                                onStarted = started,
+                                start = { command ->
+                                    seen += command
+                                    ProcessBuilder("true").start()
+                                },
+                            )
+                        },
+                    )
+                runnerWith(false).run(script, ExportFormat.STEP, 1) { }
+                runnerWith(true).run(script, ExportFormat.GLB, 2) { }
+                seen[0].last() shouldBe "json"
+                seen[1].takeLast(2) shouldBe listOf("json", "--validate")
+            } finally {
+                dir.toFile().deleteRecursively()
+            }
+        }
+
+        "a failing model check ends fail closed with a message and no output file".config(timeout = 180.seconds) {
+            val dir = TestSupport.newDir()
+            try {
+                val script =
+                    TestSupport.script(
+                        dir,
+                        "cycle",
+                        """
+                        val appCtx = applicationContext { application = "cc" }.getOrThrow()
+                        val prodCtx = productContext { name = "e"; frameOfReference = appCtx; disciplineType = "m" }.getOrThrow()
+                        val defCtx = productDefinitionContext { name = "e"; frameOfReference = appCtx; lifeCycleStage = "d" }.getOrThrow()
+                        fun pd(id: String): dev.kstep.generated.ap242v1.ProductDefinition {
+                            val prod = product("prod-" + id) { name = id; frameOfReference = setOf(prodCtx) }.getOrThrow()
+                            val formation = productDefinitionFormation(id + "-F") { ofProduct = prod }.getOrThrow()
+                            return productDefinition(id) { this.formation = formation; frameOfReference = defCtx }.getOrThrow()
+                        }
+                        fun usage(id: String, a: dev.kstep.generated.ap242v1.ProductDefinitionOrReference, b: dev.kstep.generated.ap242v1.ProductDefinitionOrReference) =
+                            nextAssemblyUsageOccurrence(id) { name = id; relatingProductDefinition = a; relatedProductDefinition = b }.getOrThrow()
+                        val a = pd("A")
+                        val b = pd("B")
+                        stepFile(fileName = "x.step") {
+                            root(usage("U1", a, b))
+                            root(usage("U2", b, a))
+                        }
+                        """.trimIndent(),
+                    )
+                val checked = ExportWorkerRunner(dir, validateModel = { true }).run(script, ExportFormat.STEP, 1) { }
+                val error = checked.shouldBeInstanceOf<ExportWorkerResult.Failure>().error
+                error.code shouldBe DesktopErrorCodes.EXPORT_FAILED
+                error.message.contains("model check") shouldBe true
+                java.nio.file.Files
+                    .exists(dir.resolve("export-1.step")) shouldBe false
+                // without the check the very same script is exported
+                ExportWorkerRunner(dir)
+                    .run(script, ExportFormat.STEP, 2) { }
+                    .shouldBeInstanceOf<ExportWorkerResult.Produced>()
+            } finally {
+                dir.toFile().deleteRecursively()
+            }
+        }
+
+        "an under-constrained sketch ends the export with a plain message and no output file".config(
+            timeout = 180.seconds,
+        ) {
+            val dir = TestSupport.newDir()
+            try {
+                val script =
+                    TestSupport.script(
+                        dir,
+                        "loose",
+                        """
+                        val solved = sketch { rectangle(0.0, 0.0, 40.0, 20.0, fixCorner = false) }.solve()
+                        stepFile(fileName = "never.step") { }
+                        """.trimIndent(),
+                    )
+                val result = ExportWorkerRunner(dir).run(script, ExportFormat.STEP, 1) { }
+                val error = result.shouldBeInstanceOf<ExportWorkerResult.Failure>().error
+                error.code shouldBe DesktopErrorCodes.EXPORT_FAILED
+                error.message.contains("under-constrained") shouldBe true
+                java.nio.file.Files
+                    .exists(dir.resolve("export-1.step")) shouldBe false
             } finally {
                 dir.toFile().deleteRecursively()
             }

@@ -2,6 +2,8 @@ package dev.kstep.desktop.export
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 
 class ExportReportParserTest :
@@ -103,5 +105,74 @@ class ExportReportParserTest :
                 .errors
                 .single()
                 .message shouldBe "red"
+        }
+
+        "a STEP export with sketches carries the counts as a note" {
+            parse("""{"status":"success","shapeCount":0,"sketchCount":2,"curveCount":6,"sketches":[]}""") shouldBe
+                ExportReport.ProducedWithNote("Saved with 2 sketch(es) (6 curve(s)).")
+        }
+
+        "a mesh export of a script with sketches says that sketches are not in the mesh" {
+            parse(
+                """{"status":"success","content":"geometry","sketchCount":1,"occt":{"available":true}}""",
+                ExportFormat.GLB,
+            ) shouldBe ExportReport.ProducedWithNote("Sketches are not part of GLB. Export STEP to keep them.")
+            parse(
+                """{"status":"success","content":"geometry","sketchCount":0,"occt":{"available":true}}""",
+                ExportFormat.STL,
+            ) shouldBe ExportReport.Produced
+        }
+
+        "hostile counts are clamped or ignored and never throw" {
+            parse("""{"status":"success","sketchCount":"2"}""") shouldBe ExportReport.Produced
+            parse("""{"status":"success","sketchCount":-5}""") shouldBe ExportReport.Produced
+            parse("""{"status":"success","sketchCount":99999999999}""") shouldBe ExportReport.Produced
+            parse("""{"status":"success","sketchCount":5000000,"curveCount":[1]}""") shouldBe
+                ExportReport.ProducedWithNote("Saved with 1000000 sketch(es) (0 curve(s)).")
+        }
+
+        "an under-constrained and an over-constrained sketch fail with a plain message" {
+            val under =
+                parse(
+                    """{"status":"error","errorKind":"sketch_failed","sketch":{"status":"under_constrained",""" +
+                        """"kind":"UNDER_CONSTRAINED","degreesOfFreedom":2,"details":["p1 can move"]}}""",
+                ).shouldBeInstanceOf<ExportReport.Failed>().errors.single()
+            under.code shouldBe "KSTEP-D-022"
+            under.message shouldContain "under-constrained"
+            under.message shouldContain "2 degree(s) of freedom"
+            under.message shouldContain "p1 can move"
+            parse(
+                """{"status":"error","errorKind":"sketch_failed","sketch":{"status":"over_constrained","details":[]}}""",
+            ).shouldBeInstanceOf<ExportReport.Failed>().errors.single().message shouldContain "over-constrained"
+        }
+
+        "a missing sketch solver is a failure with its own text, not an OCCT notice" {
+            val error =
+                parse("""{"status":"error","errorKind":"sketch_solver_unavailable"}""")
+                    .shouldBeInstanceOf<ExportReport.Failed>()
+                    .errors
+                    .single()
+            error.message shouldContain "PlaneGCS"
+        }
+
+        "a failed model check lists at most five violations and counts the rest" {
+            val violations = (1..7).joinToString(",") { """{"code":"C$it","message":"m$it"}""" }
+            val error =
+                parse(
+                    """{"status":"error","errorKind":"model_validation_failed",""" +
+                        """"findings":[{"entityType":"product","violations":[$violations]}]}""",
+                ).shouldBeInstanceOf<ExportReport.Failed>().errors.single()
+            error.message shouldContain "7 violation(s)"
+            error.message shouldContain "[C5]"
+            error.message shouldNotContain "[C6]"
+            error.message shouldContain "…and 2 more"
+        }
+
+        "a model check without a verdict fails closed" {
+            parse("""{"status":"error","errorKind":"model_validation_unavailable","message":"limit hit"}""")
+                .shouldBeInstanceOf<ExportReport.Failed>()
+                .errors
+                .single()
+                .message shouldContain "limit hit"
         }
     })

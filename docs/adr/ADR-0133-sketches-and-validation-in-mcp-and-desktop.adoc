@@ -1,0 +1,66 @@
+= ADR-0133: Sketches and the model check in MCP and kSTEP Desktop
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave L3, unreleased). Builds on ADR-0130 and ADR-0132 (sketch export), ADR-0024 (model
+validation, kstep-mcp without a script host), ADR-0057 (desktop export worker) and ADR-0098 (agent export).
+
+== Context
+
+Sketches could be exported by `kstep export` only. The MCP server could not run a script at all (it builds entities by hand), the
+desktop export dialog offered no model check and said nothing about sketches, and a failing sketch showed up only as free text
+(`KSTEP-S-010`) from which no tool could read the status.
+
+== Decisions
+
+. *A shared status vocabulary.* `SketchStatus` in `kstep-script` is the one place that defines the strings `fully_constrained`,
+  `under_constrained`, `over_constrained` and `failed`. A solved sketch is `fully_constrained` with 0 free degrees of freedom and
+  `under_constrained` otherwise (a sketch solved with `requireFullyConstrained = false`); a failure maps by `SketchErrorKind`.
+  `SketchAssignment` carries `degreesOfFreedom` (default 0, never negative) from `SolvedSketch`; the exporter ignores it.
+. *`sketch_failed` is a structured error.* `KStepScriptOutcome.RuntimeError` gains an optional `sketch` (`SketchFailure`: status,
+  kind, degrees of freedom, details, solver unavailable) that `KStepScriptHost` fills. The CLI error document keeps `code` and
+  `message` and adds `errorKind` `sketch_failed` (`sketch_solver_unavailable` without PlaneGCS) and a `sketch` block with at most
+  20 details of at most 200 characters (`detailsTruncated`). The block is built once, in the CLI, so MCP and Desktop read the same
+  document. `kstep render` uses the same error path. Exit code 1, nothing is written.
+. *Success report.* `kstep export --output json` adds `sketchCount`, `curveCount` and `sketches[]` (name, status, degrees of
+  freedom, curve count; at most 64, `sketchesTruncated`) at the top level, only when a sketch was written. The `geometry` object is
+  unchanged (ADR-0132). `kstep render --output json` adds `sketchCount` (needed for the mesh hint).
+. *MCP: `run_script`, opt-in.* `kstep mcp --allow-scripts` registers the tool; without the flag it does not exist and the start
+  log says so. `kstep-mcp` stays free of the script host (ADR-0024): it defines the port `ScriptRunner` and the tool; `kstep-cli`
+  implements the port (`McpScriptRunner`) with the export worker of the desktop (`DesktopExportWorker`, i.e. `kstep export --format
+  step --output json`) in a supervised child JVM. The tool description starts with "Executes the script as local code with your
+  user rights." The tool takes `path` (a `*.kstep.kts` file), optional boolean `validate_model` (a quoted `"true"` is refused) and
+  optional `out`; unknown arguments are refused.
+. *Path boundary.* The working folder is the real path of the server's current directory, fixed when the server starts. `path` must
+  lie inside it, end in `.kstep.kts`, be a regular file and contain no symbolic link on its way (the real path must equal the
+  normalized one, which catches links in any component). `out` must end in `.step` or `.stp`, lie directly in an existing folder
+  without links inside the working folder, and must not exist (nothing is replaced). Without `out` the child writes into a
+  throw-away folder outside the working folder that is removed afterwards (also on failure); the file is never given to the client.
+. *Limits.* 120 s wall clock (`DesktopExportWorker.EXPORT_TIMEOUT_MILLIS`); the supervisor kills the whole process tree. The child
+  may print 1 MiB; the answer is bounded (at most 64 sketches, 64 KiB). The child's stderr is dropped, never logged and never sent
+  to the client; compile diagnostics (at most 5 lines) and violation lines (at most 20) are cut and cleaned.
+. *Errors.* `isError` results carry `errorKind`: `sketch_failed`, `sketch_solver_unavailable`, `model_validation_failed`,
+  `model_validation_unavailable`, `script_failed`, `timeout`. They are built with the existing sanitizing helpers of `McpToolError`.
+  `export_part21` and `validate_model` are unchanged: they work on the entity store and know nothing about sketches.
+. *Desktop worker whitelist.* `DesktopExportWorker` accepts exactly 7 arguments, or exactly 8 where the last one is `--validate`;
+  every other form is a usage error (exit 2). `--validate` turns on the model check for STEP and for the mesh formats.
+. *Desktop dialog.* A checkbox "Check the model before saving (stop on errors)", off by default, remembered in `export.json`
+  (`validateModel`; a missing or non-boolean value reads as off), disabled while an export runs. The runner appends `--validate`
+  only when it is checked. The export fails closed: the worker error becomes a message in the dialog and the worker output is
+  removed. Sketch and validation failures have their own plain texts (at most five violation lines, then "…and N more"). A STEP
+  export with sketches shows "Saved with N sketch(es) (M curve(s))."; a mesh export of a script with sketches shows "Sketches are
+  not part of GLB. Export STEP to keep them."
+
+== Known limits
+
+* Only the first failing sketch is reported: the script stops at the first sketch that fails, so neither MCP nor Desktop can
+  show several sketch errors at once.
+* The path checks happen before the start. A script is local code, so a script that replaces a checked path between check and
+  start is not a boundary we can hold; `--allow-scripts` is opt-in for that reason (time-of-check/time-of-use, accepted).
+* `run_script` runs code with the rights of the server's user: use it only with scripts you trust.
+* `export_part21` and the entity tools do not know sketches.
+
+== Not covered
+
+Sketch in the 3D preview, dragging sketch points in kSTEP Desktop, sketch status in the Desktop HTTP MCP, placing sketch products.

@@ -17,4 +17,10 @@ data class SketchAssignment(
     /** The `name` of the emitted `PRODUCT_DEFINITION_SHAPE`; printable ASCII without a backslash. */
     val shapeName: String = "",
     val unit: SketchLengthUnit = SketchLengthUnit.MILLIMETRE,
-)
+    /** Free degrees of freedom the solved sketch had left (0 for a fully constrained one); informational only. */
+    val degreesOfFreedom: Int = 0,
+) {
+    init {
+        require(degreesOfFreedom >= 0) { "degreesOfFreedom must not be negative" }
+    }
+}

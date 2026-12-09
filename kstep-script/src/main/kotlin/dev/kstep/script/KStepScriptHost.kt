@@ -299,6 +299,7 @@ object KStepScriptHost {
                     message = "[$code] $text",
                     exceptionClass = current::class.qualifiedName ?: "unknown",
                     code = code,
+                    sketch = sketchFailureOf(current),
                 )
             }
             current = current.cause
@@ -306,6 +307,21 @@ object KStepScriptHost {
         }
         return null
     }
+
+    private fun sketchFailureOf(error: Throwable): SketchFailure? =
+        when (error) {
+            is SketchSolverUnavailableException ->
+                SketchFailure(SketchStatus.FAILED, null, null, emptyList(), solverUnavailable = true)
+            is SketchException ->
+                SketchFailure(
+                    status = error.status(),
+                    kind = error.kind.name,
+                    degreesOfFreedom = error.degreesOfFreedom,
+                    details = error.details.take(MAX_DETAIL_LINES),
+                    solverUnavailable = false,
+                )
+            else -> null
+        }
 
     // A blank timestamp is a legitimate way for a script author to say "I don't care, use now"
     // -- substituted here rather than in stepFile()/KStepModelBuilder so that DSL surface stays

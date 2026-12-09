@@ -126,5 +126,7 @@ sealed interface KStepScriptOutcome {
         /** [KStepScriptOutcomeCodes.RUNTIME_ERROR] unless the failure is one of the structured
          *  script-layer families (sketch, edge selection); then that code, and [message] starts with it. */
         val code: String = KStepScriptOutcomeCodes.RUNTIME_ERROR,
+        /** The structured sketch failure behind a `KSTEP-S-009`/`KSTEP-S-010` error, or `null` (L3, ADR-0133). */
+        val sketch: SketchFailure? = null,
     ) : KStepScriptOutcome
 }

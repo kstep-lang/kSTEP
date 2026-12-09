@@ -1086,3 +1086,10 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   scripts stay pure Kotlin and need no OCCT, with shapes and no OCCT the sketches are still written and the shapes skipped with a
   warning. Limits 256 sketches and 50 000 curves in total. The single-sketch export is byte-identical to v0.8.0. JSON `geometry`
   gains `sketchCount` (only when it adds information). Not covered: placing sketch products, kSTEP Desktop and MCP.
+* Welle L3 (ADR-0133, unreleased): sketches and the model check in MCP and kSTEP Desktop. `kstep mcp --allow-scripts` adds `run_script`
+  (opt-in, local code with the user's rights, working-folder boundary without links, 120 s limit, 1 MiB output bound, child process
+  of the desktop export worker); the CLI error of a failing sketch is a structured `sketch_failed` with a `sketch` block, and the
+  success JSON lists `sketches[]` with status and degrees of freedom. The desktop export worker accepts one final `--validate`; the
+  dialog has a remembered "Check the model before saving" checkbox (fail closed) and shows sketch counts or the mesh hint. Not covered:
+  only the first failing sketch is reported, sketches in the 3D preview, dragging sketch points in the Desktop, sketch status in the
+  Desktop HTTP MCP; verification on Linux and Windows only after the CI run.

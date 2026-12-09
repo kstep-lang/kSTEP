@@ -32,6 +32,8 @@ data class PreviewModelStats(
     val rootCount: Int,
     val shapeCount: Int,
     val hasGeometry: Boolean,
+    /** Number of sketches the script registered via `sketchShape`; not drawn in mesh formats (L3, ADR-0133). */
+    val sketchCount: Int = 0,
 )
 
 /** One drawn part (an assembly instance, or the single previewed shape) as a range of GLB triangles (ADR-0053). */

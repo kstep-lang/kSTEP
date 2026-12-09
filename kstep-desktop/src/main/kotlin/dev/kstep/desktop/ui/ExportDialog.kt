@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -43,6 +44,7 @@ import dev.kstep.desktop.export.ExportPhase
 import dev.kstep.desktop.export.ExportState
 import dev.kstep.desktop.export.ExportText
 import dev.kstep.desktop.export.Overwrite
+import dev.kstep.desktop.run.ErrorParser
 import dev.kstep.desktop.run.SandboxNotice
 
 internal const val DIALOG_WIDTH_DP = 480
@@ -61,6 +63,8 @@ internal class ExportDialogContext(
     /** Changes every second while an export runs, so the dialog redraws its elapsed time. */
     val tick: Long,
     val elapsedSince: (Long) -> Long,
+    /** The "check the model before saving" choice (ADR-0133); remembered between sessions. */
+    val validateModel: Boolean = false,
 )
 
 /**
@@ -80,6 +84,7 @@ internal fun ExportDialog(
     onClose: () -> Unit,
     sandboxNotice: SandboxNotice? = null,
     onScriptTarget: (Int) -> Unit = {},
+    onValidateModel: (Boolean) -> Unit = {},
 ) {
     val running = state as? ExportState.Running
     AlertDialog(
@@ -98,10 +103,20 @@ internal fun ExportDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (state) {
-                    is ExportState.Configuring -> ConfiguringBody(state, context, onFormat, onChoose, onScriptTarget)
+                    is ExportState.Configuring ->
+                        ConfiguringBody(
+                            state,
+                            context,
+                            onFormat,
+                            onChoose,
+                            onScriptTarget,
+                            onValidateModel,
+                        )
                     is ExportState.Running -> RunningBody(state, context)
-                    is ExportState.Succeeded ->
+                    is ExportState.Succeeded -> {
                         Text(ExportText.successLine(state.fileName, state.bytes), fontSize = 13.sp)
+                        state.note?.let { Text(ErrorParser.sanitize(it), fontSize = 12.sp, color = DIM) }
+                    }
                 }
                 sandboxNotice?.let { SandboxMark(it, DIM) }
             }
@@ -130,6 +145,7 @@ private fun ConfiguringBody(
     onFormat: (ExportFormat) -> Unit,
     onChoose: () -> Unit,
     onScriptTarget: (Int) -> Unit,
+    onValidateModel: (Boolean) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         ScriptTargetsRow(state, onScriptTarget)
@@ -196,6 +212,10 @@ private fun ConfiguringBody(
                 }
             }
             TextButton(onClick = onChoose) { Text("Choose…", fontSize = 13.sp) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = context.validateModel, onCheckedChange = onValidateModel)
+            Text(ExportText.VALIDATE_LABEL, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
         }
         (state.overwrite as? Overwrite.NeedsConfirm)?.let { overwrite ->
             Text(

@@ -23,7 +23,15 @@ class CliMainTest :
         }
 
         "the \"mcp\" argument resolves to StartMcpServer" {
-            resolveCommand(arrayOf("mcp")) shouldBe CliCommand.StartMcpServer
+            resolveCommand(arrayOf("mcp")) shouldBe CliCommand.StartMcpServer()
+        }
+
+        "mcp --allow-scripts opts in to run_script; any other form of mcp is a usage error" {
+            resolveCommand(arrayOf("mcp", "--allow-scripts")) shouldBe CliCommand.StartMcpServer(allowScripts = true)
+            resolveCommand(arrayOf("mcp", "--allow-script")) shouldBe CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("mcp", "--allow-scripts", "--allow-scripts")) shouldBe CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("mcp", "--bogus")) shouldBe CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("--allow-scripts", "mcp")) shouldBe CliCommand.ShowUsage(1)
         }
 
         "the \"help\" argument resolves to ShowUsage with exit code 0" {

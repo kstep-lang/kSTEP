@@ -37,6 +37,8 @@ class ExportWorkerRunner(
     private val maxHeap: String = ImportWorkerLaunch.WORKER_MAX_HEAP,
     private val worker: WorkerLocationResult = WorkerLocator.current,
     private val extraJvmOptions: List<String> = emptyList(),
+    /** Asked once per run: whether the worker checks the model first (`--validate`, ADR-0133). */
+    private val validateModel: () -> Boolean = { false },
     /** `null` runs unsandboxed; a real sandbox is the user-flow sandbox of ADR-0062 (never [WorkerSandbox.Unavailable]). */
     private val sandbox: WorkerSandbox? = null,
     private val supervisorFactory: (Long, Path, (Process) -> Unit) -> ImportWorkerSupervisor =
@@ -89,7 +91,7 @@ class ExportWorkerRunner(
                             out.toString(),
                             "--output",
                             "json",
-                        ),
+                        ) + (if (validateModel()) listOf("--validate") else emptyList()),
                         timeoutMillis,
                         mainClass = DesktopExportWorker.MAIN_CLASS,
                         maxHeap = maxHeap,
@@ -178,6 +180,10 @@ class ExportWorkerRunner(
             ExportReport.Produced -> {
                 logger.info { "export worker produced format=${format.workerId}" }
                 ExportWorkerResult.Produced(out)
+            }
+            is ExportReport.ProducedWithNote -> {
+                logger.info { "export worker produced format=${format.workerId} with a note" }
+                ExportWorkerResult.Produced(out, report.note)
             }
             is ExportReport.Unavailable ->
                 failure(

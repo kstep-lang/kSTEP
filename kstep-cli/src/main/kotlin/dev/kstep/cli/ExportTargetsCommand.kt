@@ -198,6 +198,7 @@ internal fun produceStepText(
                         usageCount = countPlacedUsages(text),
                         curveCount = model.sketches.sumOf { it.curves.size },
                         sketchCount = model.sketches.size,
+                        sketches = sketchSummaries(model),
                     ),
                     emptyList(),
                 )
@@ -231,6 +232,7 @@ internal fun produceStepText(
                         unmergedReason = plan.unmergedShapesReason,
                         curveCount = model.sketches.sumOf { it.curves.size },
                         sketchCount = model.sketches.size,
+                        sketches = sketchSummaries(model),
                     ),
                     notes,
                 )
@@ -410,6 +412,7 @@ internal fun exportTargetsReportJson(
     written: List<WrittenTarget>,
     validation: JsonElement?,
     geometry: JsonElement?,
+    sketchGeometry: GeometryReport? = null,
 ): JsonObject =
     buildJsonObject {
         put("status", "success")
@@ -433,6 +436,7 @@ internal fun exportTargetsReportJson(
         }
         if (validation != null) put("validation", validation)
         if (geometry != null) put("geometry", geometry)
+        putSketchReport(sketchGeometry)
     }
 
 private fun report(
@@ -608,6 +612,7 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
                 written,
                 validation?.let { validationSummaryJson(it) },
                 stepProduction?.geometry?.let { geometryJson(it) },
+                stepProduction?.geometry,
             ).toString(),
         )
     } else {

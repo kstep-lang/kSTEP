@@ -292,6 +292,7 @@ internal fun successJson(
         }
         putOcct(outcome.occt)
         put("rootCount", outcome.model?.rootCount ?: 0)
+        put("sketchCount", outcome.model?.sketchCount ?: 0)
         outcome.validation?.let { put("validation", validationSummaryJson(it)) }
         outcome.glb?.let { glbResult -> putGlb(glbResult) }
         if (includeParts) {
