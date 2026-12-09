@@ -378,6 +378,7 @@ internal object FunctionInterpreter {
             is FunctionValueType.Aggregate ->
                 value is WhereRuleValue.ValueAggregate &&
                     (type.kind == null || type.kind == value.kind) &&
+                    checkAggregateSize(value, limits) &&
                     value.elements.all {
                         // Every element visit is charged to the step budget: a hostile model must not be able
                         // to turn repeated type checks of huge aggregates into unbounded work.
@@ -385,6 +386,19 @@ internal object FunctionInterpreter {
                         matches(type.element, it, trace, limits)
                     }
         }
+
+    // Hard cap on aggregate values crossing a function boundary (ADR-0131); a budget failure, never a verdict.
+    private fun checkAggregateSize(
+        value: WhereRuleValue.ValueAggregate,
+        limits: FunctionEvaluationLimits,
+    ): Boolean {
+        if (value.size > limits.maxAggregateSize) {
+            throw WhereRuleEvaluationException(
+                "aggregate of ${value.size} elements exceeds maxAggregateSize ${limits.maxAggregateSize}",
+            )
+        }
+        return true
+    }
 
     private fun describe(type: FunctionValueType): String =
         when (type) {

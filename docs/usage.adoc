@@ -101,8 +101,13 @@ println(violations)
 // [WhereRuleViolation(entityName=approval, ruleLabel=wr1, expressionText=SELF.level <> '', sourceLine=0)]
 ----
 
+Arithmetic (`+ - * / DIV MOD **`), `list[i]` indexing of a `LIST` and `SIZEOF` over an aggregate attribute are supported
+in WHERE rules and function bodies (ADR-0131), for example `SIZEOF(SELF.xs) >= 1` or a function summing a list with
+`REPEAT i := 1 TO SIZEOF(xs); s := s + xs[i]; END_REPEAT;`. Division by zero, overflow and an out-of-range index are
+evaluation errors, not verdicts.
+
 A WHERE-rule expression using a construct outside the supported subset
-(`QUERY` other than the `SIZEOF(QUERY(...))` form of ADR-0126 (it is also allowed inside user-declared FUNCTION bodies, ADR-0127), a call of a user-declared FUNCTION without a `SchemaFunctionLibrary` (ADR-0127), arithmetic, `INSERT`/`REMOVE`/`ALIAS` inside FUNCTION or PROCEDURE bodies (PROCEDURE calls, REPEAT and CASE are supported there, ADR-0128), `SIZEOF()`/`USEDIN()` without the Semantic core
+(`QUERY` other than the `SIZEOF(QUERY(...))` form of ADR-0126 (it is also allowed inside user-declared FUNCTION bodies, ADR-0127), a call of a user-declared FUNCTION without a `SchemaFunctionLibrary` (ADR-0127), `INSERT`/`REMOVE`/`ALIAS` inside FUNCTION or PROCEDURE bodies (PROCEDURE calls, REPEAT and CASE are supported there, ADR-0128), `SIZEOF()`/`USEDIN()` without the Semantic core
 Welle C opt-in, ...) throws
 `UnsupportedWhereExpressionException`; a genuine evaluation-time
 problem (a missing attribute, a non-boolean result, an

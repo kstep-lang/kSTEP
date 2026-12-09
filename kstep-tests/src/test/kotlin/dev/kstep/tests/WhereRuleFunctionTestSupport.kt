@@ -27,11 +27,13 @@ internal fun fnExpr(
     text: String,
     library: SchemaFunctionLibrary?,
     intrinsics: SchemaFunctionIntrinsicSet = SchemaFunctionIntrinsicSet.NONE,
+    allowArithmetic: Boolean = false,
 ): WhereRuleExpression =
     WhereRuleExpressionBuilder.build(
         ExpressParserFactory.parseExpression(text),
         WhereRuleExpressionBuilder.BuildOptions(
             allowQuery = true,
+            allowArithmetic = allowArithmetic,
             schemaFunctionIntrinsics = intrinsics,
             functions = library,
         ),

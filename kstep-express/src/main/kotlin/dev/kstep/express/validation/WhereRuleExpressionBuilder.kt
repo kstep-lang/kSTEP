@@ -54,6 +54,12 @@ object WhereRuleExpressionBuilder {
          * Only [WhereRuleValidator] and [SchemaRulePreparer] pass one; DERIVE initializers never do.
          */
         val functions: SchemaFunctionLibrary? = null,
+        /**
+         * `+ - * / DIV MOD **`, unary `+`/`-` on any operand, single-index `a[i]` and `SIZEOF` over an
+         * aggregate value (ADR-0131). Set by [WhereRuleValidator] (both paths) and [SchemaFunctionLibrary];
+         * DERIVE initializers and the code generator never set it.
+         */
+        val allowArithmetic: Boolean = false,
     )
 
     fun build(
@@ -100,7 +106,7 @@ object WhereRuleExpressionBuilder {
         throw UnsupportedWhereExpressionException(
             "expression uses '$construct', which is outside the supported subset " +
                 "(comparisons, SELF.attribute references, AND/OR/NOT, string/integer/real literals, " +
-                "EXISTS(<attribute>), and behind opt-ins SIZEOF(USEDIN(...)) and QUERY)",
+                "EXISTS(<attribute>), and behind opt-ins SIZEOF(USEDIN(...)), QUERY, arithmetic and LIST indexing)",
         )
 
     private class Walker(
@@ -172,6 +178,13 @@ object WhereRuleExpressionBuilder {
                     when {
                         opCtx.OR() != null -> WhereRuleExpression.Or(result, rhs)
                         opCtx.XOR() != null -> unsupported("XOR")
+                        // OR and XOR were handled via their typed accessors above, so the text here is '+' or '-'.
+                        options.allowArithmetic -> {
+                            checkDepth(depth + i + 1)
+                            val operator =
+                                if (opCtx.text == "+") ArithmeticOperator.ADD else ArithmeticOperator.SUBTRACT
+                            WhereRuleExpression.Arithmetic(operator, result, rhs)
+                        }
                         else -> unsupported("arithmetic operator '${opCtx.text}'")
                     }
             }
@@ -194,25 +207,63 @@ object WhereRuleExpressionBuilder {
                 result =
                     when {
                         opCtx.AND() != null -> WhereRuleExpression.And(result, rhs)
-                        opCtx.DIV() != null -> unsupported("DIV")
-                        opCtx.MOD() != null -> unsupported("MOD")
+                        opCtx.DIV() != null ->
+                            arithmetic(
+                                ArithmeticOperator.INTEGER_DIVIDE,
+                                "DIV",
+                                result,
+                                rhs,
+                                depth + i,
+                            )
+                        opCtx.MOD() != null -> arithmetic(ArithmeticOperator.MODULO, "MOD", result, rhs, depth + i)
+                        // AND/DIV/MOD were handled via their typed accessors above: '*', '/' or '||' remain.
+                        opCtx.text == "*" -> arithmetic(ArithmeticOperator.MULTIPLY, "*", result, rhs, depth + i)
+                        opCtx.text == "/" -> arithmetic(ArithmeticOperator.REAL_DIVIDE, "/", result, rhs, depth + i)
+                        opCtx.text == "||" -> unsupported("complex entity instance construction '||'")
                         else -> unsupported("operator '${opCtx.text}'")
                     }
             }
             return result
         }
 
-        // factor : simpleFactor ('**' simpleFactor)? — exponentiation has no evaluable meaning
-        // in the supported subset (it isn't a boolean combinator or comparison operand shape any
-        // real WHERE rule in this fixture needs).
+        // Opt-in binary arithmetic; without allowArithmetic the operator stays unsupported, as before.
+        private fun arithmetic(
+            operator: ArithmeticOperator,
+            symbol: String,
+            left: WhereRuleExpression,
+            right: WhereRuleExpression,
+            depth: Int,
+        ): WhereRuleExpression {
+            if (!options.allowArithmetic) {
+                unsupported(
+                    if (symbol == "DIV" ||
+                        symbol == "MOD"
+                    ) {
+                        symbol
+                    } else {
+                        "operator '$symbol'"
+                    },
+                )
+            }
+            checkDepth(depth + 1)
+            return WhereRuleExpression.Arithmetic(operator, left, right)
+        }
+
+        // factor : simpleFactor ('**' simpleFactor)? — exponentiation is evaluable only with allowArithmetic
+        // (ADR-0131). The grammar binds a unary minus to the simpleFactor, so `-2 ** 2` is `(-2) ** 2` = 4.
         private fun buildFactor(
             ctx: ExpressParser.FactorContext,
             depth: Int,
         ): WhereRuleExpression {
             checkDepth(depth)
             val simpleFactors = ctx.simpleFactor()
-            if (simpleFactors.size > 1) unsupported("exponentiation operator '**'")
-            return buildSimpleFactor(simpleFactors[0], depth + 1)
+            val base = buildSimpleFactor(simpleFactors[0], depth + 1)
+            if (simpleFactors.size > 1) {
+                if (!options.allowArithmetic) unsupported("exponentiation operator '**'")
+                val exponent = buildSimpleFactor(simpleFactors[1], depth + 1)
+                return WhereRuleExpression.Arithmetic(ArithmeticOperator.POWER, base, exponent)
+            }
+            return base
         }
 
         private fun buildSimpleFactor(
@@ -416,17 +467,60 @@ object WhereRuleExpressionBuilder {
             val isNegative = unaryOp.text == "-"
             val literal = operand.primary()?.literal()
             literal?.IntegerLiteral()?.let { token ->
-                val value = token.text.toLong()
-                return WhereRuleExpression.IntegerLiteral(if (isNegative) -value else value)
+                return WhereRuleExpression.IntegerLiteral(parseInteger(token.text, isNegative))
             }
             literal?.RealLiteral()?.let { token ->
-                val value = token.text.toDouble()
+                val value = parseReal(token.text)
                 return WhereRuleExpression.RealLiteral(if (isNegative) -value else value)
+            }
+            if (options.allowArithmetic) {
+                return WhereRuleExpression.UnaryArithmetic(isNegative, buildSimpleFactorExpression(operand, depth + 1))
             }
             unsupported(
                 "unary '${unaryOp.text}' operator on anything other than a directly-nested integer/real literal",
             )
         }
+
+        // A literal that does not fit is unsupported (never a NumberFormatException, never Infinity).
+        private fun parseInteger(
+            text: String,
+            negative: Boolean,
+        ): Long =
+            (if (negative) "-$text" else text).toLongOrNull()
+                ?: unsupported("integer literal out of range")
+
+        private fun parseReal(text: String): Double {
+            val value = text.toDoubleOrNull()
+            if (value == null || !value.isFinite()) unsupported("real literal out of range")
+            return value
+        }
+
+        // Splits `[i]` off the end of a qualifier list (ADR-0131). Only one trailing, single index is supported.
+        private fun splitTrailingIndex(
+            qualifiers: List<ExpressParser.QualifierContext>,
+        ): Pair<List<ExpressParser.QualifierContext>, ExpressParser.IndexQualifierContext?> {
+            val indexed = qualifiers.count { it.indexQualifier() != null }
+            if (indexed == 0) return qualifiers to null
+            val last = qualifiers.last().indexQualifier()
+            if (indexed > 1 || last == null) {
+                unsupported("nested or chained index '${clipForMessage(qualifiers.joinToString("") { it.text })}'")
+            }
+            if (last.index2() != null) unsupported("index range '${clipForMessage(last.text)}' (substring)")
+            return qualifiers.dropLast(1) to last
+        }
+
+        private fun indexExpression(
+            index: ExpressParser.IndexQualifierContext,
+            depth: Int,
+        ): WhereRuleExpression =
+            buildSimpleExpression(
+                index
+                    .index1()
+                    .index()
+                    .numericExpression()
+                    .simpleExpression(),
+                depth + 1,
+            )
 
         // primary : literal | qualifiableFactor qualifier*
         private fun buildPrimary(
@@ -457,7 +551,19 @@ object WhereRuleExpressionBuilder {
 
             val constantFactor = qualifiableFactor.constantFactor()
             if (constantFactor != null) {
-                return buildConstantFactor(constantFactor, qualifiers)
+                return buildConstantFactor(constantFactor, qualifiers, depth)
+            }
+
+            // `name[i]` over a SELF attribute, parameter or LOCAL (ADR-0131). Which of attributeRef/generalRef
+            // the parser picks for a bare identifier is a grammar ambiguity, so both are handled.
+            if (options.allowArithmetic && qualifiers.isNotEmpty()) {
+                val name = qualifiableFactor.attributeRef()?.attributeId()?.text ?: qualifiableFactor.generalRef()?.text
+                if (name != null) {
+                    val (head, index) = splitTrailingIndex(qualifiers)
+                    if (index != null && head.isEmpty()) {
+                        return WhereRuleExpression.Index(attributeOrVariable(name), indexExpression(index, depth + 1))
+                    }
+                }
             }
 
             if (qualifiableFactor.functionCall() != null) {
@@ -513,21 +619,30 @@ object WhereRuleExpressionBuilder {
                         )
                 return WhereRuleExpression.Exists(attributeName)
             }
-            if ((options.allowInstanceGraphFunctions || options.allowQuery) &&
+            if ((options.allowInstanceGraphFunctions || options.allowQuery || options.allowArithmetic) &&
                 builtIn != null &&
                 builtIn.SIZEOF() != null &&
                 params.size == 1
             ) {
                 val operand = buildExpression(params[0].expression(), depth + 1)
                 val allowed =
-                    operand is WhereRuleExpression.Query ||
-                        (operand is WhereRuleExpression.UsedIn && options.allowInstanceGraphFunctions)
+                    (operand is WhereRuleExpression.Query && options.allowQuery) ||
+                        (operand is WhereRuleExpression.UsedIn && options.allowInstanceGraphFunctions) ||
+                        (
+                            options.allowArithmetic &&
+                                (
+                                    operand is WhereRuleExpression.SelfAttribute ||
+                                        operand is WhereRuleExpression.QualifiedSelfAttribute ||
+                                        operand is WhereRuleExpression.LocalRef
+                                )
+                        )
                 if (!allowed) {
                     unsupported(
                         "SIZEOF() argument other than " +
                             listOfNotNull(
                                 "USEDIN(SELF, '<role>')".takeIf { options.allowInstanceGraphFunctions },
                                 "QUERY(...)".takeIf { options.allowQuery },
+                                "an aggregate attribute or LOCAL".takeIf { options.allowArithmetic },
                             ).joinToString(" or ") +
                             " ('${ctx.text}')",
                     )
@@ -667,8 +782,16 @@ object WhereRuleExpressionBuilder {
         // 'SELF\a.b'".
         private fun buildConstantFactor(
             ctx: ExpressParser.ConstantFactorContext,
-            qualifiers: List<ExpressParser.QualifierContext>,
+            allQualifiers: List<ExpressParser.QualifierContext>,
+            depth: Int,
         ): WhereRuleExpression {
+            // A trailing `[i]` indexes the value of the SELF reference built from the remaining qualifiers.
+            val (qualifiers, trailingIndex) =
+                if (options.allowArithmetic) splitTrailingIndex(allQualifiers) else allQualifiers to null
+            if (trailingIndex != null) {
+                val base = buildConstantFactor(ctx, qualifiers, depth)
+                return WhereRuleExpression.Index(base, indexExpression(trailingIndex, depth))
+            }
             val builtIn = ctx.builtInConstant()
             if (builtIn != null && builtIn.SELF() != null) {
                 if (function != null) {
@@ -752,8 +875,8 @@ object WhereRuleExpressionBuilder {
         }
 
         private fun buildLiteral(ctx: ExpressParser.LiteralContext): WhereRuleExpression {
-            ctx.IntegerLiteral()?.let { return WhereRuleExpression.IntegerLiteral(it.text.toLong()) }
-            ctx.RealLiteral()?.let { return WhereRuleExpression.RealLiteral(it.text.toDouble()) }
+            ctx.IntegerLiteral()?.let { return WhereRuleExpression.IntegerLiteral(parseInteger(it.text, false)) }
+            ctx.RealLiteral()?.let { return WhereRuleExpression.RealLiteral(parseReal(it.text)) }
             ctx.stringLiteral()?.let { return buildStringLiteral(it) }
             ctx.logicalLiteral()?.let {
                 if (options.functions != null && it.UNKNOWN() == null) {

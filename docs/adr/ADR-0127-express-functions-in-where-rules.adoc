@@ -3,6 +3,8 @@
 
 == Status
 
+Amended by ADR-0131 (arithmetic, indexing).
+
 Accepted, implemented (kSTEP wave J2). Extends ADR-0020 to ADR-0023 (the WHERE-rule expression subset and its
 evaluator) and ADR-0126 (`QUERY`). Supersedes the "not covered: user-defined functions" notes of those records for
 the subset described here.

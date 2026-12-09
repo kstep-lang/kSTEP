@@ -87,7 +87,11 @@ object WhereRuleValidator {
             val expression =
                 WhereRuleExpressionBuilder.build(
                     tree,
-                    WhereRuleExpressionBuilder.BuildOptions(allowQuery = true, functions = functions),
+                    WhereRuleExpressionBuilder.BuildOptions(
+                        allowQuery = true,
+                        allowArithmetic = true,
+                        functions = functions,
+                    ),
                 )
             val satisfied = WhereRuleEvaluator.evaluate(expression, attributeValues)
             if (satisfied) {
@@ -146,6 +150,7 @@ object WhereRuleValidator {
                         allowInstanceGraphFunctions = true,
                         schemaFunctionIntrinsics = intrinsics,
                         allowQuery = true,
+                        allowArithmetic = true,
                         functions = functions,
                     ),
                 )

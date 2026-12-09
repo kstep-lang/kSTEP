@@ -232,7 +232,7 @@ this writing:
   List<WhereRuleViolation>` API. Anything outside the supported subset
   (other function calls except the opt-in user FUNCTIONs of ADR-0127, `SIZEOF()`/`USEDIN()` except in the opt-in
   `SIZEOF(USEDIN(SELF, '<role>'))` form of Semantic core Welle C,
-  aggregate/set operations, `QUERY` other than the ADR-0126 form, arithmetic operators, the tri-state
+  aggregate/set operations, `QUERY` other than the ADR-0126 form, arithmetic operators (now supported behind an opt-in, ADR-0131), the tri-state
   `LOGICAL` type, ...) raises a structured `UnsupportedWhereExpressionException`
   instead of silently doing the wrong thing; a genuine evaluation-time
   problem (a missing attribute, a non-boolean result, an
@@ -762,7 +762,7 @@ scan before either lands.
   Every loop iteration and `CASE` label is charged to the existing step budget (no new limit); `INTEGER` loop bounds only.
   FUNCTION and PROCEDURE share one namespace (a duplicate is refused). No vendored schema uses any of it, and without
   arithmetic the practical value is limited (boolean search patterns); no existing rule becomes evaluable. Not covered:
-  `INSERT`/`REMOVE`, `ALIAS`, arithmetic, indexing, `REAL` bounds, assignment to plain parameters.
+  `INSERT`/`REMOVE`, `ALIAS`, `REAL` bounds, assignment to plain parameters. Arithmetic and indexing followed in wave L1 (ADR-0131).
 * Welle K3 (ADR-0129, unreleased): persistent edge names for sweep and loft. `OcctKernel.sweepRegionNamed` (`RegionVertex`/`PointAt` ->
   `SIDE`, the chain of one edge per path segment; `RegionEdge`/`SegmentAt` -> `START`/`END`) and `OcctKernel.loftNamed` (`LoftVertex` ->
   `SIDE`; `LoftEdge` of the first section -> `START`, of the last -> `END`; edges OCCT split to make sections compatible have several
@@ -1075,3 +1075,9 @@ Since ADR-0105 (v0.7.0) PNG output and the desktop viewer use a per-pixel depth-
 painter-sorted.
 
 See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
+* Welle L1 (ADR-0131, unreleased): EXPRESS arithmetic (`+ - * / DIV MOD **`, unary `+`/`-`) and single-index LIST access `a[i]`
+  plus `SIZEOF` over aggregate values, behind `BuildOptions.allowArithmetic` (set by the validator and the function library, never
+  for DERIVE or code generation). Exact, overflow-checked INTEGER arithmetic; division by zero, overflow, a non-finite REAL,
+  an out-of-range index and `0 ** 0` are evaluation errors, never a verdict. Comparison fixes: exact INTEGER compare, `-0.0 = 0.0`,
+  literal range checks. New `FunctionEvaluationLimits.maxAggregateSize`. No vendored rule uses it, so no verdict changes.
+  Not covered (L2): aggregate literals, `INSERT`/`REMOVE`, set operators, string `+`/substring, `ARRAY` bounds, BAG/SET indexing.

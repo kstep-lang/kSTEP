@@ -105,6 +105,9 @@ internal object DerivedAttributeCodeGen {
     private const val FUNCTION_UNSUPPORTED =
         "user-defined FUNCTION calls are not supported in DERIVE initializers (ADR-0127)"
 
+    private const val ARITHMETIC_UNSUPPORTED =
+        "arithmetic and indexing are not supported in DERIVE initializers (ADR-0131)"
+
     private fun unsupported(reason: String): Nothing = throw DeriveUnsupported(reason)
 
     private sealed interface Parsed {
@@ -332,6 +335,11 @@ internal object DerivedAttributeCodeGen {
             is WhereRuleExpression.LocalRef,
             is WhereRuleExpression.BooleanLiteral,
             -> throw DeriveUnsupported(FUNCTION_UNSUPPORTED)
+            // Equally unreachable (no allowArithmetic for DERIVE, ADR-0131), never silently accepted.
+            is WhereRuleExpression.Arithmetic,
+            is WhereRuleExpression.UnaryArithmetic,
+            is WhereRuleExpression.Index,
+            -> throw DeriveUnsupported(ARITHMETIC_UNSUPPORTED)
         }
 
     private class PlanContext(
@@ -632,6 +640,10 @@ internal object DerivedAttributeCodeGen {
                 is WhereRuleExpression.LocalRef,
                 is WhereRuleExpression.BooleanLiteral,
                 -> unsupported(FUNCTION_UNSUPPORTED)
+                is WhereRuleExpression.Arithmetic,
+                is WhereRuleExpression.UnaryArithmetic,
+                is WhereRuleExpression.Index,
+                -> unsupported(ARITHMETIC_UNSUPPORTED)
                 is WhereRuleExpression.QualifiedChain ->
                     unsupported("a multi-hop SELF chain is only supported as the whole DERIVE initializer")
                 is WhereRuleExpression.GetAttributeValue ->
@@ -707,8 +719,11 @@ internal object DerivedAttributeCodeGen {
             val comparable =
                 when {
                     leftType in numeric && rightType in numeric ->
+                        // -0.0 equals 0.0 (ADR-0131), exactly like WhereRuleEvaluator.compareNumeric; every other
+                        // pair, NaN included, keeps Double.compareTo.
                         CodeBlock.of(
-                            "%L.compareTo(%L)",
+                            "%L.let·{·kstepL·->·%L.let·{·kstepR·->·" +
+                                "if·(kstepL·==·kstepR)·0·else·kstepL.compareTo(kstepR)·}·}",
                             asDouble(leftCode, leftType),
                             asDouble(rightCode, rightType),
                         )

@@ -390,7 +390,12 @@ internal class FunctionBodyCompiler(
 ) {
     private val calls = LinkedHashSet<UserFunction>()
     private var statementCount = 0
-    private val options = WhereRuleExpressionBuilder.BuildOptions(allowQuery = true, functions = library)
+    private val options =
+        WhereRuleExpressionBuilder.BuildOptions(
+            allowQuery = true,
+            allowArithmetic = true,
+            functions = library,
+        )
     private val isProcedure = function.kind == RoutineKind.PROCEDURE
     private val keyword = function.kind.keyword
 

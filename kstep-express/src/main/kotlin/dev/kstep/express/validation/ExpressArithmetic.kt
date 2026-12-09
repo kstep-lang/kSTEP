@@ -1,0 +1,237 @@
+package dev.kstep.express.validation
+
+/**
+ * EXPRESS arithmetic and LIST indexing over [WhereRuleValue]s (ADR-0131), ISO 10303-11 section 12.2.1 in the
+ * kSTEP variant without `?`: every undefined outcome (division by zero, overflow, out-of-range index, ...)
+ * is a [WhereRuleEvaluationException], never a verdict and never an unchecked JVM exception.
+ */
+internal object ExpressArithmetic {
+    private const val MAX_POWER_ITERATIONS = 64
+
+    fun binary(
+        op: ArithmeticOperator,
+        left: WhereRuleValue,
+        right: WhereRuleValue,
+    ): WhereRuleValue {
+        requireNumeric(op, left)
+        requireNumeric(op, right)
+        return when (op) {
+            ArithmeticOperator.ADD,
+            ArithmeticOperator.SUBTRACT,
+            ArithmeticOperator.MULTIPLY,
+            -> addSubMul(op, left, right)
+            ArithmeticOperator.REAL_DIVIDE -> {
+                val divisor = asDouble(right)
+                if (divisor == 0.0) throw WhereRuleEvaluationException("division by zero in '/'")
+                real(asDouble(left) / divisor, "/")
+            }
+            ArithmeticOperator.INTEGER_DIVIDE,
+            ArithmeticOperator.MODULO,
+            -> divMod(op, left, right)
+            ArithmeticOperator.POWER -> power(left, right)
+        }
+    }
+
+    fun unary(
+        negate: Boolean,
+        operand: WhereRuleValue,
+    ): WhereRuleValue =
+        when (operand) {
+            is WhereRuleValue.IntegerValue ->
+                if (negate) {
+                    try {
+                        WhereRuleValue.IntegerValue(Math.negateExact(operand.value))
+                    } catch (_: ArithmeticException) {
+                        throw WhereRuleEvaluationException("INTEGER overflow in unary '-'")
+                    }
+                } else {
+                    operand
+                }
+            is WhereRuleValue.RealValue -> if (negate) real(-operand.value, "unary '-'") else operand
+            else -> throw WhereRuleEvaluationException(
+                "unary '${if (negate) "-" else "+"}' requires an INTEGER or REAL operand but got ${describe(operand)}",
+            )
+        }
+
+    fun index(
+        aggregate: WhereRuleValue,
+        index: WhereRuleValue,
+    ): WhereRuleValue {
+        val list =
+            when (aggregate) {
+                is WhereRuleValue.ValueAggregate -> {
+                    if (aggregate.kind != AggregateKind.LIST) {
+                        throw WhereRuleEvaluationException(
+                            "indexing a ${aggregate.kind} is not supported: its element order is not defined " +
+                                "(only LIST can be indexed; ARRAY, whose order is defined, is rejected only " +
+                                "because its declared bounds are not evaluated yet, ADR-0131)",
+                        )
+                    }
+                    aggregate
+                }
+                is WhereRuleValue.InstanceAggregate ->
+                    throw WhereRuleEvaluationException(
+                        "indexing an aggregate of instances is not supported: instance elements cannot be used " +
+                            "as values (ADR-0131)",
+                    )
+                is WhereRuleValue.StringValue ->
+                    throw WhereRuleEvaluationException("string indexing/substring is not supported (ADR-0131)")
+                else -> throw WhereRuleEvaluationException(
+                    "indexing requires a LIST but got ${describe(aggregate)}",
+                )
+            }
+        val position =
+            (index as? WhereRuleValue.IntegerValue)?.value
+                ?: throw WhereRuleEvaluationException("an index must be an INTEGER but got ${describe(index)}")
+        val size = list.size
+        if (position < 1L || position > size.toLong()) {
+            throw WhereRuleEvaluationException("index $position out of bounds 1..$size")
+        }
+        val element = list.elements[(position - 1L).toInt()]
+        if (element is WhereRuleValue.Unset) {
+            throw WhereRuleEvaluationException("element $position of the LIST is `?` and cannot be used")
+        }
+        return element
+    }
+
+    private fun addSubMul(
+        op: ArithmeticOperator,
+        left: WhereRuleValue,
+        right: WhereRuleValue,
+    ): WhereRuleValue {
+        val symbol = symbol(op)
+        if (left is WhereRuleValue.IntegerValue && right is WhereRuleValue.IntegerValue) {
+            return try {
+                WhereRuleValue.IntegerValue(
+                    when (op) {
+                        ArithmeticOperator.ADD -> Math.addExact(left.value, right.value)
+                        ArithmeticOperator.SUBTRACT -> Math.subtractExact(left.value, right.value)
+                        else -> Math.multiplyExact(left.value, right.value)
+                    },
+                )
+            } catch (_: ArithmeticException) {
+                throw WhereRuleEvaluationException("INTEGER overflow in '$symbol'")
+            }
+        }
+        val a = asDouble(left)
+        val b = asDouble(right)
+        return real(
+            when (op) {
+                ArithmeticOperator.ADD -> a + b
+                ArithmeticOperator.SUBTRACT -> a - b
+                else -> a * b
+            },
+            symbol,
+        )
+    }
+
+    // DIV truncates towards zero (Kotlin '/'); MOD has the sign of the divisor (floorMod) -- ADR-0131, open question F2.
+    private fun divMod(
+        op: ArithmeticOperator,
+        left: WhereRuleValue,
+        right: WhereRuleValue,
+    ): WhereRuleValue {
+        val symbol = symbol(op)
+        val a = (left as? WhereRuleValue.IntegerValue)?.value
+        val b = (right as? WhereRuleValue.IntegerValue)?.value
+        if (a == null || b == null) {
+            throw WhereRuleEvaluationException(
+                "'$symbol' requires INTEGER operands but got ${describe(left)} and ${describe(right)}",
+            )
+        }
+        if (b == 0L) throw WhereRuleEvaluationException("division by zero in '$symbol'")
+        if (op == ArithmeticOperator.INTEGER_DIVIDE) {
+            if (a == Long.MIN_VALUE && b == -1L) throw WhereRuleEvaluationException("INTEGER overflow in 'DIV'")
+            return WhereRuleValue.IntegerValue(a / b)
+        }
+        return WhereRuleValue.IntegerValue(Math.floorMod(a, b))
+    }
+
+    private fun power(
+        left: WhereRuleValue,
+        right: WhereRuleValue,
+    ): WhereRuleValue {
+        if (left is WhereRuleValue.IntegerValue && right is WhereRuleValue.IntegerValue && right.value >= 0L) {
+            if (left.value == 0L && right.value == 0L) throw WhereRuleEvaluationException("0 ** 0 is undefined")
+            return WhereRuleValue.IntegerValue(integerPower(left.value, right.value))
+        }
+        val base = asDouble(left)
+        val exponent = asDouble(right)
+        if (base == 0.0 && exponent <= 0.0) {
+            throw WhereRuleEvaluationException("0 ** ${if (exponent == 0.0) "0" else "negative exponent"} is undefined")
+        }
+        return real(Math.pow(base, exponent), "**")
+    }
+
+    // Square-and-multiply, at most 64 iterations (the exponent is a non-negative Long), exact arithmetic.
+    private fun integerPower(
+        base: Long,
+        exponent: Long,
+    ): Long {
+        try {
+            var result = 1L
+            var b = base
+            var e = exponent
+            var iterations = 0
+            while (e > 0L) {
+                if (++iterations > MAX_POWER_ITERATIONS) throw ArithmeticException()
+                if (e and 1L == 1L) result = Math.multiplyExact(result, b)
+                e = e shr 1
+                if (e > 0L) b = Math.multiplyExact(b, b)
+            }
+            return result
+        } catch (_: ArithmeticException) {
+            throw WhereRuleEvaluationException("INTEGER overflow in '**'")
+        }
+    }
+
+    // A REAL result must be finite; -0.0 is normalised to 0.0.
+    private fun real(
+        value: Double,
+        operation: String,
+    ): WhereRuleValue {
+        if (!value.isFinite()) {
+            throw WhereRuleEvaluationException("REAL result of $operation is not finite (overflow or undefined)")
+        }
+        return WhereRuleValue.RealValue(if (value == 0.0) 0.0 else value)
+    }
+
+    private fun requireNumeric(
+        op: ArithmeticOperator,
+        value: WhereRuleValue,
+    ) {
+        if (value is WhereRuleValue.IntegerValue || value is WhereRuleValue.RealValue) return
+        val symbol = symbol(op)
+        val hint =
+            when {
+                value is WhereRuleValue.StringValue && op == ArithmeticOperator.ADD ->
+                    ": string concatenation is not supported (ADR-0131)"
+                value is WhereRuleValue.ValueAggregate || value is WhereRuleValue.InstanceAggregate ->
+                    ": aggregate union/difference/intersection is not supported"
+                else -> ""
+            }
+        throw WhereRuleEvaluationException(
+            "'$symbol' requires INTEGER or REAL operands but got ${describe(value)}$hint",
+        )
+    }
+
+    private fun asDouble(value: WhereRuleValue): Double =
+        when (value) {
+            is WhereRuleValue.IntegerValue -> value.value.toDouble()
+            is WhereRuleValue.RealValue -> value.value
+            else -> error("asDouble called with a non-numeric value")
+        }
+
+    private fun symbol(op: ArithmeticOperator): String =
+        when (op) {
+            ArithmeticOperator.ADD -> "+"
+            ArithmeticOperator.SUBTRACT -> "-"
+            ArithmeticOperator.MULTIPLY -> "*"
+            ArithmeticOperator.REAL_DIVIDE -> "/"
+            ArithmeticOperator.INTEGER_DIVIDE -> "DIV"
+            ArithmeticOperator.MODULO -> "MOD"
+            ArithmeticOperator.POWER -> "**"
+        }
+
+    private fun describe(value: WhereRuleValue): String = clipForMessage(value.toString())
+}

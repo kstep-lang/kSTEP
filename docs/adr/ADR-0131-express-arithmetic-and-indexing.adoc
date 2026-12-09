@@ -1,0 +1,56 @@
+= ADR-0131: EXPRESS arithmetic and LIST indexing in WHERE rules and the user-`FUNCTION` interpreter
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave L1, unreleased). Extends ADR-0127 and ADR-0128, which are amended: their
+"no arithmetic, no aggregate indexing" limitation is lifted behind the opt-in described here.
+
+== Context
+
+Wave K2 (ADR-0128) added `REPEAT`, `CASE` and procedures to the function interpreter, but without arithmetic a loop
+variable can be compared and never computed with, and an accumulator cannot be counted up. Every arithmetic operator,
+unary minus on a non-literal, `a[i]` and `SIZEOF` over an aggregate value was refused by `WhereRuleExpressionBuilder`
+while the tree was built. A spike over the three vendored schemas (`ap242-v1-entities.exp`, `ap242-subset.exp`,
+`derive-codegen-fixture.exp`) found no WHERE rule and no DERIVE initializer using arithmetic or indexing; the only `[SELF\...]`
+is the AP242 intrinsic `acyclic_product_definition_relationship`, which is parsed separately and is unchanged.
+
+== Decision
+
+. *Opt-in.* `BuildOptions.allowArithmetic` (default `false`) enables `+ - * / DIV MOD **`, unary `+`/`-` on any
+  operand, a single trailing index `a[i]` and `SIZEOF` over an aggregate value (`SELF.attr`, a `LOCAL` or parameter).
+  `WhereRuleValidator` (both paths) and `SchemaFunctionLibrary` (function bodies) set it. DERIVE initializers and the
+  code generator never do; the new AST nodes `Arithmetic`, `UnaryArithmetic` and `Index` are refused there by name.
+. *Numbers.* INTEGER op INTEGER is exact (`Math.*Exact`); an overflow is an error. A mixed or REAL operation is done in
+  `Double` and must be finite; `-0.0` is normalised to `0.0`. `/` always yields REAL. `DIV`/`MOD` need INTEGER operands.
+  `DIV` truncates towards zero, `MOD` has the sign of the divisor (`floorMod`); the pair therefore does not satisfy
+  `a = (a DIV b) * b + a MOD b` for operands of different sign. This choice is to be confirmed against ISO 10303-11
+  section 12.2.1; the tests pin the chosen variant. `**` with two INTEGER operands and a non-negative exponent is exact
+  (square-and-multiply, at most 64 iterations); everything else uses `Math.pow`. `0 ** 0` and `0 ** negative` are errors.
+. *No `?`.* EXPRESS yields indeterminate for division by zero, overflow, an out-of-range index and a `?` element.
+  kSTEP has no three-valued logic: each of these is a `WhereRuleEvaluationException` (never a verdict).
+. *Indexing.* Only a `LIST` can be indexed (1-based, one index). BAG and SET are refused because their order is
+  undefined and a verdict must not depend on file order. `[i:j]`, chained indices, indexing a QUERY variable or a call
+  result, string indexing and instance aggregates are refused.
+. *Unary minus* on a literal is still folded at build time, so existing AST equality is unchanged. `-2 ** 2` is
+  `(-2) ** 2` because the grammar binds the sign to the simple factor.
+. *Correctness fixes made reachable by arithmetic.* INTEGER/INTEGER comparison is exact (it went through `Double` and
+  lost precision above 2^53); `-0.0` equals `0.0` in comparisons and `CASE`; an integer literal outside the `Long` range
+  or a non-finite real literal is an `UnsupportedWhereExpressionException` (it was a `NumberFormatException` and
+  `Infinity`).
+. *Budgets.* An operator chain is limited by the builder nesting depth (128). `FunctionEvaluationLimits.maxAggregateSize`
+  (default 100 000, cap 1 000 000) bounds every aggregate that crosses a function boundary.
+
+== Consequences
+
+No vendored rule becomes evaluable and no vendored verdict changes (`VendoredRuleArithmeticRegressionTest`). The
+correctness fixes can change a verdict only in edge cases. `WhereRuleExpression` is sealed: an exhaustive `when` in
+caller code needs the three new subtypes; `BuildOptions` and `FunctionEvaluationLimits` gain a trailing parameter.
+
+== Not covered / open (wave L2)
+
+Aggregate literals `[a, b, c]` and repetition (the element kind depends on context; needs an untyped aggregate, SET
+duplicate semantics and a repetition limit), `INSERT`/`REMOVE` (needs copy-on-write and element-counted step budget;
+`maxAggregateSize` is the groundwork), set operators on aggregates, string concatenation and substring (needs a string
+length limit), `ARRAY` with bounds, `HIINDEX`/`LOINDEX`, BAG/SET indexing, assignment to indexed targets, and the length
+of `OR`/`AND` chains (still unbounded; pre-existing).

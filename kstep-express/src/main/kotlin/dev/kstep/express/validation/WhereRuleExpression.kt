@@ -160,6 +160,25 @@ sealed interface WhereRuleExpression {
         val value: Boolean,
     ) : WhereRuleExpression
 
+    /** Binary `+ - * / DIV MOD **` (ADR-0131); only with [WhereRuleExpressionBuilder.BuildOptions.allowArithmetic]. */
+    data class Arithmetic(
+        val operator: ArithmeticOperator,
+        val left: WhereRuleExpression,
+        val right: WhereRuleExpression,
+    ) : WhereRuleExpression
+
+    /** Unary `+x` / `-x` on a non-literal operand (literal folding stays as before); ADR-0131. */
+    data class UnaryArithmetic(
+        val negate: Boolean,
+        val operand: WhereRuleExpression,
+    ) : WhereRuleExpression
+
+    /** `aggregate[index]` (single index, 1-based, LIST only at evaluation time); ADR-0131. */
+    data class Index(
+        val aggregate: WhereRuleExpression,
+        val index: WhereRuleExpression,
+    ) : WhereRuleExpression
+
     data class StringLiteral(
         val value: String,
     ) : WhereRuleExpression
@@ -171,6 +190,16 @@ sealed interface WhereRuleExpression {
     data class RealLiteral(
         val value: Double,
     ) : WhereRuleExpression
+}
+
+enum class ArithmeticOperator {
+    ADD,
+    SUBTRACT,
+    MULTIPLY,
+    REAL_DIVIDE,
+    INTEGER_DIVIDE,
+    MODULO,
+    POWER,
 }
 
 enum class ComparisonOperator {
@@ -209,6 +238,13 @@ private fun WhereRuleExpression.requiresInstanceGraph(depth: Int): Boolean {
         is WhereRuleExpression.Or -> left.requiresInstanceGraph(depth + 1) || right.requiresInstanceGraph(depth + 1)
         is WhereRuleExpression.Not -> operand.requiresInstanceGraph(depth + 1)
         is WhereRuleExpression.SizeOf -> operand.requiresInstanceGraph(depth + 1)
+        is WhereRuleExpression.Arithmetic ->
+            left.requiresInstanceGraph(depth + 1) ||
+                right.requiresInstanceGraph(depth + 1)
+        is WhereRuleExpression.UnaryArithmetic -> operand.requiresInstanceGraph(depth + 1)
+        is WhereRuleExpression.Index ->
+            aggregate.requiresInstanceGraph(depth + 1) ||
+                index.requiresInstanceGraph(depth + 1)
         is WhereRuleExpression.Query ->
             source.requiresInstanceGraph(depth + 1) || condition.requiresInstanceGraph(depth + 1)
         is WhereRuleExpression.FunctionCall -> arguments.any { it.requiresInstanceGraph(depth + 1) }

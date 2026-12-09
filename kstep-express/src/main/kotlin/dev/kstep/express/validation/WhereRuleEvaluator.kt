@@ -163,6 +163,21 @@ object WhereRuleEvaluator {
                     }
                 WhereRuleValue.IntegerValue(size.toLong())
             }
+            is WhereRuleExpression.Arithmetic -> {
+                val left = sub(expression.left)
+                val right = sub(expression.right)
+                ExpressArithmetic.binary(expression.operator, left, right)
+            }
+            is WhereRuleExpression.UnaryArithmetic ->
+                ExpressArithmetic.unary(
+                    expression.negate,
+                    sub(expression.operand),
+                )
+            is WhereRuleExpression.Index -> {
+                val aggregate = sub(expression.aggregate)
+                val index = sub(expression.index)
+                ExpressArithmetic.index(aggregate, index)
+            }
             is WhereRuleExpression.Query -> evaluateQuery(expression, attributeValues, trace, depth, bindings, frame)
             is WhereRuleExpression.VariableRef -> lookupVariable(expression.name, bindings)
             is WhereRuleExpression.BooleanLiteral -> WhereRuleValue.BooleanValue(expression.value)
@@ -458,13 +473,22 @@ object WhereRuleEvaluator {
                 left.value.compareTo(
                     right.value,
                 )
-            isNumeric(left) && isNumeric(right) -> asDouble(left).compareTo(asDouble(right))
+            // INTEGER vs INTEGER is compared exactly (a Double loses precision above 2^53); every other numeric
+            // pair is promoted to REAL, where -0.0 equals 0.0 (ADR-0131).
+            left is WhereRuleValue.IntegerValue && right is WhereRuleValue.IntegerValue ->
+                left.value.compareTo(right.value)
+            isNumeric(left) && isNumeric(right) -> compareNumeric(asDouble(left), asDouble(right))
             else ->
                 throw WhereRuleEvaluationException(
                     "cannot compare ${clipForMessage(left.toString())} with ${clipForMessage(right.toString())} — " +
                         "incompatible value kinds",
                 )
         }
+
+    private fun compareNumeric(
+        a: Double,
+        b: Double,
+    ): Int = if (a == b) 0 else a.compareTo(b)
 
     private fun isAggregate(value: WhereRuleValue): Boolean =
         value is WhereRuleValue.InstanceAggregate || value is WhereRuleValue.ValueAggregate
