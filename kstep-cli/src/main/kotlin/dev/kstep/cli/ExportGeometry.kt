@@ -34,8 +34,16 @@ internal sealed interface ExportGeometryPlan {
     /** Merge every registered shape via [Ap242ShapeExporter]. */
     data object Merge : ExportGeometryPlan
 
-    /** Write the single registered sketch as wireframe geometry via [Ap242SketchExporter]; needs no OCCT (ADR-0130). */
-    data object MergeSketch : ExportGeometryPlan
+    /**
+     * Write the registered sketches (one or several) plus the product structure as wireframe products via
+     * [Ap242SketchExporter]; needs no OCCT (ADR-0130, ADR-0132).
+     */
+    data class MergeSketch(
+        /** Non-null when shapes were registered but not written because OCCT is unavailable (stderr warning text). */
+        val unmergedShapesReason: String? = null,
+        /** Non-null when `place(...)` calls or instance colours were made but have no effect (no geometric child). */
+        val ignoredPlacementsNote: String? = null,
+    ) : ExportGeometryPlan
 
     /** Fail closed (exit 1, nothing written). */
     data class Fail(
@@ -55,28 +63,20 @@ internal fun planExportGeometry(
     rootCount: Int = 0,
 ): ExportGeometryPlan =
     when {
-        sketchCount > 0 && shapeCount > 0 ->
-            ExportGeometryPlan.Fail(
-                "sketch_with_shapes_unsupported",
-                KStepScriptOutcomeCodes.GEOMETRY_EXPORT_FAILED,
-                "the script registers both sketchShape(...) and shape(...); combining them is not supported. " +
-                    "Nothing was written.",
+        // sketches only: pure Kotlin, no OCCT, with or without roots (ADR-0132); placements/colours have no geometric child
+        sketchCount > 0 && shapeCount == 0 ->
+            ExportGeometryPlan.MergeSketch(
+                ignoredPlacementsNote =
+                    ignoredNote(placementCount, instanceColourCount, "the script registers no shape(...)"),
             )
-        sketchCount > 0 && (rootCount > 0 || placementCount > 0 || instanceColourCount > 0) ->
-            ExportGeometryPlan.Fail(
-                "sketch_with_roots_unsupported",
-                KStepScriptOutcomeCodes.GEOMETRY_EXPORT_FAILED,
-                "the script registers sketchShape(...) together with root(...), place(...) or instance colours; " +
-                    "a sketch export writes only the sketch's wireframe, not the product structure. " +
-                    "Nothing was written.",
+        sketchCount > 0 && occt is OcctAvailability.Available -> ExportGeometryPlan.Merge
+        sketchCount > 0 && requireGeometry -> geometryUnavailable(occt)
+        sketchCount > 0 ->
+            ExportGeometryPlan.MergeSketch(
+                unmergedShapesReason = (occt as OcctAvailability.Unavailable).reason,
+                ignoredPlacementsNote =
+                    ignoredNote(placementCount, instanceColourCount, "no geometry was merged (OCCT unavailable)"),
             )
-        sketchCount > 1 ->
-            ExportGeometryPlan.Fail(
-                "multiple_sketches_unsupported",
-                KStepScriptOutcomeCodes.GEOMETRY_EXPORT_FAILED,
-                "the script registers $sketchCount sketches; only one is supported. Nothing was written.",
-            )
-        sketchCount == 1 -> ExportGeometryPlan.MergeSketch
         shapeCount == 0 && requireGeometry ->
             ExportGeometryPlan.Fail(
                 "geometry_required",
@@ -89,19 +89,21 @@ internal fun planExportGeometry(
                     ignoredNote(placementCount, instanceColourCount, "the script registers no shape(...)"),
             )
         occt is OcctAvailability.Available -> ExportGeometryPlan.Merge
-        requireGeometry ->
-            ExportGeometryPlan.Fail(
-                "geometry_unavailable",
-                KStepScriptOutcomeCodes.GEOMETRY_UNAVAILABLE,
-                "--require-geometry set, but OCCT is unavailable (${(occt as OcctAvailability.Unavailable).reason}). " +
-                    "Nothing was written.",
-            )
+        requireGeometry -> geometryUnavailable(occt)
         else ->
             ExportGeometryPlan.StructureOnly(
                 (occt as OcctAvailability.Unavailable).reason,
                 ignoredNote(placementCount, instanceColourCount, "no geometry was merged (OCCT unavailable)"),
             )
     }
+
+private fun geometryUnavailable(occt: OcctAvailability): ExportGeometryPlan.Fail =
+    ExportGeometryPlan.Fail(
+        "geometry_unavailable",
+        KStepScriptOutcomeCodes.GEOMETRY_UNAVAILABLE,
+        "--require-geometry set, but OCCT is unavailable (${(occt as OcctAvailability.Unavailable).reason}). " +
+            "Nothing was written.",
+    )
 
 private fun ignoredNote(
     placements: Int,
@@ -126,8 +128,10 @@ internal data class GeometryReport(
     val placementCount: Int = 0,
     /** Number of assembly usages that received a placement chain (CDSR) in the merged file. */
     val usageCount: Int = 0,
-    /** Number of sketch curves written (ADR-0130); 0 when no sketch was exported. */
+    /** Number of sketch curves written over all sketches (ADR-0130, ADR-0132); 0 when no sketch was exported. */
     val curveCount: Int = 0,
+    /** Number of sketches written (ADR-0132); 0 when no sketch was exported. */
+    val sketchCount: Int = 0,
 )
 
 /**
@@ -138,7 +142,14 @@ internal data class GeometryReport(
 internal fun mergeGeometry(model: KStepModel): Result<String> =
     try {
         Result.success(
-            Ap242ShapeExporter.export(model.header, model.roots, model.shapes, model.placements, model.usageStyles),
+            Ap242ShapeExporter.export(
+                model.header,
+                model.roots,
+                model.shapes,
+                model.placements,
+                model.usageStyles,
+                model.sketches,
+            ),
         )
     } catch (e: ShapeExportException) {
         Result.failure(GeometryExportFailure(e.message ?: "geometry export failed"))
@@ -161,10 +172,10 @@ internal fun mergeGeometry(model: KStepModel): Result<String> =
         Result.failure(GeometryExportFailure(e.message ?: "Part 21 limit exceeded"))
     }
 
-/** Writes the model's single sketch as wireframe STEP text; fail closed like [mergeGeometry] (ADR-0130). */
+/** Writes the model's sketches and product structure as wireframe STEP text; fail closed like [mergeGeometry] (ADR-0132). */
 internal fun mergeSketch(model: KStepModel): Result<String> =
     try {
-        Result.success(Ap242SketchExporter.export(model.header, model.sketches.single()))
+        Result.success(Ap242SketchExporter.export(model.header, model.roots, model.sketches))
     } catch (e: SketchExportException) {
         Result.failure(GeometryExportFailure(e.message ?: "sketch export failed (${e.kind})"))
     } catch (e: Part21WriteException) {
@@ -197,6 +208,10 @@ internal fun geometryJson(report: GeometryReport): JsonElement =
         if (report.curveCount > 0) {
             put("curveCount", report.curveCount)
             put("sketch", true)
+        }
+        // only when it says something the legacy single-sketch report does not (ADR-0132)
+        if (report.sketchCount > 1 || (report.sketchCount > 0 && report.shapeCount > 0)) {
+            put("sketchCount", report.sketchCount)
         }
         putJsonObject("occt") {
             when (val occt = report.occt) {

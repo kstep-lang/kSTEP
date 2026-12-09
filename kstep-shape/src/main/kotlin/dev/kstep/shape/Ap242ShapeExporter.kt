@@ -75,6 +75,12 @@ object Ap242ShapeExporter {
      *   sub-assemblies (ADR-0046). So a file without instance colours is a byte-for-byte prefix of the same file with
      *   them, and a file with only part colours is a prefix of the same file with sub-assembly colours added.
      *
+     * @param sketches wireframe sketches written next to the solids (ADR-0132, amends ADR-0130). Each is one product of
+     *   its own (`PRODUCT_DEFINITION_SHAPE` + `SHAPE_DEFINITION_REPRESENTATION` on a wireframe representation); sketch
+     *   products are leaf products, never placed and without an instance colour, so a usage whose child is a sketch
+     *   product fails closed in [placements] and [usageStyles]. Sketch products not reachable from [roots] are emitted as
+     *   extra roots after them. Their ids come after those of the shapes; without sketches nothing changes.
+     *
      * @throws ShapeExportException if [assignments] is empty or exceeds [MAX_SHAPES], two
      *   assignments share one product definition, an assignment's product definition is not
      *   reachable from [roots], or OCCT's STEP output has an unexpected structure.
@@ -88,6 +94,7 @@ object Ap242ShapeExporter {
         assignments: List<ShapeAssignment>,
         placements: List<UsagePlacement> = emptyList(),
         usageStyles: List<UsageStyle> = emptyList(),
+        sketches: List<SketchAssignment> = emptyList(),
     ): String {
         if (assignments.isEmpty()) throw ShapeExportException("at least one shape assignment is required")
         if (assignments.size > MAX_SHAPES) {
@@ -104,7 +111,14 @@ object Ap242ShapeExporter {
             }
         }
 
-        val structure = Part21Writer.emit(roots, startId = 1)
+        if (sketches.isNotEmpty()) checkSketchesBesideShapes(sketches, assignments)
+
+        // sketch products that no root reaches become extra roots AFTER the script roots (ADR-0132)
+        val structure =
+            Part21Writer.emit(
+                if (sketches.isEmpty()) roots else roots + sketches.map { it.productDefinition },
+                startId = 1,
+            )
         val ids =
             assignments.map { a ->
                 try {
@@ -175,6 +189,41 @@ object Ap242ShapeExporter {
                     rootRepresentationId,
                 )
             offset = shapeDefinitionRepresentationId
+        }
+
+        if (sketches.isNotEmpty()) {
+            // Sketches are NOT put into representationOf: they have no CONTEXT_DEPENDENT_SHAPE_REPRESENTATION chain.
+            val sketchIds = SketchIdAllocator(addExactId(offset, 1))
+            for (sketch in sketches) {
+                val block =
+                    try {
+                        Ap242SketchGeometry.build(sketch.curves, sketchIds)
+                    } catch (e: SketchExportException) {
+                        throw ShapeExportException(e.message ?: "sketch export failed", e)
+                    }
+                totalInstances = addExactCount(totalInstances, block.instances.size)
+                if (totalInstances > MAX_TOTAL_GEOMETRY_INSTANCES) {
+                    throw ShapeExportException(
+                        "combined geometry exceeds the instance limit of $MAX_TOTAL_GEOMETRY_INSTANCES",
+                    )
+                }
+                val productDefinitionShapeId = sketchIds.next()
+                val shapeDefinitionRepresentationId = sketchIds.next()
+                geometryAll += block.instances
+                bridge +=
+                    Ap242ShapeBridgeEntities.productDefinitionShape(
+                        productDefinitionShapeId,
+                        sketch.shapeName,
+                        structure.idOf(sketch.productDefinition),
+                    )
+                bridge +=
+                    Ap242ShapeBridgeEntities.shapeDefinitionRepresentation(
+                        shapeDefinitionRepresentationId,
+                        productDefinitionShapeId,
+                        block.representationId,
+                    )
+                offset = shapeDefinitionRepresentationId
+            }
         }
 
         if (plan.usages.isNotEmpty()) {
@@ -264,6 +313,41 @@ object Ap242ShapeExporter {
         return document.render()
     }
 
+    // The checks of the sketches that need no structure, plus the clash with the shapes (ADR-0132).
+    private fun checkSketchesBesideShapes(
+        sketches: List<SketchAssignment>,
+        assignments: List<ShapeAssignment>,
+    ) {
+        try {
+            Ap242SketchExporter.checkSketches(sketches)
+        } catch (e: SketchExportException) {
+            throw ShapeExportException(e.message ?: "sketch export failed", e)
+        }
+        val shaped = java.util.IdentityHashMap<Any, Boolean>()
+        for (a in assignments) shaped[a.productDefinition] = true
+        for (sketch in sketches) {
+            if (shaped.containsKey(sketch.productDefinition)) {
+                throw ShapeExportException(
+                    "product definition '${sketch.productDefinition.id}' is bound to both a shape and a sketch; " +
+                        "a product definition carries exactly one representation",
+                )
+            }
+        }
+    }
+
+    private fun addExactCount(
+        a: Int,
+        b: Int,
+    ): Int =
+        try {
+            Math.addExact(a, b)
+        } catch (e: ArithmeticException) {
+            throw ShapeExportException(
+                "combined geometry exceeds the instance limit of $MAX_TOTAL_GEOMETRY_INSTANCES",
+                e,
+            )
+        }
+
     /**
      * Reads the OCCT text of one shape with [Part21ReadLimits.OWN_OCCT_OUTPUT] (ADR-0104). A tripped limit is rethrown
      * with the same type, naming the shape (shortened, control characters removed).
@@ -341,8 +425,9 @@ object Ap242ShapeExporter {
         target: Path,
         placements: List<UsagePlacement> = emptyList(),
         usageStyles: List<UsageStyle> = emptyList(),
+        sketches: List<SketchAssignment> = emptyList(),
     ): Path {
-        val text = export(header, roots, assignments, placements, usageStyles)
+        val text = export(header, roots, assignments, placements, usageStyles, sketches)
         val absolute = target.toAbsolutePath().normalize()
         Files.createDirectories(absolute.parent)
         Files.writeString(absolute, text)

@@ -1,0 +1,62 @@
+= ADR-0132: Several sketches, and sketches next to shapes and roots, in one export
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave L2, unreleased). Amends ADR-0130 decision 3 ("One sketch, no mixing"). Builds on ADR-0116
+(sketch export) and ADR-0027 (multi-shape export).
+
+== Context
+
+ADR-0130 let a script register one sketch and wrote it as wireframe geometry, but refused a second sketch and any
+combination with `shape(...)`, `root(...)`, `place(...)` or instance colours, because the sketch exporter wrote only the
+sketch's own product and would have dropped the rest silently. A script that models a part and keeps its outline sketch
+next to it, or two sketches of different parts, had no way to export both.
+
+== Decisions
+
+. *One sketch is one product.* Every sketch has its own `ProductDefinition` and gets one `PRODUCT_DEFINITION_SHAPE` and
+  one `SHAPE_DEFINITION_REPRESENTATION` on the existing `GEOMETRICALLY_BOUNDED_WIREFRAME_SHAPE_REPRESENTATION`. Wireframe
+  products sit next to solids in the same Part 21 file and share the one schema identifier.
+. *Sketch products are leaf products.* They are never added to an assembly by the exporter and get no
+  `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` chain, no placement and no instance colour. A script that puts a sketch product
+  under an assembly usage and calls `place(...)` or colours that usage fails closed (the planner only knows shaped
+  products), it is never dropped silently. Placing sketches is open work (it needs a placement chain for wireframe
+  representations).
+. *Product structure.* The emitted roots are the script roots plus the sketch products. A sketch product that is already a
+  root, or reachable below one, is emitted once; the others are appended after the script roots in registration order. A
+  script with one sketch and nothing else emits exactly the sketch product, byte for byte as with v0.8.0.
+. *Names and clashes.* The `PRODUCT_DEFINITION_SHAPE` name is the sketch's `shapeName` (printable ASCII without a
+  backslash). Identity is the `ProductDefinition` object, names need not be unique. Refused, nothing written, `KSTEP-S-008`:
+  the same product definition in two sketches (`SketchExportErrorKind.DUPLICATE_PRODUCT`), and one product definition bound
+  to both a sketch and a shape (a product definition carries exactly one representation). Two different product definitions
+  with equal ids are not detected by the exporter; that is the job of the `kstep-core` validation, as for shapes.
+. *Limits.* Per sketch 10 000 curves (unchanged), at most `Ap242SketchExporter.MAX_SKETCHES = 256` sketches and
+  `MAX_TOTAL_CURVES = 50 000` curves in total (at most about 300 000 instances). With shapes, the sketch instances count
+  towards `Ap242ShapeExporter.MAX_TOTAL_GEOMETRY_INSTANCES`; `MAX_SHAPES` is independent. The number checks run per sketch;
+  their messages start with `sketch N: ` only when more than one sketch is exported, so single-sketch messages are unchanged.
+. *One application protocol definition and one product category*, written for the first product (the first shape, else the
+  first sketch). Known limitation, as for several shape roots: a sketch whose product definition has another application
+  context shares that single definition.
+. *OCCT.* Scripts without shapes (any number of sketches, with or without roots) stay pure Kotlin and need no OCCT, so
+  `--require-geometry` is satisfied. With shapes and OCCT, one merge in `Ap242ShapeExporter` (new last parameter
+  `sketches`). With shapes and no OCCT, the sketches are still written (they need no native code), the shapes are skipped
+  with the existing stderr warning, now naming the number of skipped shapes; with `--require-geometry` the existing
+  `geometry_unavailable` failure applies and nothing is written. The alternative, failing closed, was rejected because the
+  structure-only fallback already degrades the same way for shapes; the warning and the JSON `reason` make it visible.
+. *Byte compatibility.* One sketch alone gives byte-identical text to v0.8.0 (golden test); a script without sketches goes
+  through the untouched shape path (existing goldens).
+. *Placements and colours without a shape.* `place(...)` and instance colours cannot take effect without a geometric
+  child, so next to sketch-only scripts they are ignored with the existing note ("N placement(s) ignored: the script
+  registers no shape(...)"), exactly as for roots without shapes.
+. *JSON.* The `geometry` object keeps its fields (`merged`, `shapeCount`, `placementCount`, `usageCount`, `curveCount`,
+  `sketch`, `occt`); `curveCount` is the total over all sketches. New `sketchCount` appears only with more than one sketch,
+  or with a sketch next to shapes. When shapes were skipped (no OCCT), `merged` is `true` (the sketches were written),
+  `shapeCount` is the number of registered shapes and `reason` is present: a `reason` means the shapes were not written.
+. *Removed.* The error kinds `sketch_with_shapes_unsupported`, `sketch_with_roots_unsupported` and
+  `multiple_sketches_unsupported` and the script error "sketchShape(...) may be called at most once per script" are gone,
+  without replacement; remaining failures are `geometry_export_failed` (`KSTEP-S-008`).
+
+== Not covered
+
+Placement and instance colour of a sketch product, sketches in assemblies, kSTEP Desktop and MCP export of sketches.

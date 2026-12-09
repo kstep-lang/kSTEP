@@ -433,7 +433,8 @@ A single shape may produce up to 250 000 STEP instances (12 500 000 characters),
 names the shape (ADR-0104).
 
 A script that calls `sketchShape(definition, solved)` writes the sketch as wireframe curves (no OCCT; `--output json` adds
-`curveCount` to `geometry`); it cannot be combined with `shape(...)`, see link:usage-sketches.adoc[usage-sketches] (ADR-0130).
+`curveCount` to `geometry`). Several sketches and sketches next to `shape(...)` and `root(...)` are written as one wireframe
+product per sketch, see link:usage-sketches.adoc[usage-sketches] (ADR-0130, ADR-0132).
 
 `--validate` additionally runs the population-level model validation
 (`USEDIN`/`INVERSE`/`UNIQUE` rules and the acyclic usage check, ADR-0024)

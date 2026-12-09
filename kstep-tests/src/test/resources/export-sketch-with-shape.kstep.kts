@@ -1,4 +1,4 @@
-// export-sketch-with-shape.kstep.kts -- sketch plus shape(...) is rejected (ADR-0130). Needs OCCT only to build the box.
+// export-sketch-with-shape.kstep.kts -- one product definition bound to both a sketch and a shape fails closed (ADR-0132). Needs OCCT only to build the box.
 val appCtx = applicationContext { application = "configuration control" }.getOrThrow()
 val prodCtx = productContext { name = "engineering"; frameOfReference = appCtx; disciplineType = "mechanical" }.getOrThrow()
 val defCtx = productDefinitionContext { name = "engineering"; frameOfReference = appCtx; lifeCycleStage = "design" }.getOrThrow()

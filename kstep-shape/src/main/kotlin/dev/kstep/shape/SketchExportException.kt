@@ -5,7 +5,11 @@ enum class SketchExportErrorKind {
     /** There is no curve to export. */
     EMPTY,
 
-    /** More curves than [Ap242SketchExporter.MAX_CURVES], or an id overflow while numbering the instances. */
+    /**
+     * More curves than [Ap242SketchExporter.MAX_CURVES] in one sketch, more sketches than
+     * [Ap242SketchExporter.MAX_SKETCHES], more curves than [Ap242SketchExporter.MAX_TOTAL_CURVES] in total, or an id
+     * overflow while numbering the instances.
+     */
     LIMIT_EXCEEDED,
 
     /** A coordinate or radius is NaN or infinite. */
@@ -16,6 +20,9 @@ enum class SketchExportErrorKind {
 
     /** A zero-length line, a vanishing radius, an arc whose end points are off its circle or coincide. */
     DEGENERATE,
+
+    /** The same product definition is bound to more than one sketch (ADR-0132): it carries exactly one representation. */
+    DUPLICATE_PRODUCT,
 }
 
 /**

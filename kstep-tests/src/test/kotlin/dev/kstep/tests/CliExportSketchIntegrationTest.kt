@@ -81,13 +81,100 @@ class CliExportSketchIntegrationTest :
             }
         }
 
-        "a sketch together with shape(...) is rejected and writes no file".config(enabled = occt) {
+        "single-sketch JSON keeps exactly the v0.8.0 shape: no sketchCount key" {
+            val script = copyFixture("export-sketch-handbuilt.kstep.kts")
+            val out = File(workDir, "handbuilt-keys.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
+            result.exitCode shouldBe 0
+            val geometry = Json.parseToJsonElement(result.stdout.trim()).jsonObject["geometry"]!!.jsonObject
+            geometry.keys shouldBe
+                setOf("merged", "shapeCount", "placementCount", "usageCount", "curveCount", "sketch", "occt")
+            geometry["merged"]!!.jsonPrimitive.content shouldBe "true"
+        }
+
+        "two sketches are exported as two products, text and JSON" {
+            val script = copyFixture("export-sketch-two.kstep.kts")
+            val out = File(workDir, "two.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--require-geometry")
+            result.exitCode shouldBe 0
+            result.stdout.trim() shouldBe "Exported 2 sketch(es) with 3 curve(s) as wireframe geometry to ${out.name}"
+            val text = out.readText()
+            Regex("GEOMETRIC_CURVE_SET").findAll(text).count() shouldBe 2
+            Regex("APPLICATION_PROTOCOL_DEFINITION").findAll(text).count() shouldBe 1
+
+            out.delete()
+            val json = runner.run("export", script.name, "--out", out.name, "--output", "json")
+            json.exitCode shouldBe 0
+            val geometry = Json.parseToJsonElement(json.stdout.trim()).jsonObject["geometry"]!!.jsonObject
+            geometry["sketchCount"]!!.jsonPrimitive.int shouldBe 2
+            geometry["curveCount"]!!.jsonPrimitive.int shouldBe 3
+            geometry["shapeCount"]!!.jsonPrimitive.int shouldBe 0
+        }
+
+        "a sketch next to root(...) writes the product structure and the wireframe" {
+            val script = copyFixture("export-sketch-with-root.kstep.kts")
+            val out = File(workDir, "with-root.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name)
+            result.exitCode shouldBe 0
+            result.stdout.trim() shouldBe
+                "Exported 1 root(s) and 1 sketch(es) with 2 curve(s) as wireframe geometry to ${out.name}"
+            val text = out.readText()
+            text shouldContain "PRODUCT_DEFINITION('PLAIN-D'"
+            text shouldContain "PRODUCT_DEFINITION('SK-A-D'"
+            text shouldContain "GEOMETRIC_CURVE_SET"
+        }
+
+        "the same product definition in two sketches exits 1 and writes no file" {
+            val script = copyFixture("export-sketch-duplicate-pd.kstep.kts")
+            val out = File(workDir, "dup.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
+            result.exitCode shouldBe 1
+            val json = Json.parseToJsonElement(result.stdout.trim()).jsonObject
+            json["errorKind"]!!.jsonPrimitive.content shouldBe "geometry_export_failed"
+            json["message"]!!.jsonPrimitive.content shouldContain "SK-DUP-D"
+            out.exists() shouldBe false
+        }
+
+        "a sketch and a box are written as two products in one file".config(enabled = occt) {
+            val script = copyFixture("export-sketch-and-box.kstep.kts")
+            val out = File(workDir, "and-box.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--require-geometry")
+            result.exitCode shouldBe 0
+            result.stdout.trim() shouldBe
+                "Exported 1 root(s) with 1 geometric shape(s) and 1 sketch(es) (2 curve(s)) to ${out.name}"
+            val text = out.readText()
+            text shouldContain "MANIFOLD_SOLID_BREP"
+            text shouldContain "GEOMETRIC_CURVE_SET"
+            Regex("=PRODUCT_DEFINITION_SHAPE\\(").findAll(text).count() shouldBe 2
+            Regex("=APPLICATION_PROTOCOL_DEFINITION\\(").findAll(text).count() shouldBe 1
+            text shouldNotContain "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"
+
+            out.delete()
+            val json = runner.run("export", script.name, "--out", out.name, "--output", "json")
+            val geometry = Json.parseToJsonElement(json.stdout.trim()).jsonObject["geometry"]!!.jsonObject
+            geometry["sketchCount"]!!.jsonPrimitive.int shouldBe 1
+            geometry["shapeCount"]!!.jsonPrimitive.int shouldBe 1
+            geometry["curveCount"]!!.jsonPrimitive.int shouldBe 2
+        }
+
+        "a sketch product under an assembly usage cannot be placed and fails closed".config(enabled = occt) {
+            val script = copyFixture("export-sketch-placed-fails.kstep.kts")
+            val out = File(workDir, "placed-fails.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
+            result.exitCode shouldBe 1
+            val json = Json.parseToJsonElement(result.stdout.trim()).jsonObject
+            json["errorKind"]!!.jsonPrimitive.content shouldBe "geometry_export_failed"
+            out.exists() shouldBe false
+        }
+
+        "one product definition bound to a sketch and a shape is rejected and writes no file".config(enabled = occt) {
             val script = copyFixture("export-sketch-with-shape.kstep.kts")
             val out = File(workDir, "mixed.step").apply { delete() }
             val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
             result.exitCode shouldBe 1
             val json = Json.parseToJsonElement(result.stdout.trim()).jsonObject
-            json["errorKind"]!!.jsonPrimitive.content shouldBe "sketch_with_shapes_unsupported"
+            json["errorKind"]!!.jsonPrimitive.content shouldBe "geometry_export_failed"
+            json["message"]!!.jsonPrimitive.content shouldContain "both a shape and a sketch"
             out.exists() shouldBe false
         }
     })

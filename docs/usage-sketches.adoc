@@ -216,7 +216,31 @@ val solved = sketch { rectangle(0.0, 0.0, 40.0, 20.0) }.solve()
 stepFile(fileName = "wireframe.step") { sketchShape(definition, solved) }
 ----
 
-Failures exit with status 1 and write nothing: a second `sketchShape(...)` call (script error), a sketch combined with
-`shape(...)` (`sketch_with_shapes_unsupported`), a sketch combined with `root(...)`, `place(...)` or instance colours (`sketch_with_roots_unsupported`), and numbers the exporter refuses (empty sketch, non-finite value,
-magnitude above 1e7, more than 10 000 curves; `geometry_export_failed`, `KSTEP-S-008`). Open: mixing a sketch with shapes,
-several sketches per script, MCP and kSTEP Desktop.
+=== Several sketches, and sketches with shapes (ADR-0132)
+
+Each `sketchShape(...)` call registers one sketch, and each sketch becomes one product of its own with its own wireframe
+representation. Use a separate product definition per sketch.
+
+[source,kotlin]
+----
+val plate = sketch { rectangle(0.0, 0.0, 40.0, 20.0) }.solve()
+val hole = sketch { circle(20.0, 10.0, 4.0) }.solve()
+stepFile(fileName = "plate.step") {
+    root(plateDefinition)
+    shape(plateDefinition, plateSolid)
+    sketchShape(plateOutline, plate, "outline")
+    sketchShape(holeOutline, hole, "hole")
+}
+----
+
+The file holds the solid and both sketches as three products; the sketch products come after the script's roots. Sketch products
+are leaf products: they are not placed (`place(...)` or an instance colour on a usage whose child is a sketch fails closed) and
+carry no instance colour. Without `shape(...)` a sketch needs no OCCT, so `--require-geometry` is satisfied; with `shape(...)` and
+no OCCT the sketches are still written, the shapes are skipped with a warning on stderr (JSON: `reason` is set), and with
+`--require-geometry` nothing is written. `--output json` reports `sketchCount` when there are several sketches or a sketch next
+to shapes, and `curveCount` is the total over all sketches. A single sketch alone is written exactly as before.
+
+Failures exit with status 1 and write nothing (`geometry_export_failed`, `KSTEP-S-008`): one product definition used by two
+sketches or by a sketch and a shape, more than 10 000 curves in one sketch, 256 sketches or 50 000 curves in total, and numbers
+the exporter refuses (empty sketch, non-finite value, magnitude above 1e7; with several sketches the message starts with
+`sketch N:`). Open: placing sketch products, MCP and kSTEP Desktop.

@@ -7,7 +7,6 @@ import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.sketch.SketchCurve
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 
 /** `sketchShape(...)` and `SolvedSketch.drag(...)` inside scripts (ADR-0130). */
@@ -47,13 +46,16 @@ class SketchShapeScriptTest :
             model.hasSketch shouldBe false
         }
 
-        "a second sketchShape call is a defined script error" {
-            val outcome =
+        "two sketchShape calls register two sketches" {
+            val model =
                 eval(
                     "stepFile(fileName = \"s.step\") { sketchShape(SketchAssignment(pd, listOf(line))); " +
                         "sketchShape(SketchAssignment(pd, listOf(line))) }",
-                )
-            outcome.shouldBeInstanceOf<KStepScriptOutcome.RuntimeError>().message shouldContain "at most once"
+                ).shouldBeInstanceOf<KStepScriptOutcome.Success>().model
+            model.sketches.size shouldBe 2
+            model.sketchSourceLines.size shouldBe 2
+            model.roots.isEmpty() shouldBe true
+            model.shapes.isEmpty() shouldBe true
         }
 
         "a dragged sketch is exported from the new solution".config(enabled = planeGcs) {

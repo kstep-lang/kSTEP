@@ -196,6 +196,8 @@ internal fun produceStepText(
                         occt = occt,
                         placementCount = placementCount,
                         usageCount = countPlacedUsages(text),
+                        curveCount = model.sketches.sumOf { it.curves.size },
+                        sketchCount = model.sketches.size,
                     ),
                     emptyList(),
                 )
@@ -212,18 +214,25 @@ internal fun produceStepText(
                     null,
                 )
             } else {
+                val notes = ArrayList<String>()
+                plan.ignoredPlacementsNote?.let { notes += "kstep export: $it." }
+                plan.unmergedShapesReason?.let {
+                    notes +=
+                        "kstep export: geometry NOT written: OCCT unavailable ($it); " +
+                        "$shapeCount shape(s) skipped, sketches and product structure written."
+                }
                 StepProduction.Ok(
                     text,
                     GeometryReport(
                         merged = true,
-                        shapeCount = 0,
+                        // shapes that were registered, whether or not they were written: see unmergedReason
+                        shapeCount = shapeCount,
                         occt = occt,
-                        curveCount =
-                            model.sketches
-                                .single()
-                                .curves.size,
+                        unmergedReason = plan.unmergedShapesReason,
+                        curveCount = model.sketches.sumOf { it.curves.size },
+                        sketchCount = model.sketches.size,
                     ),
-                    emptyList(),
+                    notes,
                 )
             }
         }
@@ -258,8 +267,21 @@ internal fun stepSuccessText(
     geometry: GeometryReport?,
     outPath: String,
 ): String =
-    if (geometry?.merged == true && geometry.curveCount > 0) {
-        "Exported ${geometry.curveCount} sketch curve(s) as wireframe geometry to $outPath"
+    if (geometry?.merged == true && geometry.sketchCount > 0) {
+        val sketches = "${geometry.sketchCount} sketch(es) with ${geometry.curveCount} curve(s)"
+        val roots = if (rootCount > 0) "$rootCount root(s) and " else ""
+        if (geometry.unmergedReason != null || shapeCount == 0) {
+            if (geometry.sketchCount == 1 && rootCount == 0 && shapeCount == 0) {
+                // byte-identical to the single-sketch export of v0.8.0
+                "Exported ${geometry.curveCount} sketch curve(s) as wireframe geometry to $outPath"
+            } else {
+                "Exported $roots$sketches as wireframe geometry to $outPath"
+            }
+        } else {
+            val placed = if (geometry.usageCount > 0) " and ${geometry.usageCount} placed usage(s)" else ""
+            "Exported $rootCount root(s) with $shapeCount geometric shape(s) and ${geometry.sketchCount} sketch(es) " +
+                "(${geometry.curveCount} curve(s))$placed to $outPath"
+        }
     } else if (geometry?.merged == true) {
         val placed = geometry.usageCount
         val placedText = if (placed > 0) " and $placed placed usage(s)" else ""

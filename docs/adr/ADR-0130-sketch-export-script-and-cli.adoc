@@ -4,6 +4,7 @@
 == Status
 
 Accepted, implemented (kSTEP wave K4, unreleased). Builds on ADR-0115 (drag solver) and ADR-0116 (sketch export).
+Amended by ADR-0132 (wave L2): decision 3 no longer holds.
 
 == Context
 
@@ -19,9 +20,10 @@ Accepted, implemented (kSTEP wave K4, unreleased). Builds on ADR-0115 (drag solv
 . *CLI.* `kstep export` writes a sketch as wireframe STEP (new plan `MergeSketch`); there is no new command. It needs no OCCT,
   so `--require-geometry` is satisfied by a sketch. The JSON `geometry` object gains `curveCount` and `sketch: true` only for a
   sketch; the output of every other export is unchanged byte for byte.
-. *One sketch, no mixing.* At most one `sketchShape(...)` call per script (a second call is a script error), and a sketch cannot
-  be combined with `shape(...)` (`sketch_with_shapes_unsupported`, `KSTEP-S-008`, exit 1, nothing written), nor with `root(...)`, `place(...)` or instance colours (`sketch_with_roots_unsupported`, same code and exit), because the sketch export writes only the sketch's wireframe and would silently drop the product structure. The exporters each
-  produce a complete file; merging them is open work.
+. *One sketch, no mixing.* _Amended by ADR-0132: decision 3 amended by ADR-0132; several sketches and mixing with `shape(...)`, `root(...)`
+  are supported since wave L2._ Originally: at most one `sketchShape(...)` call per script, and a sketch could not be
+  combined with `shape(...)`, `root(...)`, `place(...)` or instance colours (`sketch_with_shapes_unsupported`,
+  `sketch_with_roots_unsupported`, `KSTEP-S-008`).
 . *Drag stays a library call.* `solved.drag(point, x, y)` is usable in a script as is (`dev.kstep.sketch.*` is a default import);
   the new `SolvedSketch` of `result.solved` is what is registered. No new syntax.
 . *No subprocess.* Hostile numbers (non-finite values, magnitude above 1e7, more than 10 000 curves, degenerate curves, an
@@ -32,4 +34,4 @@ Accepted, implemented (kSTEP wave K4, unreleased). Builds on ADR-0115 (drag solv
 
 == Not covered
 
-A sketch together with shapes, several sketches per script, MCP and kSTEP Desktop export of a sketch-only model.
+MCP and kSTEP Desktop export of a sketch-only model. (A sketch together with shapes and several sketches per script: ADR-0132.)

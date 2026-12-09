@@ -36,7 +36,8 @@ Usage:
                                             assemblies); exit 1 on violations, nothing is written
       --require-geometry                   Fail (exit 1), writing nothing, unless the script's geometry
                                             is merged into the file
-                                            (a script with sketchShape(...) writes wireframe curves; no OCCT needed)
+                                            (sketches, one or several, optionally with shape(...)/root(...), are
+                                            written as wireframe products; sketch-only scripts need no OCCT)
       --target <step|glb|stl|3mf|name>     Write a target declared in the script's export { } block (the
                                             format or the exact declared file name; repeatable, at most 4)
       --all-targets                        Write every declared target (not with --target or --out)

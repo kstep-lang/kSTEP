@@ -61,33 +61,41 @@ class ExportGeometryPlanTest :
 
 class ExportGeometryPlanSketchTest :
     StringSpec({
-        "one sketch without shapes merges as a sketch, even with --require-geometry and no OCCT" {
-            planExportGeometry(0, false, unavailable, sketchCount = 1) shouldBe ExportGeometryPlan.MergeSketch
-            planExportGeometry(0, true, unavailable, sketchCount = 1) shouldBe ExportGeometryPlan.MergeSketch
+        "sketches without shapes merge as sketches, with or without roots, even with --require-geometry and no OCCT" {
+            val plan = ExportGeometryPlan.MergeSketch()
+            planExportGeometry(0, false, unavailable, sketchCount = 1) shouldBe plan
+            planExportGeometry(0, true, unavailable, sketchCount = 1) shouldBe plan
+            planExportGeometry(0, false, unavailable, sketchCount = 2) shouldBe plan
+            planExportGeometry(0, true, unavailable, sketchCount = 2, rootCount = 3) shouldBe plan
         }
 
-        "a sketch together with shapes fails closed" {
-            planExportGeometry(1, false, available, sketchCount = 1)
-                .shouldBeInstanceOf<ExportGeometryPlan.Fail>()
-                .errorKind shouldBe "sketch_with_shapes_unsupported"
+        "placements and instance colours next to sketches without shapes are ignored with a note" {
+            val plan =
+                planExportGeometry(0, false, unavailable, placementCount = 1, instanceColourCount = 2, sketchCount = 1)
+                    .shouldBeInstanceOf<ExportGeometryPlan.MergeSketch>()
+            plan.ignoredPlacementsNote shouldBe
+                "1 placement(s) and 2 instance colour(s) ignored: the script registers no shape(...)"
+            plan.unmergedShapesReason shouldBe null
         }
 
-        "a sketch together with roots, placements or instance colours fails closed" {
-            planExportGeometry(0, false, unavailable, sketchCount = 1, rootCount = 2)
-                .shouldBeInstanceOf<ExportGeometryPlan.Fail>()
-                .errorKind shouldBe "sketch_with_roots_unsupported"
-            planExportGeometry(0, false, unavailable, placementCount = 1, sketchCount = 1)
-                .shouldBeInstanceOf<ExportGeometryPlan.Fail>()
-                .errorKind shouldBe "sketch_with_roots_unsupported"
-            planExportGeometry(0, false, unavailable, instanceColourCount = 1, sketchCount = 1)
-                .shouldBeInstanceOf<ExportGeometryPlan.Fail>()
-                .errorKind shouldBe "sketch_with_roots_unsupported"
+        "a sketch together with shapes merges everything when OCCT is available" {
+            planExportGeometry(1, false, available, sketchCount = 1) shouldBe ExportGeometryPlan.Merge
+            planExportGeometry(2, true, available, sketchCount = 3, rootCount = 2) shouldBe ExportGeometryPlan.Merge
         }
 
-        "two sketches fail closed" {
-            planExportGeometry(0, false, unavailable, sketchCount = 2)
-                .shouldBeInstanceOf<ExportGeometryPlan.Fail>()
-                .errorKind shouldBe "multiple_sketches_unsupported"
+        "a sketch together with shapes writes the sketches and skips the shapes when OCCT is unavailable" {
+            val plan =
+                planExportGeometry(2, false, unavailable, placementCount = 1, sketchCount = 1)
+                    .shouldBeInstanceOf<ExportGeometryPlan.MergeSketch>()
+            plan.unmergedShapesReason shouldBe unavailable.reason
+            plan.ignoredPlacementsNote shouldBe "1 placement(s) ignored: no geometry was merged (OCCT unavailable)"
+        }
+
+        "a sketch together with shapes and --require-geometry fails closed when OCCT is unavailable" {
+            val plan =
+                planExportGeometry(1, true, unavailable, sketchCount = 1)
+                    .shouldBeInstanceOf<ExportGeometryPlan.Fail>()
+            plan.errorKind shouldBe "geometry_unavailable"
         }
 
         "without sketches the plan is unchanged" {

@@ -154,12 +154,10 @@ class KStepModelBuilder internal constructor() {
 
     /**
      * Registers the curves of one solved sketch for wireframe export (ADR-0130). A snapshot: later drags create a new
-     * [SolvedSketch], so pass the current one. Never adds a `roots` entry. Only one sketch per script is supported.
+     * [SolvedSketch], so pass the current one. Never adds a `roots` entry. Several sketches may be registered; each
+     * becomes one product of its own, and they may be combined with `shape(...)` and `root(...)` (ADR-0132).
      */
     fun sketchShape(assignment: SketchAssignment) {
-        if (registeredSketches.isNotEmpty()) {
-            throw IllegalStateException("sketchShape(...) may be called at most once per script (ADR-0130)")
-        }
         registeredSketches += assignment
         sketchLines += ScriptCallSite.line(scriptSourceName)
     }
