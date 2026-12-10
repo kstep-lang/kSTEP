@@ -60,6 +60,8 @@ class OcctGeneratedFaceScriptTest :
         listOf(
             Triple("export-generated-faces-shell", 3392.0, 11),
             Triple("export-generated-faces-draft", 7912.511, 6),
+            // ADR-0138: draft, then the shell through the END name; hand estimate 7912.511 - 16 * 283.74 = 3372.5, measured 3372.6805
+            Triple("export-generated-faces-draft-shell", 3372.6805, 11),
         ).forEach { (name, volume, faces) ->
             "kstep export of $name re-imports with V = $volume and $faces faces".config(
                 enabled = both,

@@ -406,7 +406,7 @@ data class PocketFeature(
 
 /**
  * Replays [dev.kstep.geometry.OcctKernel.draft] (Welle Q2, ADR-0040): drafts the [faces] (planar, or cylindrical and parallel to the
- * pull direction, ADR-0112) of the shape of feature [baseIndex] by [angleDegrees] about [neutralPlane]. A positive angle narrows the material along the pull direction.
+ * pull direction, ADR-0112; cones with a parallel axis, ADR-0138) of the shape of feature [baseIndex] by [angleDegrees] about [neutralPlane]. A positive angle narrows the material along the pull direction.
  * Edges are followed one-to-one through a draft (ADR-0109).
  */
 data class DraftFeature(

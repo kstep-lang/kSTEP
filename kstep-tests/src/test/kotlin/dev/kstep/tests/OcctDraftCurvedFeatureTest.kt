@@ -119,26 +119,34 @@ class OcctDraftCurvedFeatureTest :
             h.rebuild().use { it.final.volume shouldBe (frustum(8.0, 8.0 - 20.0 * t5) plusOrMinus 1e-5) }
         }
 
-        "tilted cylinders, cones, spheres and an apex are refused".config(enabled = occt) {
-            OcctKernel.makeCylinder(10.0, 20.0).use { c ->
-                val tilted = NeutralPlane(Point3(0.0, 0.0, 0.0), Direction3(0.0, 0.17364818, 0.98480775))
-                shouldThrow<IllegalArgumentException> { OcctKernel.draft(c, wall(c), 5.0, tilted) }
-                    .message!! shouldContain "parallel"
-                for (angle in listOf(30.0, -30.0, 44.0)) {
-                    shouldThrow<IllegalArgumentException> { OcctKernel.draft(c, wall(c), angle, pull) }
-                        .message!! shouldContain "radius"
+        "tilted cylinders, spheres and other surfaces are refused (cones: see OcctDraftConicalFeatureTest, ADR-0138)"
+            .config(
+                enabled = occt,
+            ) {
+                OcctKernel.makeCylinder(10.0, 20.0).use { c ->
+                    val tilted = NeutralPlane(Point3(0.0, 0.0, 0.0), Direction3(0.0, 0.17364818, 0.98480775))
+                    shouldThrow<IllegalArgumentException> { OcctKernel.draft(c, wall(c), 5.0, tilted) }
+                        .message!! shouldContain "parallel"
+                    for (angle in listOf(30.0, -30.0, 44.0)) {
+                        shouldThrow<IllegalArgumentException> { OcctKernel.draft(c, wall(c), angle, pull) }
+                            .message!! shouldContain "radius"
+                    }
+                }
+                OcctKernel.makeSphere(10.0).use { ball ->
+                    val message =
+                        shouldThrow<IllegalArgumentException> {
+                            OcctKernel.draft(
+                                ball,
+                                listOf(0),
+                                5.0,
+                                pull,
+                            )
+                        }.message!!
+                    message shouldContain "ADR-0138"
+                    message shouldContain "a sphere"
+                    message shouldContain "parallel to the pull direction"
                 }
             }
-            OcctKernel.makeCone(10.0, 5.0, 20.0).use { cone ->
-                val mantle = cone.faces.single { it.kind == FaceKind.OTHER }.index
-                shouldThrow<IllegalArgumentException> { OcctKernel.draft(cone, listOf(mantle), 5.0, pull) }
-                    .message!! shouldContain "parallel"
-            }
-            OcctKernel.makeSphere(10.0).use { ball ->
-                shouldThrow<IllegalArgumentException> { OcctKernel.draft(ball, listOf(0), 5.0, pull) }
-                    .message!! shouldContain "ADR-0112"
-            }
-        }
 
         "a hole that would grow through a wall or into its neighbour is refused".config(enabled = occt) {
             // OCCT returns a broken solid for both and none of its checkers notices (spikes dc4w, dc4two).

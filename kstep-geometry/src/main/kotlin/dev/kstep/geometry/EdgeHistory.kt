@@ -43,7 +43,7 @@ data class EdgeHistory(
     val operands: List<List<EdgeFate>>,
     /**
      * ADR-0134: `faceOperands[k][i]` is the fate of FACE `i` of operand `k` ([EdgeFate] is reused for faces), or null
-     * when the operation recorded no face history (draft, thicken, recess, a history that did not fit, synthesised
+     * when the operation recorded no face history (thicken, recess, a history that did not fit, synthesised
      * histories). Face tracking through such an operation fails closed.
      */
     val faceOperands: List<List<EdgeFate>>? = null,

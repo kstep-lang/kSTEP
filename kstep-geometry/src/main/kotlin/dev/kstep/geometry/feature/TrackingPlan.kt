@@ -686,11 +686,12 @@ internal object TrackingPlanner {
             is BooleanFeature,
             is HoleFeature,
             is PocketFeature,
+            // ADR-0138 (spike H2-H4): DraftAngle::ModifiedShape(face) is one-to-one, the native draft appends the face section.
+            is DraftFeature,
             -> true
             // INWARD keeps the outer faces by identity and turns an opened face into the rim (H5). OUTWARD is refused.
             is ShellFeature -> feature.direction == ShellDirection.INWARD
             // Measured one-to-one for a box, but their native history does not carry a face section yet.
-            is DraftFeature,
             is ThickenFeature,
             is RecessFeature,
             -> false
@@ -699,8 +700,8 @@ internal object TrackingPlanner {
     private fun faceHistoryRefusal(feature: DerivedFeature): String =
         when (feature) {
             is ShellFeature -> "an OUTWARD shell re-points every face to the inner cavity"
-            is DraftFeature, is ThickenFeature, is RecessFeature ->
-                "draft, thicken and recess record no face history"
+            is ThickenFeature, is RecessFeature ->
+                "thicken and recess record no face history"
             else -> "the operation records no face history"
         }
 }

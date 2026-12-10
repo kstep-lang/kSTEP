@@ -710,7 +710,7 @@ scan before either lands.
   pocket), `draft` of planar faces against a neutral plane and `thicken` of planar faces, as `OcctKernel` functions and as
   feature-history steps. Verified with `scripts/interop/verify-face-ops-2.sh` (OCCT and FreeCAD, pre-Q2 examples byte
   for byte). Not covered: names for pocket walls and drafted or offset faces, rotated or open pockets, pockets on curved
-  faces (see Welle L4b for convex cylinders, cones and spheres), draft of non-planar faces, negative thickening; tracking an edge through draft or thicken was refused until
+  faces (see Welle L4b for convex cylinders, cones and spheres), draft of non-planar faces (cones since Welle L7, ADR-0138), negative thickening; tracking an edge through draft or thicken was refused until
   Welle G3 (ADR-0109).
 * Welle G3 (ADR-0109, v0.8.0): persistent names for pocket corners and walls (`PocketCorner`, `PocketWall`,
   `OcctKernel.pocketNamed`) and edge tracking through draft and thicken. Verified on macOS arm64; spike and export
@@ -1114,5 +1114,11 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   other surface and every concave face is refused with a message. The persistent names of ADR-0109 work unchanged (`RIM_ENTRY` = the wall edge
   on the face). New API `OcctKernel.pocketFrame`, `PocketFrame`, `PocketSurfaceKind`; one new JNI entry point (`nativePocketFrame`); history
   format stays 1. Not covered: concentric floor (fails on OCCT 7.9.3), through and open pockets on curved faces, concave faces, torus and
-  free-form faces, a profile across a seam; still open: draft of non-planar faces (cones, free-form), negative thickening. Verified on macOS
+  free-form faces, a profile across a seam; still open: draft of free-form faces (cones: Welle L7), negative thickening. Verified on macOS
   arm64 with OCCT 7.9.3; Linux only after the CI run.
+* Welle L7 (ADR-0138, unreleased): draft of cones whose axis is parallel to the pull direction (outer or bore) and face names through draft. OCCT sets the cone to the
+  absolute angle and keeps the radius on the neutral plane; an apex in the face (OCCT crashes) and a radius below 1e-3 are refused before OCCT, the image of
+  each drafted cone is checked. Sphere, torus, free-form, revolution, extrusion, offset and tilted-axis faces are refused with an ADR-0138 message.
+  `draftWithHistory` records face fates (one-to-one), `GeneratedFaces` is followed through `DraftFeature`; thicken and recess still record none. No new JNI
+  entry point; history format stays 1 (a history with a drafted cone or a face name through a draft is not readable by v0.8.0). Verified on macOS arm64 with
+  OCCT 7.9.3; Linux only after the CI run.

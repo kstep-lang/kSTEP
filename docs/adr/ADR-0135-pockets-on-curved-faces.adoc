@@ -124,4 +124,4 @@ exact volume of the intersection tool x body takes milliseconds. The bridge ther
 * A profile across the seam of a closed face: it can not be reached from the reference point opposite the seam without
   leaving the face, so the first-hit rule refuses it; a seam that splits the wall gives no unique `RIM_ENTRY` (use `SECTION`).
 * A configurable reference point or direction of the frame; the UV middle is the only anchor.
-* *Still open from the same area:* draft of non-planar faces (cones, free-form) and negative thickening.
+* *Still open from the same area:* negative thickening and draft of free-form faces (cones: ADR-0138).

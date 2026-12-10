@@ -1974,8 +1974,14 @@ object OcctKernel {
 
     /**
      * Drafts (tapers) the faces [faceIndices] of [shape] by [angleDegrees] about [neutral]
-     * (`BRepOffsetAPI_DraftAngle`). Supported are planar faces and cylindrical faces whose axis is parallel to the
-     * pull direction (ADR-0112); a cylinder becomes a cone. With a cylindrical face, every tangentially connected face
+     * (`BRepOffsetAPI_DraftAngle`). Supported are planar faces, cylindrical faces whose axis is parallel to the
+     * pull direction (ADR-0112; a cylinder becomes a cone) and conical faces whose axis is parallel to the pull
+     * direction (ADR-0138). OCCT sets a drafted cone to the ABSOLUTE angle: the new semi-angle against the pull
+     * direction is the angle itself (an outer cone leans into the material, a bore away from it) and the radius on the
+     * neutral plane is kept, so the original semi-angle only decides the clearance. The cone must not reach its apex
+     * inside the face (OCCT crashes there) and neither the original nor the drafted radius may fall below 1e-3.
+     * Spheres, tori, free-form, revolution, extrusion and offset surfaces, and cylinders or cones with a tilted axis
+     * are refused with a message naming ADR-0138. With a curved face, every tangentially connected face
      * must be selected too, the radius must not fall below 1e-3 (checked for both signs) and faces that share no
      * vertex must be further apart than they can move. A positive angle narrows the material along the pull direction of [neutral]
      * (the faces lean INTO the material), a negative angle widens it. The faces keep their size on the neutral plane.
@@ -2031,7 +2037,9 @@ object OcctKernel {
 
     /**
      * [draft] that also returns the [EdgeHistory] (ADR-0109): every edge is followed to its one image
-     * (`ModifiedShape`); an edge without a unique image is LOST, never guessed.
+     * (`ModifiedShape`); an edge without a unique image is LOST, never guessed. It also records the face fates
+     * (ADR-0138, `faceOperands`, same one-to-one rule), so a [dev.kstep.geometry.feature.GeneratedFaces] name can be
+     * followed through a draft.
      */
     fun draftWithHistory(
         shape: OcctShape,
@@ -2289,9 +2297,11 @@ object OcctKernel {
         }
 
     /**
-     * Operand rules of [draft] (ADR-0112): planar faces, or cylinders parallel to the pull direction whose radius
-     * cannot fall below [MIN_DRAFTED_CYLINDER_RADIUS]. The native side re-derives them and adds the tangency and
-     * clearance rules.
+     * Operand rules of [draft] (ADR-0112, ADR-0138): planar faces, or cylinders parallel to the pull direction whose
+     * radius cannot fall below [MIN_DRAFTED_CYLINDER_RADIUS]. Faces of kind [FaceKind.OTHER] (cones, spheres, ...) are
+     * decided by the native side, which re-derives all rules, accepts cones whose axis is parallel to the pull
+     * direction, refuses every other surface kind, and adds the tangency and clearance rules (same as ADR-0135: the
+     * Kotlin [FaceKind] cannot tell a cone from a sphere).
      */
     private fun requireDraftOperand(
         shape: OcctShape,
@@ -2306,7 +2316,7 @@ object OcctKernel {
         val length = hypot(hypot(d.x, d.y), d.z)
         faceIndices.forEach { i ->
             val info = infos[i]
-            if (info.kind == FaceKind.PLANE) return@forEach
+            if (info.kind == FaceKind.PLANE || info.kind == FaceKind.OTHER) return@forEach
             val axis = info.axis
             val parallel =
                 info.kind == FaceKind.CYLINDER &&

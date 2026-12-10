@@ -1168,42 +1168,61 @@ bool encodePocketGeneration(
  * of a single query makes that edge LOST. Returns false beyond kMaxHistoryInts.
  */
 template <typename ImagesOf, typename Deleted>
-bool encodeOneToOneHistory(
-    const TopoDS_Shape& input, const TopoDS_Shape& result, ImagesOf imagesOf, Deleted deleted, std::vector<jint>& out) {
-    TopTools_IndexedMapOfShape inputEdges, resultEdges;
-    TopExp::MapShapes(input, TopAbs_EDGE, inputEdges);
-    TopExp::MapShapes(result, TopAbs_EDGE, resultEdges);
-    if (static_cast<size_t>(inputEdges.Extent()) * 3 + 2 > kMaxHistoryInts) return false;
-    std::vector<std::vector<jint>> images(static_cast<size_t>(inputEdges.Extent()));
-    std::vector<int> uses(static_cast<size_t>(resultEdges.Extent()), 0);
-    std::vector<bool> gone(static_cast<size_t>(inputEdges.Extent()), false);
-    for (int i = 1; i <= inputEdges.Extent(); ++i) {
+bool appendOneToOneSection(
+    TopAbs_ShapeEnum type, const TopoDS_Shape& input, const TopoDS_Shape& result, ImagesOf imagesOf, Deleted deleted, size_t limit,
+    std::vector<jint>& out) {
+    TopTools_IndexedMapOfShape inputShapes, resultShapes;
+    TopExp::MapShapes(input, type, inputShapes);
+    TopExp::MapShapes(result, type, resultShapes);
+    if (static_cast<size_t>(inputShapes.Extent()) * 3 + 2 > limit) return false;
+    std::vector<std::vector<jint>> images(static_cast<size_t>(inputShapes.Extent()));
+    std::vector<int> uses(static_cast<size_t>(resultShapes.Extent()), 0);
+    std::vector<bool> gone(static_cast<size_t>(inputShapes.Extent()), false);
+    for (int i = 1; i <= inputShapes.Extent(); ++i) {
         std::vector<jint>& own = images[static_cast<size_t>(i - 1)];
         try {
-            imagesOf(inputEdges(i), resultEdges, own);
-            if (own.empty()) gone[static_cast<size_t>(i - 1)] = deleted(inputEdges(i));
+            imagesOf(inputShapes(i), resultShapes, own);
+            if (own.empty()) gone[static_cast<size_t>(i - 1)] = deleted(inputShapes(i));
         } catch (const Standard_Failure&) {
             own.clear();
         }
         for (jint image : own) ++uses[static_cast<size_t>(image)];
     }
-    out.clear();
     out.push_back(1);
-    out.push_back(static_cast<jint>(inputEdges.Extent()));
-    for (int i = 1; i <= inputEdges.Extent(); ++i) {
+    out.push_back(static_cast<jint>(inputShapes.Extent()));
+    for (int i = 1; i <= inputShapes.Extent(); ++i) {
         const std::vector<jint>& own = images[static_cast<size_t>(i - 1)];
         const bool unique = own.size() == 1 && uses[static_cast<size_t>(own[0])] == 1;
         if (unique) {
-            out.push_back(resultEdges(own[0] + 1).IsSame(inputEdges(i)) ? kFateKept : kFateModified);
+            out.push_back(resultShapes(own[0] + 1).IsSame(inputShapes(i)) ? kFateKept : kFateModified);
             out.push_back(1);
             out.push_back(own[0]);
         } else {
             out.push_back(own.empty() && gone[static_cast<size_t>(i - 1)] ? kFateDeleted : kFateLost);
             out.push_back(0);
         }
-        if (out.size() > kMaxHistoryInts) return false;
+        if (out.size() > limit) return false;
     }
     return true;
+}
+
+template <typename ImagesOf, typename Deleted>
+bool encodeOneToOneHistory(
+    const TopoDS_Shape& input, const TopoDS_Shape& result, ImagesOf imagesOf, Deleted deleted, std::vector<jint>& out) {
+    out.clear();
+    return appendOneToOneSection(TopAbs_EDGE, input, result, imagesOf, deleted, kMaxHistoryInts, out);
+}
+
+/** Appends the 0-based index of `shape` in `faces` to `images` if it is a face of the result and not yet listed. */
+static void addResultFace(const TopTools_IndexedMapOfShape& faces, const TopoDS_Shape& shape, std::vector<jint>& images) {
+    if (shape.IsNull() || shape.ShapeType() != TopAbs_FACE) return;
+    const int idx = faces.FindIndex(shape);
+    if (idx <= 0) return;
+    const jint image = static_cast<jint>(idx - 1);
+    for (jint known : images) {
+        if (known == image) return;
+    }
+    images.push_back(image);
 }
 
 /** One parsed sketch-region loop; samples are a polygon approximation used for orientation/axis checks. */
@@ -8643,12 +8662,12 @@ static std::vector<int> g5bMissingTangentFaces(const TopoDS_Shape& shape, const 
  * noticing (spikes dc4w, dc4two). Returns a message for the first violation.
  */
 static std::string g5bDraftClearance(const TopTools_IndexedMapOfShape& faces, const std::vector<jint>& selected, const gp_Pnt& origin,
-                                     const gp_Dir& pull, double tangent) {
+                                     const gp_Dir& pull, const std::vector<double>& tangents) {
     std::vector<double> delta(faces.Extent(), 0.0);
     for (jint i : selected) {
         double lo, hi;
         g5bProjection(faces(i + 1), origin, pull, lo, hi);
-        delta[i] = std::max(std::abs(lo), std::abs(hi)) * tangent;
+        delta[i] = std::max(std::abs(lo), std::abs(hi)) * tangents[static_cast<size_t>(i)];
     }
     for (jint i : selected) {
         const TopoDS_Shape& face = faces(i + 1);
@@ -8681,6 +8700,54 @@ static std::string g5bRecessReach(const TopTools_IndexedMapOfShape& faces, const
             if (!distance.IsDone() || !(distance.Value() > 1e-6)) {
                 return "recess depth reaches through the body or into face " + std::to_string(j) + " below face " + std::to_string(selected[s]);
             }
+        }
+    }
+    return std::string();
+}
+
+/** Name of a surface kind for the draft refusal message (ADR-0138). */
+static const char* draftSurfaceKindName(GeomAbs_SurfaceType t) {
+    switch (t) {
+        case GeomAbs_Sphere: return "a sphere";
+        case GeomAbs_Torus: return "a torus";
+        case GeomAbs_BezierSurface:
+        case GeomAbs_BSplineSurface: return "a free-form surface";
+        case GeomAbs_SurfaceOfRevolution: return "a surface of revolution";
+        case GeomAbs_SurfaceOfExtrusion: return "an extrusion surface";
+        case GeomAbs_OffsetSurface: return "an offset surface";
+        default: return "another surface";
+    }
+}
+
+/**
+ * ADR-0138 K-rules. OCCT sets a drafted cone to the ABSOLUTE angle (spike K1/K8): the new semi-angle along the pull
+ * direction is -s*angle (s = +1 for an outer cone, -1 for a bore) and the radius at the neutral plane is kept, so
+ * R'(h) = r_n - s*h*tan(angle). The original cone must not reach its apex inside the face (OCCT crashes there, spike K10)
+ * and neither original nor drafted radius may fall below kMinCylinderRadius. Returns a message or "".
+ * `s` and `rn` are reported to the caller. Every comparison is written `!(x > y)` so a NaN is a refusal.
+ */
+static std::string g5bConeDraftViolation(const TopoDS_Face& face, const gp_Cone& cone, const gp_Pnt& origin, const gp_Dir& pull,
+                                         double angleDeg, double& sOut, double& rnOut, double& tanOriginalOut) {
+    const double axisDot = cone.Axis().Direction().Dot(pull);
+    const double semi = cone.SemiAngle();
+    const bool outer = (face.Orientation() != TopAbs_REVERSED) == cone.Position().Direct();
+    const double s = outer ? 1.0 : -1.0;
+    const double hLoc = pull.X() * (cone.Location().X() - origin.X()) + pull.Y() * (cone.Location().Y() - origin.Y()) +
+                        pull.Z() * (cone.Location().Z() - origin.Z());
+    const double tanSemi = std::tan(semi);
+    const double rn = cone.RefRadius() + tanSemi * (0.0 - hLoc) / axisDot;
+    const double tanTheta = std::tan(std::abs(angleDeg) * M_PI / 180.0);
+    const double signedTan = angleDeg > 0 ? tanTheta : -tanTheta;
+    double lo, hi;
+    g5bProjection(face, origin, pull, lo, hi);
+    sOut = s;
+    rnOut = rn;
+    tanOriginalOut = std::abs(tanSemi);
+    for (double h : {lo, hi}) {
+        const double original = cone.RefRadius() + tanSemi * (h - hLoc) / axisDot;
+        const double drafted = rn - s * h * signedTan;
+        if (!std::isfinite(original) || !std::isfinite(drafted) || !(original > kMinCylinderRadius) || !(drafted > kMinCylinderRadius)) {
+            return "draft would shrink cone face to a radius below 1e-3 or across its apex";
         }
     }
     return std::string();
@@ -8736,6 +8803,11 @@ static jlong draftShapeImpl(
                     failOp(fail, "java/lang/IllegalArgumentException", name + ": shape has " + std::to_string(allFaces.Extent()) + " faces, more than " + std::to_string(kMaxDraftInputFaces));
                 }
                 bool curved = false;
+                bool anyCone = false;
+                // Per selected face: tangent of the largest angle change (cone: |original semi-angle| + angle) for the clearance
+                // and volume bound; expected semi-angle (along pull) of a drafted cone, NaN for other faces.
+                std::vector<double> tangents(static_cast<size_t>(allFaces.Extent()), std::tan(std::abs(angleDeg) * M_PI / 180.0));
+                std::vector<double> expectedSemi(static_cast<size_t>(allFaces.Extent()), std::nan(""));
                 for (size_t i = 0; i < idx.size() && fail.cls == nullptr; ++i) {
                     if (idx[i] >= allFaces.Extent()) {
                         failOp(fail, "java/lang/IllegalArgumentException", name + ": face index " + std::to_string(idx[i]) + " is out of range 0.." + std::to_string(allFaces.Extent() - 1));
@@ -8745,16 +8817,38 @@ static jlong draftShapeImpl(
                     BRepAdaptor_Surface surface(face);
                     if (surface.GetType() == GeomAbs_Plane) continue;
                     const gp_Dir pull(nx / len, ny / len, nz / len);
-                    if (surface.GetType() != GeomAbs_Cylinder || !(std::abs(surface.Cylinder().Axis().Direction().Dot(pull)) >= 1.0 - kAxisParallelTolerance)) {
-                        failOp(fail, "java/lang/IllegalArgumentException", name + ": draft supports planar faces and cylindrical faces whose axis is parallel to the pull direction (ADR-0112); face " + std::to_string(idx[i]) + " is " + (surface.GetType() == GeomAbs_Cylinder ? "a cylinder with another axis" : "neither"));
+                    const gp_Pnt origin(ox, oy, oz);
+                    const std::string faceNo = std::to_string(idx[i]);
+                    if (surface.GetType() == GeomAbs_Cylinder) {
+                        if (!(std::abs(surface.Cylinder().Axis().Direction().Dot(pull)) >= 1.0 - kAxisParallelTolerance)) {
+                            failOp(fail, "java/lang/IllegalArgumentException", name + ": draft supports planar faces and cylindrical or conical faces whose axis is parallel to the pull direction (ADR-0112, ADR-0138); face " + faceNo + " is a cylinder with another axis");
+                            break;
+                        }
+                        curved = true;
+                        double lo, hi;
+                        g5bProjection(face, origin, pull, lo, hi);
+                        const double reach = std::max(std::abs(lo), std::abs(hi)) * std::tan(std::abs(angleDeg) * M_PI / 180.0);
+                        if (!(reach < surface.Cylinder().Radius() - kMinCylinderRadius)) {
+                            failOp(fail, "java/lang/IllegalArgumentException", name + ": draft would shrink cylinder face " + faceNo + " to a radius below 1e-3");
+                        }
+                    } else if (surface.GetType() == GeomAbs_Cone) {
+                        const gp_Cone cone = surface.Cone();
+                        if (!(std::abs(cone.Axis().Direction().Dot(pull)) >= 1.0 - kAxisParallelTolerance)) {
+                            failOp(fail, "java/lang/IllegalArgumentException", name + ": draft supports planar faces and cylindrical or conical faces whose axis is parallel to the pull direction (ADR-0112, ADR-0138); face " + faceNo + " is a cone with another axis");
+                            break;
+                        }
+                        double s = 1.0, rn = 0.0, tanOriginal = 0.0;
+                        if (!g5bConeDraftViolation(face, cone, origin, pull, angleDeg, s, rn, tanOriginal).empty()) {
+                            failOp(fail, "java/lang/IllegalArgumentException", name + ": draft would shrink cone face " + faceNo + " to a radius below 1e-3 or across its apex (ADR-0138)");
+                            break;
+                        }
+                        curved = true;
+                        anyCone = true;
+                        tangents[static_cast<size_t>(idx[i])] = tanOriginal + std::tan(std::abs(angleDeg) * M_PI / 180.0);
+                        expectedSemi[static_cast<size_t>(idx[i])] = -s * angleDeg * M_PI / 180.0;
+                    } else {
+                        failOp(fail, "java/lang/IllegalArgumentException", name + ": draft supports planar faces and cylindrical or conical faces whose axis is parallel to the pull direction (ADR-0112, ADR-0138); face " + faceNo + " is " + draftSurfaceKindName(surface.GetType()));
                         break;
-                    }
-                    curved = true;
-                    double lo, hi;
-                    g5bProjection(face, gp_Pnt(ox, oy, oz), pull, lo, hi);
-                    const double reach = std::max(std::abs(lo), std::abs(hi)) * std::tan(std::abs(angleDeg) * M_PI / 180.0);
-                    if (!(reach < surface.Cylinder().Radius() - kMinCylinderRadius)) {
-                        failOp(fail, "java/lang/IllegalArgumentException", name + ": draft would shrink cylinder face " + std::to_string(idx[i]) + " to a radius below 1e-3");
                     }
                 }
                 if (fail.cls == nullptr && curved) {
@@ -8764,7 +8858,7 @@ static jlong draftShapeImpl(
                         for (size_t k = 0; k < missing.size() && k < 16; ++k) list += (k ? ", " : "") + std::to_string(missing[k]);
                         failOp(fail, "java/lang/IllegalArgumentException", name + ": tangential neighbour faces must be drafted too: " + list);
                     } else {
-                        const std::string violation = g5bDraftClearance(allFaces, idx, gp_Pnt(ox, oy, oz), gp_Dir(nx / len, ny / len, nz / len), std::tan(std::abs(angleDeg) * M_PI / 180.0));
+                        const std::string violation = g5bDraftClearance(allFaces, idx, gp_Pnt(ox, oy, oz), gp_Dir(nx / len, ny / len, nz / len), tangents);
                         if (!violation.empty()) failOp(fail, "java/lang/IllegalArgumentException", name + ": " + violation);
                     }
                 }
@@ -8839,7 +8933,7 @@ static jlong draftShapeImpl(
                                                    BRepGProp::SurfaceProperties(allFaces(i + 1), area);
                                                    double flo, fhi;
                                                    g5bProjection(allFaces(i + 1), origin, pull, flo, fhi);
-                                                   bound += 2.0 * area.Mass() * std::max(std::abs(flo), std::abs(fhi)) * std::tan(std::abs(radians));
+                                                   bound += 2.0 * area.Mass() * std::max(std::abs(flo), std::abs(fhi)) * tangents[static_cast<size_t>(i)];
                                                }
                                                return bound;
                                            }())) {
@@ -8850,8 +8944,28 @@ static jlong draftShapeImpl(
                                     int expectShrink = 0;  // 1 shrink, -1 grow, 0 mixed
                                     if (lo >= -tol) expectShrink = angleDeg > 0 ? 1 : -1;
                                     else if (hi <= tol) expectShrink = angleDeg > 0 ? -1 : 1;
-                                    if ((expectShrink == 1 && !(v1 < v0)) || (expectShrink == -1 && !(v1 > v0))) {
+                                    if (!anyCone && ((expectShrink == 1 && !(v1 < v0)) || (expectShrink == -1 && !(v1 > v0)))) {
                                         failOp(fail, "java/lang/IllegalStateException", name + ": OCCT drafted the wrong way (volume change contradicts the angle sign)");
+                                    }
+                                    // ADR-0138: OCCT sets a drafted cone to the absolute angle, so the volume sign says nothing about it;
+                                    // check the semi-angle of the image of every drafted cone face instead (spike K1, K4, K8).
+                                    for (jint i : idx) {
+                                        if (fail.cls != nullptr || std::isnan(expectedSemi[static_cast<size_t>(i)])) continue;
+                                        bool ok = false;
+                                        try {
+                                            const TopoDS_Shape image = draft.ModifiedShape(allFaces(i + 1));
+                                            if (!image.IsNull() && image.ShapeType() == TopAbs_FACE) {
+                                                BRepAdaptor_Surface after(TopoDS::Face(image));
+                                                if (after.GetType() == GeomAbs_Cone) {
+                                                    const double dot = after.Cone().Axis().Direction().Dot(pull);
+                                                    const double semiPull = after.Cone().SemiAngle() * (dot >= 0 ? 1.0 : -1.0);
+                                                    ok = std::abs(dot) >= 1.0 - 1e-7 && std::abs(semiPull - expectedSemi[static_cast<size_t>(i)]) <= 1e-5;
+                                                }
+                                            }
+                                        } catch (const Standard_Failure&) {
+                                            ok = false;
+                                        }
+                                        if (!ok) failOp(fail, "java/lang/IllegalStateException", name + ": OCCT did not draft cone face " + std::to_string(i) + " to the requested angle (ADR-0138)");
                                     }
                                 }
                                 if (fail.cls == nullptr && outHistory != nullptr) {
@@ -8864,6 +8978,22 @@ static jlong draftShapeImpl(
                                         [](const TopoDS_Shape&) { return false; }, history);
                                     if (!encoded) {
                                         failOp(fail, "java/lang/IllegalArgumentException", name + ": edge history exceeds the size limit");
+                                    } else {
+                                        // ADR-0138 (spike H2-H4): ModifiedShape(face) is one-to-one too. The face section is optional:
+                                        // if it does not fit, it is cut off and the edge history stands alone.
+                                        const size_t edgeEnd = history.size();
+                                        bool faceOk = false;
+                                        try {
+                                            faceOk = appendOneToOneSection(
+                                                TopAbs_FACE, *shape, result,
+                                                [&](const TopoDS_Shape& face, const TopTools_IndexedMapOfShape& out, std::vector<jint>& images) {
+                                                    addResultFace(out, draft.ModifiedShape(face), images);
+                                                },
+                                                [](const TopoDS_Shape&) { return false; }, kMaxHistoryInts, history);
+                                        } catch (const Standard_Failure&) {
+                                            faceOk = false;
+                                        }
+                                        if (!faceOk) history.resize(edgeEnd);
                                     }
                                 }
                             }

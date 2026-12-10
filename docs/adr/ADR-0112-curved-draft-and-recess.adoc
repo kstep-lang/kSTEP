@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle G5b, v0.8.0). Completes two follow-ups of ADR-0040. All numbers come from
+Accepted, implemented (kSTEP Welle G5b, v0.8.0). *Cones: see ADR-0138 (wave L7), which accepts cones whose axis is parallel to the pull direction; this ADR's "not supported" for cones (DC7, C1) is superseded.* Completes two follow-ups of ADR-0040. All numbers come from
 `scripts/interop/spike_face_ops_history.cpp --g5b` (OCCT 7.9.3, macOS arm64; reproduce with
 `scripts/interop/verify-face-ops-naming.sh --spike-g5b`, one process per case, three identical runs, no crash of OCCT).
 Box = 40 x 30 x 20; cylinder = radius 10, height 20; pull direction +Z; neutral plane z = 0 unless stated.
@@ -96,7 +96,7 @@ needed (kSTEP does not persist feature histories).
 
 == Not in this wave
 
-Draft of cones, spheres and free-form faces, tilted cylinders, variable angles, recess of curved faces, recess that changes
+Draft of cones (ADR-0138), spheres and free-form faces, tilted cylinders, variable angles, recess of curved faces, recess that changes
 the topology, face names. Whether planar-only drafts can produce self-intersecting solids like DC4w is answered in ADR-0122 (Welle H2): no wrong result was
 found in 73 cases, the existing checks suffice. Thicken: no invalid solid either, but an offset that passes through the body gives
 a valid, probably unintended solid (open, see ADR-0122).

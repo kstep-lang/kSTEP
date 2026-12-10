@@ -1,0 +1,94 @@
+= ADR-0138: Draft of conical faces and face history through draft
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave L7, unreleased). Amends ADR-0112 (draft of cylinders; cones were refused), ADR-0134
+(face history through draft was open) and ADR-0135 ("still open: draft of non-planar faces (cones ...)"). The history
+format stays version 1 and there is no stored data to migrate.
+
+== Context
+
+`draft` accepted planar faces and cylinders whose axis is parallel to the pull direction (ADR-0112); a cone, a sphere or
+any other curved face was refused. The draft of a feature also recorded no face history, so a `GeneratedFaces` name could
+not be followed through it (ADR-0134, `supportsFaceHistory` was false for `DraftFeature`). This wave measures what
+`BRepOffsetAPI_DraftAngle` really does with cones and the other surface kinds, and what `ModifiedShape(face)` reports.
+
+== Spike (measured, OCCT 7.9.3, macOS arm64)
+
+`scripts/interop/spike_draft_curved.cpp` (`scripts/interop/verify-draft-curved.sh --spike`, one process per case, run
+three times with identical output). Pull +Z, neutral plane z = 0 unless noted. Volumes are exact (eps 1e-8).
+
+[cols="2,3,2",options="header"]
+|===
+| Case | Result | Note
+
+| K1 cone `makeCone(10, 5, 20)`, angle +-2, 5, 10, 20 | valid, both checkers pass, 3 faces, V equals the frustum with `r(z) = 10 - z tan(angle)` to 2e-16 (rel.) | *OCCT sets the cone to the ABSOLUTE angle*: the semi-angle against the pull direction becomes `-angle` (the original 14.04 degrees is gone), the radius on the neutral plane stays
+| K2 neutral plane z = 10 | valid, V = 3550.3228 = frustum `7.5 +- 10 tan 5` | radius on the neutral plane kept
+| K3 inverse cone `makeCone(5, 10, 20)`, +-5 | valid, V = frustum `5, 5 - 20 tan(angle)` | same rule
+| K4 box minus cone (countersink), +-5 | valid, one cone face, semi-angle `+angle` | a bore leans the other way: `r(z) = r_n + z tan(angle)`; a positive angle leaves a *narrower* hole at the top because the angle is absolute, so the volume sign rule of planes does not apply
+| K5 chamfered bore, cone and cylinder together | `BRepCheck` invalid | caught by the validity check
+| K6 the cone of K5 alone | `IsDone` false | refused by OCCT
+| K7 cone with its axis tilted by 10 degrees | `AddDone` false (status 1) | refused before OCCT
+| K8 angle 14 (about the original semi-angle), 20, -20, -40 | valid | no flattening or flipping problem: the new angle is absolute, `|angle| < 45`
+| K9 `makeCone(2, 30, 10)`: -40 / +40 | valid / `IsDone` false | +40 would run across the apex (negative radius)
+| K10 cone with an apex `makeCone(10, 0, 20)`, +-3 | *segmentation fault* | refused before OCCT, see the rules
+| K10 top radius 1 | valid | a radius above the limit is fine
+| K11 two countersinks, -10 | valid | the clearance rule (below) still applies
+| K12 / B1 B-spline (NurbsConvert) | `AddDone` false | refused
+| S1 sphere, S2 sphere cap | `AddDone` false | refused
+| T1 torus | `AddDone` false | refused
+| R1 cylinder with a tilted axis | `AddDone` false | refused (as DC3 of ADR-0112)
+| H2 cone, H3 cylinder, H4 chamfered bore with cone + cylinder | `ModifiedShape(face)` gives exactly one face per input face (3 / 3 / 8 faces), none lost, none claimed twice; 4 untouched faces of H4 are returned as the very same shape | `Modified(face)` is empty (as for edges, DG1)
+| P 100 conical holes (106 faces), 100 selected | valid, draft 69 ms | no extra cost problem
+|===
+
+== Decision
+
+=== D1. Allow-list
+
+Planar faces, cylinders with an axis parallel to the pull direction (unchanged) and *cones with an axis parallel to the
+pull direction* (`|axis . pull| >= 1 - 1e-9`). Everything else is refused *before OCCT* with an
+`IllegalArgumentException` of the form `draft supports planar faces and cylindrical or conical faces whose axis is
+parallel to the pull direction (ADR-0112, ADR-0138); face N is a sphere` (a torus, a free-form surface, a surface of
+revolution, an extrusion surface, an offset surface, another surface, a cylinder or a cone with another axis). A sphere no
+longer reaches the `AddDone` false path. The planar and the cylindrical path are unchanged.
+
+=== D2. Cone rule (native)
+
+* The new semi-angle against the pull direction is `-s * angle`, `s = +1` for an outer cone (face orientation FORWARD, right-handed cone), `s = -1` for a bore. The radius on the neutral plane `r_n` is kept, so the drafted radius at height `h` is `r_n - s h tan(angle)`.
+* *Both* the original radius and the drafted radius at the lowest and highest point of the face (bounding box projection) must be above 1e-3 (`kMinCylinderRadius`). This also refuses an apex inside the face, which crashes OCCT (K10); every comparison is written `!(x > limit)`, so a NaN is a refusal.
+* The angle limit `|angle| < 45` of ADR-0040 applies unchanged, which also bounds the new semi-angle: no separate cone-angle constant is needed.
+* The tangential-chain rule, the clearance rule (for a cone the largest movement is `h (tan|original semi-angle| + tan|angle|)`), `BRepAlgoAPI_Check` and the volume bound (same movement) apply as for cylinders; the volume bound uses the same per-face tangent.
+* The volume sign rule of ADR-0040 is *skipped* when a cone is drafted (the angle is absolute, K1/K4). Instead the image of every drafted cone face (`ModifiedShape`) must be a cone with the expected semi-angle (tolerance 1e-5 rad) and an axis parallel to the pull direction; otherwise the draft is refused (`KSTEP-S-003`, "OCCT did not draft cone face N to the requested angle"). A wrong convex/concave classification therefore fails closed.
+
+=== D3. Face history through draft
+
+`draftWithHistory` appends the face section to the edge section: `ModifiedShape(face)`, one image or none; a face without a
+unique image is LOST, two faces that claim the same image are both LOST; the face section is optional and cut off (edge
+history alone) when it does not fit `kMaxHistoryInts`. `TrackingPlan.supportsFaceHistory` returns true for
+`DraftFeature`; `ThickenFeature` and `RecessFeature` stay false ("thicken and recess record no face history"). There is no
+new JNI entry point; the encoder `encodeOneToOneHistory` is now `appendOneToOneSection` with the element type as a
+parameter and gives the same bytes as before for edges (thicken and recess are unchanged).
+
+=== D4. No `FaceKind` extension
+
+As in ADR-0135 the Kotlin `FaceKind` stays `PLANE`, `CYLINDER`, `OTHER`; a new value would break exhaustive `when`s in client
+code. `OcctKernel.requireDraftOperand` lets `OTHER` pass and the native side decides.
+
+== Source and format compatibility
+
+* No new subtype, no new enum value; only inputs that were refused are accepted now (cones). Planar and cylindrical results are byte-identical (checked with `scripts/interop/verify-draft-curved.sh --baseline`).
+* *Backwards:* a history that drafts a cone, or that follows a `GeneratedFaces` name through a draft, can not be rebuilt by v0.8.0 (it fails closed with the old message).
+* The message for a sphere changes from the ADR-0112 text to the ADR-0138 text.
+* No new error codes: `IllegalArgumentException` before OCCT, `OcctGeometryException` (`KSTEP-S-003`) after.
+
+== Verification
+
+* `OcctDraftConicalFeatureTest`, `OcctDraftFaceNamingTest`, the adapted `OcctDraftCurvedFeatureTest`, `GeneratedFacesPlanningTest`; example script `export-generated-faces-draft-shell.kstep.kts` (draft, then a shell through the drafted face name) in `OcctGeneratedFaceScriptTest`.
+* macOS arm64 with OCCT 7.9.3. Linux only after the CI run.
+
+== Not covered
+
+* Sphere, torus, free-form, revolution, extrusion and offset surfaces; cylinders and cones with a tilted axis; a draft with a variable angle; a cone built by `revolve` is only drafted if OCCT types it as a cone.
+* Face history through thicken and recess (thicken and recess still record edges only).

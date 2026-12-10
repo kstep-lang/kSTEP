@@ -313,5 +313,6 @@ val shell = ShellFeature(0, GeneratedFaces(0, SketchSources.edges("p0" to "p1"),
 ----
 
 `expected` is the number of faces the name must resolve to (a boolean can split a face); a mismatch is a `KSTEP-S-011`
-failure that lists the matched faces and the candidates. A pocket needs exactly one face. Loft faces and a path through draft,
-thicken, recess or the outward shell are refused (no face history), never guessed.
+failure that lists the matched faces and the candidates. A pocket needs exactly one face. Loft faces and a path through
+thicken, recess or the outward shell are refused (no face history), never guessed; a draft records one-to-one face history
+(ADR-0138), so a name set before it is followed through it (`export-generated-faces-draft-shell.kstep.kts`).

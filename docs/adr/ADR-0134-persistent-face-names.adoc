@@ -29,7 +29,7 @@ top of the plate" after the plate was widened, translated or had a fillet added.
 . *Tracking.* `TrackingPlanner` follows faces through translate, mirror, scale, boolean, hole, fillet, chamfer and the inward
   shell with the same maps as for edges (`EdgeFate` is reused). A face that was split has several images; `expected` must match
   the count, otherwise the failure lists matched faces and candidates. A pocket needs exactly one face.
-. *Fail closed.* Multi-body sweeps (`remapped()` drops face data), loft, draft, thicken, recess and the outward shell record no
+. *Fail closed.* Multi-body sweeps (`remapped()` drops face data), loft, thicken, recess and the outward shell (draft since ADR-0138) record no
   face history; a path through them is refused with a message, never guessed. Fillet and chamfer report `IsDeleted` unreliably, so
   a face missing from their history is `Lost`, not `Deleted`.
 . *Errors.* `FaceNamingException` (code `KSTEP-S-011`) with the unresolved sources, matched faces and a candidate list of
@@ -49,6 +49,6 @@ planning/decoder/codec tests, `OcctGeneratedFaceNamingTest`, `OcctGeneratedFaceS
 == Not covered
 
 * Loft faces and pipe-specific joint faces (open; the loft bridge records no face data).
-* Face history through draft, thicken, recess and the outward shell.
+* Face history through thicken, recess and the outward shell (draft: see ADR-0138, wave L7).
 * Vertex-based face naming, multi-body sweeps, spatial paths.
 * Verified on macOS arm64 with OCCT 7.9.3; Linux and OCCT 7.9.2 only after the CI run.

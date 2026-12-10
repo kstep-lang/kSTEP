@@ -158,15 +158,22 @@ class GeneratedFacesPlanningTest :
             )
         }
 
-        "a path through draft, thicken, recess or an outward shell has no face history and is refused" {
+        "a path through thicken, recess or an outward shell has no face history; a draft has (ADR-0138)" {
             val neutral = NeutralPlane(Point3(0.0, 0.0, 0.0), Direction3.Z)
             val top =
                 dev.kstep.geometry.feature
                     .SelectFaces(Faces.atMax(Direction3.Z))
             val ge = GeneratedFaces(0, edge, GeneratedRole.END)
-            reject(listOf(extrude, DraftFeature(0, top, 5.0, neutral), shell(ge, 1)), "record no face history")
-            reject(listOf(extrude, ThickenFeature(0, top, 1.0), shell(ge, 1)), "record no face history")
-            reject(listOf(extrude, RecessFeature(0, top, 1.0), shell(ge, 1)), "record no face history")
+            // ADR-0138: the native draft records one-to-one face fates, so a path through a draft is planned
+            accept(listOf(extrude, DraftFeature(0, top, 5.0, neutral), shell(ge, 1)))
+            reject(
+                listOf(extrude, ThickenFeature(0, top, 1.0), shell(ge, 1)),
+                "thicken and recess record no face history",
+            )
+            reject(
+                listOf(extrude, RecessFeature(0, top, 1.0), shell(ge, 1)),
+                "thicken and recess record no face history",
+            )
             reject(
                 listOf(extrude, ShellFeature(0, top, 1.0, ShellDirection.OUTWARD), shell(ge, 1)),
                 "OUTWARD",
