@@ -284,6 +284,52 @@ internal fun classifyPocketWall(
 }
 
 /**
+ * The analytic surface of a pocket on a convex cylindrical, conical or spherical face (ADR-0135): [axisOrigin] is a
+ * point of the cylinder axis, the cone apex or the sphere centre; [axis] the axis direction (unused for a sphere).
+ */
+internal class PocketSurface(
+    val kind: PocketSurfaceKind,
+    val axisOrigin: Point3,
+    val axis: Direction3,
+    val radius: Double,
+    val semiAngle: Double,
+) {
+    /** Distance of [p] from the surface (for a cone: along the surface normal). */
+    fun distance(p: Point3): Double {
+        val rx = p.x - axisOrigin.x
+        val ry = p.y - axisOrigin.y
+        val rz = p.z - axisOrigin.z
+        if (kind == PocketSurfaceKind.SPHERE) return abs(sqrt(rx * rx + ry * ry + rz * rz) - radius)
+        val a = axis.unit()
+        val h = rx * a.x + ry * a.y + rz * a.z
+        val px = rx - a.x * h
+        val py = ry - a.y * h
+        val pz = rz - a.z * h
+        val rho = sqrt(px * px + py * py + pz * pz)
+        return when (kind) {
+            PocketSurfaceKind.CYLINDER -> abs(rho - radius)
+            PocketSurfaceKind.CONE -> abs(rho - abs(h) * abs(kotlin.math.tan(semiAngle))) * kotlin.math.cos(semiAngle)
+            else -> error("a pocket surface is a cylinder, cone or sphere, not $kind")
+        }
+    }
+}
+
+/**
+ * Splits the [section] edges of one pocket wall on a curved face (ADR-0135) into (entry, rest) edge indices. Entry edges
+ * lie (start, mid and end) within [tol] of [surface]; the rest is the floor edge. Like [classifyPocketWall], three
+ * sample points are enough: the entry curve of a wall plane with a quadric is exact to the tolerance of the Boolean
+ * (measured 2e-7 at most, ADR-0135).
+ */
+internal fun classifyCurvedPocketWall(
+    section: List<EdgeInfo>,
+    surface: PocketSurface,
+    tol: Double,
+): Pair<List<Int>, List<Int>> {
+    val (entry, rest) = section.partition { e -> listOf(e.start, e.mid, e.end).all { surface.distance(it) <= tol } }
+    return entry.map { it.index } to rest.map { it.index }
+}
+
+/**
  * The edges of one wall of an OPEN pocket (ADR-0111): the indices of the [section] edges that lie (start, mid and end)
  * within [tol] of the plane of the pocketed face. The other edges (on the opened side faces, or the far rim) may vary
  * in depth.
@@ -312,6 +358,7 @@ internal fun pocketRoles(
     through: Boolean,
     open: Boolean,
     tol: Double,
+    surface: PocketSurface? = null,
 ): Pair<Map<GeneratedRole, List<Int>>, Map<GeneratedRole, EdgeNamingException>> {
     val section = java.util.TreeSet<Int>()
     val floor = java.util.TreeSet<Int>()
@@ -365,6 +412,29 @@ internal fun pocketRoles(
     }
     var entry = emptyList<Int>()
     var exit = emptyList<Int>()
+    if (surface != null) {
+        // A pocket on a curved face is always blind and inside (ADR-0135): the entry is the one wall edge on the face.
+        entry = classifyCurvedPocketWall(all.map { edgeInfos[it] }, surface, tol).first
+        if (entry.size != 1) {
+            errors[GeneratedRole.RIM_ENTRY] =
+                problem(
+                    "expected exactly one edge on the pocketed ${surface.kind.name.lowercase()} face, got $entry " +
+                        "(a wall across the seam or meeting other faces has several); use SECTION",
+                    all,
+                )
+        }
+        val floorEdges = floor.toList()
+        if (floorEdges.size != 1) {
+            errors[GeneratedRole.FLOOR] = problem("expected exactly one floor edge, got $floorEdges", floorEdges)
+        }
+        errors[GeneratedRole.RIM_EXIT] = problem("a blind pocket has no exit", all)
+        return linkedMapOf(
+            GeneratedRole.SECTION to all,
+            GeneratedRole.RIM_ENTRY to entry,
+            GeneratedRole.RIM_EXIT to emptyList<Int>(),
+            GeneratedRole.FLOOR to floorEdges,
+        ) to errors
+    }
     try {
         val split = classifyPocketWall(all.map { edgeInfos[it] }, planeOrigin, normal, tol)
         entry = split.first

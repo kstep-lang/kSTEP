@@ -296,6 +296,8 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   ADR-0112; still open: draft of cones and free-form faces, recess of curved faces or with topology changes.
   **(Welle G3, done)** Pocket wall and corner names, edge tracking through draft and thicken -- see ADR-0109; open:
   face names and names for the edges of drafted or offset faces.
+  **(Welle L4b, done, unreleased)** Pockets on convex cylindrical, conical and spherical faces, blind and inside, with the pocket names -- see
+  ADR-0135; open: through/open pockets on curved faces, concave faces, draft of non-planar faces, negative thickening.
   **(Geometrie Welle 6, pulled forward, done)**
   `kstep-constraints` now exists: a PlaneGCS 2D geometric constraint-solver
   bridge, initially solving point systems under distance constraints — see

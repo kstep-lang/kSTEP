@@ -59,6 +59,8 @@
 #include <TopTools_ListIteratorOfListOfShape.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Cylinder.hxx>
+#include <gp_Cone.hxx>
+#include <gp_Sphere.hxx>
 #include <gp_Lin.hxx>
 #include <gp_Pln.hxx>
 #include <BRepAlgoAPI_BooleanOperation.hxx>
@@ -82,6 +84,8 @@
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <Geom_Circle.hxx>
 #include <BRepClass_FaceClassifier.hxx>
+#include <BRepIntCurveSurface_Inter.hxx>
+#include <BRepLProp_SLProps.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
 #include <Geom_Curve.hxx>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
@@ -7631,6 +7635,99 @@ static bool q2PlanarFrame(const TopoDS_Face& face, Q2Frame& out) {
     return true;
 }
 
+// Welle L4b (ADR-0135): pockets on convex cylindrical / conical / spherical faces. Allow-list of surface kinds; every
+// other kind is refused, never cut silently. Measured on OCCT 7.9.3 (scripts/interop/spike_curved_pocket.cpp).
+constexpr int kQ2Plane = 0;
+constexpr int kQ2Cylinder = 1;
+constexpr int kQ2Cone = 2;
+constexpr int kQ2Sphere = 3;
+constexpr int kMaxCurvedPocketProfilePoints = 64;  // DoS bound, as for open pockets
+constexpr double kMinCurvedFloorClearance = 1e-3;  // the depth must exceed the deepest sag by this much (mirrors the Kotlin constant)
+
+struct Q2Surface {
+    int kind = kQ2Plane;
+    gp_Pnt axisLoc;  // cylinder: a point of the axis, cone: the apex, sphere: the centre
+    gp_Dir axisDir{0, 0, 1};
+    double radius = 0.0;
+    double semiAngle = 0.0;
+};
+
+/**
+ * The pocket frame of a planar face (q2PlanarFrame, unchanged) or of a convex cylindrical / conical / spherical face:
+ * origin = the point of the face at the middle of its UV bounds (which lies opposite the seam of a closed face), n = the
+ * outward normal there, U / V from the ADR-0040 rule in the tangent plane. False with a reason otherwise. The Kotlin side
+ * reads this very frame through nativePocketFrame, so naming and cutting cannot disagree.
+ */
+static bool q2FaceFrame(const TopoDS_Face& face, Q2Frame& out, Q2Surface& surface, std::string& why) {
+    BRepAdaptor_Surface surf(face);
+    const GeomAbs_SurfaceType type = surf.GetType();
+    if (type == GeomAbs_Plane) {
+        surface = Q2Surface();
+        if (!q2PlanarFrame(face, out)) {
+            why = "must be planar";
+            return false;
+        }
+        return true;
+    }
+    if (type != GeomAbs_Cylinder && type != GeomAbs_Cone && type != GeomAbs_Sphere) {
+        const char* kind = type == GeomAbs_Torus ? "toroidal"
+                           : (type == GeomAbs_BSplineSurface || type == GeomAbs_BezierSurface) ? "free-form"
+                           : "non-elementary";
+        why = std::string("a pocket on a ") + kind +
+              " face is not supported; supported: planar, convex cylindrical/conical/spherical faces (ADR-0135)";
+        return false;
+    }
+    double u0, u1, v0, v1;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    if (!std::isfinite(u0) || !std::isfinite(u1) || !std::isfinite(v0) || !std::isfinite(v1)) {
+        why = "has unbounded parameter ranges (ADR-0135)";
+        return false;
+    }
+    const double um = 0.5 * (u0 + u1), vm = 0.5 * (v0 + v1);
+    const gp_Pnt p = surf.Value(um, vm);
+    BRepClass_FaceClassifier inside(face, p, 1e-7);
+    if (inside.State() != TopAbs_IN) {
+        why = "has no reference point inside the face (ADR-0135)";
+        return false;
+    }
+    BRepLProp_SLProps props(surf, um, vm, 1, 1e-9);
+    if (!props.IsNormalDefined()) {
+        why = "has no defined normal at its reference point (ADR-0135)";
+        return false;
+    }
+    gp_Dir n = props.Normal();
+    if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+    Q2Surface s;
+    if (type == GeomAbs_Cylinder) {
+        const gp_Cylinder c = surf.Cylinder();
+        s.kind = kQ2Cylinder; s.axisLoc = c.Location(); s.axisDir = c.Axis().Direction(); s.radius = c.Radius();
+    } else if (type == GeomAbs_Cone) {
+        const gp_Cone c = surf.Cone();
+        s.kind = kQ2Cone; s.axisLoc = c.Apex(); s.axisDir = c.Axis().Direction(); s.semiAngle = c.SemiAngle(); s.radius = c.RefRadius();
+    } else {
+        const gp_Sphere sp = surf.Sphere();
+        s.kind = kQ2Sphere; s.axisLoc = sp.Location(); s.radius = sp.Radius();
+    }
+    const gp_Vec r(s.axisLoc, p);
+    const gp_Vec radial = s.kind == kQ2Sphere ? r : r - gp_Vec(s.axisDir) * r.Dot(gp_Vec(s.axisDir));
+    if (!(radial.Dot(gp_Vec(n)) > 1e-9)) {
+        why = "is concave (or has no outward curvature at its reference point); concave faces are not supported (ADR-0135)";
+        return false;
+    }
+    if (s.kind == kQ2Cone && std::abs(r.Dot(gp_Vec(s.axisDir))) < 1e3 * kMinDimension) {
+        why = "has its reference point at the cone apex (ADR-0135)";
+        return false;
+    }
+    gp_Vec x(1, 0, 0);
+    if (std::abs(n.Dot(gp_Dir(1, 0, 0))) > 1.0 - 1e-9) x = gp_Vec(0, 1, 0);
+    const gp_Vec u = x - gp_Vec(n) * x.Dot(gp_Vec(n));
+    const gp_Dir ud(u);
+    const gp_Dir vd(gp_Vec(n).Crossed(gp_Vec(ud)));
+    out = {p, n, ud, vd};
+    surface = s;
+    return true;
+}
+
 static gp_Pnt q2At(const Q2Frame& f, double u, double v, double w) {
     return gp_Pnt(f.o.XYZ() + f.u.XYZ() * u + f.v.XYZ() * v + f.n.XYZ() * w);
 }
@@ -7868,6 +7965,94 @@ static void q2CheckOutsideCutsAir(
     }
 }
 
+/**
+ * Welle L4b (ADR-0135), inside rule of a pocket on a curved face. Every start point (the profile samples at w = margin)
+ * is shot along -n at the whole body: the FIRST hit must lie on the target face and be strictly inside it (state IN).
+ * ON, another face, or no hit is "must lie completely inside". The deepest hit gives the sag (the depth of the face below
+ * the tangent plane); the blind depth must exceed it everywhere under the profile.
+ */
+static void q2CheckCurvedInside(
+    const TopoDS_Shape& body, const TopoDS_Face& target, const Q2Frame& f, const std::vector<gp_Pnt>& starts, double margin,
+    double depth, const std::string& name, int faceIndex, OpFailure& fail) {
+    const gp_Dir down(gp_Vec(f.n).Reversed());
+    double maxSag = 0.0;
+    for (const gp_Pnt& start : starts) {
+        BRepIntCurveSurface_Inter inter;
+        inter.Init(body, gp_Lin(start, down), 1e-9);
+        double best = 1e300;
+        TopoDS_Face hitFace;
+        TopAbs_State hitState = TopAbs_UNKNOWN;
+        for (; inter.More(); inter.Next()) {
+            if (inter.W() > -1e-9 && inter.W() < best) {
+                best = inter.W();
+                hitFace = inter.Face();
+                hitState = inter.State();
+            }
+        }
+        if (best > 1e299 || !hitFace.IsSame(target) || hitState != TopAbs_IN) {
+            failOp(fail, "java/lang/IllegalArgumentException", name + ": the profile must lie completely inside face " + std::to_string(faceIndex) + " (a point of the contour is on or beyond its boundary)");
+            return;
+        }
+        maxSag = std::max(maxSag, best - margin);
+    }
+    if (!(depth - maxSag >= kMinCurvedFloorClearance)) {
+        failOp(fail, "java/lang/IllegalArgumentException", name + ": depth " + std::to_string(depth) + " does not reach below the face everywhere under the profile (needs more than " + std::to_string(maxSag) + ")");
+    }
+}
+
+/**
+ * Welle L4b (ADR-0135), checks of the built tool against the curved face: the tool's side faces must keep clear of every
+ * rim edge of the face (the inside rule only samples the contour), the profile start must be in air, and the flat floor
+ * must lie in material over the whole profile. Edges are tested only when their bounding box meets the tool's.
+ */
+static bool q2CheckCurvedTool(
+    const TopoDS_Shape& prismShape, const TopoDS_Shape& baseFace, const TopoDS_Shape& lastFace, const TopoDS_Face& toolFace,
+    const TopoDS_Face& floorFace, const TopoDS_Face& target, const TopoDS_Shape& body, double margin, double depth,
+    const std::string& name, int faceIndex, OpFailure& fail) {
+    const char* iae = "java/lang/IllegalArgumentException";
+    TopoDS_Compound sides;
+    BRep_Builder builder;
+    builder.MakeCompound(sides);
+    for (TopExp_Explorer e(prismShape, TopAbs_FACE); e.More(); e.Next()) {
+        if (!e.Current().IsSame(baseFace) && !e.Current().IsSame(lastFace)) builder.Add(sides, e.Current());
+    }
+    Bnd_Box toolBox;
+    BRepBndLib::Add(sides, toolBox);
+    toolBox.Enlarge(1e-6);
+    TopTools_IndexedMapOfShape rimEdges;
+    TopExp::MapShapes(target, TopAbs_EDGE, rimEdges);
+    if (rimEdges.Extent() > kMaxOpenPocketBoundaryEdges) {
+        failOp(fail, iae, name + ": face " + std::to_string(faceIndex) + " has more than " + std::to_string(kMaxOpenPocketBoundaryEdges) + " boundary edges");
+        return false;
+    }
+    for (int i = 1; i <= rimEdges.Extent(); ++i) {
+        const TopoDS_Edge edge = TopoDS::Edge(rimEdges(i));
+        if (BRep_Tool::Degenerated(edge)) continue;
+        Bnd_Box eb;
+        BRepBndLib::Add(edge, eb);
+        if (eb.IsOut(toolBox)) continue;
+        BRepExtrema_DistShapeShape dist(sides, edge);
+        if (!dist.IsDone() || dist.Value() < kMinDimension) {
+            failOp(fail, iae, name + ": the profile must lie completely inside face " + std::to_string(faceIndex) + " (the pocket wall touches its boundary)");
+            return false;
+        }
+    }
+    BRepExtrema_DistShapeShape air(toolFace, body);
+    if (!air.IsDone() || air.Value() < margin / 2.0) {
+        failOp(fail, iae, name + ": there is material above face " + std::to_string(faceIndex) + " under the profile; the pocket must start on the face");
+        return false;
+    }
+    BRepAlgoAPI_Common floor(floorFace, body);
+    GProp_GProps floorProps, wholeProps;
+    if (floor.IsDone()) BRepGProp::SurfaceProperties(floor.Shape(), floorProps);
+    BRepGProp::SurfaceProperties(floorFace, wholeProps);
+    if (!floor.IsDone() || std::abs(floorProps.Mass() - wholeProps.Mass()) > 1e-6 * wholeProps.Mass() + 1e-12) {
+        failOp(fail, iae, name + ": blind depth " + std::to_string(depth) + " reaches through the material under the profile; use through = true");
+        return false;
+    }
+    return true;
+}
+
 static jlong pocketShapeImpl(
     JNIEnv* env, jlong handle, jint faceIndex, jdoubleArray profileUv, jdouble circleDiameter, jdouble circleU,
     jdouble circleV, jdouble depth, jint mode, const char* fn, jobjectArray outHistory,
@@ -7975,15 +8160,22 @@ static jlong pocketShapeImpl(
                 TopTools_IndexedMapOfShape faces;
                 TopExp::MapShapes(*shape, TopAbs_FACE, faces);
                 Q2Frame frame;
+                Q2Surface surface;
+                std::string why;
                 if (solids != 1 || countShells(*shape) != 1) {
                     failOp(fail, "java/lang/IllegalArgumentException", name + ": needs exactly one solid with one shell");
                 } else if (faces.Extent() > kMaxPocketInputFaces) {
                     failOp(fail, "java/lang/IllegalArgumentException", name + ": shape has " + std::to_string(faces.Extent()) + " faces, more than " + std::to_string(kMaxPocketInputFaces));
                 } else if (faceIndex >= faces.Extent()) {
                     failOp(fail, "java/lang/IllegalArgumentException", name + ": face index " + std::to_string(faceIndex) + " is out of range 0.." + std::to_string(faces.Extent() - 1));
-                } else if (!q2PlanarFrame(TopoDS::Face(faces(faceIndex + 1)), frame)) {
-                    failOp(fail, "java/lang/IllegalArgumentException", name + ": face " + std::to_string(faceIndex) + " must be planar");
+                } else if (!q2FaceFrame(TopoDS::Face(faces(faceIndex + 1)), frame, surface, why)) {
+                    failOp(fail, "java/lang/IllegalArgumentException", name + ": face " + std::to_string(faceIndex) + " " + why);
+                } else if (surface.kind != kQ2Plane && (through || open)) {
+                    failOp(fail, "java/lang/IllegalArgumentException", name + ": a pocket on a curved face must be blind and inside the face (ADR-0135)");
+                } else if (surface.kind != kQ2Plane && !circle && uv.size() / 2 > static_cast<size_t>(kMaxCurvedPocketProfilePoints)) {
+                    failOp(fail, "java/lang/IllegalArgumentException", name + ": a pocket on a curved face takes at most " + std::to_string(kMaxCurvedPocketProfilePoints) + " profile points (ADR-0135)");
                 }
+                const bool curved = surface.kind != kQ2Plane;
                 Bnd_Box box;
                 double extent = 0.0, margin = 0.0;
                 if (fail.cls == nullptr) {
@@ -8060,7 +8252,24 @@ static jlong pocketShapeImpl(
                         const double profileArea = profProps.Mass();
                         // The area the pocket removes per unit depth: the whole profile, or its part on the face.
                         double commonArea = profileArea;
-                        if (open) {
+                        if (curved) {
+                            std::vector<gp_Pnt> starts;
+                            if (circle) {
+                                starts.push_back(q2At(frame, circleU, circleV, margin));
+                                for (int k = 0; k < kPocketCircleSamples; ++k) {
+                                    const double a = 2.0 * M_PI * k / kPocketCircleSamples;
+                                    starts.push_back(q2At(frame, circleU + circleDiameter / 2.0 * std::cos(a), circleV + circleDiameter / 2.0 * std::sin(a), margin));
+                                }
+                            } else {
+                                const size_t pn = uv.size() / 2;
+                                for (size_t i = 0; i < pn; ++i) {
+                                    const size_t j = (i + 1) % pn;
+                                    starts.push_back(q2At(frame, uv[2 * i], uv[2 * i + 1], margin));
+                                    starts.push_back(q2At(frame, (uv[2 * i] + uv[2 * j]) / 2.0, (uv[2 * i + 1] + uv[2 * j + 1]) / 2.0, margin));
+                                }
+                            }
+                            q2CheckCurvedInside(*shape, target, frame, starts, margin, depth, name, faceIndex, fail);
+                        } else if (open) {
                             q2CheckOpenProfile(probe, target, profileArea, name, faceIndex, commonArea, fail);
                             if (fail.cls == nullptr) {
                                 q2CheckOutsideCutsAir(
@@ -8118,6 +8327,15 @@ static jlong pocketShapeImpl(
                             prism.Build();
                             if (!prism.IsDone()) {
                                 failOp(fail, "java/lang/IllegalStateException", name + ": could not build the pocket tool");
+                            } else if (curved && [&]() {
+                                           TopoDS_Face floorFace;
+                                           if (!buildProfileFace(-depth, floorFace)) {
+                                               failOp(fail, "java/lang/IllegalStateException", name + ": could not build the pocket floor profile");
+                                               return true;
+                                           }
+                                           return !q2CheckCurvedTool(prism.Shape(), prism.FirstShape(), prism.LastShape(), toolFace, floorFace, target, *shape, margin, depth, name, faceIndex, fail);
+                                       }()) {
+                                // the failure is recorded in `fail`
                             } else {
                                 BRepAlgoAPI_Cut cut(*shape, prism.Shape());
                                 if (!cut.IsDone()) {
@@ -8136,10 +8354,18 @@ static jlong pocketShapeImpl(
                                         const SolidCheckResult chk = runSolidChecks(result);
                                         GProp_GProps after;
                                         BRepGProp::VolumeProperties(result, after);
-                                        const double removed = v0 - after.Mass();
+                                        double removed = v0 - after.Mass();
+                                        if (curved) {
+                                            // The default integration is too coarse for a curved cut (0.25 % off); the exact volume of the
+                                            // small intersection tool x body is cheap, that of the whole result is not (ADR-0135).
+                                            BRepAlgoAPI_Common removedPart(*shape, prism.Shape());
+                                            GProp_GProps rp;
+                                            if (removedPart.IsDone()) BRepGProp::VolumeProperties(removedPart.Shape(), rp, 1e-8, false, false);
+                                            removed = removedPart.IsDone() ? rp.Mass() : 0.0;
+                                        }
                                         if (!chk.valid || !chk.positiveVolume) {
                                             failOp(fail, "java/lang/IllegalStateException", name + ": the result failed OCCT's own validity check");
-                                        } else if (!through && removed < commonArea * depth * (1.0 - 1e-6) - 1e-6) {
+                                        } else if (!through && !curved && removed < commonArea * depth * (1.0 - 1e-6) - 1e-6) {
                                             // Inside solid material the removed volume is exactly area * depth; less means the
                                             // prism left the body (the material under the profile is thinner than the depth).
                                             failOp(fail, "java/lang/IllegalArgumentException", name + ": blind depth " + std::to_string(depth) + " reaches through the material under the profile; use through = true");
@@ -8194,6 +8420,75 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativePocketShapeTracked(
     jdouble circleU, jdouble circleV, jdouble depth, jint mode, jobjectArray outHistory) {
     if (!checkHistoryHolder(env, outHistory, "nativePocketShapeTracked")) return 0;
     return pocketShapeImpl(env, handle, faceIndex, profileUv, circleDiameter, circleU, circleV, depth, mode, "nativePocketShapeTracked", outHistory);
+}
+
+/**
+ * Welle L4b (ADR-0135): the pocket frame of a face, from the very function the pocket cut uses (q2FaceFrame). Returns the
+ * surface kind (0 plane, 1 cylinder, 2 cone, 3 sphere); out[0..19] = origin, n, u, v, axis point, axis direction, radius,
+ * semi-angle. Refused faces throw IllegalArgumentException with the reason.
+ */
+JNIEXPORT jint JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativePocketFrame(JNIEnv* env, jobject /*self*/, jlong handle, jint faceIndex, jdoubleArray out) {
+    const std::string name = "nativePocketFrame";
+    if (out == nullptr || env->GetArrayLength(out) != 20) {
+        throwJava(env, "java/lang/IllegalArgumentException", name + ": the output array must have exactly 20 elements");
+        return 0;
+    }
+    if (faceIndex < 0) {
+        throwJava(env, "java/lang/IllegalArgumentException", name + ": face index must not be negative, got " + std::to_string(faceIndex));
+        return 0;
+    }
+    try {
+        OpFailure fail;
+        bool unknownHandle = false;
+        double data[20] = {0};
+        int kind = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            TopoDS_Shape* shape = findShapeLocked(handle);
+            if (shape == nullptr) {
+                unknownHandle = true;
+            } else {
+                TopTools_IndexedMapOfShape faces;
+                TopExp::MapShapes(*shape, TopAbs_FACE, faces);
+                Q2Frame frame;
+                Q2Surface surface;
+                std::string why;
+                if (faceIndex >= faces.Extent()) {
+                    failOp(fail, "java/lang/IllegalArgumentException", name + ": face index " + std::to_string(faceIndex) + " is out of range 0.." + std::to_string(faces.Extent() - 1));
+                } else if (!q2FaceFrame(TopoDS::Face(faces(faceIndex + 1)), frame, surface, why)) {
+                    failOp(fail, "java/lang/IllegalArgumentException", name + ": face " + std::to_string(faceIndex) + " " + why);
+                } else {
+                    kind = surface.kind;
+                    const gp_XYZ vals[6] = {frame.o.XYZ(), frame.n.XYZ(), frame.u.XYZ(), frame.v.XYZ(), surface.axisLoc.XYZ(), surface.axisDir.XYZ()};
+                    for (int i = 0; i < 6; ++i) {
+                        data[3 * i] = vals[i].X();
+                        data[3 * i + 1] = vals[i].Y();
+                        data[3 * i + 2] = vals[i].Z();
+                    }
+                    data[18] = surface.radius;
+                    data[19] = surface.semiAngle;
+                }
+            }
+        }
+        if (unknownHandle) {
+            throwUnknownHandle(env, handle);
+            return 0;
+        }
+        if (fail.cls != nullptr) {
+            throwJava(env, fail.cls, fail.msg);
+            return 0;
+        }
+        env->SetDoubleArrayRegion(out, 0, 20, data);
+        return kind;
+    } catch (const Standard_Failure& e) {
+        throwJava(env, "java/lang/IllegalStateException", name + ": OCCT error: " + e.GetMessageString());
+    } catch (const std::exception& e) {
+        throwJava(env, "java/lang/IllegalStateException", name + ": native error: " + e.what());
+    } catch (...) {
+        throwJava(env, "java/lang/IllegalStateException", name + ": unknown native error");
+    }
+    return 0;
 }
 
 JNIEXPORT jlong JNICALL

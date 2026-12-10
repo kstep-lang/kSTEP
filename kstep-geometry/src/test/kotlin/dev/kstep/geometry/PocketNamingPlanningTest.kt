@@ -19,6 +19,7 @@ import dev.kstep.geometry.select.Faces
 import dev.kstep.geometry.select.Point3
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -219,5 +220,84 @@ class PocketNamingPlanningTest :
             errorsOf(listOf(entry, second))[GeneratedRole.RIM_ENTRY]!!.message!! shouldContain "exactly one"
             errorsOf(listOf(upright))[GeneratedRole.RIM_ENTRY]!!.message!! shouldContain "exactly one"
             errorsOf(emptyList())[GeneratedRole.SECTION]!!.message!! shouldContain "does not meet"
+        }
+        // Welle L4b (ADR-0135): wall classification on a curved face, without OCCT.
+        val cylinder = PocketSurface(PocketSurfaceKind.CYLINDER, Point3(0.0, 0.0, 0.0), Direction3.Z, 10.0, 0.0)
+        val sphere = PocketSurface(PocketSurfaceKind.SPHERE, Point3(0.0, 0.0, 0.0), Direction3.Z, 15.0, 0.0)
+        // a cone with its apex at z = -60 opening towards +z: radius 0.2 |z + 60|
+        val cone =
+            PocketSurface(PocketSurfaceKind.CONE, Point3(0.0, 0.0, -60.0), Direction3.Z, 12.0, kotlin.math.atan(0.2))
+
+        fun onCylinder(index: Int) = line(index, Point3(-10.0, 0.0, 16.0), Point3(-10.0, 0.0, 24.0))
+
+        "classifyCurvedPocketWall: the distance from the surface of a cylinder, a cone and a sphere" {
+            cylinder.distance(Point3(-10.0, 0.0, 5.0)) shouldBe (0.0 plusOrMinus 1e-12)
+            cylinder.distance(Point3(-7.0, 0.0, 5.0)) shouldBe (3.0 plusOrMinus 1e-12)
+            sphere.distance(Point3(0.0, 0.0, 15.0)) shouldBe (0.0 plusOrMinus 1e-12)
+            sphere.distance(Point3(0.0, 0.0, 12.0)) shouldBe (3.0 plusOrMinus 1e-12)
+            // at z = 15 the radius is 0.2 * 75 = 15
+            cone.distance(Point3(15.0, 0.0, 15.0)) shouldBe (0.0 plusOrMinus 1e-9)
+            cone.distance(Point3(0.0, -12.0, 0.0)) shouldBe (0.0 plusOrMinus 1e-9)
+            (cone.distance(Point3(10.0, 0.0, 15.0)) > 1.0) shouldBe true
+        }
+
+        "classifyCurvedPocketWall: an edge on the face is the entry, the floor edge is the rest, tolerance applies" {
+            val onFace = line(2, Point3(-10.0, 0.0, 16.0), Point3(-10.0, 0.0, 24.0))
+            val floor = line(5, Point3(-7.0, 0.0, 16.0), Point3(-7.0, 0.0, 24.0))
+            classifyCurvedPocketWall(listOf(onFace, floor), cylinder, 1e-5) shouldBe (listOf(2) to listOf(5))
+            // 1e-6 off the face still counts, 1e-4 off does not
+            val near = onFace.copy(mid = Point3(-10.0 + 1e-6, 0.0, 20.0), index = 3)
+            val far = onFace.copy(mid = Point3(-10.0 + 1e-4, 0.0, 20.0), index = 4)
+            classifyCurvedPocketWall(listOf(near, far), cylinder, 1e-5) shouldBe (listOf(3) to listOf(4))
+            // an edge whose START is off the face is not an entry although its mid point is on it
+            val bent = onFace.copy(start = Point3(-9.0, 0.0, 16.0), index = 6)
+            classifyCurvedPocketWall(listOf(bent), cylinder, 1e-5) shouldBe (emptyList<Int>() to listOf(6))
+        }
+
+        "pocketRoles on a curved face: exactly one entry and one floor edge, no exit, a second entry is an error" {
+            val entry = onCylinder(0)
+            val floor = line(1, Point3(-7.0, 0.0, 16.0), Point3(-7.0, 0.0, 24.0))
+
+            fun rolesOf(
+                section: List<EdgeInfo>,
+                floors: List<EdgeInfo>,
+                surface: PocketSurface = cylinder,
+            ): Pair<Map<GeneratedRole, List<Int>>, Map<GeneratedRole, EdgeNamingException>> {
+                val all = (section + floors).mapIndexed { i, e -> e.copy(index = i) }
+                val queries =
+                    DerivedQueries(intArrayOf(0, POCKET_KIND_WALL, 0, 0, POCKET_KIND_FLOOR, 0), intArrayOf(0, 0))
+                return pocketRoles(
+                    0,
+                    PocketWall(0),
+                    queries,
+                    listOf(
+                        DerivedImages(section.indices.toList(), emptyList()),
+                        DerivedImages(floors.indices.map { it + section.size }, emptyList()),
+                    ),
+                    all,
+                    Point3(-10.0, 0.0, 20.0),
+                    Direction3(-1.0, 0.0, 0.0),
+                    false,
+                    false,
+                    1e-5,
+                    surface,
+                )
+            }
+            val (roles, errors) = rolesOf(listOf(entry), listOf(floor))
+            roles[GeneratedRole.RIM_ENTRY] shouldBe listOf(0)
+            roles[GeneratedRole.FLOOR] shouldBe listOf(1)
+            errors[GeneratedRole.RIM_ENTRY] shouldBe null
+            errors[GeneratedRole.FLOOR] shouldBe null
+            errors[GeneratedRole.RIM_EXIT]!!.message!! shouldContain "blind pocket has no exit"
+            // a wall across the seam has two entry edges
+            val twoEntries = rolesOf(listOf(entry, entry.copy(index = 9)), listOf(floor)).second
+            twoEntries[GeneratedRole.RIM_ENTRY]!!.message!! shouldContain
+                "exactly one edge on the pocketed cylinder face"
+            // no entry edge at all
+            rolesOf(listOf(floor), listOf(floor)).second[GeneratedRole.RIM_ENTRY]!!.message!! shouldContain
+                "exactly one"
+            // two floor edges
+            rolesOf(listOf(entry), listOf(floor, floor)).second[GeneratedRole.FLOOR]!!.message!! shouldContain
+                "exactly one floor edge"
         }
     })

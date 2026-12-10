@@ -205,13 +205,13 @@ class OcctPocketFeatureTest :
                 }
             }
 
-        "a cylinder wall is refused as a pocket face; a tie and an empty selection report the candidates"
+        "a cylinder wall takes only a blind inside pocket (ADR-0135); a tie and an empty selection report the candidates"
             .config(enabled = available) {
                 OcctKernel.makeCylinder(10.0, 20.0).use { c ->
                     val wall = c.faces.first { it.kind == FaceKind.CYLINDER }.index
                     shouldThrow<IllegalArgumentException> {
-                        OcctKernel.pocket(c, wall, PocketProfile.Circle(2.0), PocketDepth.Blind(1.0))
-                    }.message!! shouldContain "planar"
+                        OcctKernel.pocket(c, wall, PocketProfile.Circle(2.0), PocketDepth.Through)
+                    }.message!! shouldContain "blind and INSIDE"
                 }
                 box().use { b ->
                     val tie = Faces.normal(Direction3.X) or Faces.normal(Direction3.NEG_X)

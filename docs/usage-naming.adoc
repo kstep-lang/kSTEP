@@ -235,6 +235,11 @@ Wall `i` runs from point `i` to point `(i + 1) % n`. Polygon points keep their o
 0 = (u-, v-), 1 = (u+, v-), 2 = (u+, v+), 3 = (u-, v+), in the turned frame of a rotated rectangle. A circle has wall 0
 and no corner.
 
+On a convex cylindrical, conical or spherical face (ADR-0135) the names are the same. `RIM_ENTRY` is the one wall edge that lies on the
+face (within 1e-6 of the diagonal of the body), `FLOOR` the flat floor edge; a wall across the seam of a closed face or a wall that meets other faces has
+no unique entry edge, which is a naming error (use `SECTION`). Corner and wall indices follow the profile as before; read the frame with
+`OcctKernel.pocketFrame` to know where `u` and `v` point.
+
 Open pockets (`PocketBoundary.OPEN`, ADR-0111): a corner outside the face has no `SIDE` edge (naming error); `SECTION`
 includes the upright edges on the opened side face and fails for a wall that does not meet the body; `RIM_ENTRY` and
 `FLOOR` are the one shortened edge; `RIM_EXIT` does not exist (`IllegalArgumentException`).

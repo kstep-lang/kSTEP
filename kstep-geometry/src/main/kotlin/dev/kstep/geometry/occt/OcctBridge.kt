@@ -757,6 +757,22 @@ object OcctBridge {
         outMap: Array<IntArray?>,
     ): Long
 
+    /**
+     * The pocket frame of face `faceIndex` (ADR-0135), from the same native function the pocket cut uses: returns the
+     * surface kind (0 plane, 1 cylinder, 2 cone, 3 sphere) and fills `out` (length 20) with origin(3), normal(3), u(3),
+     * v(3), axis point(3), axis direction(3), radius, semi-angle. For a plane the origin is the face centroid (ADR-0040);
+     * for a convex cylindrical, conical or spherical face it is the point at the middle of the face's UV bounds.
+     *
+     * @throws IllegalArgumentException for a bad index or output array, or a face kind the pocket does not support
+     *   (concave, toroidal, free-form).
+     * @throws IllegalStateException if `handle` is unknown or OCCT fails.
+     */
+    external fun nativePocketFrame(
+        handle: Long,
+        faceIndex: Int,
+        out: DoubleArray,
+    ): Int
+
     /** [nativeDraftShape] plus the one-to-one edge history of ADR-0109 in `outHistory[0]`. */
     external fun nativeDraftShapeTracked(
         handle: Long,

@@ -251,11 +251,27 @@ object OcctKernel {
     /** Welle G5a: upper bound on the points of a polygon of an open pocket; mirrors `kMaxOpenPocketProfilePoints`. */
     const val MAX_OPEN_POCKET_PROFILE_POINTS: Int = 64
 
+    /** Welle L4b (ADR-0135): upper bound on the polygon points of a pocket on a curved face; mirrors
+     *  `kMaxCurvedPocketProfilePoints`. */
+    const val MAX_CURVED_POCKET_PROFILE_POINTS: Int = 64
+
+    /** Welle L4b (ADR-0135): tolerance of the wall-edge classification on a curved face, as a fraction of the diagonal of
+     *  the body (at least 1.0). Measured: entry edges of cylinders, cones and spheres deviate from the face by at most
+     *  2e-7 (the tolerance of the OCCT Boolean); the native side keeps every floor edge at least
+     *  [MIN_CURVED_POCKET_FLOOR_CLEARANCE] below the face, which is far above this tolerance. */
+    internal const val CURVED_RIM_TOLERANCE_FACTOR: Double = 1e-6
+
+    /** Welle L4b (ADR-0135): the blind depth must exceed the deepest sag of the face under the profile by at least this
+     *  much; mirrors `kMinCurvedFloorClearance`. */
+    const val MIN_CURVED_POCKET_FLOOR_CLEARANCE: Double = 1e-3
+
     /** Welle G5a: bound of [PocketProfile.Rectangle.rotationDegrees] in absolute value. */
     const val MAX_POCKET_ROTATION_DEGREES: Double = 360.0
 
     /** Welle G5a: bit of the native pocket mode that marks an open pocket; mirrors `kPocketOpenFlag`. */
     internal const val POCKET_MODE_OPEN_FLAG = 2
+
+    private const val POCKET_FRAME_LENGTH = 20
 
     /** Welle Q2: upper bound on the points of a [PocketProfile.Polygon]; mirrors `kMaxPocketProfilePoints`. */
     const val MAX_POCKET_PROFILE_POINTS: Int = 1024
@@ -1489,7 +1505,7 @@ object OcctKernel {
     ): OcctShape {
         requirePocketArguments(faceIndex, profile, depth, boundary)
         requireAvailable()
-        requirePocketOperand(shape, faceIndex)
+        requirePocketOperand(shape, faceIndex, depth, boundary)
         val args = PocketNativeArgs.of(profile, depth, boundary)
         val handle =
             shape.withHandle { h ->
@@ -1557,7 +1573,7 @@ object OcctKernel {
     ): TrackedShape {
         requirePocketArguments(faceIndex, profile, depth, boundary)
         requireAvailable()
-        requirePocketOperand(shape, faceIndex)
+        requirePocketOperand(shape, faceIndex, depth, boundary)
         val args = PocketNativeArgs.of(profile, depth, boundary)
         val holder = arrayOfNulls<IntArray>(1)
         val handle =
@@ -1618,18 +1634,25 @@ object OcctKernel {
         requireDerivedSources(sources, DerivedOperation.POCKET)
         requirePocketSourcesFit(profile, depth, sources, null, boundary)
         requireAvailable()
-        requirePocketOperand(shape, faceIndex)
+        requirePocketOperand(shape, faceIndex, depth, boundary)
         val args = PocketNativeArgs.of(profile, depth, boundary)
         val queries = pocketQueries(depth, sources)
         // Read before the cut: the entry plane of RIM_ENTRY / RIM_EXIT is the plane of the pocketed face.
         val face = shape.faces[faceIndex]
         val geometry =
-            PocketGeometry(
-                face.centroid,
-                checkNotNull(face.normal) { "planar face $faceIndex has no normal" },
-                depth is PocketDepth.Through,
-                boundary == PocketBoundary.OPEN,
-            )
+            if (face.kind == FaceKind.PLANE) {
+                PocketGeometry(
+                    face.centroid,
+                    checkNotNull(face.normal) { "planar face $faceIndex has no normal" },
+                    depth is PocketDepth.Through,
+                    boundary == PocketBoundary.OPEN,
+                    null,
+                )
+            } else {
+                // Cylinder, cone or sphere (ADR-0135): the native side decides the kind and refuses the rest.
+                val (frame, surface) = readPocketFrame(shape, faceIndex)
+                PocketGeometry(frame.origin, frame.normal, through = false, open = false, surface = surface)
+            }
         val history = arrayOfNulls<IntArray>(1)
         val map = arrayOfNulls<IntArray>(1)
         val handle =
@@ -1762,7 +1785,54 @@ object OcctKernel {
         val normal: Direction3,
         val through: Boolean,
         val open: Boolean,
+        /** Null for a planar face; the analytic surface of a convex cylinder, cone or sphere (ADR-0135). */
+        val surface: PocketSurface?,
     )
+
+    /**
+     * The pocket frame of face [faceIndex] of [shape] (ADR-0040 for a plane, ADR-0135 for a convex cylindrical, conical or
+     * spherical face), read from the very native function the pocket cut uses -- so the frame you read here is the one
+     * the profile coordinates refer to. [PocketFrame.origin] is the face centroid for a plane and the point at the middle
+     * of the face's UV bounds for a curved face; see the file comment of `FaceOperations.kt` for U, V and the depth.
+     *
+     * @throws IllegalArgumentException for an index out of range or a face the pocket does not support (concave,
+     *   toroidal, free-form, ...).
+     * @throws IllegalStateException if [shape] is already closed.
+     * @throws OcctUnavailableException if the native bridge is not available.
+     */
+    fun pocketFrame(
+        shape: OcctShape,
+        faceIndex: Int,
+    ): PocketFrame {
+        require(faceIndex >= 0) { "pocket face index must not be negative, got $faceIndex" }
+        requireAvailable()
+        return readPocketFrame(shape, faceIndex).first
+    }
+
+    private fun readPocketFrame(
+        shape: OcctShape,
+        faceIndex: Int,
+    ): Pair<PocketFrame, PocketSurface> {
+        val out = DoubleArray(POCKET_FRAME_LENGTH)
+        val kind =
+            shape.withHandle { h ->
+                try {
+                    OcctBridge.nativePocketFrame(h, faceIndex, out)
+                } catch (e: IllegalArgumentException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to read the pocket frame of face $faceIndex", e)
+                }
+            }
+        val surfaceKind =
+            PocketSurfaceKind.entries.getOrNull(kind) ?: error("native bridge returned surface kind $kind")
+
+        fun point(i: Int) = Point3(out[i], out[i + 1], out[i + 2])
+
+        fun dir(i: Int) = Direction3(out[i], out[i + 1], out[i + 2])
+        val frame = PocketFrame(point(0), dir(3), dir(6), dir(9), surfaceKind)
+        return frame to PocketSurface(surfaceKind, point(12), dir(15), out[18], out[19])
+    }
 
     /** The profile as the flat arrays the bridge takes: either a polygon `uv` or a circle. */
     private class PocketNativeArgs(
@@ -1883,6 +1953,8 @@ object OcctKernel {
     private fun requirePocketOperand(
         shape: OcctShape,
         faceIndex: Int,
+        depth: PocketDepth,
+        boundary: PocketBoundary,
     ) {
         requireSingleSolidOperand(shape, "pocket")
         require(shape.topology.solids == 1) { "pocket needs exactly one solid, got ${shape.topology.solids}" }
@@ -1891,7 +1963,13 @@ object OcctKernel {
             "pocket input has $faces faces, more than the limit of $MAX_POCKET_INPUT_FACES"
         }
         require(faceIndex < faces) { "pocket face index $faceIndex is out of range 0..${faces - 1}" }
-        require(shape.faces[faceIndex].kind == FaceKind.PLANE) { "pocket face $faceIndex must be planar" }
+        if (shape.faces[faceIndex].kind != FaceKind.PLANE) {
+            // Cylinder, cone and sphere share the pocket path (ADR-0135); the native side tells them from the
+            // unsupported kinds (the Kotlin FaceKind has no cone or sphere) and refuses with the reason.
+            require(depth is PocketDepth.Blind && boundary == PocketBoundary.INSIDE) {
+                "a pocket on a non-planar face must be blind and INSIDE (ADR-0135)"
+            }
+        }
     }
 
     /**
@@ -3537,7 +3615,9 @@ object OcctKernel {
                                 geometry.normal,
                                 geometry.through,
                                 geometry.open,
-                                1e-6 * maxOf(1.0, diagonal),
+                                CURVED_RIM_TOLERANCE_FACTOR *
+                                    maxOf(1.0, diagonal),
+                                geometry.surface,
                             )
                         if (errors.isNotEmpty()) roleErrors[source] = errors
                         roles

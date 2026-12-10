@@ -1,0 +1,127 @@
+= ADR-0135: Pockets on convex cylindrical, conical and spherical faces
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave L4b, unreleased). Amends ADR-0040 (pocket frame and cut), ADR-0109 (pocket names),
+ADR-0111 (open pockets stay planar-only) and ADR-0134 (a `GeneratedFaces` reference resolves the face as before). Format
+version stays 1; there is no stored data to migrate.
+
+== Context
+
+`pocket` accepted planar faces only: the frame (origin = centroid, `U`, `V`, `N`) and the "profile lies inside the face"
+test were planar notions. A pocket in a shaft, a cone or a ball was refused with "must be planar". The questions of this
+wave: where is the frame on a curved face, what does a depth mean there, and can the persistent names of ADR-0109 survive
+(the entry edge of a wall used to be "the edge in the plane of the face").
+
+== Spike (measured, OCCT 7.9.3, macOS arm64)
+
+`scripts/interop/spike_curved_pocket.cpp` (`scripts/interop/verify-curved-pocket.sh --spike`, one process per case) cuts
+variant A (the ADR-0040 prism, profile at `margin` above the tangent plane in the UV middle of the face, pulled along `-n`,
+flat floor at `depth` below the tangent plane) and tries variant B (patch of the face, thick solid of `-depth`, cut;
+concentric floor). Reference volume: scanline and Gauss integral of `max(0, depth - sag)` over the profile; removed volume:
+exact volume (eps 1e-8) of tool x body.
+
+[cols="2,1,1,1,1,1,2",options="header"]
+|===
+| Case | Result | Faces | Max sag | Volume vs reference | ms | Walls with 1 entry, 1 floor, 2 side edges
+
+| C1 cylinder r=10, rectangle 6x8, depth 3 | valid, 1 solid | 8 | 0.4606 | 2e-14 | 7 | 4/4, entry deviation 0
+| C1 rectangle rotated 30 deg | valid, 1 solid | 8 | 1.1198 | 2e-7 | 10 | 4/4, 2e-15
+| C1 circle d=5 | valid, 1 solid | 5 | 0.3175 | 5e-6 | 28 | 1/1 (one seam edge), 9e-9
+| C1 5-point polygon | valid, 1 solid | 9 | 0.4787 | 2e-6 | 11 | 5/5, 2e-15
+| C1 rectangle 0.2 from the rim | valid, 1 solid | 8 | 0.4606 | 3e-14 | 7 | 4/4
+| C2 half cylinder, rectangle 19x8, depth 8 | valid, 1 solid | 9 | 6.8775 | 3e-8 | 8 | 4/4
+| K cone r 12/6, rectangle 6x8, rotated, circle | valid, 1 solid | 8 / 8 / 5 | 0.99 / 1.48 / 0.35 | 5e-8 .. 5e-6 | 15 .. 59 | all, entry deviation <= 1.5e-8, edge tolerance 2e-7
+| S sphere r=15, rectangle, polygon, circle d=5 and d=14 | valid, 1 solid | 6 / 7 / 3 / 3 | 0.86 / 0.35 / 0.21 / 1.73 | 3e-8 .. 5e-6 | 8 .. 43 | all, entry deviation <= 3e-8
+| P cylinder with 198 holes (about 400 faces), 16 / 32 / 64 points | valid, 1 solid | 336 / 352 / 384 | 0.4606 | 2e-7 .. 3e-6 | 80 / 112 / 180 | 16/16, 32/32, 64/64
+|===
+
+Rejections measured (all as expected, nothing is cut): profile touching or crossing the rim (first hit not IN on the target
+face); depth below the sag (0.3 against 0.46, or 3 against 6.9 for a 19 wide profile); concave tube bore; depth 6 through a
+4 mm tube wall ("reaches through"); torus; B-spline surface. Runs are deterministic (a second run gives the same faces,
+volume and walls). The positions of the walls in the frame are stable when the width grows by 1 or the radius changes from
+10 to 12 (wall 1 stays on the `+u` side, wall 3 on `-u`, walls 0 and 2 on `-v` and `+v`).
+
+Timing: the worst case (64 points on a body of about 400 faces) took 160 to 180 ms when the machine was idle and 0.4 to
+0.6 s under load; the cost is the Boolean on the large body, not the number of profile points (16 points: 80 to 260 ms). The
+spike's pass limit is therefore 1 s, not the 200 ms first aimed at; the planar pocket on such a body is in the same order.
+
+Variant B does not work on OCCT 7.9.3: `BRepOffset_MakeOffset` with thickening of the patch throws `BRepAlgo_Image::Bind`,
+`BRepOffsetAPI_MakeThickSolid::MakeThickSolidByJoin` returns a shell without a solid and the cut is not done. It would also
+need a naming mechanism of its own (offset maker instead of the prism). Not pursued.
+
+The volume integral of `BRepGProp::VolumeProperties` with default accuracy is about 0.25 % coarse on a cut with a curved
+face (circle on a cylinder: 57.216 against 57.359 exact). The exact value of a 400-face result with eps 1e-8 takes 1.4 s, the
+exact volume of the intersection tool x body takes milliseconds. The bridge therefore measures the removed volume on
+`Common(body, tool)`.
+
+== Decisions
+
+. *Allow-list.* A pocket accepts a planar face (unchanged, byte for byte) and a convex cylindrical, conical or spherical face
+  (`GeomAbs_Cylinder`, `GeomAbs_Cone`, `GeomAbs_Sphere`). Every other surface (torus, B-spline, Bezier, revolution,
+  extrusion, offset) and every concave face (a bore) throws `IllegalArgumentException` mentioning ADR-0135; nothing is cut
+  silently. Kotlin cannot tell a cone or a sphere from a torus (`FaceKind` has `PLANE`, `CYLINDER`, `OTHER`), so the kind is
+  decided natively (`q2FaceFrame`); Kotlin only requires blind and INSIDE for a non-planar face.
+. *Variant A: fixed direction.* The profile lies in the tangent plane at the reference point and is projected along `-n`
+  onto the face; a blind depth is measured from the tangent plane along `-n`; the floor is flat. This is the "sketch on a
+  tangent plane, then cut-extrude" behaviour of common CAD systems and it reuses the prism and the whole naming mechanism
+  of ADR-0109 unchanged (corner = `prism.Generated(vertex)`, wall = cut image of the prism side face, floor =
+  `prism.LastShape(edge)`). The consequence: the depth under a point of the profile, measured from the surface, is `depth`
+  minus the sag of the face there (smallest at the profile's far edges), so `depth` must exceed the largest sag.
+. *Frame.* Origin = the point of the face at the middle of its UV bounds (opposite the seam of a closed face; the centroid
+  of a full cylinder lies on its axis and of a sphere in its centre, so it cannot be used), `N` = outward normal there
+  (reversed for a reversed face), `U` and `V` by the ADR-0040 rule in the tangent plane. On a vertical cylinder `+X` is
+  parallel to `N` at the seam's opposite point, so `U` is `+Y` (circumferential) and `V` is `-Z` (axial). The UV middle
+  must lie inside the face (`BRepClass_FaceClassifier`), otherwise the face is refused. A cone must not have it at the
+  apex. The frame is public: `OcctKernel.pocketFrame(shape, faceIndex)` returns `PocketFrame(origin, normal, u, v, surface)`;
+  it calls the same native function (`nativePocketFrame` -> `q2FaceFrame`) as the cut, so naming and cutting cannot disagree.
+. *Blind and INSIDE only.* Through, open and `PocketBoundary.OPEN` on a curved face throw. A polygon has at most
+  `MAX_CURVED_POCKET_PROFILE_POINTS` = 64 points (DoS bound, like open pockets); the input has at most 400 faces as before.
+. *Rules replacing the planar tests* (all under the existing lock, fixed sample count: the corners and edge midpoints of a
+  polygon, or the centre and 32 points of a circle):
+  .. *Inside:* from each sample a line along `-n` is intersected with the whole body (`BRepIntCurveSurface_Inter`); the FIRST
+  hit must lie on the target face (`IsSame`) with state IN. ON, a hit on another face or no hit is "must lie completely
+  inside". A full cylinder is hit twice by such a line; only the first hit counts.
+  .. *Rim:* the tool's side faces must keep 1e-7 clear of every rim edge of the face (only edges whose bounding box meets
+  the tool's, at most `kMaxOpenPocketBoundaryEdges`, degenerate edges skipped): the samples alone cannot see a rim running
+  between them.
+  .. *Sag:* the sag of a sample is its hit distance below the tangent plane; the depth must exceed the largest sag by
+  `MIN_CURVED_POCKET_FLOOR_CLEARANCE` = 1e-3, otherwise "does not reach below the face everywhere under the profile".
+  .. *Air:* the profile at `margin` above the plane must be at least `margin/2` away from the body ("material above").
+  .. *Floor:* the common face of the floor profile at `-depth` with the body must have the profile's area (1e-6 relative),
+  otherwise "blind depth reaches through the material under the profile" (same text as the planar case).
+  .. *Volume:* the planar lower bound `commonArea * depth` does not hold on a curved face and is not applied; the removed
+  volume (exact, on tool x body) must be positive and at most `area * depth`; the result must be one valid solid with one shell.
+. *Names.* Corner `SIDE`, wall `SECTION`, `FLOOR` and `RIM_ENTRY` keep their meaning. `RIM_ENTRY` of a wall is the wall edge
+  whose start, middle and end lie within `CURVED_RIM_TOLERANCE_FACTOR * max(1, diagonal)` (1e-6 of the diagonal) of the
+  analytic surface (`classifyCurvedPocketWall`; cylinder `|rho - r|`, sphere `| |p - c| - r |`, cone `|rho - |h| tan(alpha)| cos(alpha)`). The
+  tolerance is far above the measured deviation (3e-8 entry, 2e-7 edge tolerance of the Boolean) and far below the floor
+  edges' distance from the face, which the clearance rule keeps at 1e-3 or more. A wall that does not have exactly one such
+  edge (a profile across the seam of a face that is closed, a wall that meets other faces) gives a naming error on
+  `RIM_ENTRY`; `SECTION` stays usable. `RIM_EXIT` is, as for any blind pocket, a naming error. There is no parallel naming mechanism.
+. *History.* `PocketFeature` and its codec are unchanged; the history format stays 1. A history with a pocket on a curved
+  face can not be rebuilt by v0.8.0 or L4a (error "must be planar", fail closed); this is the only compatibility effect.
+. *JNI.* One new entry point, `nativePocketFrame(handle, faceIndex, double[20]) -> kind`: the array length and the index are
+  checked before the lock, one critical section, `throwJava` after it. No new OCCT toolkit (`BRepIntCurveSurface_Inter` and
+  `BRepLProp_SLProps` are in TKGeomAlgo/TKTopAlgo, linked already).
+
+== Verification
+
+* `scripts/interop/verify-curved-pocket.sh --spike` (table above); `--baseline` (`BASE_REF=cde31ea`) exports every
+  `export-*.kstep.kts` of the L4a tree byte-identically.
+* Tests: `OcctPocketCurvedTest` (full cylinder with the analytic volume, circles on cylinder, cone and sphere, names, stability
+  of a floor-edge fillet under width and radius changes, every fail-closed case), unit tests of `classifyCurvedPocketWall` and
+  `pocketRoles` in `PocketNamingPlanningTest`; the existing planar pocket tests are unchanged.
+* macOS arm64 with OCCT 7.9.3. Linux only after the CI run.
+
+== Not covered
+
+* Islands of the face inside the profile: the planar path refuses a profile whose footprint contains an inner wire (the common area must equal the profile area). The curved path has no such check; a profile that covers a radial hole completely, without any wall crossing it, is accepted and the hole is swallowed (the result is a valid solid, the edge history records the deleted edges). A wall crossing the hole rim is refused by the rim rule.
+* Variant B (concentric floor along the normals): fails on OCCT 7.9.3, see the spike.
+* Through and open pockets on curved faces (a radial through hole in a shaft), concave faces (bore walls), torus, B-spline,
+  revolution and extrusion surfaces.
+* A profile across the seam of a closed face: it can not be reached from the reference point opposite the seam without
+  leaving the face, so the first-hit rule refuses it; a seam that splits the wall gives no unique `RIM_ENTRY` (use `SECTION`).
+* A configurable reference point or direction of the frame; the UV middle is the only anchor.
+* *Still open from the same area:* draft of non-planar faces (cones, free-form) and negative thickening.

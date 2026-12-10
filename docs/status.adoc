@@ -710,7 +710,7 @@ scan before either lands.
   pocket), `draft` of planar faces against a neutral plane and `thicken` of planar faces, as `OcctKernel` functions and as
   feature-history steps. Verified with `scripts/interop/verify-face-ops-2.sh` (OCCT and FreeCAD, pre-Q2 examples byte
   for byte). Not covered: names for pocket walls and drafted or offset faces, rotated or open pockets, pockets on curved
-  faces, draft of non-planar faces, negative thickening; tracking an edge through draft or thicken was refused until
+  faces (see Welle L4b for convex cylinders, cones and spheres), draft of non-planar faces, negative thickening; tracking an edge through draft or thicken was refused until
   Welle G3 (ADR-0109).
 * Welle G3 (ADR-0109, v0.8.0): persistent names for pocket corners and walls (`PocketCorner`, `PocketWall`,
   `OcctKernel.pocketNamed`) and edge tracking through draft and thicken. Verified on macOS arm64; spike and export
@@ -811,7 +811,7 @@ scan before either lands.
   Not covered: draft of cones and free-form faces, recess of curved faces, recess that changes the topology.
 * Welle G5a (ADR-0111, v0.8.0): rotated pocket rectangles and open pockets (`PocketBoundary.OPEN`) with names where
   unambiguous. Verified on macOS arm64; spike via `verify-face-ops-naming.sh --spike-g5a`. Not covered: `RIM_EXIT` of open
-  pockets, pockets on curved faces, face names.
+  pockets, pockets on curved faces (see Welle L4b for convex cylinders, cones and spheres), face names.
 * Welle G4 (ADR-0110, v0.8.0): persistent names for multi-body sweeps and sketches and for the outer skin of an
   OUTWARD shell; fillet and chamfer now work on an OUTWARD shell. Verified on macOS arm64
   (`scripts/interop/verify-g4-naming.sh`). Not covered: tracking through an OUTWARD shell, face names.
@@ -1098,3 +1098,10 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   chamfer and the inward shell; consumers are shell, pocket, draft, thicken and recess. Native face history is an optional trailing
   section of the existing payloads (no new JNI entry point). Fail closed for multi-body sweeps, loft, draft/thicken/recess history and
   the outward shell. Not covered: loft faces, face history through draft/thicken/recess; verified on macOS arm64 only until the CI run.
+* Welle L4b (ADR-0135, unreleased): pockets on convex cylindrical, conical and spherical faces. Frame at the UV middle of the face, profile in the
+  tangent plane projected along `-n`, blind depth from the tangent plane (flat floor), blind and inside only, at most 64 polygon points; every
+  other surface and every concave face is refused with a message. The persistent names of ADR-0109 work unchanged (`RIM_ENTRY` = the wall edge
+  on the face). New API `OcctKernel.pocketFrame`, `PocketFrame`, `PocketSurfaceKind`; one new JNI entry point (`nativePocketFrame`); history
+  format stays 1. Not covered: concentric floor (fails on OCCT 7.9.3), through and open pockets on curved faces, concave faces, torus and
+  free-form faces, a profile across a seam; still open: draft of non-planar faces (cones, free-form), negative thickening. Verified on macOS
+  arm64 with OCCT 7.9.3; Linux only after the CI run.

@@ -9,6 +9,13 @@ import dev.kstep.geometry.select.Point3
  * Pocket profiles live in the LOCAL coordinate system of the target face: origin = the centroid of the face, N = the
  * outward normal, U = global +X projected into the face plane (global +Y when the normal is parallel to X), V = N x U.
  * Profile coordinates (u, v) are relative to that origin.
+ *
+ * On a convex cylindrical, conical or spherical face (Welle L4b, ADR-0135) the frame is anchored differently: the origin
+ * is the point of the face at the middle of its UV bounds (opposite the seam of a closed face; the centroid of a full
+ * cylinder lies on its axis, not on the face), N is the outward normal there, U and V follow the same rule in the
+ * TANGENT plane at that point. The profile lies in that plane and is projected along -N onto the face; a blind depth is
+ * measured from the tangent plane along -N, so the floor is flat; the pocket is deepest (the full depth) at the
+ * reference point and shallower by the sag of the face towards the far edges of the profile. Read the frame with [OcctKernel.pocketFrame].
  */
 
 /** The 2D contour of a pocket, in the local coordinate system of the target face (see the file comment). */
@@ -42,6 +49,33 @@ sealed interface PocketProfile {
         val points: List<ProfilePoint>,
     ) : PocketProfile
 }
+
+/** The kind of surface a pocket frame was computed on (ADR-0135). */
+enum class PocketSurfaceKind {
+    /** A planar face; the frame origin is the face centroid (ADR-0040). */
+    PLANE,
+
+    /** A convex cylindrical face; the frame origin is the UV middle of the face. */
+    CYLINDER,
+
+    /** A convex conical face; the frame origin is the UV middle of the face. */
+    CONE,
+
+    /** A convex spherical face; the frame origin is the UV middle of the face. */
+    SPHERE,
+}
+
+/**
+ * The local coordinate system of a pocket on one face (ADR-0040 for planes, ADR-0135 for curved faces): profile point
+ * (u, v) lies at `origin + u * u + v * v` in the tangent plane at [origin], and a depth `d` goes `d` along `-normal`.
+ */
+data class PocketFrame(
+    val origin: Point3,
+    val normal: Direction3,
+    val u: Direction3,
+    val v: Direction3,
+    val surface: PocketSurfaceKind,
+)
 
 /** How deep a pocket goes. */
 sealed interface PocketDepth {
