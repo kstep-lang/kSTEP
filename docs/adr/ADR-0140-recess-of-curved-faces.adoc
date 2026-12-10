@@ -1,0 +1,151 @@
+= ADR-0140: Recess of curved faces
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave L9, unreleased). Amends ADR-0112 (R1 "planar faces only", R2, R3) and ADR-0139
+(replaces the name "wave L8b"). The feature history format stays version 1 and there is no stored data to migrate;
+no new JNI entry point and no signature change in `OcctBridge.kt`. Verified on macOS arm64 with OCCT 7.9.3;
+Linux only after a CI run (this wave is not pushed).
+
+== Context
+
+`recess` (ADR-0112) moves faces inward with `BRepOffset_MakeOffset` and `SetOffsetOnFace(-d)` and accepted planar
+faces only. A shaft, a bore, a countersink or a ball could not be recessed. The spike
+`scripts/interop/spike_recess_curved.cpp` (run with `scripts/interop/verify-recess-curved.sh --spike`, one process
+per case, output in `build/interop/l9-recess-curved/`) measured the same initialisation on curved faces.
+
+== Measurements (OCCT 7.9.3, macOS arm64)
+
+[cols="2,3,4"]
+|===
+| Case | Result | Note
+
+| RCC1 cylinder R10 h20, mantle, d = 1e-3, 2, 5, 9.99, 9.999
+| volume equals pi (R-d)^2 h to 1e-16 relative; faces, edges, vertices unchanged; added volume 0
+| d = 10 and d = 11: `IsDone()` is true but the shape is NULL (d = 11 gives a wrong small cylinder)
+
+| RCC2 mantle + lid, d = 2
+| pi 64 18 exact
+|
+
+| RCC3 box with through bore R5, d = 2, 14.9
+| exact (box - pi (5+d)^2 20); topology unchanged
+| d = 15, 16: NULL shape. The raw result is a bare shell, not a solid (see below)
+
+| RCC4 blind bore, side only
+| valid, topology unchanged
+|
+
+| RCC5 box with rounded vertical edges r5
+| one rounding or the whole chain give the same result: OCCT recesses the whole tangent chain itself;
+  sides + roundings d = 2 gives ((36*26) - (4-pi) 9) 20
+| d = 4.999 valid (r = 0.001); d = 5: two shells, invalid, topology changes
+
+| RCC6 two bores 12 apart
+| R5 d = 1.5 (volumes overlap): NULL shape. R2 d = 1: valid, topology unchanged
+|
+
+| RCN1 frustum 10/5, h20, d = 1
+| radii change by d / cos(semi-angle); valid; RCN2 full cone (apex) also valid but never passed to OCCT here
+| RCN4 d = 4.9 > r_min cos(a) = 4.85: NULL shape
+
+| RCN3 countersink (concave cone), d = 1
+| valid, topology unchanged
+|
+
+| RCS1 ball R10, d = 2 / 9.999 / 10
+| exact 4/3 pi (R-d)^3; d = 10 gives a zero volume that fails `BRepAlgoAPI_Check`
+|
+
+| RCS2 capsule, sphere only or whole chain
+| identical results (OCCT extends to the chain)
+|
+
+| RCS3 dimple (concave sphere), d = 1
+| valid, 32000 - 2/3 pi 9^3
+|
+
+| RCT1 ring torus R20 r5
+| exact 2 pi^2 R (r-d)^2 for d = 2, 4.999; d = 5 fails `BRepAlgoAPI_Check`
+|
+
+| RCT2 fillet foot (concave torus)
+| valid, topology unchanged
+|
+
+| RCB1 B-spline cylinder
+| `IsDone()` is false (refused anyway)
+|
+
+| Slab variant A: `BRepOffset_MakeOffset` thickening of the single face by -d
+| volume equals the analytical shell for cylinders, bores, cones, spheres, tori; invalid at the collapse limit
+| used as the slab; variant B (analytical slab per type) was not needed
+
+| RCP64 plate with 64 bores, all selected
+| offset 74 ms, validity checks 68 ms, containment cut 163 ms, 64 slabs 7 ms, slab common 173 ms; slab remainder 0
+| no extra face limit needed (threshold was 2 s)
+
+| RCP200 200-face prism, one bore
+| offset 129 ms, checks 130 ms, cut 221 ms
+|
+
+| exhaustive `BRepExtrema` over every face pair (64 x 70 faces)
+| 35 s
+| the box prefilter of `g5bRecessReach` is essential and stays
+|===
+
+The offset returns a bare shell (not a solid) whenever the body has curved features besides the selected faces;
+its volume and orientation are correct. The bridge wraps it with `BRepBuilderAPI_MakeSolid` (curved path only).
+
+== Decisions
+
+* *Types (Q1, Q2):* planar, cylindrical, conical, spherical and toroidal faces, convex and concave. Ring tori only
+  (R > r + 1e-3). B-spline, Bezier, revolution, extrusion and offset surfaces fail with
+  `face i is <kind>; recess supports planar, cylindrical, conical, spherical and toroidal faces (ADR-0140)`.
+* *Convex or concave* is decided at the UV middle by the outward normal (`D1` cross product, flipped for a
+  `REVERSED` face) against the direction from the axis, centre or tube centre.
+* *Depth limits:* convex cylinder `d < R - 1e-3`; convex cone `d < r_min cos(a) - 1e-3`; convex sphere
+  `d < R - 1e-3`; convex torus `d < r - 1e-3`; concave torus `R - (r + d) > 1e-3`. Concave cylinder, cone and sphere
+  have no radius limit; reaching a boundary or merging features is caught by the slab reach rule, a NULL shape
+  ("reaches through the body or merges neighbouring features") or the topology check.
+* *Apex:* a cone whose smallest radius is below 1e-6 is refused before OCCT (a crash cannot be caught).
+* *Tangent chain (Q3):* if any curved face is selected, every face tangentially connected to the selection must be
+  selected (as in ADR-0138). Otherwise `IllegalArgumentException` "recess of a curved face needs its whole tangent
+  chain; missing faces i, j". kSTEP never widens the selection. A purely planar selection takes the unchanged
+  ADR-0112 path with identical checks and messages.
+* *Slab and reach:* planar faces keep the prism and the box rule `d < -lo - margin`; curved faces use the thickening
+  slab (failure: `cannot build the recess volume below face i`, `IllegalStateException`). `g5bRecessReach` runs on
+  all slabs. Two selected faces that share no vertex must have slabs further apart than 1e-6, else
+  `recess volumes of faces i and j overlap`.
+* *Volume bound:* with a concave curved face selected the removed volume may be at most
+  `A d (1 + d/rho_min)^2 (1 + 1e-3)` (A = total area, rho_min = smallest concave radius of curvature); otherwise as
+  before. Lower bound unchanged. Tolerances for the added-volume and slab-remainder checks are `1e-7 v0 + 1e-9` for
+  curved selections (measured values were exactly 0), `1e-9 v0 + 1e-9` for planar ones.
+* *Face limit (Q4):* none; the limits of ADR-0112 (64 faces, 200 input faces) hold. No new public constant.
+* *Topology (Q5):* unchanged is required. A recess that would change it (a rounding that collapses, bores that merge)
+  fails with the topology message or a "merges" refusal; recess with topology change stays open.
+* *History:* the one-to-one edge and face history of ADR-0139 is unchanged; a face without a unique image is LOST.
+
+== Error codes
+
+None new (`IllegalArgumentException`; `OcctGeometryException` for native failures; `KSTEP-S-003`, `KSTEP-S-011`
+as before).
+
+== Compatibility
+
+Source compatible: no API change. A feature history with a recess on a curved face cannot be rebuilt by v0.8.0 or
+the L8 state: it fails closed there with "must be planar". History format stays version 1.
+
+== Verification
+
+`OcctRecessCurvedFeatureTest` (volumes against closed forms, topology, refusals, history, feature rebuild, 64 bores),
+`OcctRecessFeatureTest` (free-form refusal; planar volume cases unchanged), `OcctThickenRecessFaceNamingTest`.
+`verify-recess-curved.sh --spike` and `--baseline` (BASE_REF 8c2347f). macOS arm64, OCCT 7.9.3 only; Linux after CI.
+The torus path is covered by Kotlin tests too: a cylinder rim filleted with `fillet` gives a convex torus (recessed with lid, torus and mantle, volume against the closed form; the torus alone is refused for its tangent chain; depth at or above the tube radius collapses), and a fillet at the foot of a boss on a plate gives a concave torus (volume against the closed form; depth at or above `R - r` is refused with "swallow its axis"). A spindle torus cannot be built from the Kotlin API (a fillet radius is always smaller than the cylinder radius), so that refusal is covered by the spike only.
+
+== Not covered
+
+* Recess that changes the topology; free-form, revolution and extrusion surfaces.
+* Thicken of curved faces; thicken that passes through the body.
+* Spindle tori (not constructible from the Kotlin API; spike only).

@@ -135,9 +135,15 @@ val keyway = pocket(shaft, surface, PocketProfile.Rectangle(6.0, 8.0), 3.0)   //
   as a broken solid (73 cases measured, ADR-0122). Feature: `DraftFeature`.
 * *Thicken.* Distance > 0, planar faces; the faces move along their outward normal and their neighbours are extended.
   Feature: `ThickenFeature`.
-* *Recess.* `recess(shape, faces, depth)`, depth > 0: planar faces move inward, material is only removed. Refused when the
-  depth reaches through the body or into a hole, step or cavity below the face, or when a face, edge or vertex would
-  appear or vanish. Feature: `RecessFeature`. See ADR-0112.
+* *Recess.* `recess(shape, faces, depth)`, depth > 0: planar, cylindrical, conical, spherical and toroidal faces move
+  inward (ADR-0140), material is only removed: a shaft gets thinner, a bore, countersink or dimple wider and deeper
+  (`recess` of a cylinder mantle of radius 10 by 2 gives radius 8). A convex curved face must stay larger than the depth
+  (radius, tube radius or r_min cos(semi-angle), each minus 1e-3); a cone apex inside the face is refused. A selected
+  curved face needs its whole tangent chain selected (for a filleted box the sides and the roundings); otherwise the call
+  fails and names the missing faces, kSTEP does not widen the selection. Refused when the depth reaches through the body
+  or into a hole, step or cavity below the face, when the volumes below two faces overlap, or when a face, edge or vertex
+  would appear or vanish (for example two bores that would merge). Free-form, revolution and extrusion faces are refused.
+  Feature: `RecessFeature`. See ADR-0112 and ADR-0140. A history with a recess on a curved face cannot be rebuilt by v0.8.0.
 * *Cylinders in a draft.* The radius may not fall below 1e-3 (checked for both signs), all tangentially connected faces
   must be selected, and faces that share no vertex need more clearance than they can move.
 * *Cones in a draft (ADR-0138).* OCCT sets the cone to the absolute angle and keeps its radius on the neutral plane, so
@@ -153,8 +159,8 @@ val keyway = pocket(shaft, surface, PocketProfile.Rectangle(6.0, 8.0), 3.0)   //
 * Limits (measured, ADR-0040): pocket input up to 400 faces, profile up to 1024 points; draft, thicken and recess input up to
   200 faces.
 * Not covered: names for the edges of drafted or offset faces, through and open pockets on curved faces, pockets on concave, toroidal
-  or free-form faces (ADR-0135), draft of spheres, tori and free-form faces, recess of curved faces; `thicken` with an offset that passes through
-  the body is not refused and gives a valid but probably unintended solid (ADR-0122). See ADR-0040, ADR-0109, ADR-0111 and ADR-0112.
+  or free-form faces (ADR-0135), draft of spheres, tori and free-form faces, recess with topology changes and of free-form faces; `thicken` with an offset that passes through
+  the body is not refused and gives a valid but probably unintended solid (ADR-0122). See ADR-0040, ADR-0109, ADR-0111, ADR-0112 and ADR-0140.
 
 `scripts/interop/verify-face-ops-2.sh` re-checks the six example exports with OCCT and FreeCAD (`--spike` runs the
 standalone spike, `--baseline` compares the older examples byte for byte with the previous commit). No new OCCT toolkit is

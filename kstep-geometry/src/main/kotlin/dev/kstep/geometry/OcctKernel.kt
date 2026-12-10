@@ -2185,12 +2185,18 @@ object OcctKernel {
     }
 
     /**
-     * Pushes the planar faces [faceIndices] of [shape] inward by [depth] and shortens their neighbours (ADR-0112), the
-     * counterpart of [thicken]. With a depth of 2 the top of a 40 x 30 x 20 box moves to z = 18. Material is only
-     * removed and the topology is kept: no face, edge or vertex appears or vanishes.
+     * Pushes the faces [faceIndices] of [shape] inward by [depth] and shortens their neighbours (ADR-0112, ADR-0140),
+     * the counterpart of [thicken]. Planar, cylindrical, conical, spherical and toroidal faces are supported, convex
+     * (a shaft, a ball) and concave (a bore, a countersink, a dimple). With a depth of 2 the top of a 40 x 30 x 20 box
+     * moves to z = 18, and the mantle of a cylinder of radius 10 shrinks to radius 8. Material is only removed and the
+     * topology is kept: no face, edge or vertex appears or vanishes; a recess that would change it (for example by
+     * merging two bores) fails. A convex curved face must stay larger than the depth (radius, tube radius, or
+     * r_min * cos(semi-angle) for a cone, each minus 1e-3); a cone must not reach its apex. A selected curved face needs
+     * its whole tangent chain selected (a filleted box: the sides and the roundings); otherwise the call fails and
+     * names the missing faces, kSTEP never widens the selection. Free-form, revolution and extrusion surfaces are refused.
      *
      * @throws IllegalArgumentException if [faceIndices] is empty, has more than [MAX_RECESS_FACES] entries, a negative
-     *   or duplicate index, an index beyond the faces of [shape] or a face that is not planar; if [depth] is not finite
+     *   or duplicate index, an index beyond the faces of [shape] or a face of an unsupported surface type; if [depth] is not finite
      *   or outside `[MIN_DIMENSION, MAX_DIMENSION]`; if [depth] reaches through the body or into a face (hole, step,
      *   cavity) below a selected face; if [shape] has more than [MAX_RECESS_INPUT_FACES] faces or is not one solid.
      * @throws IllegalStateException if [shape] is already closed.
@@ -2265,13 +2271,16 @@ object OcctKernel {
         requireFaceIndexList(faceIndices, "recess", MAX_RECESS_FACES)
     }
 
-    /** [requireFaceOperand] plus the "reaches through" pre-check against the extent of the body (ADR-0112). */
+    /**
+     * [requireFaceOperand] plus the "reaches through" pre-check against the extent of the body (ADR-0112). The box check
+     * only applies to planar faces (they have a [FaceInfo.normal]); curved faces are checked natively (ADR-0140).
+     */
     private fun requireRecessOperand(
         shape: OcctShape,
         faceIndices: Collection<Int>,
         depth: Double,
     ) {
-        requireFaceOperand(shape, faceIndices, "recess", MAX_RECESS_INPUT_FACES)
+        requireFaceOperand(shape, faceIndices, "recess", MAX_RECESS_INPUT_FACES, planarOnly = false)
         val box = shape.boundingBox ?: return
         val diagonal = hypot(hypot(box.maxX - box.minX, box.maxY - box.minY), box.maxZ - box.minZ)
         val margin = maxOf(1e-3, 1e-3 * diagonal)
@@ -2356,14 +2365,20 @@ object OcctKernel {
         }
     }
 
-    /** Operand rules of [thicken] and [recess]; the native side re-derives all of them under its lock. */
+    /**
+     * Operand rules of [thicken] and [recess]; the native side re-derives all of them under its lock. [thicken] takes
+     * planar faces only (ADR-0040). [recess] also takes cylindrical, conical, spherical and toroidal faces (ADR-0140);
+     * [FaceKind] cannot tell a cone from a sphere, so the native side alone decides which face kinds are accepted.
+     */
     private fun requireFaceOperand(
         shape: OcctShape,
         faceIndices: Collection<Int>,
         operation: String,
         maxInputFaces: Int,
+        planarOnly: Boolean = true,
     ) {
         requireFaceCount(shape, faceIndices, operation, maxInputFaces)
+        if (!planarOnly) return
         val infos = shape.faces
         faceIndices.forEach {
             require(infos[it].kind == FaceKind.PLANE) {

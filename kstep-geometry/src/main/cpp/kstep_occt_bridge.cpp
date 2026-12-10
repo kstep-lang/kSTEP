@@ -59,7 +59,10 @@
 #include <TopTools_ListIteratorOfListOfShape.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Cylinder.hxx>
+#include <limits>
 #include <gp_Cone.hxx>
+#include <gp_Torus.hxx>
+#include <BRepBuilderAPI_MakeSolid.hxx>
 #include <gp_Sphere.hxx>
 #include <gp_Lin.hxx>
 #include <gp_Pln.hxx>
@@ -9038,6 +9041,148 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeDraftShapeTracked(
 }
 
 // thicken (inward == false, ADR-0040) and recess (inward == true, ADR-0112). `distance` is the positive magnitude.
+// ------------------------------------------------------------------------------------------
+// Welle L9 (ADR-0140): recess of curved faces. Only `inward` offsetFacesImpl calls with at least one non-planar face use
+// any of this; a planar-only selection takes the unchanged ADR-0112 path. All helpers run under g_mutex.
+// ------------------------------------------------------------------------------------------
+enum class RecessKind { Plane, Cylinder, Cone, Sphere, Torus };
+
+struct RecessFaceRule {
+    RecessKind kind = RecessKind::Plane;
+    bool concave = false;
+    double minCurvatureRadius = 0.0;  // smallest principal radius of curvature (only meaningful for a concave face)
+};
+
+/** Outward normal (away from the material) of `f` at (u, v): D1 cross product, flipped for a REVERSED face. */
+static gp_Dir l9OutwardNormalAt(const TopoDS_Face& f, double u, double v) {
+    BRepAdaptor_Surface surface(f);
+    gp_Pnt point;
+    gp_Vec du, dv;
+    surface.D1(u, v, point, du, dv);
+    gp_Vec n = du.Crossed(dv);
+    if (!(n.Magnitude() > 1e-14)) return gp_Dir(0, 0, 1);
+    if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+    return gp_Dir(n);
+}
+
+/**
+ * Classifies a face for recess (ADR-0140). Returns "" if `depth` suits the face, otherwise the refusal text. Every
+ * comparison is written `!(x > y)` so a NaN is a refusal. The apex of a cone and a collapsing convex face never reach OCCT.
+ */
+static std::string l9ClassifyRecessFace(const TopoDS_Face& f, int index, double depth, RecessFaceRule& out) {
+    BRepAdaptor_Surface surface(f);
+    const GeomAbs_SurfaceType type = surface.GetType();
+    const std::string no = "face " + std::to_string(index);
+    if (type == GeomAbs_Plane) {
+        out.kind = RecessKind::Plane;
+        return std::string();
+    }
+    const double u = 0.5 * (surface.FirstUParameter() + surface.LastUParameter());
+    const double v = 0.5 * (surface.FirstVParameter() + surface.LastVParameter());
+    if (!std::isfinite(u) || !std::isfinite(v)) return no + " has an unbounded parameter range, recess cannot classify it (ADR-0140)";
+    const gp_Dir normal = l9OutwardNormalAt(f, u, v);
+    const gp_Pnt point = surface.Value(u, v);
+    auto radial = [&](const gp_Pnt& origin, const gp_Dir& axis) {
+        gp_Vec r(origin, point);
+        r.Subtract(gp_Vec(axis) * r.Dot(gp_Vec(axis)));
+        return r;
+    };
+    if (type == GeomAbs_Cylinder) {
+        const gp_Cylinder cyl = surface.Cylinder();
+        const double r = cyl.Radius();
+        out.kind = RecessKind::Cylinder;
+        out.concave = gp_Vec(normal).Dot(radial(cyl.Location(), cyl.Axis().Direction())) < 0.0;
+        out.minCurvatureRadius = r;
+        if (!out.concave && !(depth < r - kMinCylinderRadius)) {
+            return no + " is a cylinder of radius " + std::to_string(r) + "; a recess of " + std::to_string(depth) + " would collapse it (depth must stay below radius - 1e-3, ADR-0140)";
+        }
+        return std::string();
+    }
+    if (type == GeomAbs_Cone) {
+        const gp_Cone cone = surface.Cone();
+        const double sinSemi = std::sin(cone.SemiAngle());
+        const double r0 = cone.RefRadius() + surface.FirstVParameter() * sinSemi;
+        const double r1 = cone.RefRadius() + surface.LastVParameter() * sinSemi;
+        const double rMin = std::min(r0, r1);
+        if (!std::isfinite(rMin) || !(rMin > 1e-6)) return no + " is a cone that reaches its apex; recess refuses it (ADR-0140)";
+        const double cosSemi = std::cos(cone.SemiAngle());
+        out.kind = RecessKind::Cone;
+        out.concave = gp_Vec(normal).Dot(radial(cone.Location(), cone.Axis().Direction())) < 0.0;
+        out.minCurvatureRadius = rMin / std::max(1e-12, cosSemi);
+        if (!out.concave && !(depth < rMin * cosSemi - 1e-3)) {
+            return no + " is a cone with smallest radius " + std::to_string(rMin) + "; a recess of " + std::to_string(depth) + " would collapse it (depth must stay below r_min * cos(semi-angle) - 1e-3, ADR-0140)";
+        }
+        return std::string();
+    }
+    if (type == GeomAbs_Sphere) {
+        const gp_Sphere sph = surface.Sphere();
+        const double r = sph.Radius();
+        out.kind = RecessKind::Sphere;
+        out.concave = gp_Vec(normal).Dot(gp_Vec(sph.Location(), point)) < 0.0;
+        out.minCurvatureRadius = r;
+        if (!out.concave && !(depth < r - 1e-3)) {
+            return no + " is a sphere of radius " + std::to_string(r) + "; a recess of " + std::to_string(depth) + " would collapse it (depth must stay below radius - 1e-3, ADR-0140)";
+        }
+        return std::string();
+    }
+    if (type == GeomAbs_Torus) {
+        const gp_Torus tor = surface.Torus();
+        const double major = tor.MajorRadius(), minor = tor.MinorRadius();
+        if (!(major > minor + 1e-3)) return no + " is a torus whose tube reaches the axis; recess supports ring tori only (ADR-0140)";
+        gp_Vec radialVec = radial(tor.Location(), tor.Axis().Direction());
+        if (!(radialVec.Magnitude() > 1e-12)) return no + " is a torus that cannot be classified at its evaluation point (ADR-0140)";
+        radialVec.Normalize();
+        const gp_Pnt tubeCentre = gp_Pnt(tor.Location().XYZ() + radialVec.XYZ() * major);
+        out.kind = RecessKind::Torus;
+        out.concave = gp_Vec(normal).Dot(gp_Vec(tubeCentre, point)) < 0.0;
+        out.minCurvatureRadius = minor;
+        if (!out.concave && !(depth < minor - 1e-3)) {
+            return no + " is a torus with tube radius " + std::to_string(minor) + "; a recess of " + std::to_string(depth) + " would collapse it (depth must stay below tube radius - 1e-3, ADR-0140)";
+        }
+        if (out.concave && !(major - (minor + depth) > 1e-3)) {
+            return no + " is a concave torus; a recess of " + std::to_string(depth) + " would swallow its axis (depth must stay below R - r - 1e-3, ADR-0140)";
+        }
+        return std::string();
+    }
+    return no + " is " + draftSurfaceKindName(type) + "; recess supports planar, cylindrical, conical, spherical and toroidal faces (ADR-0140)";
+}
+
+/**
+ * The volume below a curved face: a thickening of the single face by -depth (spike RC-slabA: volumes agree with the
+ * analytical shell volume for cylinders, bores, cones, spheres and tori). Returns false with `why` if it cannot be built
+ * or is not a valid solid of positive volume.
+ */
+static bool l9CurvedSlab(const TopoDS_Face& f, double depth, TopoDS_Shape& slab) {
+    try {
+        BRepOffset_MakeOffset th;
+        th.Initialize(f, -depth, Precision::Confusion(), BRepOffset_Skin, Standard_True, Standard_False, GeomAbs_Intersection, Standard_True);
+        th.MakeThickSolid();
+        if (!th.IsDone() || th.Shape().IsNull()) return false;
+        TopoDS_Shape s = th.Shape();
+        if (countSolids(s) != 1) return false;
+        s = unwrapSingleSolid(s);
+        if (!BRepCheck_Analyzer(s).IsValid()) return false;
+        GProp_GProps p;
+        BRepGProp::VolumeProperties(s, p);
+        if (!(std::abs(p.Mass()) > 1e-12)) return false;
+        slab = s;
+        return true;
+    } catch (const Standard_Failure&) {
+        return false;
+    }
+}
+
+/** A bare shell returned by the offset of a body with curved features, as a solid (spike RC: volume correct, orientation kept). */
+static TopoDS_Shape l9ShellToSolid(const TopoDS_Shape& raw) {
+    TopExp_Explorer ex(raw, TopAbs_SHELL);
+    BRepBuilderAPI_MakeSolid maker(TopoDS::Shell(ex.Current()));
+    TopoDS_Solid solid = maker.Solid();
+    GProp_GProps p;
+    BRepGProp::VolumeProperties(solid, p);
+    if (p.Mass() < 0.0) solid.Reverse();
+    return solid;
+}
+
 static jlong offsetFacesImpl(
     JNIEnv* env, jlong handle, jintArray faces, jdouble distance, bool inward, const char* fn, jobjectArray outHistory) {
     const std::string name(fn);
@@ -9076,11 +9221,38 @@ static jlong offsetFacesImpl(
                 } else if (allFaces.Extent() > maxInputFaces) {
                     failOp(fail, "java/lang/IllegalArgumentException", name + ": shape has " + std::to_string(allFaces.Extent()) + " faces, more than " + std::to_string(maxInputFaces));
                 }
+                // ADR-0140: recess takes planar, cylindrical, conical, spherical and toroidal faces; thicken stays planar only.
+                std::vector<RecessFaceRule> rules;
+                bool anyCurved = false;
+                bool concaveCurved = false;
+                double minConcaveRadius = std::numeric_limits<double>::infinity();
                 for (size_t i = 0; i < idx.size() && fail.cls == nullptr; ++i) {
                     if (idx[i] >= allFaces.Extent()) {
                         failOp(fail, "java/lang/IllegalArgumentException", name + ": face index " + std::to_string(idx[i]) + " is out of range 0.." + std::to_string(allFaces.Extent() - 1));
+                    } else if (inward) {
+                        RecessFaceRule rule;
+                        const std::string why = l9ClassifyRecessFace(TopoDS::Face(allFaces(idx[i] + 1)), idx[i], distance, rule);
+                        if (!why.empty()) {
+                            failOp(fail, "java/lang/IllegalArgumentException", name + ": " + why);
+                        } else {
+                            rules.push_back(rule);
+                            if (rule.kind != RecessKind::Plane) anyCurved = true;
+                            if (rule.concave) {
+                                concaveCurved = true;
+                                minConcaveRadius = std::min(minConcaveRadius, rule.minCurvatureRadius);
+                            }
+                        }
                     } else if (BRepAdaptor_Surface(TopoDS::Face(allFaces(idx[i] + 1))).GetType() != GeomAbs_Plane) {
-                        failOp(fail, "java/lang/IllegalArgumentException", name + ": face " + std::to_string(idx[i]) + (inward ? " must be planar (recess supports planar faces only, ADR-0112)" : " must be planar (thicken supports planar faces only, ADR-0040)"));
+                        failOp(fail, "java/lang/IllegalArgumentException", name + ": face " + std::to_string(idx[i]) + " must be planar (thicken supports planar faces only, ADR-0040)");
+                    }
+                }
+                if (fail.cls == nullptr && anyCurved) {
+                    // ADR-0140: OCCT recesses the whole tangent chain of a curved face; kSTEP never widens the selection.
+                    const std::vector<int> missing = g5bMissingTangentFaces(*shape, allFaces, idx);
+                    if (!missing.empty()) {
+                        std::string list;
+                        for (int m : missing) list += (list.empty() ? "" : ", ") + std::to_string(m);
+                        failOp(fail, "java/lang/IllegalArgumentException", name + ": recess of a curved face needs its whole tangent chain; missing faces " + list + " (ADR-0140)");
                     }
                 }
                 // Recess only: the volume below each selected face, and the check that nothing else lies in it.
@@ -9091,8 +9263,18 @@ static jlong offsetFacesImpl(
                     double x0, y0, z0, x1, y1, z1;
                     all.Get(x0, y0, z0, x1, y1, z1);
                     const double margin = std::max(1e-3, 1e-3 * std::sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0)));
-                    for (jint i : idx) {
+                    for (size_t k = 0; k < idx.size(); ++k) {
+                        const jint i = idx[k];
                         const TopoDS_Face face = TopoDS::Face(allFaces(i + 1));
+                        if (rules[k].kind != RecessKind::Plane) {
+                            TopoDS_Shape curvedSlab;
+                            if (!l9CurvedSlab(face, distance, curvedSlab)) {
+                                failOp(fail, "java/lang/IllegalStateException", name + ": cannot build the recess volume below face " + std::to_string(i));
+                                break;
+                            }
+                            slabs.push_back(curvedSlab);
+                            continue;
+                        }
                         BRepAdaptor_Surface surface(face);
                         const gp_Dir normal = g5bOutwardNormal(face, surface);
                         double lo, hi;
@@ -9106,6 +9288,19 @@ static jlong offsetFacesImpl(
                     if (fail.cls == nullptr) {
                         const std::string violation = g5bRecessReach(allFaces, idx, slabs);
                         if (!violation.empty()) failOp(fail, "java/lang/IllegalArgumentException", name + ": " + violation);
+                    }
+                    if (fail.cls == nullptr && anyCurved) {
+                        // ADR-0140: the volumes below two selected faces that share no vertex must not touch each other.
+                        for (size_t a = 0; a < idx.size() && fail.cls == nullptr; ++a) {
+                            for (size_t b = a + 1; b < idx.size(); ++b) {
+                                if (g5bBoxesApart(slabs[a], slabs[b], 1e-6) || g5bShareVertex(allFaces(idx[a] + 1), allFaces(idx[b] + 1))) continue;
+                                BRepExtrema_DistShapeShape between(slabs[a], slabs[b]);
+                                if (!between.IsDone() || !(between.Value() > 1e-6)) {
+                                    failOp(fail, "java/lang/IllegalArgumentException", name + ": recess volumes of faces " + std::to_string(idx[a]) + " and " + std::to_string(idx[b]) + " overlap");
+                                    break;
+                                }
+                            }
+                        }
                     }
                 }
                 if (fail.cls == nullptr) {
@@ -9122,8 +9317,16 @@ static jlong offsetFacesImpl(
                     if (!offset.IsDone()) {
                         failOp(fail, "java/lang/IllegalStateException", name + ": OCCT could not offset the faces (IsDone() is false)");
                     } else {
-                        const TopoDS_Shape raw = offset.Shape();
-                        if (countSolids(raw) != 1 || countShells(raw) != 1) {
+                        TopoDS_Shape raw = offset.Shape();
+                        if (anyCurved && raw.IsNull()) {
+                            // spike RC: OCCT reports IsDone() with a null shape when the offset reaches a boundary or merges features.
+                            failOp(fail, "java/lang/IllegalArgumentException", name + ": recess depth reaches through the body or merges neighbouring features (ADR-0140)");
+                        } else if (anyCurved && countSolids(raw) == 0 && countShells(raw) == 1) {
+                            raw = l9ShellToSolid(raw);
+                        }
+                        if (fail.cls != nullptr) {
+                            // refused above
+                        } else if (countSolids(raw) != 1 || countShells(raw) != 1) {
                             failOp(fail, "java/lang/IllegalStateException", name + ": OCCT did not return exactly one solid with one shell");
                         } else {
                             result = unwrapSingleSolid(raw);
@@ -9148,7 +9351,9 @@ static jlong offsetFacesImpl(
                             } else if (inward) {
                                 // ADR-0112: recess only removes material, keeps the topology and clears the whole slab.
                                 const double removed = -grown;
-                                const double tolerance = 1e-9 * v0 + 1e-9;
+                                const double tolerance = (anyCurved ? 1e-7 : 1e-9) * v0 + 1e-9;
+                                // ADR-0140: a concave face grows its area as it moves into the material, up to (1 + d / rho)^2.
+                                const double growth = concaveCurved ? std::pow(1.0 + distance / std::max(1e-9, minConcaveRadius), 2.0) : 1.0;
                                 bool sameTopology = true;
                                 for (TopAbs_ShapeEnum kind : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
                                     TopTools_IndexedMapOfShape in, out;
@@ -9156,7 +9361,7 @@ static jlong offsetFacesImpl(
                                     TopExp::MapShapes(result, kind, out);
                                     sameTopology = sameTopology && in.Extent() == out.Extent();
                                 }
-                                if (!(after.Mass() > 0.0) || !(removed > 1e-12 * v0) || removed > total.Mass() * distance * (1.0 + 1e-3) + 1e-6) {
+                                if (!(after.Mass() > 0.0) || !(removed > 1e-12 * v0) || removed > total.Mass() * distance * growth * (1.0 + 1e-3) + 1e-6) {
                                     failOp(fail, "java/lang/IllegalStateException", name + ": implausible volume change " + std::to_string(grown) + " (inward offset expected, at most area * depth)");
                                 } else if (!sameTopology) {
                                     failOp(fail, "java/lang/IllegalStateException", name + ": the recess would change the topology of the body (a face, edge or vertex appears or vanishes)");

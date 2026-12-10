@@ -5,7 +5,7 @@
 
 Accepted, partly implemented (kSTEP wave L8, unreleased). Amends ADR-0040 (thicken), ADR-0112 (recess), ADR-0134 and
 ADR-0138 ("face history through thicken and recess" was open). The history format stays version 1 and there is no stored
-data to migrate. *Recess of cylindrical faces is not part of this wave* (see "Not covered", planned as wave L8b).
+data to migrate. *Recess of curved faces is not part of this wave*; it was done in wave L9, ADR-0140.
 
 == Context
 
@@ -39,7 +39,7 @@ the negative-thicken message), `OcctDraftFaceNamingTest` (flipped from "records 
 
 == Not covered
 
-* Recess of cylindrical faces (convex shells and bores), the planned wave L8b. It needs the spike of the plan
+* Recess of cylindrical faces (convex shells and bores): done in wave L9, ADR-0140. It needed the spike of the plan
   (slab construction for curved faces, volume bound for concave faces, image check, performance limits) before any
   native rule is written; until then `recess` refuses everything but planar faces as in ADR-0112.
 * Cone, sphere, torus and free-form recess; recess that changes the topology; thicken of curved faces.

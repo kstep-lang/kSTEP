@@ -3,7 +3,7 @@
 
 == Status
 
-*Face history through thicken and recess and the planned recess of cylinders: see ADR-0139 (wave L8, history done, cylinders open).* Accepted, implemented (kSTEP Welle G5b, v0.8.0). *Cones: see ADR-0138 (wave L7), which accepts cones whose axis is parallel to the pull direction; this ADR's "not supported" for cones (DC7, C1) is superseded.* Completes two follow-ups of ADR-0040. All numbers come from
+*Recess of curved faces: see ADR-0140 (wave L9); R1 "planar faces only" is superseded.* *Face history through thicken and recess and the planned recess of cylinders: see ADR-0139 (wave L8, history done, cylinders open).* Accepted, implemented (kSTEP Welle G5b, v0.8.0). *Cones: see ADR-0138 (wave L7), which accepts cones whose axis is parallel to the pull direction; this ADR's "not supported" for cones (DC7, C1) is superseded.* Completes two follow-ups of ADR-0040. All numbers come from
 `scripts/interop/spike_face_ops_history.cpp --g5b` (OCCT 7.9.3, macOS arm64; reproduce with
 `scripts/interop/verify-face-ops-naming.sh --spike-g5b`, one process per case, three identical runs, no crash of OCCT).
 Box = 40 x 30 x 20; cylinder = radius 10, height 20; pull direction +Z; neutral plane z = 0 unless stated.
@@ -36,7 +36,7 @@ Box = 40 x 30 x 20; cylinder = radius 10, height 20; pull direction +Z; neutral 
 | RC2 | top and +X (-2, -3): 19980; (-2, -2): 20520
 | RC3 | all six faces -1: 19152; -15: 2 faces, V = 0; -16: `IsDone` false; -14.999: null shape
 | RC4 | box with a blind pocket of depth 5, top -2: 21300 (topology kept); -5: 18000, -6: 16800 (correct, but faces vanish)
-| RC5 | cylinder cap -2: 5654.8668; mantle -2: 4021.24 (not supported)
+| RC5 | cylinder cap -2: 5654.8668; mantle -2: 4021.24 (not supported in G5b; now supported, ADR-0140)
 | RC6 | stepped body: low face -3 and high face -3 / -10 correct. **High face -17 (below the neighbouring step): V = 6000 instead of 4800, valid, passes both checkers and the containment cut**
 | RC7 | box drafted by +5, top -2: 19675.2767 (prismatoid formula)
 | RC8 | top face bounded by fillets: null shape

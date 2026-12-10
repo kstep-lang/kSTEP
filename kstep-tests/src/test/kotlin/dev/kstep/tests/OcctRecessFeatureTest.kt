@@ -1,11 +1,14 @@
 package dev.kstep.tests
 
 import dev.kstep.geometry.BooleanOperation
+import dev.kstep.geometry.LoftSection
 import dev.kstep.geometry.NeutralPlane
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.OcctShape
+import dev.kstep.geometry.ProfileLoop
 import dev.kstep.geometry.ProfilePoint
+import dev.kstep.geometry.ProfileSegment
 import dev.kstep.geometry.feature.BoxFeature
 import dev.kstep.geometry.feature.FeatureHistory
 import dev.kstep.geometry.feature.FeatureSequence
@@ -152,11 +155,31 @@ class OcctRecessFeatureTest :
             }
         }
 
-        "curved faces, ambiguous selections and too many faces are refused".config(enabled = occt) {
+        "free-form faces, ambiguous selections and too many faces are refused".config(enabled = occt) {
+            // ADR-0140: a cylinder mantle is recessed now (see OcctRecessCurvedFeatureTest); a free-form face is still refused
             OcctKernel.makeCylinder(10.0, 20.0).use { c ->
                 val mantle = c.faces.single { it.kind == FaceKind.CYLINDER }.index
-                shouldThrow<IllegalArgumentException> { OcctKernel.recess(c, listOf(mantle), 2.0) }
-                    .message!! shouldContain "planar"
+                OcctKernel.recess(c, listOf(mantle), 2.0).use { it.volume shouldBe (PI * 64.0 * 20.0 plusOrMinus 1e-6) }
+            }
+            val section = {
+                r: Double,
+                zz: Double,
+                ->
+                LoftSection(ProfileLoop(listOf(ProfileSegment.Circle(ProfilePoint(0.0, 0.0), r))), zz)
+            }
+            val square =
+                ProfileLoop(
+                    listOf(
+                        ProfilePoint(-6.0, -6.0),
+                        ProfilePoint(6.0, -6.0),
+                        ProfilePoint(6.0, 6.0),
+                        ProfilePoint(-6.0, 6.0),
+                    ).let { p -> p.indices.map { ProfileSegment.Line(p[it], p[(it + 1) % p.size]) } },
+                )
+            OcctKernel.loft(listOf(LoftSection(square, 0.0), section(4.0, 20.0))).use { lofted ->
+                val freeForm = lofted.faces.first { it.kind == FaceKind.OTHER }.index
+                shouldThrow<IllegalArgumentException> { OcctKernel.recess(lofted, listOf(freeForm), 0.5) }
+                    .message!! shouldContain "ADR-0140"
             }
             box().use { b ->
                 shouldThrow<FaceSelectionException> {

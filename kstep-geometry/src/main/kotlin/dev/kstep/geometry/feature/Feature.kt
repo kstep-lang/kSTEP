@@ -431,7 +431,8 @@ data class ThickenFeature(
 }
 
 /**
- * Replays [dev.kstep.geometry.OcctKernel.recess] (ADR-0112): pushes the planar [faces] of the shape of feature
+ * Replays [dev.kstep.geometry.OcctKernel.recess] (ADR-0112, ADR-0140): pushes the [faces] (planar, cylindrical, conical,
+ * spherical or toroidal; a curved face needs its whole tangent chain) of the shape of feature
  * [baseIndex] inward by [depth] (> 0), shortening the neighbours. Edges are followed one-to-one; it generates none.
  */
 data class RecessFeature(

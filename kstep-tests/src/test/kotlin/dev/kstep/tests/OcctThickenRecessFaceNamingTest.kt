@@ -100,4 +100,20 @@ class OcctThickenRecessFaceNamingTest :
                 e.message!! shouldContain "ADR-0139"
             }
         }
+
+        "thicken of a cylinder mantle stays refused while recess takes it (ADR-0140)".config(
+            enabled = occt,
+            timeout = 120.seconds,
+        ) {
+            OcctKernel.makeCylinder(10.0, 20.0).use { c ->
+                val mantle = c.faces.single { it.kind == dev.kstep.geometry.select.FaceKind.CYLINDER }.index
+                shouldThrow<IllegalArgumentException> { OcctKernel.thicken(c, listOf(mantle), 2.0) }
+                    .message!! shouldContain "planar"
+                OcctKernel.recessWithHistory(c, listOf(mantle), 2.0).use {
+                    it.history.faceOperands!!
+                        .single()
+                        .size shouldBe 3
+                }
+            }
+        }
     })
