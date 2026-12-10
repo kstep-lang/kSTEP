@@ -93,17 +93,23 @@ class OcctDraftFaceNamingTest :
             FeatureRebuilder.rebuild(seq).use { it.final.volume shouldBe (30.0 * (400.0 - t5 * 50.0) plusOrMinus 1e-6) }
         }
 
-        "thicken and recess still record no face history (regression guard of the generic encoder)".config(
+        "thicken and recess record one face fate per input face (ADR-0139)".config(
             enabled = occt,
             timeout = 120.seconds,
         ) {
             OcctKernel.makeBox(20.0, 20.0, 10.0).use { box ->
                 val top = box.faces.single { it.normal != null && abs(it.normal!!.z - 1.0) < 1e-9 }.index
                 OcctKernel.thickenWithHistory(box, listOf(top), 1.0).use {
-                    it.history.faceOperands shouldBe null
+                    it.history.faceOperands!!
+                        .single()
+                        .size shouldBe 6
                     it.history.operands shouldNotBe null
                 }
-                OcctKernel.recessWithHistory(box, listOf(top), 1.0).use { it.history.faceOperands shouldBe null }
+                OcctKernel.recessWithHistory(box, listOf(top), 1.0).use {
+                    it.history.faceOperands!!
+                        .single()
+                        .size shouldBe 6
+                }
             }
         }
 

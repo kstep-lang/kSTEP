@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP wave L7, unreleased). Amends ADR-0112 (draft of cylinders; cones were refused), ADR-0134
+*Face history through thicken and recess: see ADR-0139 (wave L8).* Accepted, implemented (kSTEP wave L7, unreleased). Amends ADR-0112 (draft of cylinders; cones were refused), ADR-0134
 (face history through draft was open) and ADR-0135 ("still open: draft of non-planar faces (cones ...)"). The history
 format stays version 1 and there is no stored data to migrate.
 

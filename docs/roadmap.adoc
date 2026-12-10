@@ -299,7 +299,9 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   **(Welle L4b, done, unreleased)** Pockets on convex cylindrical, conical and spherical faces, blind and inside, with the pocket names -- see
   ADR-0135; open: through/open pockets on curved faces, concave faces, negative thickening.
   **(Welle L7, done, unreleased)** Draft of cones whose axis is parallel to the pull direction and face names through draft -- see ADR-0138; open: draft of
-  spheres, tori and free-form faces, face history through thicken and recess.
+  spheres, tori and free-form faces.
+  **(Welle L8, done, unreleased)** Face names through thicken and recess; a negative thicken distance points to `recess` -- see ADR-0139; open: recess of
+  cylindrical faces (Welle L8b), other curved faces, recess with topology changes.
   **(Geometrie Welle 6, pulled forward, done)**
   `kstep-constraints` now exists: a PlaneGCS 2D geometric constraint-solver
   bridge, initially solving point systems under distance constraints — see

@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Welle G5b, v0.8.0). *Cones: see ADR-0138 (wave L7), which accepts cones whose axis is parallel to the pull direction; this ADR's "not supported" for cones (DC7, C1) is superseded.* Completes two follow-ups of ADR-0040. All numbers come from
+*Face history through thicken and recess and the planned recess of cylinders: see ADR-0139 (wave L8, history done, cylinders open).* Accepted, implemented (kSTEP Welle G5b, v0.8.0). *Cones: see ADR-0138 (wave L7), which accepts cones whose axis is parallel to the pull direction; this ADR's "not supported" for cones (DC7, C1) is superseded.* Completes two follow-ups of ADR-0040. All numbers come from
 `scripts/interop/spike_face_ops_history.cpp --g5b` (OCCT 7.9.3, macOS arm64; reproduce with
 `scripts/interop/verify-face-ops-naming.sh --spike-g5b`, one process per case, three identical runs, no crash of OCCT).
 Box = 40 x 30 x 20; cylinder = radius 10, height 20; pull direction +Z; neutral plane z = 0 unless stated.

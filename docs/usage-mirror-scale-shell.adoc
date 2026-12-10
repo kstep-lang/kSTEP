@@ -145,6 +145,8 @@ val keyway = pocket(shaft, surface, PocketProfile.Rectangle(6.0, 8.0), 3.0)   //
   with radii 10 and `10 - 20 tan 5` (V = 5247.89); a conical bore leans the other way. An apex inside the face and any
   radius below 1e-3 are refused before OCCT; spheres, tori, free-form faces and cylinders or cones with a tilted axis are
   refused with a message that names ADR-0138. Face names (`GeneratedFaces`) are followed through a draft.
+* *Negative thicken.* `thicken` takes a positive distance only; a negative one fails with a message that points to `recess` (ADR-0139).
+  Face names (`GeneratedFaces`) are followed through thicken and recess (ADR-0139).
 * *Tracking.* A name set before a pocket, draft or thicken (`TrackedEdges`, `GeneratedEdges` at an earlier generator) is
   followed through it (draft and thicken since ADR-0109). Pocket walls and corners have names of their own, see
   xref:usage-naming.adoc[persistent naming].

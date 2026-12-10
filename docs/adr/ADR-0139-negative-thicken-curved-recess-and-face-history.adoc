@@ -1,0 +1,48 @@
+= ADR-0139: Negative thicken, and face history through thicken and recess
+:toc:
+
+== Status
+
+Accepted, partly implemented (kSTEP wave L8, unreleased). Amends ADR-0040 (thicken), ADR-0112 (recess), ADR-0134 and
+ADR-0138 ("face history through thicken and recess" was open). The history format stays version 1 and there is no stored
+data to migrate. *Recess of cylindrical faces is not part of this wave* (see "Not covered", planned as wave L8b).
+
+== Context
+
+`thicken` takes a positive distance on planar faces; a negative distance failed with the general range message and
+never said that `recess` is the inward operation (ADR-0112 R1 made it a separate operation on purpose). Neither
+`thicken` nor `recess` recorded face history, so a `GeneratedFaces` name (ADR-0134) could not be followed through them.
+
+== Decisions
+
+* *D1 (open question Q1, option A taken)*: `thicken` stays positive-only. A finite negative distance fails before any
+  native call with `thicken distance must be positive; to move faces inward use recess(shape, faces, depth = <|d|>)
+  (ADR-0112, ADR-0139)`. NaN and infinity keep the old message. "Negative thicken" therefore means: use `recess`.
+* *D5*: the native offset (`offsetFacesImpl`) appends a face section after the edge section, with
+  `appendOneToOneSection(TopAbs_FACE, ...)`: a face's image is the face itself (identity) or what
+  `BRepOffset_MakeOffset::Modified` / `Generated` report. A face without exactly one image, or two faces that claim the
+  same image, are LOST, never guessed. The section is optional: if it does not fit `kMaxHistoryInts` or a query fails it
+  is cut off and the edge history stands alone. `TrackingPlan.supportsFaceHistory` now answers true for `ThickenFeature`
+  and `RecessFeature`.
+* *D6*: no new JNI entry point, no new `DerivedFeature`, no new error code, history format stays 1. The planar thicken
+  and recess code paths are unchanged apart from the appended section.
+  Compatibility: a history that follows a `GeneratedFaces` name through thicken or recess cannot be rebuilt by v0.8.0
+  (it fails closed with "thicken and recess record no face history").
+
+== Verification
+
+Measured on macOS arm64 with OCCT 7.9.3 by the tests (no separate spike program was written for this partial wave):
+`OcctThickenRecessFaceNamingTest` (a box yields six face fates with six distinct images for thicken and for recess; a
+name from the extrusion is followed through thicken and through recess into a shell, also after changing the distance;
+the negative-thicken message), `OcctDraftFaceNamingTest` (flipped from "records no face history"),
+`GeneratedFacesPlanningTest`. Linux only after the CI run.
+
+== Not covered
+
+* Recess of cylindrical faces (convex shells and bores), the planned wave L8b. It needs the spike of the plan
+  (slab construction for curved faces, volume bound for concave faces, image check, performance limits) before any
+  native rule is written; until then `recess` refuses everything but planar faces as in ADR-0112.
+* Cone, sphere, torus and free-form recess; recess that changes the topology; thicken of curved faces.
+* Thicken that passes through the body (ADR-0122, open).
+* Face fates of unusual shapes (stepped bodies, bodies after a draft, bodies with rounds) were not measured separately
+  here; wherever OCCT does not report a unique image the face is LOST and a name on it fails with `KSTEP-S-011`.

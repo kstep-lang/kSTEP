@@ -2154,6 +2154,10 @@ object OcctKernel {
         distance: Double,
     ) {
         require(distance.isFinite()) { "thicken distance must be finite, got $distance" }
+        require(distance >= 0.0) {
+            "thicken distance must be positive; to move faces inward use recess(shape, faces, depth = ${-distance}) " +
+                "(ADR-0112, ADR-0139)"
+        }
         require(distance in MIN_DIMENSION..MAX_DIMENSION) {
             "thicken distance must be within [$MIN_DIMENSION, $MAX_DIMENSION], got $distance"
         }

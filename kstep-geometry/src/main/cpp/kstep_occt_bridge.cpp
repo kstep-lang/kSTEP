@@ -9197,6 +9197,25 @@ static jlong offsetFacesImpl(
                                     [&](const TopoDS_Shape& edge) { return static_cast<bool>(offset.IsDeleted(edge)); }, history);
                                 if (!encoded) {
                                     failOp(fail, "java/lang/IllegalArgumentException", name + ": edge history exceeds the size limit");
+                                } else {
+                                    // ADR-0139: the face section, one fate per input face (identity, Modified, Generated, as for the
+                                    // edges). A face without a unique image is LOST, two faces claiming one image are both LOST.
+                                    // Optional: if it does not fit or a query fails, it is cut off and the edge history stands alone.
+                                    const size_t edgeEnd = history.size();
+                                    bool faceOk = false;
+                                    try {
+                                        faceOk = appendOneToOneSection(
+                                            TopAbs_FACE, *shape, result,
+                                            [&](const TopoDS_Shape& face, const TopTools_IndexedMapOfShape& out, std::vector<jint>& images) {
+                                                addResultFace(out, face, images);
+                                                for (TopTools_ListIteratorOfListOfShape it(offset.Modified(face)); it.More(); it.Next()) addResultFace(out, it.Value(), images);
+                                                for (TopTools_ListIteratorOfListOfShape it(offset.Generated(face)); it.More(); it.Next()) addResultFace(out, it.Value(), images);
+                                            },
+                                            [&](const TopoDS_Shape& face) { return static_cast<bool>(offset.IsDeleted(face)); }, kMaxHistoryInts, history);
+                                    } catch (const Standard_Failure&) {
+                                        faceOk = false;
+                                    }
+                                    if (!faceOk) history.resize(edgeEnd);
                                 }
                             }
                         }

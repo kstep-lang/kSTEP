@@ -691,17 +691,15 @@ internal object TrackingPlanner {
             -> true
             // INWARD keeps the outer faces by identity and turns an opened face into the rim (H5). OUTWARD is refused.
             is ShellFeature -> feature.direction == ShellDirection.INWARD
-            // Measured one-to-one for a box, but their native history does not carry a face section yet.
+            // ADR-0139: the native offset appends a face section (identity / Modified / Generated, one-to-one or LOST).
             is ThickenFeature,
             is RecessFeature,
-            -> false
+            -> true
         }
 
     private fun faceHistoryRefusal(feature: DerivedFeature): String =
         when (feature) {
             is ShellFeature -> "an OUTWARD shell re-points every face to the inner cavity"
-            is ThickenFeature, is RecessFeature ->
-                "thicken and recess record no face history"
             else -> "the operation records no face history"
         }
 }
