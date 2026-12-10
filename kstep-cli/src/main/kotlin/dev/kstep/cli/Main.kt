@@ -41,8 +41,9 @@ Usage:
                                             is merged into the file
                                             (sketches, one or several, optionally with shape(...)/root(...), are
                                             written as wireframe products; sketch-only scripts need no OCCT)
-      --target <step|glb|stl|3mf|name>     Write a target declared in the script's export { } block (the
-                                            format or the exact declared file name; repeatable, at most 4)
+      --target <step|glb|stl|3mf|dxf|svg|name> Write a target declared in the script's export { } block (the
+                                            format or the exact declared file name; repeatable, at most 6;
+                                            dxf/svg draw the registered sketches, millimetres)
       --all-targets                        Write every declared target (not with --target or --out)
       --out-dir <dir>                      Folder for declared targets, must exist (default: the script's folder)
       --force                              Replace existing target files (never a link or a non-regular file)
@@ -195,7 +196,7 @@ sealed interface CliCommand {
 sealed interface ExportTargetSelection {
     data object All : ExportTargetSelection
 
-    /** One to four selectors, each a format id (`step`, `glb`, `stl`, `3mf`) or an exact declared file name. */
+    /** One to six selectors, each a format id (`step`, `glb`, `stl`, `3mf`, `dxf`, `svg`) or an exact declared file name. */
     data class Named(
         val selectors: List<String>,
     ) : ExportTargetSelection
@@ -339,7 +340,7 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
     )
 }
 
-private const val MAX_EXPORT_TARGET_SELECTORS = 4
+private const val MAX_EXPORT_TARGET_SELECTORS = 6
 
 // `convert <file|dir> --to okf|kts [--out <dir>] [--force] [--recursive] [--output json] [--title <t>] [--tag <t>]...`; any malformed combination -> ShowUsage(1).
 private fun resolveConvertCommand(rest: List<String>): CliCommand {

@@ -26,6 +26,8 @@ object KStepDslNames {
             "glb",
             "stl",
             "threeMf",
+            "dxf",
+            "svg",
         )
 
     /** Curated entry points of the shape and geometry libraries. */

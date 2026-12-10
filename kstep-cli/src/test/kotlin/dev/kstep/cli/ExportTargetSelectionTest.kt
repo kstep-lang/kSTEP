@@ -14,7 +14,9 @@ class ExportTargetSelectionTest :
         val glb = ScriptExportTarget(ScriptExportFormat.GLB, "part.glb")
         val stl = ScriptExportTarget(ScriptExportFormat.STL, "part.stl")
         val mf = ScriptExportTarget(ScriptExportFormat.THREE_MF, "part.3mf")
-        val declared = listOf(step, glb, stl, mf)
+        val dxf = ScriptExportTarget(ScriptExportFormat.DXF, "part.dxf")
+        val svg = ScriptExportTarget(ScriptExportFormat.SVG, "part.svg")
+        val declared = listOf(step, glb, stl, mf, dxf, svg)
 
         fun named(vararg s: String) = ExportTargetSelection.Named(s.toList())
 
@@ -29,6 +31,11 @@ class ExportTargetSelectionTest :
         "a selector is a format id or the exact declared name, in selection order" {
             ok(selectExportTargets(declared, named("stl", "part.step"))) shouldBe listOf(stl, step)
             ok(selectExportTargets(declared, named("3mf"))) shouldBe listOf(mf)
+        }
+
+        "dxf and svg are selected by format id and by file name" {
+            ok(selectExportTargets(declared, named("dxf", "part.svg"))) shouldBe listOf(dxf, svg)
+            ok(selectExportTargets(declared, named("svg"))) shouldBe listOf(svg)
         }
 
         "a .stp name is selected through the format step" {
@@ -79,7 +86,7 @@ class ExportTargetSelectionTest :
             }
         }
 
-        "a list with a repeated format, a case-insensitive repeated name or five targets is rejected" {
+        "a list with a repeated format, a case-insensitive repeated name or seven targets is rejected" {
             kind(
                 selectExportTargets(
                     listOf(step, ScriptExportTarget(ScriptExportFormat.STEP, "b.step")),

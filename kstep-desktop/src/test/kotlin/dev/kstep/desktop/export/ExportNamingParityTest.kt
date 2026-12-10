@@ -58,10 +58,32 @@ class ExportNamingParityTest :
                 "\u00E4".repeat(112) + ".step",
                 "\uD83D\uDE00".repeat(60) + ".step",
             )
+        // dxf/svg are CLI-only until a desktop wave (ADR-0136): the desktop knows a subset of the script formats.
+        // Pair by id, never by position: zip would silently truncate to the shorter list.
+        val scriptById = ScriptExportFormat.entries.associateBy { it.id }
         val pairs =
-            ScriptExportFormat.entries.zip(ExportFormat.ALL).also {
-                it.forEach { (script, desktop) -> script.id shouldBe desktop.workerId }
+            ExportFormat.ALL.map { desktop ->
+                (scriptById[desktop.workerId] ?: error("no script format for ${desktop.workerId}")) to desktop
             }
+        "every desktop format has a script format of the same id, the rest is CLI-only" {
+            val desktopIds = ExportFormat.ALL.map { it.workerId }.toSet()
+            (desktopIds - scriptById.keys) shouldBe emptySet()
+            (scriptById.keys - desktopIds) shouldBe setOf("dxf", "svg")
+        }
+        "the rules of the CLI-only formats reject what the shared rules reject" {
+            for (format in listOf(ScriptExportFormat.DXF, ScriptExportFormat.SVG)) {
+                val ext = format.extensions.first()
+                ScriptExportNames.validate(format, "a$ext") shouldBe "a$ext"
+                for (bad in listOf("../a$ext", "a/b$ext", "CON$ext", ".hidden$ext", "a$ext ", "a.step")) {
+                    try {
+                        ScriptExportNames.validate(format, bad)
+                        error("accepted $bad")
+                    } catch (_: IllegalArgumentException) {
+                        // expected
+                    }
+                }
+            }
+        }
         for ((scriptFormat, desktopFormat) in pairs) {
             "both rule sets agree for ${scriptFormat.id}" {
                 val extra = scriptFormat.extensions.flatMap { listOf("n$it", "N${it.uppercase()}", it) }

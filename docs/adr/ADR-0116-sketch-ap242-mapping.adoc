@@ -5,6 +5,7 @@
 
 Accepted, implemented (kSTEP Welle G9, v0.8.0). Builds on ADR-0009 (shape assignment and Part-21 merge), ADR-0031
 (sketch DSL) and ADR-0115 (drag).
+See ADR-0136 for 2D drawings (DXF, SVG) of the same curves.
 
 == Context
 
@@ -114,4 +115,4 @@ FreeCAD was not checked in this wave (the existing FreeCAD gate was deliberately
 == Follow-ups
 
 * Export of constraints (as annotations), other sketch planes (placement of the sketch in the part), script/CLI/MCP
-  exposure, import of curve sets, units other than millimetres, a FreeCAD check in the interop gate.
+  exposure, import of curve sets, units other than millimetres, a FreeCAD check in the interop gate. (DXF and SVG drawings: ADR-0136.)

@@ -464,13 +464,13 @@ kstep export bracket.kstep.kts --all-targets --out-dir out   # every declared ta
 kstep export bracket.kstep.kts --all-targets --force --output json
 ----
 
-`--target` takes a format id (`step`, `glb`, `stl`, `3mf`) or an exact declared file name, is repeatable (at most four)
+`--target` takes a format id (`step`, `glb`, `stl`, `3mf`, `dxf`, `svg`) or an exact declared file name, is repeatable (at most six)
 and cannot be combined with `--all-targets` or `--out`. `--out-dir` must exist (it is never created; default: the folder
 of the script). An existing file stops the run (exit 1, nothing written) unless `--force` is given; a link, a directory or
 the script itself is never replaced. Everything is checked and produced before the first file is written, and each file
 is written atomically (a failure part-way keeps the earlier files and lists them). GLB, STL and 3MF need geometry and the
 native bridge; without them the whole run fails with `geometry_unavailable` and writes nothing, not even the STEP file.
-`--tolerance` applies to STL and 3MF targets only. `--validate` and `--require-geometry` work as for a plain export.
+`--tolerance` applies to STL and 3MF targets only. `dxf` and `svg` draw the registered sketches (`sketchShape(...)`, no OCCT needed; see link:usage-sketches.adoc[sketches]); without a sketch the run fails with `sketch_required` and writes nothing. `--validate` and `--require-geometry` work as for a plain export.
 Without `--target` or `--all-targets` the command behaves exactly as described above, whether or not the script declares
 targets. The success document (one line):
 

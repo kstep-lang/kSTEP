@@ -27,7 +27,7 @@ sealed interface ExportTargetsResult {
  * is only ever used as a suggested file name, never as a path.
  */
 object ExportTargetsParser {
-    const val MAX_TARGETS: Int = 4
+    const val MAX_TARGETS: Int = 6
     const val IGNORED_NOTICE: String = "Script export targets were ignored."
 
     fun parse(json: JsonElement?): ExportTargetsResult =

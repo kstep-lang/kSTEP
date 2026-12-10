@@ -22,16 +22,46 @@ class KStepExportBlockTest :
                 listOf(ScriptExportTarget(ScriptExportFormat.STEP, "bracket.step"))
         }
 
-        "four targets keep their order" {
+        "six targets keep their order" {
             val targets =
                 declared {
                     step("a.stp")
                     glb("a.glb")
                     stl("a.STL")
                     threeMf("a.3mf")
+                    dxf("a.DXF")
+                    svg("a.svg")
                 }.exportTargets
             targets.map { it.format } shouldBe ScriptExportFormat.entries.toList()
-            targets.map { it.fileName } shouldBe listOf("a.stp", "a.glb", "a.STL", "a.3mf")
+            targets.map { it.fileName } shouldBe listOf("a.stp", "a.glb", "a.STL", "a.3mf", "a.DXF", "a.svg")
+        }
+
+        "dxf and svg need their own extension, case-insensitively, and each format only once" {
+            shouldThrow<IllegalArgumentException> { declared { dxf("a.step") } }
+            shouldThrow<IllegalArgumentException> { declared { svg("a.dxf") } }
+            shouldThrow<IllegalArgumentException> { declared { dxf(".dxf") } }
+            shouldThrow<IllegalArgumentException> { declared { dxf("../a.dxf") } }
+            shouldThrow<IllegalArgumentException> {
+                declared {
+                    dxf("a.dxf")
+                    dxf("b.dxf")
+                }
+            }
+            declared { svg("A.SVG") }.exportTargets.single().fileName shouldBe "A.SVG"
+        }
+
+        "a seventh target is rejected (the format is always repeated)" {
+            shouldThrow<IllegalArgumentException> {
+                declared {
+                    step("a.step")
+                    glb("a.glb")
+                    stl("a.stl")
+                    threeMf("a.3mf")
+                    dxf("a.dxf")
+                    svg("a.svg")
+                    step("b.step")
+                }
+            }
         }
 
         "a script without a block equals the reference model and declares nothing" {

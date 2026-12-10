@@ -65,6 +65,18 @@ class ExportTargetsParserTest :
                         entry("3mf", "a.3mf"),
                         entry("step", "b.step"),
                     ),
+                "dxf is CLI-only" to list(entry("dxf", "a.dxf")),
+                "svg is CLI-only" to list(entry("svg", "a.svg")),
+                "seven entries" to
+                    list(
+                        entry("step", "a.step"),
+                        entry("glb", "a.glb"),
+                        entry("stl", "a.stl"),
+                        entry("3mf", "a.3mf"),
+                        entry("dxf", "a.dxf"),
+                        entry("svg", "a.svg"),
+                        entry("step", "b.step"),
+                    ),
                 "repeated format" to list(entry("glb", "a.glb"), entry("glb", "b.glb")),
                 "one bad entry among good ones" to list(entry("step", "a.step"), entry("glb", "../x.glb")),
                 "not an array" to JsonPrimitive("step"),

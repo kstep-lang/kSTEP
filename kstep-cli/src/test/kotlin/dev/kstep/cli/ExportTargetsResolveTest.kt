@@ -58,10 +58,24 @@ class ExportTargetsResolveTest :
                 )
         }
 
-        "four targets are accepted, five are not" {
-            val four = arrayOf("--target", "step", "--target", "glb", "--target", "stl", "--target", "3mf")
-            (resolve("a.kstep.kts", *four) is CliCommand.ExportTargets) shouldBe true
-            resolve("a.kstep.kts", *four, "--target", "x.step") shouldBe usage
+        "six targets are accepted, seven are not" {
+            val six =
+                arrayOf(
+                    "--target",
+                    "step",
+                    "--target",
+                    "glb",
+                    "--target",
+                    "stl",
+                    "--target",
+                    "3mf",
+                    "--target",
+                    "dxf",
+                    "--target",
+                    "svg",
+                )
+            (resolve("a.kstep.kts", *six) is CliCommand.ExportTargets) shouldBe true
+            resolve("a.kstep.kts", *six, "--target", "x.step") shouldBe usage
         }
 
         "forbidden combinations resolve to ShowUsage(1)" {

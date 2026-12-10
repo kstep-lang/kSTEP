@@ -1,6 +1,6 @@
 package dev.kstep.shape
 
-/** Why [Ap242SketchExporter] refused a sketch. */
+/** Why [Ap242SketchExporter], [SketchDxfWriter] or [SketchSvgWriter] refused a sketch. */
 enum class SketchExportErrorKind {
     /** There is no curve to export. */
     EMPTY,
@@ -23,6 +23,9 @@ enum class SketchExportErrorKind {
 
     /** The same product definition is bound to more than one sketch (ADR-0132): it carries exactly one representation. */
     DUPLICATE_PRODUCT,
+
+    /** A curve type the DXF/SVG export cannot draw (for example a spline or an ellipse); fail closed (ADR-0136). */
+    UNSUPPORTED_ELEMENT,
 }
 
 /**

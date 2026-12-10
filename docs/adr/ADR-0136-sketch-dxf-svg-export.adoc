@@ -1,0 +1,64 @@
+= ADR-0136: DXF and SVG export of sketches
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave L5, unreleased). Builds on ADR-0116 (sketch curves as plain data), ADR-0130/ADR-0132
+(sketches in scripts) and ADR-0065 (declared export targets). No stored data and no database: nothing to migrate.
+
+== Context
+
+A solved sketch could only leave kSTEP as AP242 wireframe geometry. Laser and waterjet cutting, CNC and drawings need a
+2D file: DXF for CAM tools, SVG for vector editors and documentation. The curves are already available as the plain
+data `SketchCurve` (line, circle, arc); no solver, no OCCT and no AP242 object is needed to draw them.
+
+== Decisions
+
+. *Two pure Kotlin writers in `kstep-shape`.* `SketchDxfWriter` and `SketchSvgWriter` take the curves of one or more
+  sketches (`List<List<SketchCurve>>`, or `writeAssignments(List<SketchAssignment>)`) and return the file text. No new
+  dependency, no native code. The shape name of a sketch is never written: the files contain numbers and fixed names
+  only, so there is nothing to escape or inject.
+. *The same guard as the AP242 export.* `SketchVectorGeometry.check` runs `Ap242SketchGeometry.validate` per sketch plus
+  the sketch and total curve limits (256 sketches, 10 000 curves per sketch, 50 000 in total, finite numbers, magnitude
+  at most 1e7, positive radius, no zero-length line, arc end points on the circle). Hostile numbers therefore behave
+  identically in all three formats. `SketchExportErrorKind` gains `UNSUPPORTED_ELEMENT` for a curve type without a drawing
+  rule; `SketchCurve` is sealed, so a new curve type does not compile in the writers until it is handled (the runtime
+  refusal `SketchVectorGeometry.unsupported` has a fixed message and is tested directly, because no further subtype exists).
+. *Several sketches: one file, one layer or group each.* All registered sketches are drawn into the same file, in the DXF
+  as layer `SKETCH_<n>`, in the SVG as `<g id="sketch-<n>">` (1-based, generated, never user text). A DXF/SVG target
+  without any `sketchShape(...)` fails closed (`sketch_required`). Rejected: requiring exactly one sketch (adds a
+  selection mechanism for no benefit; one file with several layers is easy to split in any CAM tool).
+. *Construction geometry is excluded.* `SolvedSketch.curves()` already omits it (ADR-0116); there is no extra layer, so
+  nothing that is not meant to be cut can reach a machine.
+. *DXF R12, ASCII, millimetres.* `$ACADVER AC1009`; header, `LTYPE`/`LAYER` tables (every layer used in `ENTITIES` is
+  defined, colour 7, linetype CONTINUOUS), `ENTITIES`, `EOF`; `\r\n` line ends; ASCII only. R12 has no unit field:
+  millimetres is the convention, and `$INSUNITS 4` (a later variable that R12 readers ignore) is added for tools that
+  honour it. `LINE` and `CIRCLE` as usual; `ARC` has centre, radius and start/end angle in degrees, always
+  counter-clockwise: a clockwise sketch arc swaps its start and end before the angles are computed (clockwise from
+  (1,0) to (0,1) is the arc `50=90`, `51=0`). Angles come from `atan2` of the end points about the centre, normalised
+  into [0, 360); the radius is the solved radius. A full turn is a circle (a coinciding start and end is refused by the guard).
+. *SVG in millimetres with a flipped y axis.* Every y is negated and the `viewBox` starts at `-maxY`, so the drawing is
+  upright and `width`/`height` carry `mm`. The flip mirrors the plane, so a counter-clockwise sketch arc gets
+  `sweep-flag` 0 and a clockwise one 1; `large-arc-flag` is 1 when the traversed angle exceeds 180 degrees (exactly 180:
+  0, the sweep flag decides). The bounds use the true arc extents (axis crossings inside the span). Stroke 0.25 with
+  `vector-effect="non-scaling-stroke"` and `overflow="visible"` (no clipped line ends). The tests recover the arc centre
+  and span from the written path with the endpoint-to-centre conversion of SVG 1.1 (F.6.5).
+. *Numbers.* Plain decimals with at most six places (1e-6 mm), trailing zeros removed, `.` as separator whatever the
+  default locale, never an exponent, never `-0`. Closed contours are not joined into polylines: lines and arcs are
+  separate entities whose end points agree within the printed precision.
+. *Targets and CLI.* `ScriptExportFormat` gets `DXF("dxf")` and `SVG("svg")` (appended; `export { dxf("x.dxf"); svg("x.svg") }`),
+  `MAX_TARGETS` rises from 4 to 6 (one per format) in `kstep-script`, the CLI selectors and the mirrored desktop parser.
+  `kstep export --target dxf|svg` and `--all-targets` produce the files from `model.sketches` (plain data, independent of the
+  OCCT shapes closed before the mesh targets) before anything is written, so a failure writes nothing. New error kinds
+  `sketch_required` and `sketch_export_failed`; existing ids are unchanged.
+. *Desktop stays as it is.* The export dialog knows four formats (ADR-0057); `ExportFormat.ALL` is not extended. The
+  worker refuses `--format dxf|svg`, and the desktop parser drops a declared list that names a format it does not know
+  (its existing fail-closed rule). The naming parity test now pairs by format id instead of by position (`zip` would
+  have silently skipped the new formats).
+
+== Not covered
+
+* MCP `run_script` `out` (writes `.step`/`.stp` only) and the kSTEP Desktop export dialog for DXF/SVG.
+* Splines, ellipses, polyline joining of contours, text, dimensions, hatches, DXF R2000 and later.
+* Sketch planes other than z = 0, units other than millimetres.
+* CAM caveat: contours are separate `LINE`/`ARC` entities; a tool that needs closed polylines has to join them.

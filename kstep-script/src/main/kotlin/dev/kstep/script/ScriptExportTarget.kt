@@ -11,6 +11,12 @@ enum class ScriptExportFormat(
     GLB("glb", listOf(".glb")),
     STL("stl", listOf(".stl")),
     THREE_MF("3mf", listOf(".3mf")),
+
+    /** 2D drawing of the registered sketches (ADR-0136); needs at least one `sketchShape(...)`. */
+    DXF("dxf", listOf(".dxf")),
+
+    /** 2D drawing of the registered sketches (ADR-0136); needs at least one `sketchShape(...)`. */
+    SVG("svg", listOf(".svg")),
 }
 
 /**
@@ -28,7 +34,7 @@ data class ScriptExportTarget(
  * in `kstep-desktop` (a parity test keeps both in step); `kstep-script` must not depend on the desktop module.
  */
 object ScriptExportNames {
-    const val MAX_TARGETS: Int = 4
+    const val MAX_TARGETS: Int = 6
     const val MAX_CODE_POINTS: Int = 120
     const val MAX_BYTES: Int = 255
 
@@ -98,6 +104,10 @@ class ExportBlockBuilder internal constructor() {
     fun stl(fileName: String) = add(ScriptExportFormat.STL, fileName)
 
     fun threeMf(fileName: String) = add(ScriptExportFormat.THREE_MF, fileName)
+
+    fun dxf(fileName: String) = add(ScriptExportFormat.DXF, fileName)
+
+    fun svg(fileName: String) = add(ScriptExportFormat.SVG, fileName)
 
     private fun add(
         format: ScriptExportFormat,

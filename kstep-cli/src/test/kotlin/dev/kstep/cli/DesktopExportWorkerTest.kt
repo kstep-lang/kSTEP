@@ -44,6 +44,7 @@ class DesktopExportWorkerTest :
             parse(*ok, "--tolerance", "0.1") shouldBe null
             parse("a.kstep.kts", "--out", "/tmp/o", "--format", "glb", "--output", "json") shouldBe null
             parse("a.kstep.kts", "--format", "glb", "--output", "json") shouldBe null
+            parse("a.kstep.kts", "--format", "dxf", "--out", "/tmp/o", "--output", "json") shouldBe null
             parse("a.kstep.kts", "--format", "svg", "--out", "/tmp/o", "--output", "json") shouldBe null
             parse("a.kstep.kts", "--format", "glb", "--out", "/tmp/o", "--output", "text") shouldBe null
             parse("a.kstep.kts", "--format", "glb", "--out", "/tmp/o") shouldBe null

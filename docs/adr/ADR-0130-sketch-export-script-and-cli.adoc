@@ -5,6 +5,7 @@
 
 Accepted, implemented (kSTEP wave K4, unreleased). Builds on ADR-0115 (drag solver) and ADR-0116 (sketch export).
 Amended by ADR-0132 (wave L2): decision 3 no longer holds.
+See ADR-0136 for the DXF and SVG drawings of the registered sketches.
 
 == Context
 
@@ -34,4 +35,4 @@ Amended by ADR-0132 (wave L2): decision 3 no longer holds.
 
 == Not covered
 
-MCP and kSTEP Desktop export of a sketch-only model. (A sketch together with shapes and several sketches per script: ADR-0132.)
+MCP and kSTEP Desktop export of a sketch-only model. (DXF and SVG drawings in `kstep export`: ADR-0136.) (A sketch together with shapes and several sketches per script: ADR-0132.)

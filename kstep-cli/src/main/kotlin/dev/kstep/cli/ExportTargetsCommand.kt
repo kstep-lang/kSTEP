@@ -19,6 +19,9 @@ import dev.kstep.script.ScriptExportFormat
 import dev.kstep.script.ScriptExportNames
 import dev.kstep.script.ScriptExportTarget
 import dev.kstep.script.passedText
+import dev.kstep.shape.SketchDxfWriter
+import dev.kstep.shape.SketchExportException
+import dev.kstep.shape.SketchSvgWriter
 import dev.kstep.step21.Part21EncodingException
 import dev.kstep.step21.Part21LimitExceededException
 import dev.kstep.step21.Part21WriteException
@@ -54,6 +57,8 @@ internal enum class ExportTargetsErrorKind(
     MESH_EXPORT_INVALID("mesh_export_invalid"),
     MESH_EXPORT_FAILED("geometry_export_failed"),
     WRITE_FAILED("write_failed"),
+    SKETCH_REQUIRED("sketch_required"),
+    SKETCH_EXPORT_FAILED("sketch_export_failed"),
 }
 
 internal sealed interface TargetSelectionResult {
@@ -321,7 +326,52 @@ private fun renderFormatOf(format: ScriptExportFormat): RenderFormat =
         ScriptExportFormat.STL -> RenderFormat.STL
         ScriptExportFormat.THREE_MF -> RenderFormat.THREE_MF
         ScriptExportFormat.STEP -> error("STEP is produced by produceStepText, not by the preview renderer")
+        ScriptExportFormat.DXF, ScriptExportFormat.SVG ->
+            error("DXF and SVG are produced by produceSketchTarget, not by the preview renderer")
     }
+
+/** A DXF/SVG target from the registered sketches (ADR-0136), without any printing or exiting. */
+internal sealed interface SketchProduction {
+    class Ok(
+        val produced: ProducedTarget,
+    ) : SketchProduction
+
+    data class Failed(
+        val kind: ExportTargetsErrorKind,
+        val message: String,
+    ) : SketchProduction
+}
+
+/**
+ * The DXF or SVG file of [target], drawn from `model.sketches` (plain data: it needs neither OCCT nor an open shape).
+ * No registered sketch is [ExportTargetsErrorKind.SKETCH_REQUIRED]; numbers the writers refuse are
+ * [ExportTargetsErrorKind.SKETCH_EXPORT_FAILED]. Nothing is written either way.
+ */
+internal fun produceSketchTarget(
+    model: KStepModel,
+    target: ScriptExportTarget,
+): SketchProduction {
+    if (model.sketches.isEmpty()) {
+        return SketchProduction.Failed(
+            ExportTargetsErrorKind.SKETCH_REQUIRED,
+            "${shown(target.fileName)} needs at least one sketchShape(...) registration; nothing was written",
+        )
+    }
+    val text =
+        try {
+            when (target.format) {
+                ScriptExportFormat.DXF -> SketchDxfWriter.writeAssignments(model.sketches)
+                ScriptExportFormat.SVG -> SketchSvgWriter.writeAssignments(model.sketches)
+                else -> error("not a sketch format: ${target.format.id}")
+            }
+        } catch (e: SketchExportException) {
+            return SketchProduction.Failed(
+                ExportTargetsErrorKind.SKETCH_EXPORT_FAILED,
+                "${shown(target.fileName)}: ${e.message}",
+            )
+        }
+    return SketchProduction.Ok(ProducedTarget(target, text.toByteArray(Charsets.UTF_8), null))
+}
 
 /**
  * A mesh target through [PreviewRenderer], like `kstep render -f <format>` (the renderer evaluates the script itself and
@@ -567,6 +617,13 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
     for (target in targets) {
         if (target.format == ScriptExportFormat.STEP) {
             produced += ProducedTarget(target, stepProduction!!.text.toByteArray(Charsets.UTF_8), null)
+            continue
+        }
+        if (target.format == ScriptExportFormat.DXF || target.format == ScriptExportFormat.SVG) {
+            when (val sketch = produceSketchTarget(model, target)) {
+                is SketchProduction.Ok -> produced += sketch.produced
+                is SketchProduction.Failed -> report(json, sketch.kind, sketch.message)
+            }
             continue
         }
         when (val mesh = produceMeshTarget(command, target, model.exportTargets)) {
