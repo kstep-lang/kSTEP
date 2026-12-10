@@ -1,0 +1,78 @@
+= ADR-0142: Signed and notarised desktop dmg as a release asset (Welle M2)
+:toc:
+
+== Status
+
+Accepted (Welle M2). Scope: `scripts/desktop/*`, `scripts/release/*`, `.github/workflows/release.yml`, the new `desktop-signing-probe.yml`, a small change in `kstep-desktop/build.gradle.kts`. Amends ADR-0082 (D7, D9, follow-ups). macOS arm64 only, JVM-only (no native geometry bridge in the app). *The signing and notarisation chain has not been run in CI or against Apple's notary service yet*, see <<verified>>.
+
+== Context
+
+ADR-0082 builds `kSTEP.app` and an unsigned dmg locally; the release pipeline publishes no desktop artefact. A downloaded unsigned dmg is blocked by Gatekeeper. The release should carry `kSTEP-<version>.dmg`, signed with a Developer ID Application certificate, with the Hardened Runtime, notarised and stapled, built in CI on a macOS arm64 runner.
+
+Measured on the app image (macOS arm64, v0.8.0 sources):
+
+* The jars carry Mach-O files: `libskiko-macos-arm64.dylib` and `libskiko-macos-x64.dylib` inside `skiko-awt-runtime-macos-arm64`, `Mac/{arm64,x86,x86_64}/libjansi.jnilib` inside `jansi` and a shaded copy of the same inside `kotlin-compiler-embeddable`. Apple's notary service inspects archives, so an unsigned dylib in a jar fails the submission; the thin `x86` (i386) build is also very likely built against a SDK that Apple rejects.
+* Skiko loads its dylib from `~/.skiko/<hash>/`, where the hash comes from a `.sha256` resource, not from the file. A user who ran an unsigned or ad-hoc kSTEP/Compose app with the same Skiko version has a foreign copy there. With the Hardened Runtime and Library Validation, the signed app would then refuse to load it and the window would not start.
+* `bin/java` in the bundled runtime runs the worker (compiler, JIT-heavy) and needs the JIT entitlements itself; `lib/jspawnhelper` starts child processes.
+* `jpackage --type dmg` names the file after the macOS-mapped version (`kSTEP-8.0.0.dmg` for 0.8.0, ADR-0082 D8).
+
+== Decision
+
+D1. *Shell scripts, not Gradle.* Signing lives in `scripts/desktop/` and runs from the workflow. Reasons: it is testable without macOS through stubs (`scripts/release/test-release-scripts.sh` runs in `ci.yml` on Ubuntu), it has no Gradle configuration-cache risk, and no secret ever reaches Gradle. `packageDmg` stays as the local, unsigned convenience task (its description says so). The build runs before any key exists, with `--no-daemon` and `-Pkotlin.compiler.execution.strategy=in-process`, so no Gradle or Kotlin compile daemon outlives it; `scripts/desktop/assert-no-build-daemons.sh` fails the job if a process with a known Gradle/Kotlin name is still alive when the keychain and the notary key would be created. Invariant (k) in `test-release-scripts.sh` pins this in both workflows.
++
+*Residual risk, accepted.* Build and signing run in the same job as the same runner user. The guard recognises only well-known daemon names. It does not detect a process that build code deliberately detached under another command line, nor a manipulated `GITHUB_ENV`/`GITHUB_PATH` (a poisoned `BASH_ENV` or `PATH` entry), nor signing scripts rewritten by the build. A compromised Gradle plugin or dependency can therefore not be excluded by this guard. The robust fix is a separate job: build the app image in a job without secrets and hand `kSTEP.app` over as a tar artifact; sign in a fresh runner without Java/Gradle, with its own checkout of the workflow revision. That split is not done yet; until then the trust boundary is the pinned actions (40-character SHAs) and the dependency and plugin versions fixed in the build scripts. There is no Gradle dependency verification (no `verification-metadata.xml`, no lockfile), so resolved artifacts are not checksum-checked.
+
+D2. *The release dmg is built with `hdiutil`, not `jpackage --type dmg --app-image`.* jpackage may re-sign or alter a pre-signed image; `hdiutil create -srcfolder` copies the bytes as they are. Volume content: `kSTEP.app` and a link `Applications -> /Applications`. `hdiutil create` is flaky on runners: three attempts. The release asset is named `kSTEP-<release-version>.dmg` (`kSTEP-0.8.0.dmg`), while `CFBundleShortVersionString` stays the mapped `8.0.0` (ADR-0082 D8) — the two differ on purpose.
+
+D3. *Sign from the inside out, never with `--deep`* (`sign-desktop-app.sh`):
+
+. Mach-O files inside jars: arm64 ones are signed and written back into the jar; Mach-O files without an arm64 slice are removed (the app is arm64-only, ADR-0026, so nothing is lost on a supported machine). A universal binary with an arm64 slice is signed whole. A jar with a signature (`META-INF/*.SF|RSA|EC|DSA`) that would have to change is a hard error. Entry names must match `^[A-Za-z0-9_][A-Za-z0-9._/+-]*$` without `..` (Zip-Slip); anything else aborts before extraction.
+. Every loose Mach-O is found by content (`file`), not by extension, and signed deepest first; executables get the entitlements, libraries do not.
+. `Contents/runtime` is signed as a nested bundle, then the app.
+. Verification: `codesign --verify --deep --strict`, the Hardened Runtime flag on every Mach-O, the team id, `allow-jit` on the launcher and on `bin/java`.
+
+D4. *Skiko loads from the bundle.* `desktopAppInput` copies `libskiko-macos-arm64.dylib` (from the resolved Skiko runtime jar, no hard-wired version) next to the jars, and the launcher passes `-Dskiko.library.path=$APPDIR`. The dylib in `Contents/app` is signed with the rest, so the `~/.skiko` cache is never used. JNA and jansi unpack into the temp folder at every start; those copies carry the embedded signature (D3.1).
+
+D5. *Entitlements are minimal:* `allow-jit` and `allow-unsigned-executable-memory` (HotSpot, as in kUML). Not `disable-library-validation` (all dylibs share our team id, see D4) and not `allow-dyld-environment-variables` (no `DYLD_*` in the code). If the probe shows that Library Validation still rejects something, adding `disable-library-validation` is the accepted fallback and must be recorded here. The local ad-hoc test mode (`KSTEP_SIGN_IDENTITY=-`) adds `disable-library-validation` to a temporary copy of the entitlements, because an ad-hoc signature has no team id and Library Validation would stop the bundled java; it is never used for a Developer ID build.
+
+D6. *JVM-only.* The dmg contains the same app as ADR-0082 D6: no OCCT, no PlaneGCS bridge, and therefore no `brew install opencascade` in the job. A Homebrew-linked bridge would run only on Macs that have the same Homebrew libraries. The signing script signs every Mach-O it finds, so a later variant with bundled OCCT libraries (install names, rpath, LGPL duties) needs no new signing logic, only its own wave.
+
+D7. *Gate with three states* (`apple-signing-gate.sh`, `HAS_*` presence flags only): all eight secrets set means signed; none set means an unsigned dmg with a notice (the documented fallback, also for forks); a partial set is an error that names the missing secrets, so a half configuration can never ship an unsigned dmg unnoticed. The secrets are `APPLE_CERTIFICATE_P12_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `KEYCHAIN_PASSWORD`, `APPLE_SIGN_IDENTITY`, `APPLE_API_KEY_P8_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` and `APPLE_TEAM_ID`.
+
+D8. *Release gating.* Job `desktop-dmg` (macos-latest, 90 minutes, `contents: read`) runs after `build`, only when the tagged source has `packageDmg` (`has_desktop`; older tags rebuilt by dispatch skip it). A failed or cancelled desktop job blocks `publish`, like a failed native leg; a missing-secrets run is not a failure but the unsigned case. `publish` adds `kSTEP-<version>.dmg(.sha256)` to its allow list and requires exactly one dmg. The Apple secrets exist only in this job and only in `env:` of single steps; the temporary keychain (under `$RUNNER_TEMP`, `umask 077`) and the notary key (fixed file name `AuthKey.p8`, no key id in any path) are removed in a step with `if: always()` that is deliberately not tied to the gate (the script is idempotent).
+
+D9. *Probe workflow* `desktop-signing-probe.yml` (`workflow_dispatch` only, `contents: read`, no release, no upload except a 3-day workflow artefact). It runs the same chain and then runs `verify-desktop-app.sh --signed-no-notary`, `stapler validate`, `spctl` and `PackagedAppWorkerTest` against the app inside the dmg. It fails without the secrets, because it exists to prove them. The dmg is named `kSTEP-<version>-probe-<sha>.dmg`.
+
+D10. *Notarisation* uses an App Store Connect API key (`notarytool submit --wait --timeout 45m --output-format json`); on anything but `Accepted` the notary log is printed and the step fails. Key id and issuer are never printed. The local variant uses a `notarytool store-credentials` profile named in `KSTEP_NOTARY_PROFILE`; there is no default profile and no silent fallback.
+
+== Consequences
+
+* The release gains `kSTEP-X.Y.Z.dmg` and its `.sha256`, about 240 MB.
+* The jars in the app are modified (signed Mach-O written back, non-arm64 Mach-O removed). This concerns jansi, JNA-style loaders and Skiko (all Apache-2.0 or LGPL-with-exception libraries distributed unmodified in source form elsewhere); the app's `NOTICE` needs no change because no source is altered, but the binary distribution differs from the upstream jars in exactly these entries.
+* `CFBundleShortVersionString` (8.0.0) and the asset name (0.8.0) differ; documented in D2.
+
+[[verified]]
+== Verified / not verified
+
+Verified on macOS arm64 (Darwin 27, JDK 21.0.12), with the ad-hoc test mode (`KSTEP_SIGN_IDENTITY=-`), which exercises the same code path with a different identity:
+
+* The app image of v0.8.0 sources was built and signed: 5 arm64 jar entries signed and written back, 9 non-arm64 jar entries removed, 37 loose Mach-O files signed; `codesign --verify --deep --strict` passes; `verify-desktop-app.sh --adhoc-hardened` passes, including the worker smoke with the bundled java under the Hardened Runtime (JIT entitlements work).
+* `PackagedAppWorkerTest` (4 cases, 1 skipped for lack of a bridge library) passes against the Hardened-Runtime image: script compile, script error, user-flow sandbox, warm worker.
+* A real start of the hardened app showed the window "kSTEP Desktop"; the process held `Contents/app/libskiko-macos-arm64.dylib` while a populated `~/.skiko` cache existed (so `skiko.library.path` wins over the cache).
+* `make-desktop-dmg.sh` and `verify-desktop-dmg.sh --unsigned` ran on a real dmg (254 MB, volume content `kSTEP.app` plus `Applications`).
+* The script tests (`scripts/release/test-release-scripts.sh`) cover the scripts with stubs, hostile file names, Zip-Slip, signed jars, secrets in output and the workflow invariants with mutation tests. `actionlint` and `shellcheck` report nothing new.
+
+*Not verified*, and not claimed:
+
+* Signing with the real Developer ID certificate and the team id check; Library Validation with a real team id (the ad-hoc mode disables it).
+* Notarisation, stapling, `spctl` with `source=Notarized Developer ID`, and a downloaded dmg in quarantine.
+* Any run of `release.yml` or the probe in CI. Feature branches are not pushed and `workflow_dispatch` is visible only for workflows on the default branch, so the first possible probe run is after the merge to `master`. The probe must be run (`gh workflow run desktop-signing-probe.yml`) and its result recorded here before the next release is tagged.
+
+== Known gaps
+
+* Apple Silicon only; no Intel build.
+* JVM-only: no geometry preview or export in the app (ADR-0082 D6).
+* No Homebrew cask yet (a later wave, after the signed dmg exists).
+* Only the dmg carries the stapled ticket, not the app inside it: after dragging the app to `/Applications`, the first start needs one online check against Apple's service (a Gatekeeper check without network would fail). Stapling the app before the dmg is built is a possible follow-up.
+* The keychain and certificate passwords are command-line arguments of `security` on the runner (as in kUML's pipeline); they are masked in the log and exist only for the life of the job's VM.
+* `hdiutil create` prints a deprecation notice on current macOS; it still works and is covered by the retry.

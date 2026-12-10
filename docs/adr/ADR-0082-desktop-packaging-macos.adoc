@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted (Welle D1c-3). Scope: `kstep-desktop` (build only, plus a small worker-lookup in `run`), `kstep-cli` (one additive parameter). Not part of any release workflow, not part of `check`. macOS arm64 only; unsigned; JVM-only (no native geometry bridge).
+Accepted (Welle D1c-3). Partly superseded by ADR-0142 (the release dmg is Developer-ID-signed and notarised; D7 and D9 below apply to the local build only). Scope: `kstep-desktop` (build only, plus a small worker-lookup in `run`), `kstep-cli` (one additive parameter). Not part of any release workflow, not part of `check`. macOS arm64 only; unsigned; JVM-only (no native geometry bridge).
 
 == Context
 
@@ -31,11 +31,11 @@ D5. The sandbox of ADR-0062 is unchanged. `JAVA_HOME` in the profile is the real
 
 D6. JVM-only. The packaging aborts unless `-Pkstep.native.exclude=true` is given, so no OCCT or PlaneGCS bridge (which would be linked against Homebrew and run on one Mac only) is inside the jars; `scripts/desktop/verify-desktop-app.sh` checks the jars and the file tree as well. Scripts are compiled and checked; geometry preview, STEP/glTF export and STEP import report that the native bridge is unavailable. The window says so in plain words (`PackagedHint`) instead of the build-from-source hint with Homebrew.
 
-D7. Unsigned. `jpackage` without `--mac-sign` signs ad hoc (`codesign -dv`: `Signature=adhoc`, no Hardened Runtime, so the JIT works). There is no notarisation, no certificate, no secret. An app built on the same Mac is not quarantined and starts. A downloaded dmg is blocked by Gatekeeper: use "Open Anyway" in System Settings > Privacy & Security, or `xattr -dr com.apple.quarantine /Applications/kSTEP.app` at your own risk. This was not tested with a downloaded dmg.
+D7. Unsigned (for the local build; the release dmg is signed and notarised since ADR-0142). `jpackage` without `--mac-sign` signs ad hoc (`codesign -dv`: `Signature=adhoc`, no Hardened Runtime, so the JIT works). There is no notarisation, no certificate, no secret. An app built on the same Mac is not quarantined and starts. A downloaded dmg is blocked by Gatekeeper: use "Open Anyway" in System Settings > Privacy & Security, or `xattr -dr com.apple.quarantine /Applications/kSTEP.app` at your own risk. This was not tested with a downloaded dmg.
 
 D8. Version. jpackage on macOS rejects a leading `0`: `0.MINOR.PATCH` becomes `MINOR.PATCH.0` (0.5.0 becomes 5.0.0); other versions are used as they are. Bundle identifier `dev.kstep.desktop`, name `kSTEP`.
 
-D9. Tasks (`kstep-desktop`, none attached to `check`, `assemble` or `build`; on other systems they stop with a message): `desktopWorkerManifest`, `desktopWorkerLib`, `desktopAppInput`, `desktopRuntimeImage`, `createDistributable` (`build/packaging/app/kSTEP.app`), `verifyDesktopApp`, `packageDmg` (`build/packaging/dmg/kSTEP-<version>.dmg`). Command: `./gradlew clean :kstep-desktop:packageDmg -Pkstep.native.exclude=true`. The release workflows are not changed and publish no desktop artefact.
+D9. Tasks (`kstep-desktop`, none attached to `check`, `assemble` or `build`; on other systems they stop with a message): `desktopWorkerManifest`, `desktopWorkerLib`, `desktopAppInput`, `desktopRuntimeImage`, `createDistributable` (`build/packaging/app/kSTEP.app`), `verifyDesktopApp`, `packageDmg` (`build/packaging/dmg/kSTEP-<version>.dmg`). Command: `./gradlew clean :kstep-desktop:packageDmg -Pkstep.native.exclude=true`. The release workflow now publishes a signed dmg built by `scripts/desktop/*` (ADR-0142); `packageDmg` stays the unsigned local task.
 
 == Measured (macOS arm64, JDK 21.0.12)
 
@@ -54,8 +54,8 @@ Only macOS arm64 on one Mac (Darwin 27, Homebrew OCCT 7.9): `packageDmg` and `ve
 == Follow-ups
 
 * Windows (msi/exe) and Linux (deb/rpm/app-image), each with its own sandbox evidence.
-* Developer ID signing and notarisation.
-* The dmg in the release pipeline.
+* Developer ID signing and notarisation: done by ADR-0142 (chain not yet run in CI).
+* The dmg in the release pipeline: done by ADR-0142.
 * A variant with the native bridge (ADR-0050, native archive).
 * De-duplicating the worker jars (risk: different dependency versions in the two resolutions).
 * A CDS archive (`--generate-cds-archive`) for a faster cold start.

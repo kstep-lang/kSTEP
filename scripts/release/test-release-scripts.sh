@@ -997,6 +997,302 @@ else
   echo "note: jq missing, skipping apt-payload tests" >&2
 fi
 
+# ---- desktop signing scripts (ADR-0142): run with stubs for codesign/file/lipo/hdiutil/xcrun/security, also on Linux ----
+if command -v python3 >/dev/null 2>&1 && command -v zip >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
+  DS="$WORK/ds"; SB="$DS/bin"; mkdir -p "$SB"
+  CALLS="$DS/codesign-all.log"; SLOG="$DS/sign.log"; HLOG="$DS/hdiutil.log"; XLOG="$DS/xcrun.log"; SECLOG="$DS/security.log"
+  # codesign: log every call; a --sign call appends SIGNED to the file (so the tests can see what was signed and written back).
+  cat > "$SB/codesign" <<'STUB'
+#!/usr/bin/env bash
+{ for a in "$@"; do printf '%q ' "$a"; done; echo; } >> "$STUB_CALLS"
+case "$*" in
+  *"--sign"*)
+    { for a in "$@"; do printf '%q ' "$a"; done; echo; } >> "$STUB_SLOG"
+    last="${*: -1}"; [ -f "$last" ] && printf 'SIGNED' >> "$last"
+    exit "${STUB_CODESIGN_RC:-0}" ;;
+  *"--verify"*) exit 0 ;;
+  *"--entitlements"*) echo "<key>com.apple.security.cs.allow-jit</key>"; exit 0 ;;
+  *"-dv"*) echo "CodeDirectory v=20500 size=1 flags=0x10000(runtime) hashes=1+1 location=embedded" >&2
+           echo "TeamIdentifier=${STUB_TEAM:-ABCDE12345}" >&2; exit 0 ;;
+esac
+exit 0
+STUB
+  cat > "$SB/file" <<'STUB'
+#!/usr/bin/env bash
+f="${*: -1}"
+case "$(head -c 10 "$f" 2>/dev/null)" in
+  MACHO-EXE*) echo "Mach-O 64-bit executable arm64" ;;
+  MACHO-LIB*) echo "Mach-O 64-bit dynamically linked shared library arm64" ;;
+  MACHO-X86*) echo "Mach-O 64-bit dynamically linked shared library x86_64" ;;
+  *) echo "data" ;;
+esac
+STUB
+  cat > "$SB/lipo" <<'STUB'
+#!/usr/bin/env bash
+case "$(head -c 10 "${*: -1}" 2>/dev/null)" in MACHO-X86*) echo x86_64 ;; MACHO-FAT*) echo "x86_64 arm64" ;; *) echo arm64 ;; esac
+STUB
+  cat > "$SB/ditto" <<'STUB'
+#!/usr/bin/env bash
+cp -R "$1" "$2"
+STUB
+  cat > "$SB/hdiutil" <<'STUB'
+#!/usr/bin/env bash
+{ for a in "$@"; do printf '%q ' "$a"; done; echo; } >> "$STUB_HLOG"
+case "$1" in
+  create)
+    n=$(grep -c '^create ' "$STUB_HLOG" || true)
+    if [ "$n" -le "${STUB_HDI_FAILS:-0}" ]; then exit 1; fi
+    printf 'DMG' > "${*: -1}" ;;
+  attach)
+    prev=""; mp=""; for a in "$@"; do [ "$prev" = "-mountpoint" ] && mp="$a"; prev="$a"; done
+    cp -R "$STUB_MOUNT_SRC"/. "$mp"/ ;;
+esac
+exit 0
+STUB
+  cat > "$SB/xcrun" <<'STUB'
+#!/usr/bin/env bash
+{ for a in "$@"; do printf '%q ' "$a"; done; echo; } >> "$STUB_XLOG"
+case "$1 $2" in
+  "notarytool submit") echo "{\"id\":\"11111111-2222-3333-4444-555555555555\",\"status\":\"${STUB_NOTARY_STATUS:-Accepted}\"}" ;;
+  "notarytool log") echo "LOG-OUTPUT" ;;
+esac
+exit 0
+STUB
+  cat > "$SB/security" <<'STUB'
+#!/usr/bin/env bash
+{ for a in "$@"; do printf '%q ' "$a"; done; echo; } >> "$STUB_SECLOG"
+case "$1" in
+  list-keychains) if [ "${*: -1}" = "user" ]; then echo '    "/Users/x/Library/Keychains/login.keychain-db"'; fi ;;
+  create-keychain) : > "${*: -1}" ;;
+  delete-keychain) rm -f "${*: -1}" ;;
+  import) [ -f "$2" ] && echo "p12-present-at-import" >> "$STUB_SECLOG" ;;
+  find-identity) echo '  1) 47DC8CC9EBA6075498E087397000B42E8D875B0F "Developer ID Application: Test (ABCDE12345)"'; echo "     1 valid identities found" ;;
+esac
+exit 0
+STUB
+  chmod +x "$SB"/*
+  stub_env() { env PATH="$SB:$PATH" STUB_CALLS="$CALLS" STUB_SLOG="$SLOG" STUB_HLOG="$HLOG" STUB_XLOG="$XLOG" STUB_SECLOG="$SECLOG" "$@"; }
+  resetlogs() { : > "$CALLS"; : > "$SLOG"; : > "$HLOG"; : > "$XLOG"; : > "$SECLOG"; }
+  cat > "$DS/ent.plist" <<'PL'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>
+PL
+  # mkjar <jar> <entry=content>...: a jar with the given entries ("MACHO-LIB", "MACHO-X86" or plain text as content)
+  mkjar() {
+    python3 -I - "$@" <<'PY'
+import sys, zipfile
+jar = sys.argv[1]
+with zipfile.ZipFile(jar, "w") as z:
+    for spec in sys.argv[2:]:
+        name, _, content = spec.partition("=")
+        z.writestr(zipfile.ZipInfo(name), content)
+PY
+  }
+  mkapp() { # <dir>: creates <dir>/kSTEP.app with Mach-O stubs
+    local a="$1/kSTEP.app"
+    mkdir -p "$a/Contents/MacOS" "$a/Contents/app" "$a/Contents/runtime/Contents/Home/bin" "$a/Contents/runtime/Contents/Home/lib" "$a/Contents/runtime/Contents/MacOS"
+    printf 'MACHO-EXE' > "$a/Contents/MacOS/kSTEP"
+    printf 'MACHO-EXE' > "$a/Contents/runtime/Contents/Home/bin/java"
+    printf 'MACHO-EXE' > "$a/Contents/runtime/Contents/Home/lib/jspawnhelper"
+    printf 'MACHO-LIB' > "$a/Contents/runtime/Contents/Home/lib/libjvm.dylib"
+    printf 'MACHO-LIB' > "$a/Contents/runtime/Contents/MacOS/libjli.dylib"
+    printf 'MACHO-LIB' > "$a/Contents/app/libskiko-macos-arm64.dylib"
+    printf 'plain' > "$a/Contents/app/kSTEP.cfg"
+  }
+  SG="$HERE/../desktop/sign-desktop-app.sh"
+  DEVID='Developer ID Application: Test (ABCDE12345)'
+
+  # -- sign-desktop-app: gate and usage
+  rm -rf "${DS:?}/a"; mkapp "$DS/a"; APP="$DS/a/kSTEP.app"; resetlogs
+  expect_rc "sign: empty identity is a no-op" 0 stub_env KSTEP_SIGN_IDENTITY= bash "$SG" "$APP" "$DS/ent.plist"
+  contains "$WORK/out" "unsigned build"; check "sign: empty identity prints the notice" $?
+  [ ! -s "$CALLS" ]; check "sign: empty identity never calls codesign" $?
+  expect_rc "sign: missing entitlements" 2 stub_env KSTEP_SIGN_IDENTITY="$DEVID" bash "$SG" "$APP" "$DS/nope.plist"
+  expect_rc "sign: not a .app" 2 stub_env KSTEP_SIGN_IDENTITY="$DEVID" bash "$SG" "$DS" "$DS/ent.plist"
+  ln -sfn "$APP" "$DS/link.app"
+  expect_rc "sign: a symlinked .app" 2 stub_env KSTEP_SIGN_IDENTITY="$DEVID" bash "$SG" "$DS/link.app" "$DS/ent.plist"
+  expect_rc "sign: usage" 2 stub_env KSTEP_SIGN_IDENTITY="$DEVID" bash "$SG"
+
+  # -- order, entitlements, timestamp
+  resetlogs
+  expect_rc "sign: Developer ID run" 0 stub_env KSTEP_SIGN_IDENTITY="$DEVID" KSTEP_SIGN_KEYCHAIN="$DS/kc.keychain-db" KSTEP_SIGN_TEAM_ID=ABCDE12345 bash "$SG" "$APP" "$DS/ent.plist"
+  n_jli="$(grep -n 'MacOS/libjli.dylib ' "$SLOG" | head -1 | cut -d: -f1)"
+  n_rt="$(grep -nE '/Contents/runtime $' "$SLOG" | head -1 | cut -d: -f1)"
+  n_app="$(grep -nE 'a/kSTEP.app $' "$SLOG" | head -1 | cut -d: -f1)"
+  { [ -n "$n_jli" ] && [ -n "$n_rt" ] && [ -n "$n_app" ] && [ "$n_jli" -lt "$n_rt" ] && [ "$n_rt" -lt "$n_app" ]; }
+  check "sign: inside out (libjli < runtime bundle < app)" $?
+  grep 'lib/libjvm.dylib ' "$SLOG" | grep -vq -- '--entitlements'; check "sign: a library gets no entitlements" $?
+  grep 'bin/java ' "$SLOG" | grep -q -- '--entitlements'; check "sign: java gets the entitlements" $?
+  grep 'lib/jspawnhelper ' "$SLOG" | grep -q -- '--entitlements'; check "sign: jspawnhelper gets the entitlements" $?
+  grep 'MacOS/kSTEP ' "$SLOG" | grep -q -- '--entitlements'; check "sign: the launcher gets the entitlements" $?
+  grep -q -- '--options runtime' "$SLOG"; check "sign: Hardened Runtime on" $?
+  ! grep -q -- '--timestamp=none' "$SLOG" && grep -q -- '--timestamp ' "$SLOG"; check "sign: Developer ID uses a secure timestamp" $?
+  grep -q -- '--keychain' "$SLOG"; check "sign: keychain handed to codesign" $?
+  ! grep -q -- '--deep' "$SLOG"; check "sign: never --deep" $?
+  ! grep -q 'disable-library-validation' "$SLOG"; check "sign: Developer ID never disables library validation" $?
+  resetlogs; rm -rf "${DS:?}/a"; mkapp "$DS/a"
+  expect_rc "sign: ad-hoc test mode" 0 stub_env KSTEP_SIGN_IDENTITY=- bash "$SG" "$APP" "$DS/ent.plist"
+  grep -q -- '--timestamp=none' "$SLOG"; check "sign: ad hoc uses --timestamp=none" $?
+  expect_rc "sign: a wrong team is caught" 1 stub_env KSTEP_SIGN_IDENTITY="$DEVID" KSTEP_SIGN_TEAM_ID=ABCDE12345 STUB_TEAM=ZZZZZZZZZZ bash "$SG" "$APP" "$DS/ent.plist"
+  rm -rf "${DS:?}/a"; mkapp "$DS/a"
+  expect_rc "sign: codesign failure is fatal" 1 stub_env KSTEP_SIGN_IDENTITY="$DEVID" STUB_CODESIGN_RC=1 bash "$SG" "$APP" "$DS/ent.plist"
+
+  # -- hostile paths and names
+  H="$DS/h/we ird \"q\" \$(touch pwned-sign) 'x' é"; rm -rf "${DS:?}/h"; mkapp "$H"
+  printf 'MACHO-LIB' > "$H/kSTEP.app/Contents/lib"$'\n'"x.dylib"
+  resetlogs
+  expect_rc "sign: hostile paths and a newline in a file name" 0 stub_env KSTEP_SIGN_IDENTITY="$DEVID" bash "$SG" "$H/kSTEP.app" "$DS/ent.plist"
+  [ ! -e "$DS/pwned-sign" ] && [ ! -e ./pwned-sign ] && [ ! -e "$H/pwned-sign" ]; check "sign: no command injection through paths" $?
+  want="$(printf '%q' "$(cd "$H/kSTEP.app" && pwd -P)/Contents/lib"$'\n'"x.dylib") "
+  grep -qF -- "$want" "$SLOG"; check "sign: the file with a newline in its name was signed as one argument" $?
+
+  # -- jars
+  rm -rf "${DS:?}/a"; mkapp "$DS/a"
+  mkjar "$APP/Contents/app/native.jar" "com/sun/jna/darwin-aarch64/libjnidispatch.jnilib=MACHO-LIB" \
+    "com/sun/jna/darwin-x86-64/libjnidispatch.jnilib=MACHO-X86" "org/x/Foo.class=plain" "META-INF/MANIFEST.MF=m" \
+    "org/fusesource/jansi/internal/native/Linux/x86/libjansi.so=ELF"
+  before="$(unzip -Z1 "$APP/Contents/app/native.jar" | LC_ALL=C sort)"
+  resetlogs
+  expect_rc "sign: jar with Mach-O entries" 0 stub_env KSTEP_SIGN_IDENTITY="$DEVID" bash "$SG" "$APP" "$DS/ent.plist"
+  after="$(unzip -Z1 "$APP/Contents/app/native.jar" | LC_ALL=C sort)"
+  [ "$(diff <(printf '%s\n' "$before") <(printf '%s\n' "$after"))" = $'3d2\n< com/sun/jna/darwin-x86-64/libjnidispatch.jnilib' ]; check "sign: only the x86_64 Mach-O entry was removed" $?
+  [ "$(unzip -p "$APP/Contents/app/native.jar" com/sun/jna/darwin-aarch64/libjnidispatch.jnilib)" = "MACHO-LIBSIGNED" ]; check "sign: the arm64 entry was signed and written back" $?
+  [ "$(unzip -p "$APP/Contents/app/native.jar" org/x/Foo.class)" = "plain" ] && [ "$(unzip -p "$APP/Contents/app/native.jar" org/fusesource/jansi/internal/native/Linux/x86/libjansi.so)" = "ELF" ]
+  check "sign: other entries (classes, ELF libraries) are untouched" $?
+  contains "$WORK/out" "jar entries signed: 1, non-arm64 jar entries removed: 1"; check "sign: the summary counts jar entries" $?
+  rm -rf "${DS:?}/a"; mkapp "$DS/a"
+  mkjar "$APP/Contents/app/signed.jar" "lib/libx.jnilib=MACHO-LIB" "META-INF/FOO.SF=sig"
+  expect_rc "sign: a signed jar with Mach-O is a hard error" 1 stub_env KSTEP_SIGN_IDENTITY="$DEVID" bash "$SG" "$APP" "$DS/ent.plist"
+  [ "$(unzip -p "$APP/Contents/app/signed.jar" lib/libx.jnilib)" = "MACHO-LIB" ]; check "sign: the signed jar was not modified" $?
+  for evil in "../evil.dylib" "/abs.dylib" "a/../../evil.dylib"; do
+    rm -rf "${DS:?}/a"; mkapp "$DS/a"; mkjar "$APP/Contents/app/slip.jar" "$evil=MACHO-LIB"
+    expect_rc "sign: zip-slip entry [$evil]" 1 stub_env KSTEP_SIGN_IDENTITY="$DEVID" bash "$SG" "$APP" "$DS/ent.plist"
+    [ -z "$(find "$WORK" -name 'evil.dylib' -o -name 'abs.dylib' 2>/dev/null)" ]; check "sign: zip-slip [$evil] wrote nothing" $?
+  done
+  rm -rf "${DS:?}/a"; mkapp "$DS/a"; ln -s /etc "$APP/Contents/Resources-out"
+  expect_rc "sign: a symlink out of the bundle" 1 stub_env KSTEP_SIGN_IDENTITY="$DEVID" bash "$SG" "$APP" "$DS/ent.plist"
+  rm -rf "${DS:?}/a"; mkapp "$DS/a"; ln -s Home/lib/libjvm.dylib "$APP/Contents/runtime/Contents/inner-link"
+  expect_rc "sign: a symlink inside the bundle is fine" 0 stub_env KSTEP_SIGN_IDENTITY="$DEVID" bash "$SG" "$APP" "$DS/ent.plist"
+
+  # -- make-desktop-dmg
+  MD="$HERE/../desktop/make-desktop-dmg.sh"
+  rm -rf "${DS:?}/a" "${DS:?}/o"; mkapp "$DS/a"; mkdir "$DS/o"; APP="$DS/a/kSTEP.app"
+  for bad in evil.dmg 'kSTEP-0.8.0.dmg;rm' kSTEP-0.8.0.dmgx kSTEP-0.8.dmg 'kSTEP-0.8.0-probe-XYZ.dmg'; do
+    expect_rc "make-dmg rejects the name [$bad]" 2 stub_env bash "$MD" "$APP" "$DS/o/$bad"
+  done
+  expect_rc "make-dmg: missing output directory" 2 stub_env bash "$MD" "$APP" "$DS/nodir/kSTEP-0.8.0.dmg"
+  expect_rc "make-dmg: usage" 2 stub_env bash "$MD" "$APP"
+  resetlogs
+  expect_rc "make-dmg: two failures, then success" 0 stub_env STUB_HDI_FAILS=2 KSTEP_DMG_RETRY_SLEEP=0 bash "$MD" "$APP" "$DS/o/kSTEP-0.8.0.dmg"
+  [ "$(grep -c '^create ' "$HLOG")" = "3" ] && [ -f "$DS/o/kSTEP-0.8.0.dmg" ]; check "make-dmg: three hdiutil calls, dmg exists" $?
+  resetlogs; rm -f "${DS:?}/o/kSTEP-0.8.0.dmg"
+  expect_rc "make-dmg: three failures" 1 stub_env STUB_HDI_FAILS=3 KSTEP_DMG_RETRY_SLEEP=0 bash "$MD" "$APP" "$DS/o/kSTEP-0.8.0.dmg"
+  resetlogs
+  expect_rc "make-dmg: ad hoc leaves the dmg unsigned" 0 stub_env KSTEP_SIGN_IDENTITY=- bash "$MD" "$APP" "$DS/o/kSTEP-0.8.0-probe-abcdef0.dmg"
+  [ ! -s "$SLOG" ]; check "make-dmg: no signature call for identity '-'" $?
+  expect_rc "make-dmg: Developer ID signs the dmg" 0 stub_env KSTEP_SIGN_IDENTITY="$DEVID" bash "$MD" "$APP" "$DS/o/kSTEP-0.8.0.dmg"
+  grep -q 'kSTEP-0.8.0.dmg ' "$SLOG"; check "make-dmg: the dmg itself was signed" $?
+
+  # -- notarize-and-staple
+  NS="$HERE/../desktop/notarize-and-staple.sh"
+  printf 'k' > "$DS/AuthKey.p8"; printf 'DMG' > "$DS/n.dmg"; printf 'x' > "$DS/n.zip"
+  KEYV="KEYIDSECRET1234"; ISSV="ISSUERSECRET5678"
+  expect_rc "notarize: only a dmg" 2 stub_env bash "$NS" "$DS/n.zip"
+  expect_rc "notarize: usage" 2 stub_env bash "$NS"
+  expect_rc "notarize: a partial key set" 2 stub_env KSTEP_NOTARY_KEY_PATH="$DS/AuthKey.p8" bash "$NS" "$DS/n.dmg"
+  expect_rc "notarize: key without issuer" 2 stub_env KSTEP_NOTARY_KEY_PATH="$DS/AuthKey.p8" KSTEP_NOTARY_KEY_ID="$KEYV" bash "$NS" "$DS/n.dmg"
+  expect_rc "notarize: no credentials at all (no silent fallback)" 2 stub_env bash "$NS" "$DS/n.dmg"
+  resetlogs
+  expect_rc "notarize: accepted" 0 stub_env KSTEP_NOTARY_KEY_PATH="$DS/AuthKey.p8" KSTEP_NOTARY_KEY_ID="$KEYV" KSTEP_NOTARY_ISSUER_ID="$ISSV" bash "$NS" "$DS/n.dmg"
+  grep -q 'stapler staple' "$XLOG" && grep -q 'stapler validate' "$XLOG"; check "notarize: staple and validate were called" $?
+  ! grep -q "$KEYV\|$ISSV" "$WORK/out" "$WORK/err"; check "notarize: key id and issuer are never printed" $?
+  resetlogs
+  expect_rc "notarize: invalid" 1 stub_env STUB_NOTARY_STATUS=Invalid KSTEP_NOTARY_KEY_PATH="$DS/AuthKey.p8" KSTEP_NOTARY_KEY_ID="$KEYV" KSTEP_NOTARY_ISSUER_ID="$ISSV" bash "$NS" "$DS/n.dmg"
+  grep -q 'notarytool log' "$XLOG"; check "notarize: the log is fetched on rejection" $?
+  ! grep -q 'stapler' "$XLOG"; check "notarize: nothing is stapled after a rejection" $?
+  ! grep -q "$KEYV\|$ISSV" "$WORK/out" "$WORK/err"; check "notarize: no secrets in the failure output either" $?
+  resetlogs
+  expect_rc "notarize: local keychain profile" 0 stub_env KSTEP_NOTARY_PROFILE=myprofile bash "$NS" "$DS/n.dmg"
+  grep -q -- '--keychain-profile myprofile' "$XLOG"; check "notarize: the profile is used" $?
+
+  # -- signing-keychain
+  SK="$HERE/../desktop/signing-keychain.sh"
+  RT="$DS/rt"; rm -rf "${DS:?}/rt"; mkdir -p "$RT"
+  P12B="UDEyLVNFQ1JFVC1CQVNFNjQ="; P12P="p12pw-SECRET-9"; KCP="kcpw-SECRET-8"; P8B="UDgtU0VDUkVULUJBU0U2NA=="
+  skenv() { stub_env RUNNER_TEMP="$RT" KSTEP_SIGN_KEYCHAIN="$RT/kstep-signing.keychain-db" KSTEP_NOTARY_KEY_PATH="$RT/kstep-notary/AuthKey.p8" "$@"; }
+  expect_rc "keychain: cleanup without a previous setup" 0 skenv bash "$SK" cleanup
+  expect_rc "keychain: usage" 2 skenv bash "$SK"
+  expect_rc "keychain: unknown mode" 2 skenv bash "$SK" frobnicate
+  expect_rc "keychain: setup with an empty variable" 2 skenv KSTEP_P12_B64="$P12B" KSTEP_P12_PASSWORD= KSTEP_KEYCHAIN_PASSWORD="$KCP" KSTEP_P8_B64="$P8B" bash "$SK" setup
+  contains "$WORK/err" "KSTEP_P12_PASSWORD"; check "keychain: the missing variable is named" $?
+  ! grep -q "$P12B\|$KCP\|$P8B" "$WORK/err" "$WORK/out"; check "keychain: no secret value in the error output" $?
+  resetlogs
+  expect_rc "keychain: setup" 0 skenv KSTEP_P12_B64="$P12B" KSTEP_P12_PASSWORD="$P12P" KSTEP_KEYCHAIN_PASSWORD="$KCP" KSTEP_P8_B64="$P8B" bash "$SK" setup
+  ! grep -q "$P12B\|$P12P\|$KCP\|$P8B" "$WORK/out" "$WORK/err"; check "keychain: setup prints no secret" $?
+  grep -q 'p12-present-at-import' "$SECLOG" && [ ! -e "$RT/kstep-cert.p12" ]; check "keychain: the p12 was imported and is gone right after" $?
+  [ "$(cat "$RT/kstep-notary/AuthKey.p8")" = "P8-SECRET-BASE64" ]; check "keychain: the notary key is written under a fixed name" $?
+  [ -f "$RT/kstep-signing.keychain-db" ]; check "keychain: the keychain exists after setup" $?
+  grep -q 'list-keychains -d user -s ' "$SECLOG"; check "keychain: the search list is extended" $?
+  expect_rc "keychain: cleanup after setup" 0 skenv bash "$SK" cleanup
+  [ ! -e "$RT/kstep-signing.keychain-db" ] && [ ! -e "$RT/kstep-notary/AuthKey.p8" ] && [ ! -e "$RT/kstep-cert.p12" ] && [ ! -e "$RT/kstep-keychains.orig" ]
+  check "keychain: nothing is left after cleanup" $?
+  grep -q 'delete-keychain' "$SECLOG"; check "keychain: the keychain was deleted" $?
+  [ "$(grep -c 'list-keychains -d user -s ' "$SECLOG")" = "2" ]; check "keychain: the search list was restored" $?
+  expect_rc "keychain: cleanup twice" 0 skenv bash "$SK" cleanup
+
+  # -- apple-signing-gate
+  AG="$HERE/apple-signing-gate.sh"
+  gate() { # <8 flags, T or F each; anything longer replaces the first value>
+    local f="$1" i=0 names=(HAS_P12 HAS_P12_PW HAS_KC_PW HAS_IDENTITY HAS_P8 HAS_KEY_ID HAS_ISSUER HAS_TEAM) args=() v
+    for n in "${names[@]}"; do
+      case "${f:$i:1}" in T) v=true ;; F) v=false ;; esac
+      args+=("$n=$v"); i=$((i + 1))
+    done
+    env -u GITHUB_OUTPUT "${args[@]}" bash "$AG"
+  }
+  gate TTTTTTTT >"$WORK/out" 2>"$WORK/err"; rc=$?; [ "$rc" -eq 0 ] && contains "$WORK/out" "has_sign=true"; check "gate: all set -> has_sign=true" $?
+  gate FFFFFFFF >"$WORK/out" 2>"$WORK/err"; rc=$?; [ "$rc" -eq 0 ] && contains "$WORK/out" "has_sign=false" && contains "$WORK/out" "::notice::"; check "gate: none set -> has_sign=false + notice" $?
+  gate TTTTTTTF >"$WORK/out" 2>"$WORK/err"; rc=$?; [ "$rc" -eq 1 ] && contains "$WORK/err" "APPLE_TEAM_ID" && ! contains "$WORK/out" "has_sign=true"; check "gate: mixed -> error naming the missing secret" $?
+  gate FTFFFFFF >"$WORK/out" 2>"$WORK/err"; rc=$?; [ "$rc" -eq 1 ] && contains "$WORK/err" "APPLE_CERTIFICATE_P12_BASE64"; check "gate: one set, others missing -> error" $?
+  for bad in yes '' 'true
+' '$(id)' TRUE 1; do
+    env -u GITHUB_OUTPUT HAS_P12="$bad" HAS_P12_PW=true HAS_KC_PW=true HAS_IDENTITY=true HAS_P8=true HAS_KEY_ID=true HAS_ISSUER=true HAS_TEAM=true bash "$AG" >"$WORK/out" 2>"$WORK/err"
+    [ "$?" -eq 2 ]; check "gate: flag value [$bad] is rejected" $?
+  done
+  GITHUB_OUTPUT="$DS/gho" HAS_P12=true HAS_P12_PW=true HAS_KC_PW=true HAS_IDENTITY=true HAS_P8=true HAS_KEY_ID=true HAS_ISSUER=true HAS_TEAM=true bash "$AG" >/dev/null 2>&1
+  [ "$(cat "$DS/gho")" = "has_sign=true" ]; check "gate: writes to GITHUB_OUTPUT" $?
+
+  # -- verify-desktop-app argument handling, verify-desktop-dmg
+  VA="$HERE/../desktop/verify-desktop-app.sh"
+  expect_rc "verify-app: no arguments" 2 bash "$VA"
+  expect_rc "verify-app: --signed without a team" 2 bash "$VA" --signed
+  expect_rc "verify-app: an invalid team id" 2 bash "$VA" --signed 'abc;rm' "$DS/a/kSTEP.app"
+  expect_rc "verify-app: an unknown option" 2 bash "$VA" --frobnicate "$DS/a/kSTEP.app"
+  VD2="$HERE/verify-desktop-dmg.sh"
+  if command -v shasum >/dev/null 2>&1 || command -v sha256sum >/dev/null 2>&1; then
+    rm -rf "${DS:?}/vd" "${DS:?}/mnt"; mkdir -p "$DS/vd" "$DS/mnt/kSTEP.app"; ln -s /Applications "$DS/mnt/Applications"
+    printf 'DMG' > "$DS/vd/kSTEP-0.8.0.dmg"; bash "$HERE/checksum.sh" "$DS/vd/kSTEP-0.8.0.dmg" >/dev/null
+    expect_rc "verify-dmg: usage" 2 bash "$VD2" "$DS/vd/kSTEP-0.8.0.dmg"
+    expect_rc "verify-dmg: wrong version" 2 bash "$VD2" "$DS/vd/kSTEP-0.8.0.dmg" 0.8.1 --unsigned
+    expect_rc "verify-dmg: invalid version" 2 bash "$VD2" "$DS/vd/kSTEP-0.8.0.dmg" '0.8.0;x' --unsigned
+    expect_rc "verify-dmg: --signed needs a team" 2 bash "$VD2" "$DS/vd/kSTEP-0.8.0.dmg" 0.8.0 --signed
+    printf 'tampered' > "$DS/vd/kSTEP-0.8.0.dmg"
+    resetlogs
+    expect_rc "verify-dmg: a wrong checksum" 1 stub_env STUB_MOUNT_SRC="$DS/mnt" bash "$VD2" "$DS/vd/kSTEP-0.8.0.dmg" 0.8.0 --unsigned
+    printf 'DMG' > "$DS/vd/kSTEP-0.8.0.dmg"
+    mkdir "$DS/mnt/extra"
+    expect_rc "verify-dmg: an extra entry on the volume" 1 stub_env STUB_MOUNT_SRC="$DS/mnt" bash "$VD2" "$DS/vd/kSTEP-0.8.0.dmg" 0.8.0 --unsigned
+    contains "$WORK/err" "unexpected volume content"; check "verify-dmg: reports the unexpected content" $?
+    grep -q '^detach ' "$HLOG"; check "verify-dmg: detaches also after a failure" $?
+    rmdir "$DS/mnt/extra"
+    expect_rc "verify-dmg: a clean volume reaches the app verification" 1 stub_env STUB_MOUNT_SRC="$DS/mnt" bash "$VD2" "$DS/vd/kSTEP-0.8.0.dmg" 0.8.0 --unsigned
+    contains "$WORK/err" "verify-desktop-app failed on the unsigned app"; check "verify-dmg: the volume checks passed (app check reached)" $?
+  fi
+else
+  echo "note: python3/zip/unzip missing, skipping the desktop signing script tests" >&2
+fi
+
 # ---- release.yml invariants ------------------------------------------------------------------
 # ---- Depends drift-check helpers (literal matching, ldd line parsing) ----
 . "$HERE/deb-drift-lib.sh"
@@ -1103,6 +1399,125 @@ if [ -f "$WF" ]; then
   awk '/^  deb:/ {f=1; next} /^  [a-z-]+:$/ {f=0} f && /contents: write/ {bad=1} END {exit bad}' "$WF"; check "job deb has no write permission" $?
   grep -q 'kstep_\${VERSION}_amd64' "$WF"; check "release.yml writes the package name as \${VERSION}_amd64 (not \$VERSION_amd64)" $?
   ! grep -qE 'kstep_\$VERSION_amd64|kstep_\$\{\{ *needs' "$WF"; check "release.yml has no \$VERSION_amd64 pitfall" $?
+  # ---- desktop dmg (ADR-0142): secrets, rights, cleanup, release gating; with mutation tests ----
+  PROBE="$HERE/../../.github/workflows/desktop-signing-probe.yml"
+  # check_desktop_policy <release.yml> <probe.yml>: prints violations to stderr, returns 1 on any
+  check_desktop_policy() {
+    local wf="$1" probe="$2" bad=0 c
+    # Comment-free copies: grep -q at the end of a pipe races with pipefail, so no pipes below.
+    local nw="$WORK/dp-wf.txt" np="$WORK/dp-probe.txt" nf
+    grep -vE '^[[:space:]]*#' "$wf" > "$nw"; grep -vE '^[[:space:]]*#' "$probe" > "$np"
+    # (a) secrets of the Apple set only in job desktop-dmg
+    c="$(awk '/^  [a-z-]+:$/ {job=$1} /secrets\.(APPLE_|KEYCHAIN_PASSWORD)/ && job != "desktop-dmg:" {n++} END {print n+0}' "$nw")"
+    [ "$c" = "0" ] || { echo "desktop policy (a): Apple secrets outside desktop-dmg ($c)" >&2; bad=1; }
+    awk '/^  [a-z-]+:$/ {job=$1} /secrets\.APPLE_/ && job == "desktop-dmg:" {n++} END {exit !(n > 0)}' "$nw" \
+      || { echo "desktop policy (a): desktop-dmg uses no Apple secret" >&2; bad=1; }
+    # (b) job desktop-dmg: contents: read, no write
+    awk '/^  desktop-dmg:/ {f=1; next} /^  [a-z-]+:$/ {f=0} f && /contents: read/ {ok=1} f && /contents: write|packages: write/ {w=1} END {exit !(ok && !w)}' "$wf" \
+      || { echo "desktop policy (b): desktop-dmg must have contents: read and no write" >&2; bad=1; }
+    [ "$(grep -c 'contents: write' "$nw")" = "1" ] || { echo "desktop policy (b): exactly one contents: write" >&2; bad=1; }
+    # (c) the cleanup step runs always, in both workflows
+    for f in "$wf" "$probe"; do
+      awk '/- name: Remove the signing keychain/ {f=1; next} f && /^      - name:/ {f=0} f && /if: always\(\)/ {ok=1} END {exit !ok}' "$f" \
+        || { echo "desktop policy (c): the cleanup step lacks if: always() in $(basename "$f")" >&2; bad=1; }
+      nf="$WORK/dp-f.txt"; grep -vE '^[[:space:]]*#' "$f" > "$nf"
+      grep -q 'signing-keychain.sh cleanup' "$nf" || { echo "desktop policy (c): no cleanup call in $(basename "$f")" >&2; bad=1; }
+      grep -qE 'set -x|set -o xtrace|--debug|ACTIONS_STEP_DEBUG' "$nf" && { echo "desktop policy (d): tracing in $(basename "$f")" >&2; bad=1; }
+    done
+    # (j) no Gradle run while the signing keychain or the notary key exists: build before setup, test after cleanup
+    for f in "$wf" "$probe"; do
+      local nb ns nc nt
+      nb="$(grep -n 'gradlew clean :kstep-desktop:createDistributable' "$f" | head -1 | cut -d: -f1)"
+      ns="$(grep -n 'signing-keychain.sh setup' "$f" | head -1 | cut -d: -f1)"
+      nc="$(grep -n 'signing-keychain.sh cleanup' "$f" | head -1 | cut -d: -f1)"
+      { [ -n "$nb" ] && [ -n "$ns" ] && [ "$nb" -lt "$ns" ]; } || { echo "desktop policy (j): the Gradle build is not before the keychain setup in $(basename "$f")" >&2; bad=1; }
+      for nt in $(grep -n 'gradlew' "$f" | cut -d: -f1); do
+        { [ "$nt" -lt "$ns" ] || { [ -n "$nc" ] && [ "$nt" -gt "$nc" ]; }; } || { echo "desktop policy (j): a Gradle call runs between setup and cleanup in $(basename "$f")" >&2; bad=1; }
+      done
+    done
+    # (k) the build must leave no daemon or detached process behind: --no-daemon, in-process Kotlin compile, and a guard before setup
+    for f in "$wf" "$probe"; do
+      local nb ns ng
+      nb="$(grep -n 'gradlew clean :kstep-desktop:createDistributable' "$f" | head -1 | cut -d: -f1)"
+      ns="$(grep -n 'signing-keychain.sh setup' "$f" | head -1 | cut -d: -f1)"
+      ng="$(grep -n 'assert-no-build-daemons.sh' "$f" | head -1 | cut -d: -f1)"
+      [ -n "$nb" ] && sed -n "${nb},$((nb+1))p" "$f" | grep -q -- '--no-daemon' || { echo "desktop policy (k): the desktop build lacks --no-daemon in $(basename "$f")" >&2; bad=1; }
+      [ -n "$nb" ] && sed -n "${nb},$((nb+1))p" "$f" | grep -q -- 'kotlin.compiler.execution.strategy=in-process' || { echo "desktop policy (k): the desktop build lacks the in-process Kotlin compiler in $(basename "$f")" >&2; bad=1; }
+      { [ -n "$nb" ] && [ -n "$ng" ] && [ -n "$ns" ] && [ "$nb" -lt "$ng" ] && [ "$ng" -lt "$ns" ]; } || { echo "desktop policy (k): no build-process guard between the build and the keychain setup in $(basename "$f")" >&2; bad=1; }
+    done
+    # (k2) the guard must be called with the same path prefix as the other desktop scripts of the same file (the probe has no tools/ checkout)
+    for f in "$wf" "$probe"; do
+      local gl sl gp sp
+      gl="$(grep -vE '^[[:space:]]*#' "$f" | grep 'assert-no-build-daemons.sh' | head -1)"
+      sl="$(grep -vE '^[[:space:]]*#' "$f" | grep 'signing-keychain.sh setup' | head -1)"
+      gp="$(printf '%s' "$gl" | grep -oE '[A-Za-z0-9_./-]*assert-no-build-daemons\.sh' | head -1)"
+      sp="$(printf '%s' "$sl" | grep -oE '[A-Za-z0-9_./-]*signing-keychain\.sh' | head -1)"
+      [ -n "$gp" ] && [ -n "$sp" ] && [ "${gp%assert-no-build-daemons.sh}" = "${sp%signing-keychain.sh}" ] || { echo "desktop policy (k): the guard path '$gp' does not share the prefix of '$sp' in $(basename "$f")" >&2; bad=1; }
+    done
+    # (e) the release gates on the desktop job and carries the dmg through the allow list
+    grep -q 'needs: \[build, native, docker-build, deb, desktop-dmg\]' "$wf" || { echo "desktop policy (e): publish does not need desktop-dmg" >&2; bad=1; }
+    [ "$(grep -o 'needs.desktop-dmg.result' "$nw" | wc -l)" -ge 2 ] || { echo "desktop policy (e): publish does not check the desktop result" >&2; bad=1; }
+    grep -qF 'kSTEP-$VERSION\\.dmg(\\.sha256)?' "$wf" || { echo "desktop policy (e): the allow list lacks the dmg" >&2; bad=1; }
+    grep -q 'apple-signing-gate.sh' "$nw" && grep -q 'apple-signing-gate.sh' "$np" || { echo "desktop policy (f): the gate script is not used" >&2; bad=1; }
+    # (g) the probe cannot release or write
+    grep -qE 'contents: write|gh release|softprops|packages: write|gh api' "$np" && { echo "desktop policy (g): the probe can write or release" >&2; bad=1; }
+    grep -qE '^  (push|pull_request|pull_request_target|schedule|workflow_run):' "$np" && { echo "desktop policy (g): unexpected probe trigger" >&2; bad=1; }
+    grep -qE '^  (pull_request|pull_request_target):' "$nw" && { echo "desktop policy (g): release.yml has a pull_request trigger" >&2; bad=1; }
+    # (h) the artifacts hold only the dmg and its checksum, never a key
+    grep -qE 'path:.*(p12|p8|keychain|notary)' "$nw" "$np" && { echo "desktop policy (h): a key path is uploaded" >&2; bad=1; }
+    # (i) the Apple secrets arrive only through env:, never inline in a run block (covered by the no-expression check too)
+    return "$bad"
+  }
+  [ -f "$PROBE" ]; check "the desktop signing probe workflow exists" $?
+  check_desktop_policy "$WF" "$PROBE" 2>"$WORK/dpolicy.err"; check "desktop dmg policy holds (secrets, rights, cleanup, gating, probe)" $?
+  # mutate <src> <dst> <anchor> <old> <new>: replace the first <old> after <anchor> (python: no sed escaping)
+  mutate_wf() {
+    python3 -I - "$@" <<'PY'
+import sys
+src, dst, anchor, old, new = sys.argv[1:6]
+s = open(src).read()
+i = s.index(anchor)
+j = s.index(old, i)
+open(dst, "w").write(s[:j] + new + s[j + len(old):])
+PY
+  }
+  desk_mutant() { # <name> <which: release|probe> <anchor> <old> <new>
+    local src="$WF" other="$PROBE" out="$WORK/dm.yml"
+    if [ "$2" = probe ]; then src="$PROBE"; fi
+    mutate_wf "$src" "$out" "$3" "$4" "$5" || { check "desktop mutation [$1] applies" 1; return; }
+    if [ "$2" = probe ]; then ! check_desktop_policy "$WF" "$out" 2>/dev/null; else ! check_desktop_policy "$out" "$other" 2>/dev/null; fi
+    check "desktop policy catches mutation: $1" $?
+  }
+  desk_mutant "cleanup without if: always()" release "Remove the signing keychain and the notary key" "if: always()" "if: success()"
+  desk_mutant "probe cleanup without if: always()" probe "Remove the signing keychain and the notary key" "if: always()" "if: success()"
+  desk_mutant "desktop-dmg gets contents: write" release "  desktop-dmg:" "contents: read" "contents: write"
+  desk_mutant "an Apple secret in the publish job" release "  publish:" "    runs-on: ubuntu-latest" $'    runs-on: ubuntu-latest\n    env:\n      LEAK: ${{ secrets.APPLE_TEAM_ID }}'
+  desk_mutant "the allow list loses the dmg" release "NRE=" '|kSTEP-$VERSION\\.dmg(\\.sha256)?' ""
+  desk_mutant "publish no longer needs desktop-dmg" release "  publish:" "needs: [build, native, docker-build, deb, desktop-dmg]" "needs: [build, native, docker-build, deb]"
+  desk_mutant "publish ignores the desktop result" release "  publish:" "needs.desktop-dmg.result" "needs.deb.result"
+  desk_mutant "the desktop build keeps the Gradle daemon (release)" release "Build the app image" "--no-daemon " ""
+  desk_mutant "the desktop build keeps the Gradle daemon (probe)" probe "Build the app image" "--no-daemon " ""
+  desk_mutant "the Kotlin compile daemon is allowed (release)" release "Build the app image" "-Pkotlin.compiler.execution.strategy=in-process " ""
+  desk_mutant "no build-process guard (release)" release "No build process survives the build" "assert-no-build-daemons.sh" "true"
+  desk_mutant "the guard path is wrong (probe)" probe "No build process survives the build" "bash scripts/desktop/assert-no-build-daemons.sh" "bash tools/scripts/desktop/assert-no-build-daemons.sh"
+  desk_mutant "the guard path is wrong (release)" release "No build process survives the build" "bash tools/scripts/desktop/assert-no-build-daemons.sh" "bash scripts/desktop/assert-no-build-daemons.sh"
+  desk_mutant "no build-process guard (probe)" probe "No build process survives the build" "assert-no-build-daemons.sh" "true"
+  desk_mutant "a Gradle call between setup and cleanup (release)" release "Sign the app image" "run: |" $'run: |\n          ./gradlew help'
+  desk_mutant "a Gradle call between setup and cleanup (probe)" probe "Sign the app image" "run: |" $'run: |\n          ./gradlew help'
+  desk_mutant "xtrace in the keychain step" release "Set up the signing keychain and the notary key" "run: bash tools/scripts/desktop/signing-keychain.sh setup" $'run: |\n          set -x\n          bash tools/scripts/desktop/signing-keychain.sh setup'
+  desk_mutant "the gate script is not used (release)" release "Decide whether the dmg is signed" "apple-signing-gate.sh" "something-else.sh"
+  desk_mutant "probe can release" probe "Upload the probe dmg" "retention-days: 3" $'retention-days: 3\n      - run: gh release upload x y'
+  desk_mutant "probe gets contents: write" probe "jobs:" "contents: read" "contents: write"
+  desk_mutant "probe gets a push trigger" probe "on:" "  workflow_dispatch:" $'  push:\n  workflow_dispatch:'
+  desk_mutant "release.yml gets a pull_request trigger" release $'\non:\n' "  push:" $'  pull_request:\n  push:'
+  desk_mutant "a key file is uploaded" probe "Upload the probe dmg" "path: dmg-out/" 'path: ${{ runner.temp }}/kstep-notary/AuthKey.p8'
+  # The probe obeys the same hygiene as release.yml.
+  awk '/^ *run: *[|>]?-?$/ {inrun=1; ind=match($0,/[^ ]/); next}
+       /^ *run: / {if ($0 ~ /\$\{\{/) bad=1; next}
+       inrun { if ($0 ~ /^ *$/) next; cur=match($0,/[^ ]/); if (cur<=ind) inrun=0; else if ($0 ~ /\$\{\{/) bad=1 }
+       END {exit bad}' "$PROBE"; check "the probe has no \${{ }} expression inside a run: block" $?
+  ! grep -E '^ *-? *uses: ' "$PROBE" | grep -vqE '@[0-9a-f]{40}( |$)'; check "every action in the probe is pinned to a 40-character SHA" $?
+  grep -q 'has_desktop' "$WF" && grep -q "grep -q 'skiko.library.path' src/kstep-desktop/build.gradle.kts" "$WF" && ! grep -q 'grep -q .register<DmgTask>' "$WF"; check "release.yml detects desktop support in the tagged source (old tags skip the job)" $?
 fi
 
 echo "PASS $PASSED/$TOTAL"

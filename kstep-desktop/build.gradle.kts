@@ -108,7 +108,8 @@ tasks.withType<Test>().configureEach {
 // Packaging the desktop as a macOS app (ADR-0082): plain jlink + jpackage, NOT Compose's nativeDistributions (its jlink
 // strips bin/java, which the worker needs; it also adds its own `run` task and renames jars by content hash). Not
 // attached to check/assemble/build: only `packageDmg` / `createDistributable` run it. macOS-only, JVM-only (no native
-// bridge in the jars: -Pkstep.native.exclude=true is mandatory), unsigned (ad hoc, see the ADR).
+// bridge in the jars: -Pkstep.native.exclude=true is mandatory), unsigned here (ad hoc); the signed, notarised release dmg
+// is produced by scripts/desktop/* in release.yml (ADR-0142), deliberately not in Gradle (testable in shell, no secrets in Gradle).
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** Writes the jar file names of the worker class path, one per line, in resolution order (the manifest of the worker lib). */
@@ -249,6 +250,10 @@ abstract class AppImageTask : PackagingTask() {
             // $APPDIR is expanded by the launcher, not by a shell: it must arrive as a literal.
             "--java-options",
             "-Dkstep.desktop.workerLibDir=\$APPDIR/../kstep-worker",
+            // Skiko loads libskiko from here instead of its ~/.skiko cache (ADR-0142): the cache may hold a copy with
+            // another signature, which Library Validation rejects in the signed app.
+            "--java-options",
+            "-Dskiko.library.path=\$APPDIR",
             "--app-version",
             appVersion.get(),
             "--mac-package-identifier",
@@ -385,6 +390,16 @@ val desktopWorkerLib =
         into(packagingDir.map { it.dir("kstep-worker") })
     }
 
+// The Skiko runtime jar of the resolved class path (version from the resolution, nothing hard-wired).
+val skikoNativeJar: Provider<File> =
+    configurations.named("runtimeClasspath").map { cfg ->
+        cfg.files.firstOrNull { it.name.startsWith("skiko-awt-runtime-macos-arm64-") }
+            ?: throw GradleException(
+                "no skiko-awt-runtime-macos-arm64 jar on the runtime class path " +
+                    "(desktop packaging is macOS arm64 only, ADR-0142)",
+            )
+    }
+
 // Flat, and without the worker jars: jpackage puts every jar below --input on the launcher class path.
 val desktopAppInput =
     tasks.register<Sync>("desktopAppInput") {
@@ -392,6 +407,11 @@ val desktopAppInput =
         duplicatesStrategy = DuplicatesStrategy.FAIL
         from(tasks.named("jar"))
         from(configurations.named("runtimeClasspath"))
+        // The Skiko dylib next to the jars (ADR-0142): it ends up in Contents/app, where the signing script signs it as a
+        // loose Mach-O and -Dskiko.library.path points at it. jpackage puts only *.jar on the class path, the dylib is inert there.
+        from(skikoNativeJar.map { zipTree(it) }) {
+            include("libskiko-macos-arm64.dylib")
+        }
         into(packagingDir.map { it.dir("input") })
     }
 
@@ -432,7 +452,9 @@ val verifyDesktopApp =
 
 tasks.register<DmgTask>("packageDmg") {
     group = "packaging"
-    description = "Builds build/packaging/dmg/kSTEP-<version>.dmg from the verified app (macOS, unsigned, JVM-only)."
+    description =
+        "Builds a LOCAL, UNSIGNED build/packaging/dmg/kSTEP-<mac-version>.dmg (macOS, JVM-only). " +
+        "The signed release dmg is built by scripts/desktop/* in release.yml (ADR-0142)."
     macos.set(packagingIsMacos)
     jdkHome.set(packagingJdk)
     appVersion.set(packagingVersion)

@@ -1,0 +1,170 @@
+name: Desktop signing probe
+
+# Exercises the whole signing chain of the desktop dmg (ADR-0142) on a macOS runner WITHOUT releasing anything: build the app
+# image, sign it, wrap it, notarise and staple (optional), verify, run the packaged-app worker tests under Hardened Runtime.
+# The result is a workflow artifact (3 days), never a release asset. Run it after changes to the signing scripts and before
+# tagging a release:
+#   gh workflow run desktop-signing-probe.yml
+# workflow_dispatch only works for workflows on the default branch, so the first run is possible after the merge to master.
+# Secrets exist only in this job. It has contents: read and cannot write to the repository or to a release.
+on:
+  workflow_dispatch:
+    inputs:
+      notarize:
+        description: 'Also notarise and staple the dmg (needs Apple and takes several minutes)'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-signing-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: sign + notarise probe
+    runs-on: macos-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Expect an Apple Silicon runner
+        run: |
+          [ "$(uname -m)" = "arm64" ] || { echo "::error::expected an Apple Silicon runner"; exit 1; }
+
+      - name: Decide whether signing is possible
+        id: gate
+        env:
+          HAS_P12: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 != '' }}
+          HAS_P12_PW: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+          HAS_KC_PW: ${{ secrets.KEYCHAIN_PASSWORD != '' }}
+          HAS_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY != '' }}
+          HAS_P8: ${{ secrets.APPLE_API_KEY_P8_BASE64 != '' }}
+          HAS_KEY_ID: ${{ secrets.APPLE_API_KEY_ID != '' }}
+          HAS_ISSUER: ${{ secrets.APPLE_API_ISSUER_ID != '' }}
+          HAS_TEAM: ${{ secrets.APPLE_TEAM_ID != '' }}
+        run: bash scripts/release/apple-signing-gate.sh
+
+      - name: The probe needs the secrets
+        env:
+          HAS_SIGN: ${{ steps.gate.outputs.has_sign }}
+        run: |
+          if [ "$HAS_SIGN" != "true" ]; then
+            echo "::error::The probe exists to prove the signing chain; without the Apple secrets there is nothing to probe."
+            exit 1
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+
+      - name: Build the app image (JVM-only)
+        run: |
+          ./gradlew clean :kstep-desktop:createDistributable :kstep-desktop:verifyDesktopApp \
+            -Pkstep.native.exclude=true --no-build-cache --no-daemon -Pkotlin.compiler.execution.strategy=in-process --stacktrace
+
+      # No Gradle/Kotlin daemon with a known name may survive the build before any key exists. Not a defence against malicious build code, see ADR-0142 D1 residual risk.
+      - name: No build process survives the build
+        run: bash scripts/desktop/assert-no-build-daemons.sh
+
+      - name: Set up the signing keychain and the notary key
+        env:
+          KSTEP_P12_B64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          KSTEP_P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KSTEP_KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          KSTEP_P8_B64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          KSTEP_SIGN_KEYCHAIN: ${{ format('{0}/kstep-signing.keychain-db', runner.temp) }}
+          KSTEP_NOTARY_KEY_PATH: ${{ format('{0}/kstep-notary/AuthKey.p8', runner.temp) }}
+        run: bash scripts/desktop/signing-keychain.sh setup
+
+      - name: Sign the app image
+        env:
+          KSTEP_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          KSTEP_SIGN_KEYCHAIN: ${{ format('{0}/kstep-signing.keychain-db', runner.temp) }}
+          KSTEP_SIGN_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          bash scripts/desktop/sign-desktop-app.sh \
+            kstep-desktop/build/packaging/app/kSTEP.app scripts/desktop/kstep-hardened.entitlements
+
+      - name: Build the dmg
+        id: dmg
+        env:
+          KSTEP_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          KSTEP_SIGN_KEYCHAIN: ${{ format('{0}/kstep-signing.keychain-db', runner.temp) }}
+        run: |
+          VERSION="$(grep -E '^[[:space:]]+version = "[0-9]+\.[0-9]+\.[0-9]+"' build.gradle.kts | head -1 | sed -E 's/.*"([0-9.]+)".*/\1/')"
+          SHORTSHA="$(git rev-parse --short=7 HEAD)"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::could not read the version"; exit 1; }
+          mkdir dmg-out
+          bash scripts/desktop/make-desktop-dmg.sh kstep-desktop/build/packaging/app/kSTEP.app "dmg-out/kSTEP-$VERSION-probe-$SHORTSHA.dmg"
+          echo "name=kSTEP-$VERSION-probe-$SHORTSHA.dmg" >> "$GITHUB_OUTPUT"
+
+      - name: Notarise and staple the dmg
+        if: inputs.notarize
+        env:
+          DMG_NAME: ${{ steps.dmg.outputs.name }}
+          KSTEP_NOTARY_KEY_PATH: ${{ format('{0}/kstep-notary/AuthKey.p8', runner.temp) }}
+          KSTEP_NOTARY_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          KSTEP_NOTARY_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: bash scripts/desktop/notarize-and-staple.sh "dmg-out/$DMG_NAME"
+
+      # Gradle (plugins, dependencies, the Kotlin script worker) runs only after the key material is gone (ADR-0142 D1).
+      - name: Remove the signing keychain and the notary key
+        if: always()
+        env:
+          KSTEP_SIGN_KEYCHAIN: ${{ format('{0}/kstep-signing.keychain-db', runner.temp) }}
+          KSTEP_NOTARY_KEY_PATH: ${{ format('{0}/kstep-notary/AuthKey.p8', runner.temp) }}
+        run: bash scripts/desktop/signing-keychain.sh cleanup
+
+      - name: Verify the app inside the dmg
+        env:
+          DMG_NAME: ${{ steps.dmg.outputs.name }}
+          NOTARIZED: ${{ inputs.notarize }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          MNT="$(mktemp -d)"
+          trap 'hdiutil detach -force "$MNT" >/dev/null 2>&1 || true' EXIT
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$MNT" "dmg-out/$DMG_NAME" >/dev/null
+          [ -d "$MNT/kSTEP.app" ] && [ -L "$MNT/Applications" ] || { echo "::error::the dmg lacks kSTEP.app or the Applications link"; exit 1; }
+          bash scripts/desktop/verify-desktop-app.sh --signed-no-notary "$TEAM_ID" "$MNT/kSTEP.app"
+          if [ "$NOTARIZED" = "true" ]; then
+            xcrun stapler validate "dmg-out/$DMG_NAME"
+            spctl -a -t open --context context:primary-signature -v "dmg-out/$DMG_NAME" 2>&1 | tee "$RUNNER_TEMP/spctl.txt"
+            grep -q 'source=Notarized Developer ID' "$RUNNER_TEMP/spctl.txt"
+          fi
+
+      - name: Run the packaged-app worker tests
+        env:
+          DMG_NAME: ${{ steps.dmg.outputs.name }}
+        run: |
+          MNT="$(mktemp -d)"
+          trap 'hdiutil detach -force "$MNT" >/dev/null 2>&1 || true' EXIT
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$MNT" "dmg-out/$DMG_NAME" >/dev/null
+          # Sandbox, warm worker and JIT under Hardened Runtime, against the app as it is in the dmg.
+          ./gradlew :kstep-desktop:test --tests 'dev.kstep.desktop.run.PackagedAppWorkerTest' \
+            -Pkstep.native.exclude=true -Pkstep.desktop.packagedApp="$MNT/kSTEP.app" --no-build-cache --stacktrace
+
+      - name: Upload the probe dmg
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-signing-probe
+          path: dmg-out/
+          retention-days: 3
+          if-no-files-found: error

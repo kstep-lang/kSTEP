@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements of the kSTEP desktop (ADR-0142). Applied to the executables of the app (launcher, bundled java,
+  jspawnhelper), not to libraries.
+
+  allow-jit / allow-unsigned-executable-memory: HotSpot compiles to executable memory; the Kotlin script compiler in the
+  worker is JIT-heavy. Without them a Hardened-Runtime java dies at startup.
+
+  NOT set, on purpose:
+  - com.apple.security.cs.disable-library-validation: every dylib is signed with our team (Skiko is loaded from
+    Contents/app through -Dskiko.library.path), so Library Validation can stay on.
+  - com.apple.security.cs.allow-dyld-environment-variables: the code does not use DYLD_*.
+-->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+</dict>
+</plist>

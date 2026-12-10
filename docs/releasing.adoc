@@ -33,6 +33,11 @@ The workflow has several jobs with separated rights:
 | `contents: read`
 | Gate before `publish` (ADR-0100). Builds `kstep-<version>-linux-x86-64-native.zip` and `kstep-<version>-macos-aarch64-native.zip` with the
   real bridges and verifies them (`verify-native-dist.sh`, `check-native-linkage.sh`). Both legs are mandatory. First run: v0.6.0.
+| `desktop-dmg`
+| `contents: read`
+| Gate before `publish` (ADR-0142). Builds the JVM-only `kSTEP.app` on a macOS arm64 runner, signs it (Developer ID, Hardened Runtime, `scripts/desktop/sign-desktop-app.sh`),
+  wraps it with `hdiutil`, notarises and staples the dmg and uploads `kSTEP-<version>.dmg`. The only job that sees the Apple secrets; see <<desktop-dmg,Desktop dmg>>.
+  Skipped for tags whose source has no `packageDmg`.
 | `deb`
 | `contents: read`
 | Gate before `publish` (ADR-0102). Needs `build` and `native`. Builds `kstep_<version>_amd64.deb` from the verified linux-x86-64 native archive (`build-deb.sh`,
@@ -66,7 +71,7 @@ The workflow has several jobs with separated rights:
 |===
 
 Assets: `kstep-cli-X.Y.Z.zip`, `kstep-X.Y.Z-linux-x86-64-native.zip`, `kstep-X.Y.Z-macos-aarch64-native.zip`, `kstep_X.Y.Z_amd64.deb`
-(from v0.6.0 on) and the `.sha256` file of each. Verify a download with
+(from v0.6.0 on), `kSTEP-X.Y.Z.dmg` (macOS desktop app, from the first release after ADR-0142) and the `.sha256` file of each. Verify a download with
 `sha256sum -c kstep-cli-X.Y.Z.zip.sha256`. The launcher inside the zip is `bin/kstep-cli`
 (the usage text calls the command `kstep`). Releases of a `0.x` version are marked as pre-release
 automatically. Only plain `vX.Y.Z` tags are accepted, no suffixes.
@@ -299,6 +304,42 @@ tag that did.
 == Native runtime archive (local build)
 
 Locally the archive is built as described in ADR-0050 and `docs/building.adoc`.
+
+[[desktop-dmg]]
+== Desktop dmg: signing and notarisation (ADR-0142)
+
+The job `desktop-dmg` produces `kSTEP-<version>.dmg`. It signs with a Developer ID Application certificate and notarises with an App Store Connect
+API key. Both live as repository secrets, set by the repository owner by hand (never by an agent; `gh secret set NAME -R kstep-lang/kSTEP`, check
+with `gh secret list -R kstep-lang/kSTEP`):
+
+[cols="2,3"]
+|===
+|Secret |Content
+
+|`APPLE_CERTIFICATE_P12_BASE64` |The Developer ID Application certificate with its private key, as a p12 file, base64 encoded
+|`APPLE_CERTIFICATE_PASSWORD` |The password of that p12 file
+|`KEYCHAIN_PASSWORD` |A throw-away password for the temporary keychain of the job
+|`APPLE_SIGN_IDENTITY` |The identity name, `Developer ID Application: <Name> (<TEAMID>)`
+|`APPLE_TEAM_ID` |The ten-character team id
+|`APPLE_API_KEY_P8_BASE64` |The App Store Connect API key (`.p8`), base64 encoded
+|`APPLE_API_KEY_ID` |The id of that key
+|`APPLE_API_ISSUER_ID` |The issuer id of the App Store Connect team
+|===
+
+The gate `scripts/release/apple-signing-gate.sh` has three outcomes: all eight set means a signed and notarised dmg; none set means an *unsigned* dmg and a
+warning in the log (the fallback, for example in a fork); some set and some missing fails the job with the missing names, so a half configuration can
+not ship an unsigned dmg unnoticed. A failed desktop job blocks the release, like a failed native leg.
+
+*Probe before tagging.* `desktop-signing-probe.yml` runs the same chain without releasing anything (it needs the secrets and fails without them):
+`gh workflow run desktop-signing-probe.yml -R kstep-lang/kSTEP` (add `-f notarize=false` for a quick signing-only run). It builds the app, signs it, builds
+a probe dmg (`kSTEP-<version>-probe-<sha>.dmg`), notarises and staples it, verifies the app inside the dmg (`verify-desktop-app.sh --signed-no-notary`),
+checks `stapler validate` and `spctl`, and runs `PackagedAppWorkerTest` against the app under the Hardened Runtime. The dmg is a workflow artefact for three days.
+`workflow_dispatch` is visible only for workflows on the default branch, so the probe can first run after the merge to `master`. Run it after every change to
+`scripts/desktop/`, `kstep-hardened.entitlements` or the dmg part of `release.yml`, and before the first release that carries a dmg.
+
+The release dmg is named `kSTEP-<version>.dmg` (`kSTEP-0.8.0.dmg`) while the app inside has the macOS-mapped version `8.0.0` (ADR-0082 D8). If notarisation reports
+`Invalid`, the job prints the notary log. If the signed app does not start because of Library Validation, the accepted fallback is the entitlement
+`com.apple.security.cs.disable-library-validation`, recorded in ADR-0142.
 
 [[release-tokens]]
 == Release tokens

@@ -400,6 +400,9 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   `dev.kstep:<module>`, without native libraries -- see ADR-0043; open: platform
   jars with the native bridges, a Homebrew tap, signatures and provenance for the
   release zip.
+  **(Welle M2, ADR-0142)** the macOS desktop app as a signed, notarised dmg in the release (job `desktop-dmg`, probe workflow
+  `desktop-signing-probe.yml`; JVM-only, arm64); implemented, not yet run in CI or against Apple's notary service; open: a Homebrew cask,
+  a dmg with native OCCT libraries, Intel Macs.
   Still open across the geometry layer: multi-platform distribution of the
   native bridges, viewer and CLI beyond Linux x86-64 and macOS arm64 (Windows
   and Intel Macs are not supported).

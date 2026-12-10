@@ -38,8 +38,15 @@ name: Release
 #   STL render, Depends drift check, removal). The runner itself is never used for the install test: its preinstalled
 #   libraries and JAVA_HOME would hide missing Depends. Job `apt-repo` runs after `publish` and only dispatches
 #   `kstep-release` to kstep-lang/apt (skipped with a notice without APT_DISPATCH_TOKEN; cannot fail the release).
+# - Desktop dmg (ADR-0142): job `desktop-dmg` builds the JVM-only kSTEP.app on macOS arm64, signs it from the inside out
+#   (scripts/desktop/sign-desktop-app.sh, Developer ID, Hardened Runtime), wraps it with hdiutil, notarises and staples the dmg
+#   and uploads kSTEP-<version>.dmg. The Apple secrets exist only in that job; apple-signing-gate.sh decides: all set ->
+#   signed, none set -> unsigned dmg with a notice, partly set -> failure. The temporary keychain and the notary key are
+#   removed in an `if: always()` step. A failed desktop job blocks the release like a failed native leg. Tags whose source has
+#   no packageDmg (has_desktop=false) skip the job. The probe workflow desktop-signing-probe.yml exercises the same chain
+#   without publishing anything.
 # - Deliberately NOT pull_request_target. Secrets: the job's github.token, the Maven Central set (one
-#   job), HOMEBREW_TAP_TOKEN (one step) and APT_DISPATCH_TOKEN (one step).
+#   job), HOMEBREW_TAP_TOKEN (one step), APT_DISPATCH_TOKEN (one step) and the Apple signing set (job desktop-dmg only).
 on:
   push:
     tags: ['v*.*.*']
@@ -77,6 +84,7 @@ jobs:
       commit: ${{ steps.onmaster.outputs.commit }}
       has_publishing: ${{ steps.pubsupport.outputs.has }}
       has_native: ${{ steps.nativesupport.outputs.has }}
+      has_desktop: ${{ steps.desktopsupport.outputs.has }}
     steps:
       - name: Resolve and validate tag
         id: resolve
@@ -154,6 +162,19 @@ jobs:
           else
             echo "has=false" >> "$GITHUB_OUTPUT"
             echo "::notice::The tagged source has no native runtime archive support; only the JVM zip is released."
+          fi
+
+      - name: Detect desktop dmg support in the tagged source
+        id: desktopsupport
+        run: |
+          # Tags older than ADR-0142 have no signed desktop dmg; they must not fail the publish job.
+          # v0.6.0 to v0.8.0 already have packageDmg, but not the bundled Skiko library (-Dskiko.library.path), which the verifier requires.
+          if grep -q 'skiko.library.path' src/kstep-desktop/build.gradle.kts \
+            && [ -f src/scripts/desktop/verify-desktop-app.sh ]; then
+            echo "has=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::The tagged source has no desktop dmg support; no dmg is released."
           fi
 
       - name: Version check (tag vs build.gradle.kts)
@@ -459,6 +480,182 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  desktop-dmg:
+    name: build + sign + notarise desktop dmg
+    needs: build
+    if: needs.build.outputs.has_desktop == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    outputs:
+      signed: ${{ steps.gate.outputs.has_sign }}
+    steps:
+      - name: Re-validate tag and version
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if ! [[ "$TAG" =~ $RE ]] || [ "$VERSION" != "${TAG#v}" ]; then
+            echo "::error::Invalid tag/version from build job."
+            exit 1
+          fi
+
+      - name: Check out release tooling (workflow revision)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/release
+            scripts/desktop
+
+      - name: Check out tagged source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.build.outputs.tag }}
+          path: src
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Tag still points at the built commit
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          BUILT_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          COMMIT="$(git -C src rev-parse "refs/tags/$TAG^{commit}")"
+          if [ "$COMMIT" != "$BUILT_COMMIT" ]; then
+            echo "::error::Tag $TAG moved since the build job ($BUILT_COMMIT -> $COMMIT); refusing to build."
+            exit 1
+          fi
+
+      - name: Expect an Apple Silicon runner
+        run: |
+          [ "$(uname -m)" = "arm64" ] || { echo "::error::expected an Apple Silicon runner"; exit 1; }
+
+      - name: Decide whether the dmg is signed
+        id: gate
+        env:
+          # Presence only, never the values: `!= ''` yields a boolean.
+          HAS_P12: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 != '' }}
+          HAS_P12_PW: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+          HAS_KC_PW: ${{ secrets.KEYCHAIN_PASSWORD != '' }}
+          HAS_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY != '' }}
+          HAS_P8: ${{ secrets.APPLE_API_KEY_P8_BASE64 != '' }}
+          HAS_KEY_ID: ${{ secrets.APPLE_API_KEY_ID != '' }}
+          HAS_ISSUER: ${{ secrets.APPLE_API_ISSUER_ID != '' }}
+          HAS_TEAM: ${{ secrets.APPLE_TEAM_ID != '' }}
+        run: bash tools/scripts/release/apple-signing-gate.sh
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+
+      - name: Build the app image (JVM-only, no OCCT, ADR-0082)
+        working-directory: src
+        run: |
+          ./gradlew clean :kstep-desktop:createDistributable :kstep-desktop:verifyDesktopApp \
+            -Pkstep.native.exclude=true --no-build-cache --no-daemon -Pkotlin.compiler.execution.strategy=in-process --stacktrace
+
+      # No Gradle/Kotlin daemon with a known name may survive the build before any key exists. Not a defence against malicious build code, see ADR-0142 D1 residual risk.
+      - name: No build process survives the build
+        run: bash tools/scripts/desktop/assert-no-build-daemons.sh
+
+      - name: Set up the signing keychain and the notary key
+        if: steps.gate.outputs.has_sign == 'true'
+        env:
+          KSTEP_P12_B64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          KSTEP_P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KSTEP_KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          KSTEP_P8_B64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          KSTEP_SIGN_KEYCHAIN: ${{ format('{0}/kstep-signing.keychain-db', runner.temp) }}
+          KSTEP_NOTARY_KEY_PATH: ${{ format('{0}/kstep-notary/AuthKey.p8', runner.temp) }}
+        run: bash tools/scripts/desktop/signing-keychain.sh setup
+
+      - name: Sign the app image
+        env:
+          KSTEP_SIGN_IDENTITY: ${{ steps.gate.outputs.has_sign == 'true' && secrets.APPLE_SIGN_IDENTITY || '' }}
+          KSTEP_SIGN_KEYCHAIN: ${{ steps.gate.outputs.has_sign == 'true' && format('{0}/kstep-signing.keychain-db', runner.temp) || '' }}
+          KSTEP_SIGN_TEAM_ID: ${{ steps.gate.outputs.has_sign == 'true' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          bash tools/scripts/desktop/sign-desktop-app.sh \
+            src/kstep-desktop/build/packaging/app/kSTEP.app tools/scripts/desktop/kstep-hardened.entitlements
+
+      - name: Build the dmg
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          KSTEP_SIGN_IDENTITY: ${{ steps.gate.outputs.has_sign == 'true' && secrets.APPLE_SIGN_IDENTITY || '' }}
+          KSTEP_SIGN_KEYCHAIN: ${{ steps.gate.outputs.has_sign == 'true' && format('{0}/kstep-signing.keychain-db', runner.temp) || '' }}
+        run: |
+          mkdir dmg-out
+          bash tools/scripts/desktop/make-desktop-dmg.sh src/kstep-desktop/build/packaging/app/kSTEP.app "dmg-out/kSTEP-$VERSION.dmg"
+
+      - name: Notarise and staple the dmg
+        if: steps.gate.outputs.has_sign == 'true'
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          KSTEP_NOTARY_KEY_PATH: ${{ format('{0}/kstep-notary/AuthKey.p8', runner.temp) }}
+          KSTEP_NOTARY_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          KSTEP_NOTARY_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: bash tools/scripts/desktop/notarize-and-staple.sh "dmg-out/kSTEP-$VERSION.dmg"
+
+      - name: Checksum
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bash tools/scripts/release/checksum.sh "dmg-out/kSTEP-$VERSION.dmg"
+
+      - name: Verify the dmg
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          HAS_SIGN: ${{ steps.gate.outputs.has_sign }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ "$HAS_SIGN" = "true" ]; then
+            bash tools/scripts/release/verify-desktop-dmg.sh "dmg-out/kSTEP-$VERSION.dmg" "$VERSION" --signed "$TEAM_ID"
+            STATE='signed + notarised'
+          else
+            bash tools/scripts/release/verify-desktop-dmg.sh "dmg-out/kSTEP-$VERSION.dmg" "$VERSION" --unsigned
+            STATE='UNSIGNED (Apple secrets not set)'
+          fi
+          echo "### Desktop dmg: $STATE" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the dmg
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-dmg
+          path: dmg-out/
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload build reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-reports-desktop-dmg
+          path: |
+            src/**/build/reports/
+            src/**/build/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Remove the signing keychain and the notary key
+        # Always, and deliberately without the has_sign condition: the script is idempotent.
+        if: always()
+        env:
+          KSTEP_SIGN_KEYCHAIN: ${{ format('{0}/kstep-signing.keychain-db', runner.temp) }}
+          KSTEP_NOTARY_KEY_PATH: ${{ format('{0}/kstep-notary/AuthKey.p8', runner.temp) }}
+        run: bash tools/scripts/desktop/signing-keychain.sh cleanup
+
   deb:
     name: build + verify Debian package (amd64)
     needs: [build, native]
@@ -665,7 +862,7 @@ jobs:
 
   publish:
     name: publish GitHub release
-    needs: [build, native, docker-build, deb]
+    needs: [build, native, docker-build, deb, desktop-dmg]
     # `native`, `docker-build` and `deb` are skipped for tags without native archive support (has_native=false);
     # a failed or cancelled native leg or image build blocks the release. A dry run publishes nothing.
     if: >-
@@ -673,6 +870,7 @@ jobs:
       (needs.native.result == 'success' || (needs.native.result == 'skipped' && needs.build.outputs.has_native == 'false')) &&
       (needs.docker-build.result == 'success' || (needs.docker-build.result == 'skipped' && needs.build.outputs.has_native == 'false')) &&
       (needs.deb.result == 'success' || (needs.deb.result == 'skipped' && needs.build.outputs.has_native == 'false')) &&
+      (needs.desktop-dmg.result == 'success' || (needs.desktop-dmg.result == 'skipped' && needs.build.outputs.has_desktop == 'false')) &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false))
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -701,11 +899,19 @@ jobs:
           name: deb-amd64
           path: release-assets
 
+      - name: Download desktop dmg
+        if: needs.build.outputs.has_desktop == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-dmg
+          path: release-assets
+
       - name: Re-validate tag and verify checksum
         env:
           TAG: ${{ needs.build.outputs.tag }}
           VERSION: ${{ needs.build.outputs.version }}
           HAS_NATIVE: ${{ needs.build.outputs.has_native }}
+          HAS_DESKTOP: ${{ needs.build.outputs.has_desktop }}
         run: |
           # Defense in depth: job outputs are never trusted unchecked.
           RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
@@ -716,7 +922,7 @@ jobs:
           cd release-assets
           sha256sum -c "kstep-cli-$VERSION.zip.sha256"
           # Only known file names may be released (a stray artifact must not slip into the release).
-          NRE="^(RELEASE_NOTES\\.md|kstep-cli-$VERSION\\.zip(\\.sha256)?|kstep-$VERSION-(linux-x86-64|macos-aarch64)-native\\.zip(\\.sha256)?|kstep_${VERSION}_amd64\\.deb(\\.sha256)?)$"
+          NRE="^(RELEASE_NOTES\\.md|kstep-cli-$VERSION\\.zip(\\.sha256)?|kstep-$VERSION-(linux-x86-64|macos-aarch64)-native\\.zip(\\.sha256)?|kstep_${VERSION}_amd64\\.deb(\\.sha256)?|kSTEP-$VERSION\\.dmg(\\.sha256)?)$"
           for f in *; do
             [[ "$f" =~ $NRE ]] || { echo "::error::unexpected file in the release assets: $f"; exit 1; }
           done
@@ -729,6 +935,11 @@ jobs:
             sha256sum -c "kstep_${VERSION}_amd64.deb.sha256"
             DEBS=(kstep_*_amd64.deb)
             [ "${#DEBS[@]}" = "1" ] || { echo "::error::expected exactly one Debian package"; exit 1; }
+          fi
+          if [ "$HAS_DESKTOP" = "true" ]; then
+            sha256sum -c "kSTEP-$VERSION.dmg.sha256"
+            DMGS=(kSTEP-*.dmg)
+            [ "${#DMGS[@]}" = "1" ] || { echo "::error::expected exactly one desktop dmg"; exit 1; }
           fi
 
       - name: Tag still points at the built commit
@@ -751,7 +962,9 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
           VERSION: ${{ needs.build.outputs.version }}
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
+          DMG_SIGNED: ${{ needs.desktop-dmg.outputs.signed }}
         run: |
+          if [ "$DMG_SIGNED" = "false" ]; then echo "::warning::the desktop dmg in this release is UNSIGNED"; fi
           ZIP="release-assets/kstep-cli-$VERSION.zip"
           SUM="$ZIP.sha256"
           NOTES="release-assets/RELEASE_NOTES.md"
@@ -759,7 +972,8 @@ jobs:
           for f in release-assets/kstep-"$VERSION"-*-native.zip release-assets/kstep-"$VERSION"-*-native.zip.sha256; do
             [ -f "$f" ] && FILES+=("$f")
           done
-          for f in "release-assets/kstep_${VERSION}_amd64.deb" "release-assets/kstep_${VERSION}_amd64.deb.sha256"; do
+          for f in "release-assets/kstep_${VERSION}_amd64.deb" "release-assets/kstep_${VERSION}_amd64.deb.sha256" \
+            "release-assets/kSTEP-$VERSION.dmg" "release-assets/kSTEP-$VERSION.dmg.sha256"; do
             [ -f "$f" ] && FILES+=("$f")
           done
           ERR="$(mktemp)"

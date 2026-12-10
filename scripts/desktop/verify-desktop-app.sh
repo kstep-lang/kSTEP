@@ -1,12 +1,33 @@
 #!/usr/bin/env bash
-# Verify the macOS app image of the kSTEP desktop and smoke-test its worker (ADR-0082).
-# Usage: verify-desktop-app.sh <kSTEP.app> [fixture]
+# Verify the macOS app image of the kSTEP desktop and smoke-test its worker (ADR-0082, ADR-0142).
+# Usage: verify-desktop-app.sh [MODE] [--] <kSTEP.app> [fixture]
+# MODE (default: none, the lenient check of the unsigned jpackage image, as before):
+#   --unsigned                  the signature must be ad hoc
+#   --adhoc-hardened            local test of sign-desktop-app.sh with KSTEP_SIGN_IDENTITY=-: Hardened Runtime everywhere
+#   --signed-no-notary <TEAM>   Developer ID signature of team <TEAM>, Hardened Runtime everywhere, no Gatekeeper check
+#   --signed <TEAM>             as above, plus Gatekeeper must accept the app as "Notarized Developer ID"
 # Checks the bundle layout, that the app carries no native bridge and no Compose in the worker, the code signature, and runs
-# one worker with the BUNDLED java and the packaged class path.
+# one worker with the BUNDLED java and the packaged class path (under Hardened Runtime this proves the JIT entitlements).
 set -euo pipefail
 
+MODE=none
+TEAM=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --unsigned) MODE=unsigned; shift ;;
+    --adhoc-hardened) MODE=adhoc-hardened; shift ;;
+    --signed|--signed-no-notary)
+      [ "$#" -ge 2 ] || { echo "::error::$1 needs a team id" >&2; exit 2; }
+      MODE="${1#--}"; TEAM="$2"
+      [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::invalid team id" >&2; exit 2; }
+      shift 2 ;;
+    --) shift; break ;;
+    -*) echo "::error::unknown option: $1" >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-  echo "::error::usage: verify-desktop-app.sh <kSTEP.app> [fixture]" >&2
+  echo "::error::usage: verify-desktop-app.sh [MODE] [--] <kSTEP.app> [fixture]" >&2
   exit 2
 fi
 APP="$1"
@@ -32,6 +53,10 @@ echo "bundled java: $("$JAVA" -version 2>&1 | head -1)"
 [ -f "$CFG" ] || fail "missing $CFG"
 grep -qF -- '-Dkstep.desktop.workerLibDir=$APPDIR/../kstep-worker' "$CFG" || fail "kSTEP.cfg does not carry workerLibDir"
 
+# 2b. Skiko loads from Contents/app (ADR-0142): the dylib is there and the launcher points at it.
+[ -f "$APP/Contents/app/libskiko-macos-arm64.dylib" ] || fail "missing Contents/app/libskiko-macos-arm64.dylib"
+grep -qF -- '-Dskiko.library.path=$APPDIR' "$CFG" || fail "kSTEP.cfg does not carry skiko.library.path"
+
 # 3. The worker folder: manifest entries exist as regular files; no UI jars in the worker.
 [ -f "$MANIFEST" ] || fail "missing $MANIFEST"
 COUNT=0
@@ -56,9 +81,57 @@ while IFS= read -r jar; do
   fi
 done < <(find "$APP/Contents/app" "$WORKER" -name '*.jar')
 
-# 5. The code signature (jpackage signs ad hoc without --mac-sign); recorded, and it must verify.
+# 5. The code signature. Plain jpackage image: ad hoc and it must verify. Signed modes (ADR-0142): see below.
 codesign -dv "$APP" 2>&1 | sed 's/^/codesign: /' || true
 codesign --verify --deep --strict "$APP" 2>&1 || fail "codesign --verify --deep --strict failed"
+if [ "$MODE" = unsigned ]; then
+  grep -q '^Signature=adhoc' <<<"$(codesign -dv "$APP" 2>&1)" || fail "expected an ad hoc signature"
+fi
+if [ "$MODE" = adhoc-hardened ] || [ "$MODE" = signed ] || [ "$MODE" = signed-no-notary ]; then
+  is_macho() { case "$(file -b -- "$1" 2>/dev/null || true)" in *Mach-O*) return 0 ;; *) return 1 ;; esac; }
+  check_signed() { # <path> <label>
+    local info
+    info="$(codesign -dv "$1" 2>&1)" || fail "no signature on $2"
+    grep -qE '^CodeDirectory .*flags=0x[0-9a-f]+\(([a-z,]*,)?runtime(,[a-z,]*)?\)' <<<"$info" || fail "no Hardened Runtime flag on $2"
+    if [ "$MODE" != adhoc-hardened ]; then
+      grep -qxF "TeamIdentifier=$TEAM" <<<"$info" || fail "wrong or missing team on $2"
+      grep -q '^Authority=Developer ID Application' <<<"$info" || fail "not a Developer ID signature on $2"
+    fi
+  }
+  N=0
+  while IFS= read -r -d '' f; do
+    if is_macho "$f"; then check_signed "$f" "${f#"$APP"/}"; N=$((N + 1)); fi
+  done < <(find "$APP" -type f -print0)
+  echo "signed Mach-O files: $N"
+  # Mach-O files inside jars: arm64 only, and each must verify (Apple inspects archives during notarisation).
+  JTMP="$(mktemp -d)"
+  while IFS= read -r jar; do
+    while IFS= read -r entry; do
+      case "$entry" in */|*..*|/*) continue ;; esac
+      [[ "$entry" =~ ^[A-Za-z0-9_][A-Za-z0-9._/+-]*$ ]] || continue
+      case "$entry" in
+        *.dylib|*.jnilib) ;;
+        */Mac/*|*/darwin*/*) case "${entry##*/}" in *.*) continue ;; esac ;;
+        *) continue ;;
+      esac
+      mkdir -p "$JTMP/x"; unzip -p "$jar" "$entry" > "$JTMP/x/m" 2>/dev/null || fail "cannot read $entry in $(basename "$jar")"
+      is_macho "$JTMP/x/m" || continue
+      case " $(lipo -archs "$JTMP/x/m") " in *" arm64 "*) ;; *) fail "non-arm64 Mach-O $entry in $(basename "$jar")" ;; esac
+      codesign --verify --strict "$JTMP/x/m" 2>/dev/null || fail "unsigned Mach-O $entry in $(basename "$jar")"
+    done < <(unzip -Z1 "$jar" 2>/dev/null)
+  done < <(find "$APP/Contents/app" "$WORKER" -name '*.jar')
+  rm -rf "$JTMP"
+  for e in "$APP/Contents/MacOS/kSTEP" "$JAVA"; do
+    ENTS="$(codesign -d --entitlements :- "$e" 2>/dev/null || true)"
+    grep -q 'allow-jit' <<<"$ENTS" || fail "no allow-jit entitlement on ${e#"$APP"/}"
+  done
+fi
+if [ "$MODE" = signed ]; then
+  SP="$(spctl -a -vvv -t exec "$APP" 2>&1 || true)"
+  sed 's/^/spctl: /' <<<"$SP"
+  grep -q 'accepted' <<<"$SP" || fail "Gatekeeper does not accept the app"
+  grep -q 'source=Notarized Developer ID' <<<"$SP" || fail "the app is not notarised (spctl source)"
+fi
 
 # 6. Smoke: one worker with the bundled java and the packaged class path. The JVM-only line must answer honestly
 # (occtAvailable=false), not crash with a missing class or a compiler error.
