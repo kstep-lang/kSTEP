@@ -69,7 +69,7 @@ internal object FunctionInterpreter {
                         clipForMessage(result.toString()),
                 )
             }
-            return result
+            return adopt(returnType, result, trace, function.limits)
         } finally {
             trace.callDepth--
         }
@@ -85,6 +85,7 @@ internal object FunctionInterpreter {
         unsetAllowed: Set<String>,
     ): Frame {
         val shown = clipForMessage(function.name)
+        val adopted = ArrayList<WhereRuleValue>(arguments.size)
         arguments.forEachIndexed { index, argument ->
             val parameter = function.parameters[index]
             val skip = argument is WhereRuleValue.Unset && parameter.name in unsetAllowed
@@ -94,9 +95,10 @@ internal object FunctionInterpreter {
                         "has incompatible value ${clipForMessage(argument.toString())}",
                 )
             }
+            adopted += if (skip) argument else adopt(parameter.type, argument, trace, function.limits)
         }
         val values = HashMap<String, WhereRuleValue>()
-        function.parameters.forEachIndexed { index, parameter -> values[parameter.name] = arguments[index] }
+        function.parameters.forEachIndexed { index, parameter -> values[parameter.name] = adopted[index] }
         val inner = Frame(function, values)
         for (local in function.locals) {
             // The initializer sees the parameters and the LOCALs initialised before it; never the caller.
@@ -110,7 +112,8 @@ internal object FunctionInterpreter {
                         clipForMessage(initial.toString()),
                 )
             }
-            values[local.name] = initial
+            values[local.name] =
+                if (initial is WhereRuleValue.Unset) initial else adopt(local.type, initial, trace, function.limits)
         }
         return inner
     }
@@ -175,7 +178,12 @@ internal object FunctionInterpreter {
                             "(${describe(targetType)}) of '${clipForMessage(caller.function.name)}'",
                     )
                 }
-                caller.values[argument.name] = value
+                caller.values[argument.name] =
+                    if (value is WhereRuleValue.Unset || targetType == null) {
+                        value
+                    } else {
+                        adopt(targetType, value, trace, procedure.limits)
+                    }
             }
         } finally {
             trace.callDepth--
@@ -185,11 +193,7 @@ internal object FunctionInterpreter {
     private fun charge(
         trace: WhereRuleEvaluator.EvaluationTrace,
         limits: FunctionEvaluationLimits,
-    ) {
-        if (++trace.functionSteps > limits.maxSteps) {
-            throw WhereRuleEvaluationException("FUNCTION evaluation exceeds ${limits.maxSteps} steps")
-        }
-    }
+    ) = WhereRuleEvaluator.chargeSteps(trace, limits, 1L)
 
     private fun evaluate(
         expression: WhereRuleExpression,
@@ -326,7 +330,7 @@ internal object FunctionInterpreter {
                             "(${describe(type)}) of '${clipForMessage(frame.function.name)}'",
                     )
                 }
-                frame.values[statement.local] = value
+                frame.values[statement.local] = adopt(type, value, trace, frame.function.limits)
                 Outcome.Continue
             }
             is FunctionStatement.If -> {
@@ -357,6 +361,10 @@ internal object FunctionInterpreter {
                 callProcedure(statement, frame, trace, depth)
                 Outcome.Continue
             }
+            is FunctionStatement.AggregateMutation -> {
+                mutate(statement, frame, trace, depth)
+                Outcome.Continue
+            }
         }
     }
 
@@ -377,7 +385,7 @@ internal object FunctionInterpreter {
             FunctionValueType.Bool -> value is WhereRuleValue.BooleanValue
             is FunctionValueType.Aggregate ->
                 value is WhereRuleValue.ValueAggregate &&
-                    (type.kind == null || type.kind == value.kind) &&
+                    (type.kind == null || value.literal || type.kind == value.kind) &&
                     checkAggregateSize(value, limits) &&
                     value.elements.all {
                         // Every element visit is charged to the step budget: a hostile model must not be able
@@ -386,6 +394,103 @@ internal object FunctionInterpreter {
                         matches(type.element, it, trace, limits)
                     }
         }
+
+    // A literal `[...]` (ADR-0141) that passed [matches] takes the kind of its target type; for SET the elements must
+    // be pairwise distinct (exact element equality, so 1 and 1.0 differ). Other values are returned as they are.
+    private fun adopt(
+        type: FunctionValueType,
+        value: WhereRuleValue,
+        trace: WhereRuleEvaluator.EvaluationTrace,
+        limits: FunctionEvaluationLimits,
+    ): WhereRuleValue {
+        if (type !is FunctionValueType.Aggregate || value !is WhereRuleValue.ValueAggregate || !value.literal) {
+            return value
+        }
+        val kind = type.kind ?: AggregateKind.LIST
+        if (kind == AggregateKind.SET) {
+            val seen = HashSet<WhereRuleValue>()
+            for (element in value.elements) {
+                charge(trace, limits)
+                if (!seen.add(element)) {
+                    throw WhereRuleEvaluationException(
+                        "SET value built from a literal contains a duplicate element ${clipForMessage(
+                            element.toString(),
+                        )}",
+                    )
+                }
+            }
+        }
+        return WhereRuleValue.ValueAggregate.of(kind, value.elements)
+    }
+
+    // INSERT(v, e, p) / REMOVE(v, p) on a LIST variable (ADR-0141). Copy-on-write: values are shared by aliasing,
+    // so a new aggregate is stored, never the old one changed. The copy is charged 1 + size steps. Order of
+    // evaluation: the element, then the position.
+    private fun mutate(
+        statement: FunctionStatement.AggregateMutation,
+        frame: Frame,
+        trace: WhereRuleEvaluator.EvaluationTrace,
+        depth: Int,
+    ) {
+        val limits = frame.function.limits
+        val keyword = statement.kind.name
+        val name = clipForMessage(statement.variable)
+        val element = statement.element?.let { evaluate(it, frame, trace, depth) }
+        val position = requireInteger(evaluate(statement.position, frame, trace, depth), "$keyword position")
+        val current =
+            frame.values[statement.variable]
+                ?: error("$keyword target '${statement.variable}' is not a variable of ${frame.function.name}")
+        if (current is WhereRuleValue.Unset) {
+            throw WhereRuleEvaluationException("$keyword on an unset (?) aggregate '$name'")
+        }
+        val list =
+            (current as? WhereRuleValue.ValueAggregate)?.takeIf { it.kind == AggregateKind.LIST }
+                ?: throw WhereRuleEvaluationException(
+                    "$keyword requires a LIST but '$name' holds ${clipForMessage(current.toString())}",
+                )
+        val size = list.size
+        WhereRuleEvaluator.chargeSteps(trace, limits, 1L + size)
+        val updated = ArrayList<WhereRuleValue>(size + 1)
+        if (statement.kind == MutationKind.INSERT) {
+            if (position < 0 || position > size) {
+                throw WhereRuleEvaluationException("INSERT position $position is outside 0..$size for '$name'")
+            }
+            val elementType =
+                (frame.function.assignable[statement.variable] as? FunctionValueType.Aggregate)?.element
+                    ?: error("INSERT target '${statement.variable}' has no aggregate type")
+            val value = element ?: error("INSERT without an element")
+            if (!matches(elementType, value, trace, limits)) {
+                throw WhereRuleEvaluationException(
+                    "INSERT element ${clipForMessage(value.toString())} does not fit ${describe(elementType)} " +
+                        "elements of '$name'",
+                )
+            }
+            if (size + 1 > limits.maxAggregateSize) {
+                throw WhereRuleEvaluationException(
+                    "INSERT would grow '$name' beyond maxAggregateSize ${limits.maxAggregateSize}",
+                )
+            }
+            val at = position.toInt()
+            updated.addAll(list.elements.subList(0, at))
+            updated.add(value)
+            updated.addAll(list.elements.subList(at, size))
+        } else {
+            if (position < 1 || position > size) {
+                throw WhereRuleEvaluationException("REMOVE position $position is outside 1..$size for '$name'")
+            }
+            val at = position.toInt() - 1
+            updated.addAll(list.elements.subList(0, at))
+            updated.addAll(list.elements.subList(at + 1, size))
+        }
+        frame.values[statement.variable] =
+            try {
+                WhereRuleValue.ValueAggregate.of(AggregateKind.LIST, updated)
+            } catch (e: IllegalArgumentException) {
+                throw WhereRuleEvaluationException(
+                    "${statement.kind.name} produced an invalid aggregate: ${clipForMessage(e.message ?: "")}",
+                )
+            }
+    }
 
     // Hard cap on aggregate values crossing a function boundary (ADR-0131); a budget failure, never a verdict.
     private fun checkAggregateSize(

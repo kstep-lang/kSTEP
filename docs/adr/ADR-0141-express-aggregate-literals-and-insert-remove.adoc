@@ -1,0 +1,53 @@
+= ADR-0141: EXPRESS aggregate literals and `INSERT`/`REMOVE` in WHERE rules and the user-`FUNCTION` interpreter
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave M1, unreleased). Amends ADR-0127, ADR-0128 and ADR-0131, whose "no aggregate
+literals, no `INSERT`/`REMOVE`" limitation is lifted behind the existing `allowArithmetic` opt-in.
+
+== Context
+
+After wave L1 (ADR-0131) a function could read and index aggregates but never build one: `[1, 2, 3]` was refused as
+`aggregate initializer '[...]'` and the built-in procedures `INSERT` and `REMOVE` as "aggregate mutation is not
+modelled". Accumulating a result list in a loop was therefore impossible. The grammar already parses both; the
+AP242 intrinsic `acyclic_product_definition_relationship(SELF, [SELF\...], '...')` handles its own `[...]` separately
+and is unchanged.
+
+== Decision
+
+. *Gate.* Literals are built only with `BuildOptions.allowArithmetic` (validator rules and function bodies). DERIVE
+  initializers and the code generator keep refusing them (the new node `AggregateLiteral` is refused there by name,
+  `ARITHMETIC_UNSUPPORTED`). The default message is unchanged.
+. *Literal kind and coercion.* A literal evaluates to a `ValueAggregate` of kind LIST with the internal flag
+  `literal = true`. A literal matches any aggregate type kind (LIST, SET, BAG, `AGGREGATE`); at the five typed
+  boundaries (argument, `LOCAL` initializer, assignment, function `RETURN`, `VAR` copy-out) it is adopted: the value
+  is copied with the target kind (`AGGREGATE OF` gives LIST). For SET the elements must be pairwise distinct, otherwise
+  a `WhereRuleEvaluationException` (fail closed). Known limitation: duplicate detection uses exact element equality, so
+  `1` and `1.0` count as different.
+. *Elements.* Strings, integers, reals, booleans. A nested aggregate, entity reference or instance aggregate is an
+  evaluation error (never an `IllegalArgumentException`). Heterogeneous literals pass at expression level and fail at the
+  first typed boundary with the existing "incompatible value" messages.
+. *Repetition.* `[x : n]` (ISO 10303-11 section 12.1) repeats `x` n times; `n` must be an INTEGER >= 0. The running size
+  is checked against `maxAggregateSize` before allocating (Long arithmetic, so `[1 : 9223372036854775807]` fails fast)
+  and every produced element is charged one step.
+. *Limits.* `AggregateLiteral` captures `FunctionEvaluationLimits` at build time (`functions?.limits`, otherwise the
+  defaults), so a plain WHERE rule without a function frame is bounded too. A literal has at most 1000 entries (build
+  time, `unsupported`). Charging is shared via `WhereRuleEvaluator.chargeSteps`.
+. *`INSERT(v, e, p)` and `REMOVE(v, p)`* are a new statement `FunctionStatement.AggregateMutation`, not a procedure
+  call. `v` must be a bare identifier naming a `LOCAL` or `VAR` parameter with static type LIST or `AGGREGATE`
+  (not a plain parameter, not a `REPEAT` variable, not SET/BAG). `INSERT`: `p` in `0..SIZEOF(v)`, `e` goes after
+  position `p`. `REMOVE`: `p` in `1..SIZEOF(v)`. At run time the element is evaluated first, then the position; the
+  element must fit the element type, an unset variable, a non-LIST value, an out-of-range position and growth beyond
+  `maxAggregateSize` are errors.
+. *Copy-on-write.* A mutation stores a new aggregate and never changes the old one (values are shared by aliasing,
+  `b := a`). The copy is charged `1 + size` steps, so a loop of `INSERT`s cannot hide quadratic work behind `maxSteps`.
+  `VAR` parameters keep the ADR-0128 copy-in/copy-out; no new mechanism.
+
+== Consequences
+
+* No vendored schema uses literals, `INSERT` or `REMOVE`, so no verdict changes.
+* Source note: `WhereRuleExpression` and `FunctionStatement` are sealed; an exhaustive `when` needs the new subtypes
+  `AggregateLiteral` and `AggregateMutation`.
+* Still refused with a clear message: aggregate union/difference/intersection with `+ - *`, string `+` and substring,
+  `ARRAY` types, indexing a SET or BAG, comparing aggregates (use `SIZEOF`), `IN`, nested literals, the `?` literal.

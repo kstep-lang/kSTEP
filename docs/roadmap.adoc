@@ -165,7 +165,7 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   only (it cannot fire in MCP, where usage ids are unique per store).
 * `QUERY` is supported in WHERE rules over LIST/SET/BAG sources (Welle J1, ADR-0126; no
   vendored rule uses it yet); pure user-declared FUNCTIONs from the loaded schema text are evaluated in WHERE rules
-  (Welle J2, ADR-0127: parameters, locals, IF/ELSE, assignment, RETURN; Welle K2, ADR-0128, adds PROCEDURE with VAR, REPEAT, CASE, ESCAPE/SKIP; no arithmetic; no
+  (Welle J2, ADR-0127: parameters, locals, IF/ELSE, assignment, RETURN; Welle K2, ADR-0128, adds PROCEDURE with VAR, REPEAT, CASE, ESCAPE/SKIP; arithmetic, aggregate literals and INSERT/REMOVE since L1/M1, ADR-0131/0141; no
   vendored schema declares one); the four AP242 schema functions remain fixed intrinsics; there is no generic Part 21 writer (the
   hand-mapped V1 writer does not emit `*` for derived positions); `RENAMED`
   redeclarations and EXPRESS three-valued logic are not modelled.
@@ -179,8 +179,8 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   xref:status.adoc#status[Status]. Constructs outside that subset (other function
   calls -- the fixed AP242 schema functions are opt-in, ADR-0023 --,
   `SIZEOF(USEDIN(...))` without the population-level opt-in,
-  aggregate/set operations, `QUERY` other than the ADR-0126 form,
-  arithmetic operators, the tri-state `LOGICAL` type) are not evaluated
+  set operators on aggregates, `QUERY` other than the ADR-0126 form,
+  the tri-state `LOGICAL` type) are not evaluated
   and raise a structured exception instead. Note that WHERE-rule
   evaluation is not the same thing as EXPRESS mandatory-attribute-
   presence enforcement (the `$`-token / non-OPTIONAL mechanism) —
@@ -303,6 +303,7 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   **(Welle L8, done, unreleased)** Face names through thicken and recess; a negative thicken distance points to `recess` -- see ADR-0139; open: recess with
   topology changes (recess of curved faces: Welle L9).
   **(Welle L9, done, unreleased)** `recess` of cylindrical, conical, spherical and toroidal faces, convex and concave, with the whole tangent chain -- see ADR-0140; open: recess with topology changes, free-form faces, thicken of curved faces.
+  **(Welle M1, done, unreleased)** EXPRESS aggregate literals and `INSERT`/`REMOVE` in WHERE rules and function bodies -- see ADR-0141; open: set operators, string `+`/substring, `ARRAY` bounds, BAG/SET indexing.
   **(Geometrie Welle 6, pulled forward, done)**
   `kstep-constraints` now exists: a PlaneGCS 2D geometric constraint-solver
   bridge, initially solving point systems under distance constraints — see

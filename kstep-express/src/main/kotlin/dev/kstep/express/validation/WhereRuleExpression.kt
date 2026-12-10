@@ -179,6 +179,22 @@ sealed interface WhereRuleExpression {
         val index: WhereRuleExpression,
     ) : WhereRuleExpression
 
+    /**
+     * An aggregate initializer `[e1, e2:n, ...]` (ADR-0141). Evaluates to a LIST-kind literal value that adopts
+     * the kind of the typed boundary it reaches. [limits] are captured at build time so that a plain WHERE rule
+     * (no function frame) is bounded as well.
+     */
+    data class AggregateLiteral(
+        val elements: List<LiteralElement>,
+        val limits: FunctionEvaluationLimits,
+    ) : WhereRuleExpression
+
+    /** One `expression` or `expression : repetition` entry of an [AggregateLiteral]. */
+    data class LiteralElement(
+        val value: WhereRuleExpression,
+        val repetition: WhereRuleExpression?,
+    )
+
     data class StringLiteral(
         val value: String,
     ) : WhereRuleExpression
@@ -245,6 +261,10 @@ private fun WhereRuleExpression.requiresInstanceGraph(depth: Int): Boolean {
         is WhereRuleExpression.Index ->
             aggregate.requiresInstanceGraph(depth + 1) ||
                 index.requiresInstanceGraph(depth + 1)
+        is WhereRuleExpression.AggregateLiteral ->
+            elements.any {
+                it.value.requiresInstanceGraph(depth + 1) || it.repetition?.requiresInstanceGraph(depth + 1) == true
+            }
         is WhereRuleExpression.Query ->
             source.requiresInstanceGraph(depth + 1) || condition.requiresInstanceGraph(depth + 1)
         is WhereRuleExpression.FunctionCall -> arguments.any { it.requiresInstanceGraph(depth + 1) }

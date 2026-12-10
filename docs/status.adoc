@@ -1080,7 +1080,12 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   for DERIVE or code generation). Exact, overflow-checked INTEGER arithmetic; division by zero, overflow, a non-finite REAL,
   an out-of-range index and `0 ** 0` are evaluation errors, never a verdict. Comparison fixes: exact INTEGER compare, `-0.0 = 0.0`,
   literal range checks. New `FunctionEvaluationLimits.maxAggregateSize`. No vendored rule uses it, so no verdict changes.
-  Not covered (L2): aggregate literals, `INSERT`/`REMOVE`, set operators, string `+`/substring, `ARRAY` bounds, BAG/SET indexing.
+  Not covered (see M1 below): aggregate literals, `INSERT`/`REMOVE`, set operators, string `+`/substring, `ARRAY` bounds, BAG/SET indexing.
+* Welle M1 (ADR-0141, unreleased): aggregate literals `[a, b : n]` and the built-in `INSERT`/`REMOVE` on LIST variables in WHERE rules and
+  function bodies, behind `allowArithmetic`. A literal is a LIST that adopts the kind of its typed boundary (SET: duplicates are an error),
+  repetition and size are bounded by `maxAggregateSize` and the step budget, `INSERT`/`REMOVE` are copy-on-write and charge `1 + size` steps.
+  No vendored rule uses it, so no verdict changes. Not covered: set operators, string `+`/substring, `ARRAY` bounds, BAG/SET indexing,
+  nested aggregates, the `?` literal.
 * Welle L2 (ADR-0132, unreleased): several `sketchShape(...)` calls per script and sketches next to `shape(...)` and `root(...)` in
   one `kstep export`. Each sketch is one wireframe product of its own (leaf product, not placeable, no instance colour); sketch-only
   scripts stay pure Kotlin and need no OCCT, with shapes and no OCCT the sketches are still written and the shapes skipped with a

@@ -123,7 +123,7 @@ class WhereRuleProcedureTest :
             fnUnsupported("f(SELF.n)", lib) shouldContain "cannot be called as a statement"
         }
 
-        "INSERT and REMOVE stay unsupported and are named" {
+        "REMOVE on a non-VAR parameter is a build error that names REMOVE" {
             val lib = functionLibrary(fnDecl("f", "REMOVE(x, 1); RETURN (TRUE);"))
             fnUnsupported("f(SELF.n)", lib) shouldContain "REMOVE"
         }

@@ -62,6 +62,11 @@ sealed interface WhereRuleValue {
     class ValueAggregate private constructor(
         val kind: AggregateKind,
         val elements: List<WhereRuleValue>,
+        /**
+         * `true` for the value of an aggregate literal `[...]` (ADR-0141): a LIST that has not yet adopted the
+         * kind of a typed boundary (parameter, LOCAL, assignment, return). Not part of equality (identity class).
+         */
+        internal val literal: Boolean = false,
     ) : WhereRuleValue {
         val size: Int get() = elements.size
 
@@ -72,6 +77,16 @@ sealed interface WhereRuleValue {
             fun of(
                 kind: AggregateKind,
                 elements: List<WhereRuleValue>,
+            ): ValueAggregate = create(kind, elements, false)
+
+            /** A literal-flagged LIST (ADR-0141). Same element rule as [of]. */
+            internal fun literalOf(elements: List<WhereRuleValue>): ValueAggregate =
+                create(AggregateKind.LIST, elements, true)
+
+            private fun create(
+                kind: AggregateKind,
+                elements: List<WhereRuleValue>,
+                literal: Boolean,
             ): ValueAggregate {
                 val copy = elements.toList()
                 copy.forEachIndexed { index, element ->
@@ -83,7 +98,7 @@ sealed interface WhereRuleValue {
                             element is Unset,
                     ) { "aggregate element $index must be a primitive value or Unset but is $element" }
                 }
-                return ValueAggregate(kind, copy)
+                return ValueAggregate(kind, copy, literal)
             }
         }
     }

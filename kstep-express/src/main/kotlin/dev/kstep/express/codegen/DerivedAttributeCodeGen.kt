@@ -339,6 +339,7 @@ internal object DerivedAttributeCodeGen {
             is WhereRuleExpression.Arithmetic,
             is WhereRuleExpression.UnaryArithmetic,
             is WhereRuleExpression.Index,
+            is WhereRuleExpression.AggregateLiteral,
             -> throw DeriveUnsupported(ARITHMETIC_UNSUPPORTED)
         }
 
@@ -643,6 +644,7 @@ internal object DerivedAttributeCodeGen {
                 is WhereRuleExpression.Arithmetic,
                 is WhereRuleExpression.UnaryArithmetic,
                 is WhereRuleExpression.Index,
+                is WhereRuleExpression.AggregateLiteral,
                 -> unsupported(ARITHMETIC_UNSUPPORTED)
                 is WhereRuleExpression.QualifiedChain ->
                     unsupported("a multi-hop SELF chain is only supported as the whole DERIVE initializer")

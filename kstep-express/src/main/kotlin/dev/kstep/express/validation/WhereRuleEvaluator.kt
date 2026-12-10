@@ -178,12 +178,70 @@ object WhereRuleEvaluator {
                 val index = sub(expression.index)
                 ExpressArithmetic.index(aggregate, index)
             }
+            is WhereRuleExpression.AggregateLiteral -> evaluateAggregateLiteral(expression, sub, trace)
             is WhereRuleExpression.Query -> evaluateQuery(expression, attributeValues, trace, depth, bindings, frame)
             is WhereRuleExpression.VariableRef -> lookupVariable(expression.name, bindings)
             is WhereRuleExpression.BooleanLiteral -> WhereRuleValue.BooleanValue(expression.value)
             is WhereRuleExpression.LocalRef -> lookupLocal(expression.name, frame)
             is WhereRuleExpression.FunctionCall ->
                 FunctionInterpreter.call(expression, attributeValues, trace, depth, bindings, frame)
+        }
+    }
+
+    /** Charges [count] steps of the user-FUNCTION budget (ADR-0127/0141); a budget failure is never a verdict. */
+    internal fun chargeSteps(
+        trace: EvaluationTrace,
+        limits: FunctionEvaluationLimits,
+        count: Long,
+    ) {
+        if (count > limits.maxSteps - trace.functionSteps.toLong()) {
+            trace.functionSteps = limits.maxSteps
+            throw WhereRuleEvaluationException("FUNCTION evaluation exceeds ${limits.maxSteps} steps")
+        }
+        trace.functionSteps += count.toInt()
+    }
+
+    // `[e1, e2 : n, ...]` (ADR-0141): elements and repetitions are evaluated left to right (element first, then its
+    // repetition); every produced element is charged one step and the running size is checked before allocating.
+    private fun evaluateAggregateLiteral(
+        expression: WhereRuleExpression.AggregateLiteral,
+        sub: (WhereRuleExpression) -> WhereRuleValue,
+        trace: EvaluationTrace,
+    ): WhereRuleValue {
+        val limits = expression.limits
+        val result = ArrayList<WhereRuleValue>()
+        for (entry in expression.elements) {
+            val value = sub(entry.value)
+            val count =
+                entry.repetition?.let {
+                    val repetition = sub(it)
+                    val n =
+                        (repetition as? WhereRuleValue.IntegerValue)?.value
+                            ?: throw WhereRuleEvaluationException(
+                                "aggregate literal repetition must be an INTEGER but got " +
+                                    clipForMessage(repetition.toString()),
+                            )
+                    if (n <
+                        0
+                    ) {
+                        throw WhereRuleEvaluationException("aggregate literal repetition must not be negative ($n)")
+                    }
+                    n
+                } ?: 1L
+            if (count > limits.maxAggregateSize.toLong() - result.size) {
+                throw WhereRuleEvaluationException(
+                    "aggregate literal exceeds maxAggregateSize ${limits.maxAggregateSize}",
+                )
+            }
+            chargeSteps(trace, limits, maxOf(count, 1L))
+            repeat(count.toInt()) { result.add(value) }
+        }
+        return try {
+            WhereRuleValue.ValueAggregate.literalOf(result)
+        } catch (e: IllegalArgumentException) {
+            throw WhereRuleEvaluationException(
+                "aggregate literal elements must be primitive values: ${clipForMessage(e.message ?: "")}",
+            )
         }
     }
 

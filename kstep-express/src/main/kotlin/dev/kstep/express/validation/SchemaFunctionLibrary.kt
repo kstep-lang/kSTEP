@@ -234,6 +234,8 @@ internal sealed interface FunctionValueType {
     ) : FunctionValueType
 }
 
+internal enum class MutationKind { INSERT, REMOVE }
+
 /** Whether a [UserFunction] is a `FUNCTION` or (ADR-0128) a `PROCEDURE`; both share one namespace. */
 internal enum class RoutineKind(
     val keyword: String,
@@ -278,6 +280,14 @@ internal sealed interface FunctionStatement {
     ) : FunctionStatement
 
     data object Null : FunctionStatement
+
+    /** The built-in `INSERT(v, e, p)` / `REMOVE(v, p)` on a LIST variable (ADR-0141); [element] is null for REMOVE. */
+    class AggregateMutation(
+        val kind: MutationKind,
+        val variable: String,
+        val element: WhereRuleExpression?,
+        val position: WhereRuleExpression,
+    ) : FunctionStatement
 
     /** A call of a user PROCEDURE as a statement (ADR-0128). */
     class ProcedureCall(
@@ -402,6 +412,8 @@ internal class FunctionBodyCompiler(
     private class StatementContext(
         val scope: FunctionScope,
         val assignable: Set<String>,
+        // Static types of the assignable names (parameters declared VAR, LOCALs); used by INSERT/REMOVE.
+        val types: Map<String, FunctionValueType>,
         // Loop variables: readable, never assignable (ISO 10303-11 section 13.9).
         val readOnly: Set<String>,
         val loopDepth: Int,
@@ -441,7 +453,13 @@ internal class FunctionBodyCompiler(
         function.parameters.filter { it.isVar }.forEach { assignableTypes[it.name] = it.type }
         locals.forEach { assignableTypes[it.name] = it.type }
         val context =
-            StatementContext(FunctionScope(names.toSet(), function.name, keyword), assignableTypes.keys, emptySet(), 0)
+            StatementContext(
+                FunctionScope(names.toSet(), function.name, keyword),
+                assignableTypes.keys,
+                assignableTypes,
+                emptySet(),
+                0,
+            )
         val body = statements.map { compileStatement(it, context, 0) }
         function.locals = locals
         function.assignable = assignableTypes
@@ -533,7 +551,7 @@ internal class FunctionBodyCompiler(
         }
         val whileCondition = control.whileControl()?.let { expr(it.logicalExpression().expression(), bodyScope) }
         val untilCondition = control.untilControl()?.let { expr(it.logicalExpression().expression(), bodyScope) }
-        val inner = StatementContext(bodyScope, sc.assignable, readOnly, sc.loopDepth + 1)
+        val inner = StatementContext(bodyScope, sc.assignable, sc.types, readOnly, sc.loopDepth + 1)
         val body = ctx.stmt().map { compileStatement(it, inner, depth + 1) }
         return FunctionStatement.Repeat(increment, whileCondition, untilCondition, body)
     }
@@ -561,9 +579,7 @@ internal class FunctionBodyCompiler(
         ctx: ExpressParser.ProcedureCallStmtContext,
         sc: StatementContext,
     ): FunctionStatement {
-        ctx.builtInProcedure()?.let {
-            fail("built-in procedure ${it.text.uppercase()} (aggregate mutation is not modelled)")
-        }
+        ctx.builtInProcedure()?.let { return compileMutation(ctx, it.text.uppercase(), sc) }
         val name = ctx.procedureRef().text
         val callee =
             library.signature(name)
@@ -612,6 +628,37 @@ internal class FunctionBodyCompiler(
             }
         calls += callee
         return FunctionStatement.ProcedureCall(callee, arguments)
+    }
+
+    // INSERT(v, e, p) / REMOVE(v, p) (ADR-0141): v must be an assignable LIST variable (LOCAL or VAR parameter).
+    private fun compileMutation(
+        ctx: ExpressParser.ProcedureCallStmtContext,
+        name: String,
+        sc: StatementContext,
+    ): FunctionStatement {
+        val kind = MutationKind.valueOf(name)
+        val actuals = ctx.actualParameterList()?.parameter().orEmpty()
+        val expected = if (kind == MutationKind.INSERT) 3 else 2
+        if (actuals.size != expected) fail("$name expects $expected arguments but got ${actuals.size}")
+        val variable =
+            bareIdentifier(actuals[0].expression())
+                ?: fail("first argument of $name must be a plain variable, not '${clipForMessage(actuals[0].text)}'")
+        if (variable in sc.readOnly) {
+            fail("$name target '${clipForMessage(variable)}' is a REPEAT variable (read-only)")
+        }
+        if (variable !in sc.assignable) {
+            fail(
+                "$name target '${clipForMessage(variable)}' must be a LOCAL" +
+                    (if (isProcedure) " or VAR parameter" else "") + " of the $keyword",
+            )
+        }
+        val type = sc.types[variable]
+        if (type !is FunctionValueType.Aggregate || (type.kind != null && type.kind != AggregateKind.LIST)) {
+            fail("$name operates on a LIST variable but '${clipForMessage(variable)}' is not a LIST")
+        }
+        val element = if (kind == MutationKind.INSERT) expr(actuals[1].expression(), sc.scope) else null
+        val position = expr(actuals[expected - 1].expression(), sc.scope)
+        return FunctionStatement.AggregateMutation(kind, variable, element, position)
     }
 
     // A bare identifier parses as simpleFactor -> enumerationReference without a typeRef (see the builder's

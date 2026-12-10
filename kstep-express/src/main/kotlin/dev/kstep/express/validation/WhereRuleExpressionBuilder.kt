@@ -99,6 +99,7 @@ object WhereRuleExpressionBuilder {
     }
 
     private const val MAX_LISTED_FUNCTIONS = 10
+    private const val MAX_LITERAL_ELEMENTS = 1_000
 
     private fun unsupported2(message: String): Nothing = throw UnsupportedWhereExpressionException(message)
 
@@ -274,7 +275,10 @@ object WhereRuleExpressionBuilder {
             ctx.enumerationReference()?.let { return buildEnumerationReference(it) }
             ctx.simpleFactorExpression()?.let { return buildSimpleFactorExpression(it, depth + 1) }
             ctx.simpleFactorUnaryExpression()?.let { return buildUnary(it, depth + 1) }
-            if (ctx.aggregateInitializer() != null) unsupported("aggregate initializer '[...]'")
+            ctx.aggregateInitializer()?.let {
+                if (!options.allowArithmetic) unsupported("aggregate initializer '[...]'")
+                return buildAggregateLiteral(it, depth + 1)
+            }
             ctx.entityConstructor()?.let { constructor -> return buildConstructorOrCall(constructor, depth + 1) }
             if (ctx.interval() != null) unsupported("interval expression '{...}'")
             ctx.queryExpression()?.let {
@@ -282,6 +286,31 @@ object WhereRuleExpressionBuilder {
                 unsupported("QUERY expression")
             }
             error("simpleFactor matched none of its seven alternatives — grammar/generated-code mismatch")
+        }
+
+        // `[e1, e2 : n, ...]` (ADR-0141). Hostile source: bounded element count, nested expressions depth-checked.
+        private fun buildAggregateLiteral(
+            ctx: ExpressParser.AggregateInitializerContext,
+            depth: Int,
+        ): WhereRuleExpression {
+            checkDepth(depth)
+            val entries = ctx.element()
+            if (entries.size > MAX_LITERAL_ELEMENTS) {
+                unsupported2("aggregate literal with more than $MAX_LITERAL_ELEMENTS elements")
+            }
+            val elements =
+                entries.map { element ->
+                    val value = buildExpression(element.expression(), depth + 1)
+                    val repetition =
+                        element.repetition()?.let {
+                            buildSimpleExpression(it.numericExpression().simpleExpression(), depth + 1)
+                        }
+                    WhereRuleExpression.LiteralElement(value, repetition)
+                }
+            return WhereRuleExpression.AggregateLiteral(
+                elements,
+                options.functions?.limits ?: FunctionEvaluationLimits(),
+            )
         }
 
         // `name(args)` parses as entityConstructor. Precedence (ADR-0127): a fixed AP242 intrinsic always wins
@@ -422,7 +451,8 @@ object WhereRuleExpressionBuilder {
                 source is WhereRuleExpression.SelfAttribute ||
                     source is WhereRuleExpression.VariableRef ||
                     source is WhereRuleExpression.LocalRef ||
-                    source is WhereRuleExpression.UsedIn
+                    source is WhereRuleExpression.UsedIn ||
+                    (source is WhereRuleExpression.AggregateLiteral && options.allowArithmetic)
             if (!sourceAllowed) {
                 unsupported(
                     "QUERY source '${ctx.aggregateSource().text}' (only SELF.attribute, a bare attribute, an " +
@@ -633,7 +663,8 @@ object WhereRuleExpressionBuilder {
                                 (
                                     operand is WhereRuleExpression.SelfAttribute ||
                                         operand is WhereRuleExpression.QualifiedSelfAttribute ||
-                                        operand is WhereRuleExpression.LocalRef
+                                        operand is WhereRuleExpression.LocalRef ||
+                                        operand is WhereRuleExpression.AggregateLiteral
                                 )
                         )
                 if (!allowed) {

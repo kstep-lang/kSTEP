@@ -96,7 +96,7 @@ class WhereRuleFunctionBuilderTest :
                             "BOOLEAN;\n",
                             "BOOLEAN;\nFUNCTION g : BOOLEAN; RETURN (TRUE); END_FUNCTION;\n",
                         ),
-                    "aggregate initializer" to fn("f", "RETURN (SIZEOF([1, 2]) > 0);"),
+                    "interval expression" to fn("f", "RETURN ({1 <= x <= 2});"),
                 )
             for ((expected, text) in cases) {
                 val lib = functionLibrary(text)
