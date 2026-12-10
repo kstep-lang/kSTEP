@@ -53,6 +53,18 @@ class McpScriptRunnerTest :
             seen[1].last() shouldBe "--validate"
         }
 
+        "the format of the request is passed on as the worker's --format (dxf, svg)" {
+            val seen = mutableListOf<List<String>>()
+            for (format in listOf("dxf", "svg")) {
+                McpScriptRunner(30_000, supervisorFactory = shell("echo '{}'", seen))
+                    .run(request.copy(out = Path.of("/t/out.$format"), format = format))
+            }
+            seen[0].takeLast(7) shouldBe
+                listOf("/w/a.kstep.kts", "--format", "dxf", "--out", "/t/out.dxf", "--output", "json")
+            seen[1].takeLast(7) shouldBe
+                listOf("/w/a.kstep.kts", "--format", "svg", "--out", "/t/out.svg", "--output", "json")
+        }
+
         "a child that outlives the timeout is killed and reported as timed out".config(timeout = 60.seconds) {
             val response = McpScriptRunner(400, supervisorFactory = shell("sleep 30")).run(request)
             response.timedOut shouldBe true

@@ -95,4 +95,56 @@ class ExportOutputValidatorTest :
         "the size of a valid file is reported" {
             (check(ExportFormat.GLB, "glTF".toByteArray() + ByteArray(10)) as ValidationResult.Ok).bytes shouldBe 14L
         }
+
+        fun dxf(eol: String = "\r\n") = "0${eol}SECTION${eol}2${eol}ENTITIES${eol}0${eol}ENDSEC${eol}0${eol}EOF$eol"
+
+        "a DXF needs SECTION at the start and EOF at the end, with CRLF or LF" {
+            check(ExportFormat.DXF, dxf().toByteArray()).shouldBeInstanceOf<ValidationResult.Ok>()
+            check(ExportFormat.DXF, dxf("\n").toByteArray()).shouldBeInstanceOf<ValidationResult.Ok>()
+            check(ExportFormat.DXF, ("  \n" + dxf()).toByteArray()).shouldBeInstanceOf<ValidationResult.Ok>()
+        }
+
+        "a DXF without EOF, STEP bytes in a DXF and an empty file are invalid" {
+            check(ExportFormat.DXF, dxf().removeSuffix("0\r\nEOF\r\n").toByteArray())
+                .shouldBeInstanceOf<ValidationResult.Invalid>()
+            check(
+                ExportFormat.DXF,
+                "ISO-10303-21;\nHEADER;".toByteArray(),
+            ).shouldBeInstanceOf<ValidationResult.Invalid>()
+            check(ExportFormat.DXF, ByteArray(0)).shouldBeInstanceOf<ValidationResult.Invalid>()
+        }
+
+        "a long DXF is judged by its tail, not only its head" {
+            val body = "0\r\nSECTION\r\n" + "999\r\n" + "x".repeat(2000) + "\r\n0\r\nENDSEC\r\n0\r\nEOF\r\n"
+            check(ExportFormat.DXF, body.toByteArray()).shouldBeInstanceOf<ValidationResult.Ok>()
+            check(ExportFormat.DXF, body.removeSuffix("EOF\r\n").toByteArray())
+                .shouldBeInstanceOf<ValidationResult.Invalid>()
+        }
+
+        val svgBody = "<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\"></svg>"
+
+        "an SVG may have an XML prolog and a byte order mark" {
+            check(ExportFormat.SVG, svgBody.toByteArray()).shouldBeInstanceOf<ValidationResult.Ok>()
+            check(ExportFormat.SVG, ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n$svgBody").toByteArray())
+                .shouldBeInstanceOf<ValidationResult.Ok>()
+            check(
+                ExportFormat.SVG,
+                byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "  $svgBody".toByteArray(),
+            ).shouldBeInstanceOf<ValidationResult.Ok>()
+        }
+
+        "an HTML page, a DOCTYPE or a late svg tag is not an SVG" {
+            check(ExportFormat.SVG, "<html><body><svg></svg></body></html>".toByteArray())
+                .shouldBeInstanceOf<ValidationResult.Invalid>()
+            check(ExportFormat.SVG, "<!DOCTYPE svg [<!ENTITY x \"y\">]>$svgBody".toByteArray())
+                .shouldBeInstanceOf<ValidationResult.Invalid>()
+            check(
+                ExportFormat.SVG,
+                "<!DOCTYPE svg>$svgBody".toByteArray(),
+            ).shouldBeInstanceOf<ValidationResult.Invalid>()
+            check(ExportFormat.SVG, (" ".repeat(600) + svgBody).toByteArray())
+                .shouldBeInstanceOf<ValidationResult.Invalid>()
+            check(ExportFormat.SVG, "<svgx></svgx>".toByteArray()).shouldBeInstanceOf<ValidationResult.Invalid>()
+            check(ExportFormat.SVG, "ISO-10303-21;".toByteArray()).shouldBeInstanceOf<ValidationResult.Invalid>()
+        }
     })

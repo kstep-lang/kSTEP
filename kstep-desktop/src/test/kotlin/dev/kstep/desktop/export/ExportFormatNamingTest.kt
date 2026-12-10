@@ -6,11 +6,31 @@ import io.kotest.matchers.string.shouldNotContain
 
 class ExportFormatNamingTest :
     StringSpec({
-        "the formats are STEP, GLB, STL, 3MF in this order with STEP as the default" {
-            ExportFormat.ALL.map { it.label } shouldBe listOf("STEP AP242", "GLB", "STL", "3MF")
-            ExportFormat.ALL.map { it.extension } shouldBe listOf(".step", ".glb", ".stl", ".3mf")
-            ExportFormat.ALL.map { it.workerId } shouldBe listOf("step", "glb", "stl", "3mf")
+        "the formats are STEP, GLB, STL, 3MF, DXF, SVG in this order with STEP as the default" {
+            ExportFormat.ALL.map { it.label } shouldBe listOf("STEP AP242", "GLB", "STL", "3MF", "DXF R12", "SVG")
+            ExportFormat.ALL.map { it.extension } shouldBe listOf(".step", ".glb", ".stl", ".3mf", ".dxf", ".svg")
+            ExportFormat.ALL.map { it.workerId } shouldBe listOf("step", "glb", "stl", "3mf", "dxf", "svg")
             ExportFormat.DEFAULT shouldBe ExportFormat.STEP
+        }
+
+        "the first four formats are solid, DXF and SVG are sketch formats" {
+            ExportFormat.ALL.map { it.kind } shouldBe
+                listOf(
+                    FormatKind.SOLID,
+                    FormatKind.SOLID,
+                    FormatKind.SOLID,
+                    FormatKind.SOLID,
+                    FormatKind.SKETCH,
+                    FormatKind.SKETCH,
+                )
+        }
+
+        "DXF and SVG get their own default names and the extension swaps" {
+            ExportNaming.defaultFileName("plate.kstep.kts", ExportFormat.DXF) shouldBe "plate.dxf"
+            ExportNaming.defaultFileName("plate.kstep.kts", ExportFormat.SVG) shouldBe "plate.svg"
+            ExportNaming.withExtension("plate.step", ExportFormat.DXF) shouldBe "plate.dxf"
+            ExportNaming.withExtension("plate.dxf", ExportFormat.STEP) shouldBe "plate.step"
+            ExportNaming.withExtension("plate.stp", ExportFormat.SVG) shouldBe "plate.svg"
         }
 
         "the stem drops the script suffix" {

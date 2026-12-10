@@ -6,6 +6,7 @@ import dev.kstep.preview.RenderFormat
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepScriptOutcomeCodes
+import dev.kstep.script.ScriptExportFormat
 import dev.kstep.script.SketchFailure
 import dev.kstep.script.passedText
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
@@ -122,6 +123,16 @@ sealed interface CliCommand {
         val jsonOutput: Boolean,
         val validate: Boolean = false,
         val requireGeometry: Boolean = false,
+    ) : CliCommand
+
+    /**
+     * DXF/SVG of the registered sketches into one file (ADR-0137). Only the desktop export worker produces it; the
+     * public CLI never does (it uses `export --target`, ADR-0136).
+     */
+    data class ExportSketch(
+        val scriptPath: String,
+        val outPath: String,
+        val format: ScriptExportFormat,
     ) : CliCommand
 
     /** `kstep export --target/--all-targets` (ADR-0065): writes the targets a script declares in `export { }`. */
@@ -660,6 +671,7 @@ fun main(args: Array<String>) {
             runBlocking { runStdioServerWith(if (command.allowScripts) McpScriptRunner() else null) }
         is CliCommand.Export -> runExport(command)
         is CliCommand.ExportTargets -> runExportTargets(command)
+        is CliCommand.ExportSketch -> exitProcess(DesktopExportWorker.USAGE_EXIT_CODE)
         is CliCommand.Render -> runRender(command)
         is CliCommand.Asciidoc -> runAsciidoc(command)
         is CliCommand.Import -> runImport(command)

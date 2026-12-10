@@ -419,6 +419,23 @@ class WorkerRunner(
         generation: Long,
         durationMs: Long,
         stderr: String,
+    ): RunResult {
+        val result = judgeReportKind(last, notes, out, generation, durationMs, stderr)
+        val sketches = ErrorParser.sketchCountOf(last)
+        return if (result is RunResult.Success && sketches > 0) {
+            result.copy(model = result.model.copy(sketchCount = sketches))
+        } else {
+            result
+        }
+    }
+
+    private fun judgeReportKind(
+        last: String,
+        notes: List<String>,
+        out: Path,
+        generation: Long,
+        durationMs: Long,
+        stderr: String,
     ): RunResult =
         when (val report = ErrorParser.parseRenderJson(last)) {
             is RenderReport.Failed -> RunResult.Failure(report.errors)

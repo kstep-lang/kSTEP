@@ -20,6 +20,8 @@ data class ScriptRunRequest(
     val scriptPath: Path,
     val validateModel: Boolean,
     val out: Path,
+    /** The worker's format id: `step` (default), `dxf` or `svg` (sketch drawings, ADR-0137). */
+    val format: String = "step",
 )
 
 /**

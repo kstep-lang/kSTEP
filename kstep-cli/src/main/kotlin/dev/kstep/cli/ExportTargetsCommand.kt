@@ -514,6 +514,67 @@ private fun report(
     exitProcess(1)
 }
 
+/**
+ * The desktop export worker's DXF/SVG path (ADR-0137): one file of the registered sketches at `command.outPath`. Prints
+ * exactly one JSON document and exits 1 on any error; nothing is written then.
+ */
+internal fun runExportSketch(command: CliCommand.ExportSketch) {
+    val outcome = KStepScriptHost.eval(File(command.scriptPath))
+    val model =
+        when (outcome) {
+            is KStepScriptOutcome.Success -> outcome.model
+            else -> printExportError(true, outcome, "export")
+        }
+    // exitProcess skips `finally`: every path below closes the shapes first.
+    val extension = command.format.extensions.first()
+    val production = produceSketchTarget(model, ScriptExportTarget(command.format, "out$extension"))
+    val sketchReport =
+        GeometryReport(
+            merged = true,
+            shapeCount = 0,
+            occt = OcctAvailability.Unavailable("not queried"),
+            curveCount = model.sketches.sumOf { it.curves.size },
+            sketchCount = model.sketches.size,
+            sketches = sketchSummaries(model),
+        )
+    val rootCount = model.roots.size
+    closeShapes(model)
+    val produced =
+        when (production) {
+            is SketchProduction.Ok -> production.produced
+            is SketchProduction.Failed -> report(true, production.kind, production.message)
+        }
+    val out =
+        try {
+            Paths.get(command.outPath).toAbsolutePath()
+        } catch (_: InvalidPathException) {
+            report(true, ExportTargetsErrorKind.WRITE_FAILED, "the output path is not valid")
+        }
+    val dir = out.parent ?: report(true, ExportTargetsErrorKind.WRITE_FAILED, "the output folder cannot be determined")
+    val fileName =
+        out.fileName?.toString()
+            ?: report(true, ExportTargetsErrorKind.WRITE_FAILED, "the output path has no file name")
+    when (val r = ConvertFiles.writeAtomic(dir, fileName, produced.bytes, true, TEMP_PREFIX)) {
+        ConvertFiles.WriteResult.Written -> Unit
+        ConvertFiles.WriteResult.AlreadyExists ->
+            report(
+                true,
+                ExportTargetsErrorKind.TARGET_EXISTS,
+                "the output file appeared meanwhile",
+            )
+        is ConvertFiles.WriteResult.Failed -> report(true, ExportTargetsErrorKind.WRITE_FAILED, r.message)
+    }
+    println(
+        buildJsonObject {
+            put("status", "success")
+            put("outPath", out.toString())
+            put("rootCount", rootCount)
+            put("byteLength", produced.bytes.size)
+            putSketchReport(sketchReport)
+        }.toString(),
+    )
+}
+
 /** Prints and exits 1 on any error; nothing is written before every selected target is checked and produced. */
 internal fun runExportTargets(command: CliCommand.ExportTargets) {
     val json = command.jsonOutput

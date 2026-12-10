@@ -285,8 +285,9 @@ with code `0`; no explicit shutdown call is needed on that path.
 `kstep mcp --allow-scripts` additionally offers the tool `run_script` (Welle L3, ADR-0133). It runs a `*.kstep.kts` file from the
 server's working folder, with the rights of the user who started the server, so use it only with scripts you trust. The tool
 takes `path` (relative to the working folder; a file outside it, a symbolic link on the way or another extension is refused),
-optional `validate_model` (a JSON boolean) and optional `out` (a new `.step` or `.stp` file in the working folder; an existing
-file is never replaced; without `out` nothing is kept). The script runs in a separate process like `kstep export` and is stopped
+optional `validate_model` (a JSON boolean) and optional `out` (a new `.step`, `.stp`, `.dxf` or `.svg` file in the working folder; an existing
+file is never replaced; without `out` nothing is kept; the extension decides the format, and DXF/SVG draw the registered sketches, so the script
+needs at least one `sketchShape(...)`, otherwise the tool answers `sketch_required`; `validate_model` applies to STEP output only; Welle L6, ADR-0137). The script runs in a separate process like `kstep export` and is stopped
 after 120 s (`timeout`). The answer lists each sketch with `status` (`fully_constrained`, `under_constrained`,
 `over_constrained`, `failed`), `degreesOfFreedom` and `curveCount`; failures come as `sketch_failed` (with a `sketch` block),
 `sketch_solver_unavailable`, `model_validation_failed`, `model_validation_unavailable` or `script_failed`. Only the first
@@ -1156,11 +1157,18 @@ the status line does not count it. The inspector of a part shows its STEP opacit
 
 Export names (ADR-0063): a script can suggest file names for the `Export...` dialog with an `export { }` block, for example
 `stepFile(fileName = "bracket.step") { export { step("bracket.step"); glb("bracket-view.glb") } }`. The methods are `step`, `glb`,
-`stl` and `threeMf`; at most one block, at most four names, each format once. A name must be a plain file name with the extension of
-its format (`.step` or `.stp`, `.glb`, `.stl`, `.3mf`) and is rejected, not corrected, if it has a path part, a control or direction
+`stl`, `threeMf`, `dxf` and `svg`; at most one block, at most six names, each format once. A name must be a plain file name with the extension of
+its format (`.step` or `.stp`, `.glb`, `.stl`, `.3mf`, `.dxf`, `.svg`) and is rejected, not corrected, if it has a path part, a control or direction
 character, a reserved Windows device name or more than 120 characters. The block writes nothing: the dialog shows the names ("From
 script"), a click sets format and name, and you still choose the folder. The dialog also remembers the last format and folder
 between sessions (`export.json` in the kSTEP config folder). A script without a block behaves as before.
+
+Sketch drawings (Welle L6, ADR-0137): below the four solid formats the dialog lists "Sketch (2D)" with DXF R12 and SVG. They draw the sketches
+registered with `sketchShape(...)` and need no native bridge. A row that cannot work shows its reason under it ("This script registers no sketch..."
+for a script that ran without a sketch; "Requires the native geometry bridge (OCCT)..." for the solid formats). After unsaved edits or an error the
+sketch rows stay selectable and say "Sketch availability is known after the next successful run."; the export itself then fails with a clear message
+if there is no sketch. The dialog never switches the format for you, and the model-check checkbox is not shown for DXF and SVG. DXF and SVG are not
+remembered as the default format, so the dialog opens on the last solid format.
 
 A script without a `shape(...)` shows "Script has no shape(...)"; without the native bridge the window shows the OCCT notice
 with an install hint for the current operating system.

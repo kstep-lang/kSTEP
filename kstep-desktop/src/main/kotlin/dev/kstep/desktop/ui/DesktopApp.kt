@@ -87,6 +87,7 @@ import dev.kstep.desktop.edit.EditorSession
 import dev.kstep.desktop.edit.EditorState
 import dev.kstep.desktop.edit.PartSourceResolution
 import dev.kstep.desktop.edit.PartSourceResolver
+import dev.kstep.desktop.export.ExportAvailability
 import dev.kstep.desktop.export.ExportController
 import dev.kstep.desktop.export.ExportFormat
 import dev.kstep.desktop.export.ExportNotice
@@ -1393,6 +1394,7 @@ fun FrameWindowScope.DesktopApp(
                             tick = exportNow,
                             elapsedSince = exporter::elapsedSince,
                             validateModel = validateExportModel,
+                            sketches = ExportAvailability.sketchesOf(state, editorView.dirty, exportScript),
                         ),
                     onFormat = exporter::chooseFormat,
                     onScriptTarget = exporter::chooseScriptTarget,

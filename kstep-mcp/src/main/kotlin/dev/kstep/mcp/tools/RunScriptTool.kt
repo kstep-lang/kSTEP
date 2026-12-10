@@ -55,7 +55,8 @@ private val INPUT_SCHEMA =
                     put("type", "string")
                     put(
                         "description",
-                        "Optional new .step/.stp file inside the working folder; without it nothing is kept.",
+                        "Optional new .step/.stp/.dxf/.svg file inside the working folder; " +
+                            "without it nothing is kept. DXF and SVG draw the registered sketches.",
                     )
                 }
             },
@@ -79,7 +80,8 @@ fun registerRunScriptTool(
                 "Runs a *.kstep.kts script from the working folder in a separate, time-limited process, exactly like " +
                 "`kstep export`, and reports sketches (name, status fully_constrained/under_constrained, " +
                 "degrees of freedom, curve count) and the result. Without out nothing is written (dry run); with " +
-                "out a new .step/.stp file is written inside the working folder and never replaces a file. " +
+                "out a new .step/.stp file (or a .dxf/.svg drawing of the registered sketches, which needs at " +
+                "least one sketchShape(...)) is written inside the working folder and never replaces a file. " +
                 "validate_model=true checks the model first; findings stop the run. Only the first failing sketch " +
                 "is reported. Use only scripts you trust.",
         inputSchema = INPUT_SCHEMA,
@@ -96,11 +98,13 @@ fun registerRunScriptTool(
                 )
             val outArg = strictString(args["out"], "out")
             val keptOut = outArg?.let { resolveOut(root, it) }
+            val format = keptOut?.let { formatOf(it) } ?: "step"
+            if (validate && format != "step") throw ToolInputException("validate_model applies to STEP output only")
             val dryRunDir = if (keptOut == null) Files.createTempDirectory("kstep-mcp-run") else null
             try {
                 val out = keptOut ?: dryRunDir!!.resolve("out.step")
                 logger.info { "run_script started: validate=$validate keepOutput=${keptOut != null}" }
-                val response = runner.run(ScriptRunRequest(script, validate, out))
+                val response = runner.run(ScriptRunRequest(script, validate, out, format))
                 toResult(response, validate, keptOut)
             } finally {
                 dryRunDir?.let { deleteRecursively(it) }
@@ -160,14 +164,26 @@ internal fun resolveScript(
     return candidate
 }
 
-/** The output file: new `.step`/`.stp` inside [root], directly in an existing folder without links, never existing. */
+/** The worker format of an [out] file the tool accepted: `dxf`, `svg` or (`.step`/`.stp`) `step`. */
+internal fun formatOf(out: Path): String {
+    val name = out.fileName.toString().lowercase()
+    return when {
+        name.endsWith(".dxf") -> "dxf"
+        name.endsWith(".svg") -> "svg"
+        else -> "step"
+    }
+}
+
+/** The output file: new `.step`/`.stp`/`.dxf`/`.svg` inside [root], directly in an existing folder without links, never existing. */
 internal fun resolveOut(
     root: Path,
     arg: String,
 ): Path {
     checkText(arg, "out")
     val lower = arg.lowercase()
-    if (!lower.endsWith(".step") && !lower.endsWith(".stp")) throw ToolInputException("out must end with .step or .stp")
+    if (listOf(".step", ".stp", ".dxf", ".svg").none { lower.endsWith(it) }) {
+        throw ToolInputException("out must end with .step, .stp, .dxf or .svg")
+    }
     val candidate = inside(root, arg, "out")
     val parent = candidate.parent ?: throw ToolInputException("out has no folder")
     if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS) || parent.toRealPath() != parent) {
@@ -295,6 +311,12 @@ private fun errorResult(json: JsonObject): CallToolResult {
                 findingLines(json),
             )
         "model_validation_unavailable" -> runScriptFailedError(kind, message)
+        "sketch_required" ->
+            runScriptFailedError(
+                kind,
+                "this script registers no sketch, so there is nothing to draw; add sketchShape(...). Nothing was written",
+            )
+        "sketch_export_failed" -> runScriptFailedError(kind, "the sketch drawing could not be written: $message")
         "compilation_error" ->
             runScriptFailedError(
                 "script_failed",

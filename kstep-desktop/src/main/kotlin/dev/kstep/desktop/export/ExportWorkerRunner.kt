@@ -91,7 +91,16 @@ class ExportWorkerRunner(
                             out.toString(),
                             "--output",
                             "json",
-                        ) + (if (validateModel()) listOf("--validate") else emptyList()),
+                        ) +
+                            (
+                                if (validateModel() &&
+                                    format.kind == FormatKind.SOLID
+                                ) {
+                                    listOf("--validate")
+                                } else {
+                                    emptyList()
+                                }
+                            ),
                         timeoutMillis,
                         mainClass = DesktopExportWorker.MAIN_CLASS,
                         maxHeap = maxHeap,

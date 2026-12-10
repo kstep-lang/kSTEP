@@ -34,7 +34,7 @@ object ExportNaming {
             0x2029,
         )
     private val reserved = Regex("^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\\..*)?$", RegexOption.IGNORE_CASE)
-    private val knownExtensions = listOf(".step", ".stp", ".glb", ".stl", ".3mf")
+    private val knownExtensions = listOf(".step", ".stp", ".glb", ".stl", ".3mf", ".dxf", ".svg")
 
     /** The script's name without `.kstep.kts` (else `.kts`), cleaned; [FALLBACK_STEM] if nothing is left. */
     fun stem(scriptFileName: String): String {

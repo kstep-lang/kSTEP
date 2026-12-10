@@ -1102,7 +1102,13 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   `kstep export --target dxf|svg`). DXF R12 ASCII in millimetres (`LINE`, `CIRCLE`, `ARC` always counter-clockwise, one layer per sketch),
   SVG in millimetres with the y axis flipped and arc flags derived from the true span; construction geometry is not drawn; pure Kotlin, no OCCT.
   Same number checks as the STEP sketch export; `sketch_required` without a sketch. At most six targets per script. Not covered: MCP `run_script`
-  `out`, the Desktop dialog, splines/ellipses, polyline joining, DXF R2000+.
+  `out`, the Desktop dialog (both done in Welle L6), splines/ellipses, polyline joining, DXF R2000+.
+* Welle L6 (ADR-0137, unreleased): DXF and SVG in the Desktop export dialog and in MCP `run_script`. The dialog offers a "Sketch (2D)" group; each format
+  is locked on its own reason (no OCCT locks solid formats, a script known to have no sketch locks DXF/SVG), the availability comes from the
+  `sketchCount` of the preview run (unknown after unsaved edits, never a lock), no auto-switch of the chosen format, no model-check checkbox for
+  sketch formats. Worker `--format dxf|svg` writes only on success. MCP `out` accepts `.dxf`/`.svg`, the extension decides, `validate_model` is
+  STEP-only. Output files are checked (DXF `SECTION`/`EOF`, SVG `<svg` without DOCTYPE). Sketch formats are not remembered as the default.
+  Known limitation: sketch-only script without OCCT shows "unknown".
 * Welle L4b (ADR-0135, unreleased): pockets on convex cylindrical, conical and spherical faces. Frame at the UV middle of the face, profile in the
   tangent plane projected along `-n`, blind depth from the tangent plane (flat floor), blind and inside only, at most 64 polygon points; every
   other surface and every concave face is refused with a message. The persistent names of ADR-0109 work unchanged (`RIM_ENTRY` = the wall edge

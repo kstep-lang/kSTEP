@@ -38,12 +38,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.kstep.cli.DesktopExportWorker
+import dev.kstep.desktop.export.ExportAvailability
 import dev.kstep.desktop.export.ExportFormat
 import dev.kstep.desktop.export.ExportPathText
 import dev.kstep.desktop.export.ExportPhase
 import dev.kstep.desktop.export.ExportState
 import dev.kstep.desktop.export.ExportText
+import dev.kstep.desktop.export.FormatKind
 import dev.kstep.desktop.export.Overwrite
+import dev.kstep.desktop.export.SketchAvailability
 import dev.kstep.desktop.run.ErrorParser
 import dev.kstep.desktop.run.SandboxNotice
 
@@ -65,6 +68,8 @@ internal class ExportDialogContext(
     val elapsedSince: (Long) -> Long,
     /** The "check the model before saving" choice (ADR-0133); remembered between sessions. */
     val validateModel: Boolean = false,
+    /** What the preview run said about the sketches of the saved script (ADR-0137). */
+    val sketches: SketchAvailability = SketchAvailability.Unknown,
 )
 
 /**
@@ -138,6 +143,11 @@ internal fun ExportDialog(
     )
 }
 
+private fun formatReason(
+    format: ExportFormat,
+    context: ExportDialogContext,
+): String? = ExportAvailability.reason(format, context.nativeUnavailable, context.sketches)
+
 @Composable
 private fun ConfiguringBody(
     state: ExportState.Configuring,
@@ -151,7 +161,11 @@ private fun ConfiguringBody(
         ScriptTargetsRow(state, onScriptTarget)
         Text("Format", fontSize = 12.sp, color = DIM)
         ExportFormat.ALL.forEach { format ->
-            val enabled = !context.nativeUnavailable
+            if (format.kind == FormatKind.SKETCH && format == ExportFormat.ALL.first { it.kind == FormatKind.SKETCH }) {
+                Text("Sketch (2D)", fontSize = 12.sp, color = DIM, modifier = Modifier.padding(top = 4.dp))
+            }
+            val reason = formatReason(format, context)
+            val enabled = reason == null
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = state.format == format, onClick = { onFormat(format) }, enabled = enabled)
                 Column(Modifier.padding(start = 4.dp)) {
@@ -170,11 +184,21 @@ private fun ConfiguringBody(
                         )
                     }
                     Text(format.purpose, fontSize = 12.sp, color = DIM)
+                    if (reason != null) {
+                        Text(
+                            reason,
+                            fontSize = 12.sp,
+                            color = if (format.kind == FormatKind.SOLID) WARN else DIM,
+                        )
+                    } else {
+                        ExportAvailability
+                            .hint(
+                                format,
+                                context.sketches,
+                            )?.let { Text(it, fontSize = 12.sp, color = DIM) }
+                    }
                 }
             }
-        }
-        if (context.nativeUnavailable) {
-            Text("Requires the native geometry bridge (OCCT), which is not available.", fontSize = 12.sp, color = WARN)
         }
         Text("Save to", fontSize = 12.sp, color = DIM, modifier = Modifier.padding(top = 8.dp))
         val label = state.target?.let(ExportPathText::label)
@@ -213,9 +237,11 @@ private fun ConfiguringBody(
             }
             TextButton(onClick = onChoose) { Text("Choose…", fontSize = 13.sp) }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = context.validateModel, onCheckedChange = onValidateModel)
-            Text(ExportText.VALIDATE_LABEL, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
+        if (state.format.kind == FormatKind.SOLID) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = context.validateModel, onCheckedChange = onValidateModel)
+                Text(ExportText.VALIDATE_LABEL, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
+            }
         }
         (state.overwrite as? Overwrite.NeedsConfirm)?.let { overwrite ->
             Text(
@@ -289,7 +315,7 @@ private fun ConfiguringActions(
     onClose: () -> Unit,
 ) {
     val replace = state.overwrite is Overwrite.NeedsConfirm
-    val ready = state.target != null && !context.nativeUnavailable
+    val ready = state.target != null && formatReason(state.format, context) == null
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = onClose) { Text("Cancel") }
         if (context.dirty) {

@@ -60,6 +60,21 @@ object ErrorParser {
         }
     }
 
+    /** `sketchCount` of a result line, bounded to `0..1_000_000`; 0 for anything unreadable (hostile input). */
+    fun sketchCountOf(lastLine: String): Int {
+        val obj =
+            try {
+                Json.parseToJsonElement(lastLine) as? JsonObject
+            } catch (_: Exception) {
+                null
+            } ?: return 0
+        if (obj.str("status") != "success") return 0
+        val value = (obj["sketchCount"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull ?: return 0
+        return value.coerceIn(0, MAX_SKETCH_COUNT)
+    }
+
+    private const val MAX_SKETCH_COUNT = 1_000_000
+
     private fun parseSuccess(obj: JsonObject): RenderReport {
         val occt = obj["occt"] as? JsonObject
         val occtAvailable = (occt?.get("available") as? JsonPrimitive)?.contentOrNull == "true"

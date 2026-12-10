@@ -57,8 +57,13 @@ object ExportReportParser {
                 null
             } ?: return ExportReport.Unreadable("the export result is not a JSON object")
         return when (obj.str("status")) {
-            "success" -> if (format == ExportFormat.STEP) stepSuccess(obj) else meshSuccess(obj, lastLine, format)
-            "error" -> failure(obj, lastLine)
+            "success" ->
+                when {
+                    format.kind == FormatKind.SKETCH -> sketchSuccess(obj)
+                    format == ExportFormat.STEP -> stepSuccess(obj)
+                    else -> meshSuccess(obj, lastLine, format)
+                }
+            "error" -> failure(obj, lastLine, format)
             else -> ExportReport.Unreadable("the export result has no status")
         }
     }
@@ -77,6 +82,14 @@ object ExportReportParser {
             return ExportReport.ProducedWithNote("Saved with $sketchCount sketch(es) ($curves curve(s)).")
         }
         return ExportReport.Produced
+    }
+
+    private fun sketchSuccess(obj: JsonObject): ExportReport {
+        val sketchCount = obj.count("sketchCount")
+        if (sketchCount == 0) return ExportReport.Produced
+        return ExportReport.ProducedWithNote(
+            "Saved $sketchCount sketch(es) as contours (${obj.count("curveCount")} curve(s)).",
+        )
     }
 
     private fun meshSuccess(
@@ -100,6 +113,7 @@ object ExportReportParser {
     private fun failure(
         obj: JsonObject,
         line: String,
+        format: ExportFormat,
     ): ExportReport {
         val occt = obj["occt"] as? JsonObject
         val occtAvailable = (occt?.get("available") as? JsonPrimitive)?.booleanOrNull
@@ -112,6 +126,13 @@ object ExportReportParser {
                 }
             "geometry_required" -> failed("the script has no geometry")
             "sketch_failed" -> failed(sketchMessage(obj))
+            "sketch_required" ->
+                failed("This script registers no sketch, so there is nothing to draw. Nothing was exported.")
+            "sketch_export_failed" ->
+                failed(
+                    "The sketch could not be written as ${format.label}: ${obj.str("message") ?: "unknown reason"}. " +
+                        "Nothing was exported.",
+                )
             "sketch_solver_unavailable" ->
                 failed("Sketches need the PlaneGCS solver, which is not available. Nothing was exported.")
             "model_validation_failed" -> failed(validationMessage(obj))

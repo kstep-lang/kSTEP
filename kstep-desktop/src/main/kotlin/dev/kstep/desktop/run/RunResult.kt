@@ -30,6 +30,11 @@ data class DesktopModel(
      * member it takes part in `equals` (at most 1 MiB), as [PreviewOrigin.Buffer] already does.
      */
     val sourceText: String? = null,
+    /**
+     * How many sketches the script registered (`sketchCount` of the preview result; bounded, 0 when unknown), ADR-0137.
+     * Known for every successful run, also for a script without geometry, so the export dialog can offer DXF/SVG.
+     */
+    val sketchCount: Int = 0,
 )
 
 /** The end of one run of the render worker. */

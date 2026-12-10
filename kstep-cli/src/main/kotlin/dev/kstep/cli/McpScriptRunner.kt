@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * Runs the scripts of the MCP tool `run_script` (ADR-0133): the same export worker the desktop uses
- * ([DesktopExportWorker], i.e. `kstep export --format step --output json`) in a supervised child JVM. The supervisor
+ * ([DesktopExportWorker], i.e. `--format step|dxf|svg --output json`) in a supervised child JVM. The supervisor
  * kills the whole process tree at [timeoutMillis] and bounds what the child may print; the child's stderr is dropped
  * here and never reaches the MCP client.
  */
@@ -27,7 +27,9 @@ class McpScriptRunner(
                     ImportWorkerLaunch.command(
                         buildList {
                             add(request.scriptPath.toString())
-                            addAll(listOf("--format", "step", "--out", request.out.toString(), "--output", "json"))
+                            addAll(
+                                listOf("--format", request.format, "--out", request.out.toString(), "--output", "json"),
+                            )
                             if (request.validateModel) add("--validate")
                         },
                         timeoutMillis,

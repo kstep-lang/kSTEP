@@ -1,0 +1,54 @@
+= ADR-0137: DXF and SVG in the Desktop export dialog and in MCP `run_script`
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave L6, unreleased). Closes the "Not covered" items of ADR-0136 for the Desktop dialog and the MCP
+tool. Builds on ADR-0057 (Desktop export), ADR-0133 (`run_script`, model check) and ADR-0136 (DXF/SVG writers). No stored data
+and no database: nothing to migrate. The only persisted item is `export.json` (see decision 8).
+
+== Context
+
+DXF and SVG drawings of sketches existed only as `kstep export --target` (ADR-0136). The Desktop dialog knew four formats and the
+MCP `run_script` tool wrote `.step`/`.stp` only. Both need to offer the new formats without surprises: a format that cannot work
+must say why, and a failed export must never leave a file.
+
+== Decisions
+
+. *Sketch formats are a second kind of format.* `ExportFormat` gets `DXF` and `SVG` and a `FormatKind` (`SOLID`, `SKETCH`). A
+  sketch format needs neither OCCT nor the model: it draws `model.sketches` (plain data). The lock of the dialog is therefore
+  per format: a missing native bridge locks only the solid formats, a script without a sketch locks only DXF and SVG.
+. *Availability comes from the preview run, not from a probe.* The preview JSON already carries `sketchCount`. The desktop now
+  reads it for every successful run (also a script without geometry, which used to be reported as a bare "summary") and keeps it
+  as `DesktopModel.sketchCount`. The dialog derives three states (`ExportAvailability.sketchesOf`): `Present(n)` and `Absent`
+  only when the CURRENT run succeeded on the saved file that is being exported and the editor has no unsaved changes;
+  everything else (unsaved edits, an error state with an older good model, a buffer preview, no run yet) is `Unknown`.
+  `Unknown` shows a dim hint and does not lock the row; the export itself fails closed with `sketch_required`.
+. *Rejected:* scanning the source text for `sketchShape(` (scripts build sketches in functions and helpers, so a text scan is
+  wrong in both directions) and a probe run when the dialog opens (a second evaluation of a hostile script for a label).
+. *Per-format locking, no auto-switch.* Choosing a locked row is impossible, but the dialog never changes the chosen format on its
+  own (Tesler: no silent mode change). The primary button is disabled while the chosen format is locked; the reason is shown under
+  the row. The validate checkbox is hidden for sketch formats, and the runner never appends `--validate` for them: the model
+  check applies to STEP and the mesh formats only (the worker refuses the combination with exit code 2, the MCP tool with an
+  input error).
+. *Worker.* `DesktopExportWorker` accepts `dxf` and `svg` (still exactly seven arguments, `--validate` refused for them). They
+  run `runExportSketch`: evaluate the script, `produceSketchTarget` (the ADR-0136 writers and guards), close the shapes, then
+  write the file atomically and print exactly one JSON line (`sketchCount`, `curveCount`, `sketches[]`, `byteLength`). Failures
+  print `sketch_required` or `sketch_export_failed` and write nothing.
+. *MCP: the extension of `out` decides.* `.step`, `.stp`, `.dxf` and `.svg` (case-insensitive) are accepted; no new parameter.
+  All other checks on `out` are unchanged (inside the working folder, existing folder, no link, never existing). The dry run stays
+  a STEP run. `validate_model` with a DXF/SVG `out` is an input error. `sketch_required` and `sketch_export_failed` get their own
+  error kinds; messages are bounded and cleaned like all worker text.
+. *Output validation.* The desktop checks the worker's file before moving it: DXF must start with group code 0 and `SECTION` and
+  end with `0`, `EOF` (the tail is read separately, without following links); SVG must have an `<svg` start tag in the first 512
+  bytes after an optional BOM and XML prolog. Any `<!DOCTYPE` is refused, not only one with an internal subset: the writer never
+  writes one, so this is stricter than the spec of the wave and costs nothing. `<html` is refused too.
+. *Remembered format.* Sketch formats are never stored as the remembered default (global or per script): a script without a
+  sketch must not open the dialog on a locked choice. The dialog opens on the last solid format.
+
+== Known limitations
+
+* A sketch-only script on a machine without OCCT ends the preview in "native bridge unavailable"; the availability is then
+  `Unknown` (the row is not locked, the hint is shown) although DXF/SVG would work. A probe run was rejected (decision 3).
+* The availability is only as fresh as the last run; after an edit the dialog shows `Unknown` until the next successful run.
+* Everything else of ADR-0136 is unchanged (no splines, no polyline joining, millimetres, plane z = 0).

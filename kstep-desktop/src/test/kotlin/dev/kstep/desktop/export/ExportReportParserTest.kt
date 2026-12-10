@@ -175,4 +175,45 @@ class ExportReportParserTest :
                 .single()
                 .message shouldContain "limit hit"
         }
+
+        "a sketch export reports how many sketches and curves were saved" {
+            for (format in listOf(ExportFormat.DXF, ExportFormat.SVG)) {
+                parse("""{"status":"success","outPath":"x","sketchCount":2,"curveCount":9}""", format)
+                    .shouldBeInstanceOf<ExportReport.ProducedWithNote>()
+                    .note shouldBe "Saved 2 sketch(es) as contours (9 curve(s))."
+            }
+            parse("""{"status":"success","outPath":"x"}""", ExportFormat.DXF) shouldBe ExportReport.Produced
+        }
+
+        "hostile sketch counts are bounded" {
+            parse("""{"status":"success","sketchCount":2000000,"curveCount":-5}""", ExportFormat.SVG)
+                .shouldBeInstanceOf<ExportReport.ProducedWithNote>()
+                .note shouldBe "Saved 1000000 sketch(es) as contours (0 curve(s))."
+            parse("""{"status":"success","sketchCount":99999999999}""", ExportFormat.SVG) shouldBe ExportReport.Produced
+            parse("""{"status":"success","sketchCount":"3"}""", ExportFormat.SVG) shouldBe ExportReport.Produced
+        }
+
+        "sketch_required says there is nothing to draw" {
+            parse("""{"status":"error","errorKind":"sketch_required","message":"x"}""", ExportFormat.DXF)
+                .shouldBeInstanceOf<ExportReport.Failed>()
+                .errors
+                .single()
+                .message shouldBe "This script registers no sketch, so there is nothing to draw. Nothing was exported."
+        }
+
+        "sketch_export_failed names the format and cleans the worker message" {
+            parse(
+                """{"status":"error","errorKind":"sketch_export_failed","message":"out.svg: bad\u001b[31m number\u0007"}""",
+                ExportFormat.SVG,
+            ).shouldBeInstanceOf<ExportReport.Failed>()
+                .errors
+                .single()
+                .message
+                .also {
+                    it shouldContain "could not be written as SVG"
+                    it shouldContain "Nothing was exported."
+                    it shouldNotContain "\u001b"
+                    it shouldNotContain "\u0007"
+                }
+        }
     })

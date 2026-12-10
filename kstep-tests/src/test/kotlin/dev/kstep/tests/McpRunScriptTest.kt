@@ -150,6 +150,70 @@ class McpRunScriptTest :
                 root.resolve("result.step").toString()
         }
 
+        "out may be a DXF or an SVG, in any case, and the extension decides the worker format" {
+            val runner = FakeRunner(ok)
+            for (
+            (name, format) in
+            listOf(
+                "p.dxf" to "dxf",
+                "p.svg" to "svg",
+                "P.DXF" to "dxf",
+                "q.SVG" to "svg",
+                "r.STP" to "step",
+                "r.step" to "step",
+            )
+            ) {
+                val result = call(runner, mapOf("path" to "a.kstep.kts", "out" to name))
+                result.isError shouldBe null
+                runner.last!!.out shouldBe root.resolve(name)
+                runner.last!!.format shouldBe format
+            }
+            // a dry run stays a STEP run
+            call(runner, mapOf("path" to "a.kstep.kts"))
+            runner.last!!.format shouldBe "step"
+            runner.last!!
+                .out.fileName
+                .toString() shouldBe "out.step"
+        }
+
+        "validate_model with a DXF or SVG output is refused before anything runs" {
+            val runner = FakeRunner(ok)
+            for (name in listOf("v.dxf", "v.svg")) {
+                val result = call(runner, mapOf("path" to "a.kstep.kts", "out" to name, "validate_model" to true))
+                result.isError shouldBe true
+                result.text() shouldContain "validate_model applies to STEP output only"
+            }
+            runner.calls shouldBe 0
+        }
+
+        "a script without a sketch is reported as sketch_required with no file left" {
+            val runner =
+                FakeRunner(
+                    ScriptRunResponse(json("""{"status":"error","errorKind":"sketch_required","message":"x"}""")),
+                )
+            val result = call(runner, mapOf("path" to "a.kstep.kts", "out" to "none.dxf"))
+            result.isError shouldBe true
+            result.errorKind() shouldBe "sketch_required"
+            result.text() shouldContain "registers no sketch"
+            Files.exists(root.resolve("none.dxf")) shouldBe false
+        }
+
+        "a sketch the writer refused is reported as sketch_export_failed with a cleaned message" {
+            val runner =
+                FakeRunner(
+                    ScriptRunResponse(
+                        json(
+                            """{"status":"error","errorKind":"sketch_export_failed","message":"out.svg: bad\u0007 number"}""",
+                        ),
+                    ),
+                )
+            val result = call(runner, mapOf("path" to "a.kstep.kts", "out" to "bad.svg"))
+            result.isError shouldBe true
+            result.errorKind() shouldBe "sketch_export_failed"
+            result.text() shouldContain "could not be written"
+            result.text().contains('\u0007') shouldBe false
+        }
+
         "paths outside the working folder are refused and nothing runs" {
             val runner = FakeRunner(ok)
             for (bad in listOf(
@@ -193,7 +257,16 @@ class McpRunScriptTest :
         "out is refused when it exists, has another extension, lies outside, or has no folder" {
             val runner = FakeRunner(ok)
             Files.writeString(root.resolve("taken.step"), "x")
-            for (bad in listOf("taken.step", "o.txt", "../o.step", "nofolder/o.step", "/tmp/o.step", "o.glb")) {
+            for (bad in listOf(
+                "taken.step",
+                "o.txt",
+                "../o.step",
+                "nofolder/o.step",
+                "/tmp/o.step",
+                "o.glb",
+                "o.png",
+                "o.dxf.txt",
+            )) {
                 call(runner, mapOf("path" to "a.kstep.kts", "out" to bad)).isError shouldBe true
             }
             runner.calls shouldBe 0

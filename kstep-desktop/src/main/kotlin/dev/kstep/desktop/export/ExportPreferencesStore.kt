@@ -121,10 +121,14 @@ class ExportPreferencesStore(
     ): ExportPreferences {
         val current = load()
         val scripts = LinkedHashMap(current.scripts)
-        if (scriptKey != null && entry != null && KEY_PATTERN.matches(scriptKey)) scripts[scriptKey] = entry
+        // sketch formats are never the remembered default: a script without a sketch must not open on a disabled choice
+        val solidFormat = lastFormat?.takeIf { it.kind == FormatKind.SOLID }
+        val solidEntry =
+            entry?.let { if (it.format?.kind == FormatKind.SKETCH) it.copy(format = null, target = null) else it }
+        if (scriptKey != null && solidEntry != null && KEY_PATTERN.matches(scriptKey)) scripts[scriptKey] = solidEntry
         val merged =
             ExportPreferences(
-                lastFormat ?: current.lastFormat,
+                solidFormat ?: current.lastFormat,
                 lastDir ?: current.lastDir,
                 prune(scripts),
                 validateModel ?: current.validateModel,

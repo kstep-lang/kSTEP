@@ -1,6 +1,7 @@
 package dev.kstep.cli
 
 import dev.kstep.preview.RenderFormat
+import dev.kstep.script.ScriptExportFormat
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
 import kotlin.system.exitProcess
 
@@ -10,8 +11,8 @@ import kotlin.system.exitProcess
  * that subprocess, never in the desktop's JVM.
  *
  * It accepts exactly two argument shapes and nothing else (strict whitelist, [parse]):
- * `<script> --format glb|stl|3mf|step --out <path> --output json`, optionally followed by one final `--validate`
- * (the model check, ADR-0133). Any other flag, order or count ends with [USAGE_EXIT_CODE]. The mesh formats run `kstep render` (which already fails closed for STL/3MF, ADR-0049), STEP runs
+ * `<script> --format glb|stl|3mf|step|dxf|svg --out <path> --output json`, optionally followed by one final `--validate`
+ * (the model check, ADR-0133; not allowed with `dxf`/`svg`, ADR-0137). Any other flag, order or count ends with [USAGE_EXIT_CODE]. The mesh formats run `kstep render` (which already fails closed for STL/3MF, ADR-0049), STEP runs
  * `kstep export`.
  *
  * The orphan watchdog is armed with [EXPORT_TIMEOUT_MILLIS] plus the grace period and deliberately ignores
@@ -46,13 +47,14 @@ object DesktopExportWorker {
         when (command) {
             is CliCommand.Export -> runExport(command)
             is CliCommand.Render -> runRender(command, includeParts = false)
+            is CliCommand.ExportSketch -> runExportSketch(command)
             else -> exitProcess(USAGE_EXIT_CODE)
         }
     }
 
     /**
      * The whitelist: exactly `<script> --format <f> --out <path> --output json` with `<f>` one of `glb`, `stl`, `3mf`,
-     * `step`; `null` for everything else. Pure, so it is tested without starting a process.
+     * `step`, `dxf`, `svg` (the last two never with `--validate`); `null` for everything else. Pure, so it is tested without starting a process.
      */
     internal fun parse(args: List<String>): CliCommand? {
         // the only optional part: exactly one `--validate`, and only as the very last argument
@@ -62,6 +64,14 @@ object DesktopExportWorker {
         if (formatFlag != "--format" || outFlag != "--out" || outputFlag != "--output" || json != "json") return null
         if (script.isBlank() || script.startsWith("-") || out.isBlank() || out.startsWith("-")) return null
         if (script.any { it.isISOControl() } || out.any { it.isISOControl() }) return null
+        if (format == "dxf" || format == "svg") {
+            if (validate) return null
+            return CliCommand.ExportSketch(
+                scriptPath = script,
+                outPath = out,
+                format = if (format == "dxf") ScriptExportFormat.DXF else ScriptExportFormat.SVG,
+            )
+        }
         if (format == "step") {
             return CliCommand.Export(
                 scriptPath = script,

@@ -58,7 +58,7 @@ data `SketchCurve` (line, circle, arc); no solver, no OCCT and no AP242 object i
 
 == Not covered
 
-* MCP `run_script` `out` (writes `.step`/`.stp` only) and the kSTEP Desktop export dialog for DXF/SVG.
+* MCP `run_script` `out` and the kSTEP Desktop export dialog for DXF/SVG: done in ADR-0137.
 * Splines, ellipses, polyline joining of contours, text, dimensions, hatches, DXF R2000 and later.
 * Sketch planes other than z = 0, units other than millimetres.
 * CAM caveat: contours are separate `LINE`/`ARC` entities; a tool that needs closed polylines has to join them.

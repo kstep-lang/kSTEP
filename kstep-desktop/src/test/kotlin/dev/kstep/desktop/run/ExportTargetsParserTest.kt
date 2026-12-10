@@ -65,8 +65,9 @@ class ExportTargetsParserTest :
                         entry("3mf", "a.3mf"),
                         entry("step", "b.step"),
                     ),
-                "dxf is CLI-only" to list(entry("dxf", "a.dxf")),
-                "svg is CLI-only" to list(entry("svg", "a.svg")),
+                "dwg is an unknown format" to list(entry("dwg", "a.dwg")),
+                "dxf with an svg name" to list(entry("dxf", "a.svg")),
+                "svg with a step name" to list(entry("svg", "a.step")),
                 "seven entries" to
                     list(
                         entry("step", "a.step"),
@@ -101,6 +102,16 @@ class ExportTargetsParserTest :
             "$label drops the whole list" {
                 ExportTargetsParser.parse(json) shouldBe ExportTargetsResult.Invalid
             }
+        }
+
+        "dxf and svg targets are read like the other formats (ADR-0137)" {
+            ExportTargetsParser.parse(list(entry("dxf", "a.dxf"), entry("svg", "a.svg"))) shouldBe
+                ExportTargetsResult.Valid(
+                    listOf(
+                        ScriptExportTarget(ExportFormat.DXF, "a.dxf"),
+                        ScriptExportTarget(ExportFormat.SVG, "a.svg"),
+                    ),
+                )
         }
 
         "an invalid list through the runner keeps the model and adds the notice" {

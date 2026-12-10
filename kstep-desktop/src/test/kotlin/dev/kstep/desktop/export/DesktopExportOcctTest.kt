@@ -43,7 +43,7 @@ class DesktopExportOcctTest :
         }
 
         "every format exports a real model to a valid file".config(enabled = available, timeout = 600.seconds) {
-            for (format in ExportFormat.ALL) {
+            for (format in ExportFormat.ALL.filter { it.kind == FormatKind.SOLID }) {
                 fixtureRun("export-colour-assembly-two-parts.kstep.kts", format) { result, _ ->
                     val produced = result.shouldBeInstanceOf<ExportWorkerResult.Produced>()
                     ExportOutputValidator.validate(produced.file, format).shouldBeInstanceOf<ValidationResult.Ok>()
@@ -51,6 +51,48 @@ class DesktopExportOcctTest :
                         Files.readString(produced.file) shouldContain "ISO-10303-21"
                         Files.readString(produced.file) shouldContain "MANIFOLD_SOLID_BREP"
                     }
+                }
+            }
+        }
+
+        // DXF and SVG read only the registered sketches: no OCCT and no PlaneGCS (hand-built curves), so this never skips
+        val sketchScript =
+            """
+            val appCtx = applicationContext { application = "configuration control" }.getOrThrow()
+            val prodCtx = productContext { name = "engineering"; frameOfReference = appCtx; disciplineType = "mechanical" }.getOrThrow()
+            val defCtx = productDefinitionContext { name = "engineering"; frameOfReference = appCtx; lifeCycleStage = "design" }.getOrThrow()
+            val part = product("P") { name = "P"; frameOfReference = setOf(prodCtx) }.getOrThrow()
+            val pf = productDefinitionFormation("P-F") { ofProduct = part }.getOrThrow()
+            val pd = productDefinition("P-D") { formation = pf; frameOfReference = defCtx }.getOrThrow()
+            stepFile(fileName = "s.step") {
+                sketchShape(SketchAssignment(pd, listOf(
+                    SketchCurve.Line(ProfilePoint(0.0, 0.0), ProfilePoint(10.0, 5.0)),
+                    SketchCurve.Circle(ProfilePoint(3.0, 3.0), 2.0)), "sk"))
+            }
+            """.trimIndent()
+
+        "a script with a sketch exports as DXF and SVG without the native bridge".config(timeout = 600.seconds) {
+            for (format in listOf(ExportFormat.DXF, ExportFormat.SVG)) {
+                val dir = TestSupport.newDir()
+                try {
+                    val script = TestSupport.script(dir, "sk", sketchScript)
+                    val result = ExportWorkerRunner(dir).run(script, format, 1) { }
+                    val produced = result.shouldBeInstanceOf<ExportWorkerResult.Produced>()
+                    ExportOutputValidator.validate(produced.file, format).shouldBeInstanceOf<ValidationResult.Ok>()
+                    produced.note!! shouldContain "1 sketch"
+                } finally {
+                    dir.toFile().deleteRecursively()
+                }
+            }
+        }
+
+        "a script without a sketch cannot be exported as DXF or SVG and leaves nothing behind".config(
+            timeout = 600.seconds,
+        ) {
+            for (format in listOf(ExportFormat.DXF, ExportFormat.SVG)) {
+                fixtureRun("hello-assembly.kstep.kts", format) { result, dir ->
+                    result.shouldBeInstanceOf<ExportWorkerResult.Failure>().error.message shouldContain "no sketch"
+                    dir.toFile().listFiles()!!.none { it.name.startsWith("export-") } shouldBe true
                 }
             }
         }
