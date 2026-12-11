@@ -51,6 +51,6 @@ caller code needs the three new subtypes; `BuildOptions` and `FunctionEvaluation
 
 Aggregate literals `[a, b, c]` and repetition (the element kind depends on context; needs an untyped aggregate, SET
 duplicate semantics and a repetition limit), `INSERT`/`REMOVE` (needs copy-on-write and element-counted step budget;
-`maxAggregateSize` is the groundwork), set operators on aggregates, string concatenation and substring (needs a string
+`maxAggregateSize` is the groundwork), set operators on aggregates, string concatenation and substring (done: ADR-0145; needs a string
 length limit), `ARRAY` with bounds, `HIINDEX`/`LOINDEX`, BAG/SET indexing, assignment to indexed targets, and the length
 of `OR`/`AND` chains (still unbounded; pre-existing).

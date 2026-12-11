@@ -49,5 +49,5 @@ and is unchanged.
 * No vendored schema uses literals, `INSERT` or `REMOVE`, so no verdict changes.
 * Source note: `WhereRuleExpression` and `FunctionStatement` are sealed; an exhaustive `when` needs the new subtypes
   `AggregateLiteral` and `AggregateMutation`.
-* Still refused with a clear message: aggregate union/difference/intersection with `+ - *`, string `+` and substring,
+* Still refused with a clear message: aggregate union/difference/intersection with `+ - *`, string `+` and substring (done: ADR-0145),
   `ARRAY` types, indexing a SET or BAG, comparing aggregates (use `SIZEOF`), `IN`, nested literals, the `?` literal.

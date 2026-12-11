@@ -184,7 +184,12 @@ object WhereRuleExpressionBuilder {
                             checkDepth(depth + i + 1)
                             val operator =
                                 if (opCtx.text == "+") ArithmeticOperator.ADD else ArithmeticOperator.SUBTRACT
-                            WhereRuleExpression.Arithmetic(operator, result, rhs)
+                            WhereRuleExpression.Arithmetic(
+                                operator,
+                                result,
+                                rhs,
+                                options.functions?.limits ?: FunctionEvaluationLimits(),
+                            )
                         }
                         else -> unsupported("arithmetic operator '${opCtx.text}'")
                     }
@@ -247,7 +252,12 @@ object WhereRuleExpressionBuilder {
                 )
             }
             checkDepth(depth + 1)
-            return WhereRuleExpression.Arithmetic(operator, left, right)
+            return WhereRuleExpression.Arithmetic(
+                operator,
+                left,
+                right,
+                options.functions?.limits ?: FunctionEvaluationLimits(),
+            )
         }
 
         // factor : simpleFactor ('**' simpleFactor)? — exponentiation is evaluable only with allowArithmetic
@@ -535,7 +545,6 @@ object WhereRuleExpressionBuilder {
             if (indexed > 1 || last == null) {
                 unsupported("nested or chained index '${clipForMessage(qualifiers.joinToString("") { it.text })}'")
             }
-            if (last.index2() != null) unsupported("index range '${clipForMessage(last.text)}' (substring)")
             return qualifiers.dropLast(1) to last
         }
 
@@ -551,6 +560,34 @@ object WhereRuleExpressionBuilder {
                     .simpleExpression(),
                 depth + 1,
             )
+
+        private fun index2Expression(
+            index: ExpressParser.IndexQualifierContext,
+            depth: Int,
+        ): WhereRuleExpression =
+            buildSimpleExpression(
+                index
+                    .index2()
+                    .index()
+                    .numericExpression()
+                    .simpleExpression(),
+                depth + 1,
+            )
+
+        // `[i]` is an Index, `[a:b]` a Substring (ADR-0145).
+        private fun indexOrSubstring(
+            base: WhereRuleExpression,
+            index: ExpressParser.IndexQualifierContext,
+            depth: Int,
+        ): WhereRuleExpression {
+            val limits = options.functions?.limits ?: FunctionEvaluationLimits()
+            val from = indexExpression(index, depth)
+            return if (index.index2() == null) {
+                WhereRuleExpression.Index(base, from, limits)
+            } else {
+                WhereRuleExpression.Substring(base, from, index2Expression(index, depth), limits)
+            }
+        }
 
         // primary : literal | qualifiableFactor qualifier*
         private fun buildPrimary(
@@ -591,7 +628,7 @@ object WhereRuleExpressionBuilder {
                 if (name != null) {
                     val (head, index) = splitTrailingIndex(qualifiers)
                     if (index != null && head.isEmpty()) {
-                        return WhereRuleExpression.Index(attributeOrVariable(name), indexExpression(index, depth + 1))
+                        return indexOrSubstring(attributeOrVariable(name), index, depth + 1)
                     }
                 }
             }
@@ -679,6 +716,12 @@ object WhereRuleExpressionBuilder {
                     )
                 }
                 return WhereRuleExpression.SizeOf(operand)
+            }
+            if (options.allowArithmetic && builtIn != null && builtIn.LENGTH() != null && params.size == 1) {
+                return WhereRuleExpression.StringLength(
+                    buildExpression(params[0].expression(), depth + 1),
+                    options.functions?.limits ?: FunctionEvaluationLimits(),
+                )
             }
             if (options.allowInstanceGraphFunctions && builtIn != null) {
                 if (builtIn.USEDIN() != null && params.size == 2) {
@@ -821,7 +864,7 @@ object WhereRuleExpressionBuilder {
                 if (options.allowArithmetic) splitTrailingIndex(allQualifiers) else allQualifiers to null
             if (trailingIndex != null) {
                 val base = buildConstantFactor(ctx, qualifiers, depth)
-                return WhereRuleExpression.Index(base, indexExpression(trailingIndex, depth))
+                return indexOrSubstring(base, trailingIndex, depth)
             }
             val builtIn = ctx.builtInConstant()
             if (builtIn != null && builtIn.SELF() != null) {

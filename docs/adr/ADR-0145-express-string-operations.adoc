@@ -1,0 +1,56 @@
+= ADR-0145: EXPRESS string `+`, `s[i]`, `s[a:b]` and `LENGTH` in WHERE rules and the user-`FUNCTION` interpreter
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave M5, unreleased). Amends ADR-0131 and ADR-0141, whose "no string concatenation and
+substring" limitation is lifted behind the existing `allowArithmetic` opt-in.
+
+== Context
+
+After ADR-0131 a function could index a LIST but not a STRING: `s + 'x'`, `s[1]` and `s[1:2]` were refused with
+"string concatenation is not supported" and "string indexing/substring is not supported". The refusal existed because
+a concatenation loop needs a string length limit. ISO 10303-11 defines STRING as a sequence of ISO 10646 characters.
+
+== Decision
+
+. *Gate.* Built only with `BuildOptions.allowArithmetic`. DERIVE initializers and code generation keep refusing the new
+  nodes `Substring` and `StringLength` by name (`ARITHMETIC_UNSUPPORTED`).
+. *`+`.* Concatenates iff both operands are STRING. Numeric `+` is untouched. STRING with any other type is an error:
+  `'+' requires two STRING operands or two numeric operands but got STRING and INTEGER`. `-`, `*` and the other
+  operators on a STRING keep the existing "requires INTEGER or REAL operands" message.
+. *Unit.* Positions are Unicode code points (a surrogate pair is one character), implemented with `codePointCount`,
+  `offsetByCodePoints`. A lone surrogate counts as one code point. Cost is O(n) per operation and charged (see 6).
+. *Bounds (fail closed).* `s[i]`: error unless `1 <= i <= LENGTH(s)`, so an empty string cannot be indexed.
+  `s[a:b]`: error unless `1 <= a <= b <= LENGTH(s)`; a reversed range (`a > b`) and therefore every empty range is an
+  error. Both are the standard's indeterminate result `?`, which this interpreter refuses to turn into a verdict.
+  Index operands must be INTEGER.
+. *`maxStringLength`.* New trailing `FunctionEvaluationLimits.maxStringLength` (default 100 000, cap 1 000 000). It is
+  counted in UTF-16 units because it bounds memory; a code-point count is never greater than the UTF-16 length, so the
+  cap is conservative. It is checked on the result of `+` with Long arithmetic before allocating. Substring results are
+  shorter than their input, so they need no cap; an attribute string longer than the cap may still be indexed.
+. *Steps.* A concatenation charges `1 + resultLength / 256` steps, `s[i]`, `s[a:b]` and `LENGTH` charge
+  `1 + inputLength / 256`, before allocating. With `maxSteps` at most 1 000 000 the total copying per evaluation is
+  bounded (about 256 million characters), and each value by `maxStringLength`. `Arithmetic`, `Index`, `Substring` and
+  `StringLength` capture the limits at build time (`functions?.limits`, otherwise the defaults), like `AggregateLiteral`.
+. *`LENGTH(string)`.* Result in code points; any other operand type is an error. It is isolated in the builder, the node
+  `StringLength` and `ExpressArithmetic.length` and can be removed without touching the rest.
+. *Indeterminate `?`.* An unset attribute or list element already fails upstream (ADR-0131), so a `?` never reaches
+  `+` or `[]`.
+. *Ranges on a LIST* fail at evaluation time ("only defined for STRING"); chained indices and an index on a call result
+  stay unsupported at build time.
+
+== To be confirmed against the ISO text
+
+The ISO 10303-11 text is not in the repository. Treating an empty or reversed substring range and an empty-string index
+as an evaluation error (instead of an empty string or `?`) is the fail-closed reading, to be confirmed, as for DIV/MOD
+in ADR-0131.
+
+== Consequences
+
+* No vendored rule uses it, so no verdict changes.
+* Source note: `WhereRuleExpression` is sealed, so an exhaustive `when` needs the new subtypes `Substring` and
+  `StringLength`; `Arithmetic` and `Index` gained a trailing `limits` parameter and `FunctionEvaluationLimits` a trailing
+  parameter (`copy`/`componentN` change).
+* Not covered: `BLENGTH`, binary literals (`%0101`) and encoded string literals (`"0000..."`) (unchanged refusals), `||`,
+  set operators, `ARRAY` bounds, BAG/SET indexing, sublists.

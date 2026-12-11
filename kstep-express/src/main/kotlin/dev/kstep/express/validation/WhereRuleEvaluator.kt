@@ -166,7 +166,15 @@ object WhereRuleEvaluator {
             is WhereRuleExpression.Arithmetic -> {
                 val left = sub(expression.left)
                 val right = sub(expression.right)
-                ExpressArithmetic.binary(expression.operator, left, right)
+                if (expression.operator == ArithmeticOperator.ADD &&
+                    (left is WhereRuleValue.StringValue || right is WhereRuleValue.StringValue)
+                ) {
+                    ExpressArithmetic.addStrings(left, right, expression.limits) {
+                        chargeSteps(trace, expression.limits, it)
+                    }
+                } else {
+                    ExpressArithmetic.binary(expression.operator, left, right)
+                }
             }
             is WhereRuleExpression.UnaryArithmetic ->
                 ExpressArithmetic.unary(
@@ -176,8 +184,16 @@ object WhereRuleEvaluator {
             is WhereRuleExpression.Index -> {
                 val aggregate = sub(expression.aggregate)
                 val index = sub(expression.index)
-                ExpressArithmetic.index(aggregate, index)
+                ExpressArithmetic.index(aggregate, index) { chargeSteps(trace, expression.limits, it) }
             }
+            is WhereRuleExpression.Substring -> {
+                val aggregate = sub(expression.aggregate)
+                val from = sub(expression.from)
+                val to = sub(expression.to)
+                ExpressArithmetic.substring(aggregate, from, to) { chargeSteps(trace, expression.limits, it) }
+            }
+            is WhereRuleExpression.StringLength ->
+                ExpressArithmetic.length(sub(expression.operand)) { chargeSteps(trace, expression.limits, it) }
             is WhereRuleExpression.AggregateLiteral -> evaluateAggregateLiteral(expression, sub, trace)
             is WhereRuleExpression.Query -> evaluateQuery(expression, attributeValues, trace, depth, bindings, frame)
             is WhereRuleExpression.VariableRef -> lookupVariable(expression.name, bindings)

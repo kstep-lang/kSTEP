@@ -136,8 +136,15 @@ class WhereRuleArithmeticBuilderTest :
             arith("SELF.xs[SELF.n + 1] = 1").let { it is WhereRuleExpression.Comparison } shouldBe true
         }
 
-        "index ranges, chained indices and an index on a call result are unsupported" {
-            arithUnsupported("SELF.xs[1:2] = 1") shouldContain "substring"
+        "chained indices and an index on a call result are unsupported; ranges build a Substring" {
+            (
+                (
+                    arith(
+                        "SELF.xs[1:2] = 1",
+                    ) as WhereRuleExpression.Comparison
+                ).left is WhereRuleExpression.Substring
+            ) shouldBe
+                true
             arithUnsupported("SELF.xs[1][2] = 1") shouldContain "index"
             arithUnsupported("SELF[1] = 1") shouldContain "SELF"
             shouldThrow<UnsupportedWhereExpressionException> { arith("EXISTS(SELF.a)[1]") }

@@ -1082,11 +1082,11 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   for DERIVE or code generation). Exact, overflow-checked INTEGER arithmetic; division by zero, overflow, a non-finite REAL,
   an out-of-range index and `0 ** 0` are evaluation errors, never a verdict. Comparison fixes: exact INTEGER compare, `-0.0 = 0.0`,
   literal range checks. New `FunctionEvaluationLimits.maxAggregateSize`. No vendored rule uses it, so no verdict changes.
-  Not covered (see M1 below): aggregate literals, `INSERT`/`REMOVE`, set operators, string `+`/substring, `ARRAY` bounds, BAG/SET indexing.
+  Not covered (see M1 below): aggregate literals, `INSERT`/`REMOVE`, set operators, `ARRAY` bounds, BAG/SET indexing (string `+`/substring: Welle M5).
 * Welle M1 (ADR-0141, unreleased): aggregate literals `[a, b : n]` and the built-in `INSERT`/`REMOVE` on LIST variables in WHERE rules and
   function bodies, behind `allowArithmetic`. A literal is a LIST that adopts the kind of its typed boundary (SET: duplicates are an error),
   repetition and size are bounded by `maxAggregateSize` and the step budget, `INSERT`/`REMOVE` are copy-on-write and charge `1 + size` steps.
-  No vendored rule uses it, so no verdict changes. Not covered: set operators, string `+`/substring, `ARRAY` bounds, BAG/SET indexing,
+  No vendored rule uses it, so no verdict changes. Not covered: set operators, `ARRAY` bounds, BAG/SET indexing,
   nested aggregates, the `?` literal.
 * Welle L2 (ADR-0132, unreleased): several `sketchShape(...)` calls per script and sketches next to `shape(...)` and `root(...)` in
   one `kstep export`. Each sketch is one wireframe product of its own (a leaf product until Welle M4, which makes it placeable, see below); sketch-only
@@ -1136,3 +1136,8 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   `draftWithHistory` records face fates (one-to-one), `GeneratedFaces` is followed through `DraftFeature`; thicken and recess record face fates since Welle L8 (ADR-0139). No new JNI
   entry point; history format stays 1 (a history with a drafted cone or a face name through a draft is not readable by v0.8.0). Verified on macOS arm64 with
   OCCT 7.9.3; Linux only after the CI run.
+* Welle M5 (ADR-0145, unreleased; EXPRESS strings): string `+` (two STRINGs only), `s[i]`, `s[a:b]` (Unicode code points, 1-based) and
+  `LENGTH(s)` in WHERE rules and function bodies, behind `allowArithmetic`. Out-of-range, empty-string and empty/reversed-range access are
+  evaluation errors, never a verdict (to be confirmed against ISO 10303-11). New `FunctionEvaluationLimits.maxStringLength` (UTF-16 units,
+  checked before allocating); string work charges `1 + length / 256` steps. No vendored rule uses it, so no verdict changes. Not covered:
+  `BLENGTH`, binary and encoded string literals, `||`, set operators, `ARRAY` bounds, BAG/SET indexing, sublists.

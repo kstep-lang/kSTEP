@@ -9,17 +9,25 @@ package dev.kstep.express.validation
  * @property maxSteps maximum number of statements executed per rule evaluation, 1..[MAX_STEPS_CAP]
  * @property maxAggregateSize maximum number of elements of an aggregate value crossing a function boundary
  *   (argument, assignment, return), 1..[MAX_AGGREGATE_SIZE_CAP] (ADR-0131)
+ * @property maxStringLength maximum length in UTF-16 units of a string produced by `+` (concatenation),
+ *   1..[MAX_STRING_LENGTH_CAP] (ADR-0145). It is counted in UTF-16 units because it bounds memory; EXPRESS
+ *   positions are code points, and a code-point count is never greater than the UTF-16 length, so the cap is
+ *   conservative.
  */
 data class FunctionEvaluationLimits(
     val maxCallDepth: Int = DEFAULT_MAX_CALL_DEPTH,
     val maxSteps: Int = DEFAULT_MAX_STEPS,
     val maxAggregateSize: Int = DEFAULT_MAX_AGGREGATE_SIZE,
+    val maxStringLength: Int = DEFAULT_MAX_STRING_LENGTH,
 ) {
     init {
         require(maxCallDepth in 1..MAX_CALL_DEPTH_CAP) { "maxCallDepth must be in 1..$MAX_CALL_DEPTH_CAP" }
         require(maxSteps in 1..MAX_STEPS_CAP) { "maxSteps must be in 1..$MAX_STEPS_CAP" }
         require(maxAggregateSize in 1..MAX_AGGREGATE_SIZE_CAP) {
             "maxAggregateSize must be in 1..$MAX_AGGREGATE_SIZE_CAP"
+        }
+        require(maxStringLength in 1..MAX_STRING_LENGTH_CAP) {
+            "maxStringLength must be in 1..$MAX_STRING_LENGTH_CAP"
         }
     }
 
@@ -30,5 +38,7 @@ data class FunctionEvaluationLimits(
         const val MAX_STEPS_CAP = 1_000_000
         const val DEFAULT_MAX_AGGREGATE_SIZE = 100_000
         const val MAX_AGGREGATE_SIZE_CAP = 1_000_000
+        const val DEFAULT_MAX_STRING_LENGTH = 100_000
+        const val MAX_STRING_LENGTH_CAP = 1_000_000
     }
 }

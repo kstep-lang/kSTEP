@@ -165,6 +165,7 @@ sealed interface WhereRuleExpression {
         val operator: ArithmeticOperator,
         val left: WhereRuleExpression,
         val right: WhereRuleExpression,
+        val limits: FunctionEvaluationLimits = FunctionEvaluationLimits(),
     ) : WhereRuleExpression
 
     /** Unary `+x` / `-x` on a non-literal operand (literal folding stays as before); ADR-0131. */
@@ -173,10 +174,25 @@ sealed interface WhereRuleExpression {
         val operand: WhereRuleExpression,
     ) : WhereRuleExpression
 
-    /** `aggregate[index]` (single index, 1-based, LIST only at evaluation time); ADR-0131. */
+    /** `aggregate[index]` (single index, 1-based, LIST or STRING at evaluation time); ADR-0131, ADR-0145. */
     data class Index(
         val aggregate: WhereRuleExpression,
         val index: WhereRuleExpression,
+        val limits: FunctionEvaluationLimits = FunctionEvaluationLimits(),
+    ) : WhereRuleExpression
+
+    /** `string[from:to]` (1-based code points, both ends inclusive, STRING only at evaluation time); ADR-0145. */
+    data class Substring(
+        val aggregate: WhereRuleExpression,
+        val from: WhereRuleExpression,
+        val to: WhereRuleExpression,
+        val limits: FunctionEvaluationLimits = FunctionEvaluationLimits(),
+    ) : WhereRuleExpression
+
+    /** `LENGTH(string)` in code points; only with allowArithmetic (ADR-0145). */
+    data class StringLength(
+        val operand: WhereRuleExpression,
+        val limits: FunctionEvaluationLimits = FunctionEvaluationLimits(),
     ) : WhereRuleExpression
 
     /**
@@ -261,6 +277,11 @@ private fun WhereRuleExpression.requiresInstanceGraph(depth: Int): Boolean {
         is WhereRuleExpression.Index ->
             aggregate.requiresInstanceGraph(depth + 1) ||
                 index.requiresInstanceGraph(depth + 1)
+        is WhereRuleExpression.Substring ->
+            aggregate.requiresInstanceGraph(depth + 1) ||
+                from.requiresInstanceGraph(depth + 1) ||
+                to.requiresInstanceGraph(depth + 1)
+        is WhereRuleExpression.StringLength -> operand.requiresInstanceGraph(depth + 1)
         is WhereRuleExpression.AggregateLiteral ->
             elements.any {
                 it.value.requiresInstanceGraph(depth + 1) || it.repetition?.requiresInstanceGraph(depth + 1) == true

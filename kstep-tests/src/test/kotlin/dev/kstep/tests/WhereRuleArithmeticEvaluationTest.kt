@@ -122,7 +122,9 @@ class WhereRuleArithmeticEvaluationTest :
         }
 
         "operands of the wrong kind are rejected with a hint" {
-            error("SELF.s + 'x'", attrs("s" to WhereRuleValue.StringValue("a"))) shouldContain "concatenation"
+            value("SELF.s + 'x'", attrs("s" to WhereRuleValue.StringValue("a"))) shouldBe
+                WhereRuleValue.StringValue("ax")
+            error("SELF.s + 1", attrs("s" to WhereRuleValue.StringValue("a"))) shouldContain "STRING and INTEGER"
             error("SELF.b + 1", attrs("b" to WhereRuleValue.BooleanValue(true))) shouldContain "INTEGER or REAL"
             error("SELF.xs + 1", attrs("xs" to intList(1, 2))) shouldContain "aggregate"
             error("-SELF.s", attrs("s" to WhereRuleValue.StringValue("a"))) shouldContain "INTEGER or REAL"

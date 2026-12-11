@@ -303,7 +303,7 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   **(Welle L8, done, unreleased)** Face names through thicken and recess; a negative thicken distance points to `recess` -- see ADR-0139; open: recess with
   topology changes (recess of curved faces: Welle L9).
   **(Welle L9, done, unreleased)** `recess` of cylindrical, conical, spherical and toroidal faces, convex and concave, with the whole tangent chain -- see ADR-0140; open: recess with topology changes, free-form faces, thicken of curved faces.
-  **(Welle M1, done, unreleased)** EXPRESS aggregate literals and `INSERT`/`REMOVE` in WHERE rules and function bodies -- see ADR-0141; open: set operators, string `+`/substring, `ARRAY` bounds, BAG/SET indexing.
+  **(Welle M1, done, unreleased)** EXPRESS aggregate literals and `INSERT`/`REMOVE` in WHERE rules and function bodies -- see ADR-0141; open: set operators, `ARRAY` bounds, BAG/SET indexing. **(Welle M5, done, unreleased)** string `+`, `s[i]`, `s[a:b]`, `LENGTH` -- see ADR-0145.
   **(Geometrie Welle 6, pulled forward, done)**
   `kstep-constraints` now exists: a PlaneGCS 2D geometric constraint-solver
   bridge, initially solving point systems under distance constraints — see

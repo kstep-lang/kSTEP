@@ -70,8 +70,8 @@ class WhereRuleIndexingTest :
             err("SELF.xs[2] = 1", mapOf("xs" to list)) shouldContain "`?`"
         }
 
-        "a STRING or an INTEGER is not indexable" {
-            err("SELF.s[1] = 'a'", mapOf("s" to WhereRuleValue.StringValue("abc"))) shouldContain "string"
+        "an INTEGER is not indexable (a STRING is, since ADR-0145)" {
+            ruleHolds("SELF.s[1] = 'a'", mapOf("s" to WhereRuleValue.StringValue("abc")), LIB) shouldBe true
             err("SELF.n[1] = 1", mapOf("n" to intValue(5))) shouldContain "LIST"
         }
 

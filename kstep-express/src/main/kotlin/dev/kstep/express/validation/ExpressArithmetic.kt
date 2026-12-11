@@ -1,12 +1,16 @@
 package dev.kstep.express.validation
 
 /**
- * EXPRESS arithmetic and LIST indexing over [WhereRuleValue]s (ADR-0131), ISO 10303-11 section 12.2.1 in the
+ * EXPRESS arithmetic, LIST indexing and (ADR-0145) STRING `+`, `s[i]`, `s[a:b]` and `LENGTH` over
+ * [WhereRuleValue]s (ADR-0131), ISO 10303-11 section 12.2.1 in the
  * kSTEP variant without `?`: every undefined outcome (division by zero, overflow, out-of-range index, ...)
  * is a [WhereRuleEvaluationException], never a verdict and never an unchecked JVM exception.
  */
 internal object ExpressArithmetic {
     private const val MAX_POWER_ITERATIONS = 64
+
+    // One step per started 256 characters copied or scanned (ADR-0145): bounds the total string work per rule.
+    private const val CHARS_PER_STEP = 256L
 
     fun binary(
         op: ArithmeticOperator,
@@ -32,6 +36,90 @@ internal object ExpressArithmetic {
         }
     }
 
+    /**
+     * `a + b` where at least one operand is a STRING (ADR-0145): two STRINGs concatenate, any other pairing is an
+     * error. The result length is checked and the steps are charged BEFORE the new string is allocated.
+     */
+    fun addStrings(
+        left: WhereRuleValue,
+        right: WhereRuleValue,
+        limits: FunctionEvaluationLimits,
+        charge: (Long) -> Unit,
+    ): WhereRuleValue {
+        if (left !is WhereRuleValue.StringValue || right !is WhereRuleValue.StringValue) {
+            throw WhereRuleEvaluationException(
+                "'+' requires two STRING operands or two numeric operands but got ${typeName(
+                    left,
+                )} and ${typeName(right)}",
+            )
+        }
+        val total = left.value.length.toLong() + right.value.length.toLong()
+        if (total > limits.maxStringLength.toLong()) {
+            throw WhereRuleEvaluationException(
+                "string concatenation result of $total characters exceeds maxStringLength ${limits.maxStringLength}",
+            )
+        }
+        charge(1L + total / CHARS_PER_STEP)
+        return WhereRuleValue.StringValue(left.value + right.value)
+    }
+
+    /** `s[from:to]` over code points, both ends inclusive; empty and reversed ranges are errors (ADR-0145). */
+    fun substring(
+        aggregate: WhereRuleValue,
+        from: WhereRuleValue,
+        to: WhereRuleValue,
+        charge: (Long) -> Unit,
+    ): WhereRuleValue {
+        val text =
+            (aggregate as? WhereRuleValue.StringValue)?.value
+                ?: throw WhereRuleEvaluationException(
+                    if (aggregate is WhereRuleValue.ValueAggregate || aggregate is WhereRuleValue.InstanceAggregate) {
+                        "a range [a:b] is only defined for STRING (sublists are not supported)"
+                    } else {
+                        "a range [a:b] requires a STRING but got ${describe(aggregate)}"
+                    },
+                )
+        val a = indexOperand(from)
+        val b = indexOperand(to)
+        charge(1L + text.length / CHARS_PER_STEP)
+        val length = text.codePointCount(0, text.length)
+        if (a > b) throw WhereRuleEvaluationException("substring range $a:$b is reversed")
+        if (a < 1L || b > length.toLong()) {
+            throw WhereRuleEvaluationException("substring range $a:$b out of bounds 1..$length")
+        }
+        val start = text.offsetByCodePoints(0, (a - 1L).toInt())
+        val end = text.offsetByCodePoints(start, (b - a + 1L).toInt())
+        return WhereRuleValue.StringValue(text.substring(start, end))
+    }
+
+    /** `LENGTH(s)` in code points (ADR-0145). */
+    fun length(
+        operand: WhereRuleValue,
+        charge: (Long) -> Unit,
+    ): WhereRuleValue {
+        val text =
+            (operand as? WhereRuleValue.StringValue)?.value
+                ?: throw WhereRuleEvaluationException("LENGTH() requires a STRING but got ${describe(operand)}")
+        charge(1L + text.length / CHARS_PER_STEP)
+        return WhereRuleValue.IntegerValue(text.codePointCount(0, text.length).toLong())
+    }
+
+    private fun indexOperand(index: WhereRuleValue): Long =
+        (index as? WhereRuleValue.IntegerValue)?.value
+            ?: throw WhereRuleEvaluationException("an index must be an INTEGER but got ${describe(index)}")
+
+    private fun typeName(value: WhereRuleValue): String =
+        when (value) {
+            is WhereRuleValue.StringValue -> "STRING"
+            is WhereRuleValue.IntegerValue -> "INTEGER"
+            is WhereRuleValue.RealValue -> "REAL"
+            is WhereRuleValue.BooleanValue -> "BOOLEAN"
+            is WhereRuleValue.ValueAggregate,
+            is WhereRuleValue.InstanceAggregate,
+            -> "an aggregate"
+            else -> describe(value)
+        }
+
     fun unary(
         negate: Boolean,
         operand: WhereRuleValue,
@@ -56,7 +144,19 @@ internal object ExpressArithmetic {
     fun index(
         aggregate: WhereRuleValue,
         index: WhereRuleValue,
+        charge: (Long) -> Unit = {},
     ): WhereRuleValue {
+        if (aggregate is WhereRuleValue.StringValue) {
+            val text = aggregate.value
+            val position = indexOperand(index)
+            charge(1L + text.length / CHARS_PER_STEP)
+            val length = text.codePointCount(0, text.length)
+            if (position < 1L || position > length.toLong()) {
+                throw WhereRuleEvaluationException("index $position out of bounds 1..$length")
+            }
+            val start = text.offsetByCodePoints(0, (position - 1L).toInt())
+            return WhereRuleValue.StringValue(text.substring(start, text.offsetByCodePoints(start, 1)))
+        }
         val list =
             when (aggregate) {
                 is WhereRuleValue.ValueAggregate -> {
@@ -74,8 +174,6 @@ internal object ExpressArithmetic {
                         "indexing an aggregate of instances is not supported: instance elements cannot be used " +
                             "as values (ADR-0131)",
                     )
-                is WhereRuleValue.StringValue ->
-                    throw WhereRuleEvaluationException("string indexing/substring is not supported (ADR-0131)")
                 else -> throw WhereRuleEvaluationException(
                     "indexing requires a LIST but got ${describe(aggregate)}",
                 )
@@ -204,8 +302,6 @@ internal object ExpressArithmetic {
         val symbol = symbol(op)
         val hint =
             when {
-                value is WhereRuleValue.StringValue && op == ArithmeticOperator.ADD ->
-                    ": string concatenation is not supported (ADR-0131)"
                 value is WhereRuleValue.ValueAggregate || value is WhereRuleValue.InstanceAggregate ->
                     ": aggregate union/difference/intersection is not supported"
                 else -> ""
