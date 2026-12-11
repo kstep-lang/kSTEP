@@ -44,7 +44,10 @@ name: Release
 #   signed, none set -> unsigned dmg with a notice, partly set -> failure. The temporary keychain and the notary key are
 #   removed in an `if: always()` step. A failed desktop job blocks the release like a failed native leg. Tags whose source has
 #   no packageDmg (has_desktop=false) skip the job. The probe workflow desktop-signing-probe.yml exercises the same chain
-#   without publishing anything.
+#   without publishing anything. ADR-0143: verify-desktop-dmg.sh --signed (and nothing else) writes the marker
+#   kSTEP-<version>.dmg.notarised after codesign, stapler and spctl passed; publish cross-checks marker and signing state, and
+#   the tap job adds the dmg to the dispatch payload only when a matching marker is in the release. The tap job does not
+#   depend on desktop-dmg, so an unsigned or skipped desktop job never blocks or skips the tap update.
 # - Deliberately NOT pull_request_target. Secrets: the job's github.token, the Maven Central set (one
 #   job), HOMEBREW_TAP_TOKEN (one step), APT_DISPATCH_TOKEN (one step) and the Apple signing set (job desktop-dmg only).
 on:
@@ -628,6 +631,7 @@ jobs:
             STATE='UNSIGNED (Apple secrets not set)'
           fi
           echo "### Desktop dmg: $STATE" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$HAS_SIGN" = "true" ]; then echo "Notarised marker written next to the dmg (ADR-0143)." >> "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Upload the dmg
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -912,6 +916,7 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
           HAS_NATIVE: ${{ needs.build.outputs.has_native }}
           HAS_DESKTOP: ${{ needs.build.outputs.has_desktop }}
+          DMG_SIGNED: ${{ needs.desktop-dmg.outputs.signed }}
         run: |
           # Defense in depth: job outputs are never trusted unchecked.
           RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
@@ -922,7 +927,7 @@ jobs:
           cd release-assets
           sha256sum -c "kstep-cli-$VERSION.zip.sha256"
           # Only known file names may be released (a stray artifact must not slip into the release).
-          NRE="^(RELEASE_NOTES\\.md|kstep-cli-$VERSION\\.zip(\\.sha256)?|kstep-$VERSION-(linux-x86-64|macos-aarch64)-native\\.zip(\\.sha256)?|kstep_${VERSION}_amd64\\.deb(\\.sha256)?|kSTEP-$VERSION\\.dmg(\\.sha256)?)$"
+          NRE="^(RELEASE_NOTES\\.md|kstep-cli-$VERSION\\.zip(\\.sha256)?|kstep-$VERSION-(linux-x86-64|macos-aarch64)-native\\.zip(\\.sha256)?|kstep_${VERSION}_amd64\\.deb(\\.sha256)?|kSTEP-$VERSION\\.dmg(\\.sha256|\\.notarised)?)$"
           for f in *; do
             [[ "$f" =~ $NRE ]] || { echo "::error::unexpected file in the release assets: $f"; exit 1; }
           done
@@ -940,6 +945,16 @@ jobs:
             sha256sum -c "kSTEP-$VERSION.dmg.sha256"
             DMGS=(kSTEP-*.dmg)
             [ "${#DMGS[@]}" = "1" ] || { echo "::error::expected exactly one desktop dmg"; exit 1; }
+            # ADR-0143: the notarised marker must exist exactly when the dmg was signed and notarised, and it must match this dmg.
+            MK="kSTEP-$VERSION.dmg.notarised"
+            if [ "$DMG_SIGNED" = "true" ]; then
+              [ -f "$MK" ] || { echo "::error::signed dmg without notarised marker"; exit 1; }
+              cmp -s "$MK" "kSTEP-$VERSION.dmg.sha256" || { echo "::error::marker does not match the dmg checksum"; exit 1; }
+            else
+              [ ! -e "$MK" ] || { echo "::error::notarised marker next to an UNSIGNED dmg"; exit 1; }
+            fi
+          else
+            [ ! -e "kSTEP-$VERSION.dmg.notarised" ] || { echo "::error::notarised marker without a desktop dmg"; exit 1; }
           fi
 
       - name: Tag still points at the built commit
@@ -973,7 +988,7 @@ jobs:
             [ -f "$f" ] && FILES+=("$f")
           done
           for f in "release-assets/kstep_${VERSION}_amd64.deb" "release-assets/kstep_${VERSION}_amd64.deb.sha256" \
-            "release-assets/kSTEP-$VERSION.dmg" "release-assets/kSTEP-$VERSION.dmg.sha256"; do
+            "release-assets/kSTEP-$VERSION.dmg" "release-assets/kSTEP-$VERSION.dmg.sha256" "release-assets/kSTEP-$VERSION.dmg.notarised"; do
             [ -f "$f" ] && FILES+=("$f")
           done
           ERR="$(mktemp)"
@@ -981,6 +996,15 @@ jobs:
             gh release edit "$TAG" --title "kSTEP $VERSION" --notes-file "$NOTES" \
               --prerelease="$PRERELEASE" --draft=false
             gh release upload "$TAG" "${FILES[@]}" --clobber
+            # ADR-0143: --clobber never removes an asset. A marker left by an earlier signed run would sit next to an
+            # unsigned dmg; the hash binding makes it harmless, but the release page must not claim a notarisation.
+            if [ "$DMG_SIGNED" != "true" ]; then
+              ASSET_NAMES="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+              if grep -qxF "kSTEP-$VERSION.dmg.notarised" <<<"$ASSET_NAMES"; then
+                echo "::warning::removing a stale notarised marker from the release"
+                gh release delete-asset "$TAG" "kSTEP-$VERSION.dmg.notarised" --yes || echo "::warning::could not remove the stale marker"
+              fi
+            fi
           elif grep -qi 'release not found' "$ERR"; then
             FLAGS=()
             if [ "$PRERELEASE" = "true" ]; then FLAGS+=(--prerelease --latest=false); fi
@@ -1155,7 +1179,7 @@ jobs:
     needs: [build, publish]
     if: needs.publish.result == 'success' && needs.build.outputs.has_native == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     # Dispatch only. Failing here never invalidates the release: it is idempotent and the tap can be
     # updated by hand (see docs/releasing.adoc).
     permissions:
@@ -1214,6 +1238,31 @@ jobs:
           cd assets
           for f in *.sha256; do sha256sum -c "$f"; done
 
+      - name: Download the notarised desktop dmg if the release has one (ADR-0143)
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # Exact names only: gh release download does not behave reliably with patterns that match nothing.
+          NAMES="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          D="kSTEP-$VERSION.dmg"
+          have() { grep -qxF -- "$1" <<<"$NAMES"; }
+          if have "$D" && have "$D.sha256" && have "$D.notarised"; then
+            if ! gh release download "$TAG" -p "$D" -p "$D.sha256" -p "$D.notarised" -D assets; then
+              rm -f assets/"$D" assets/"$D".sha256 assets/"$D".notarised
+              echo "::warning::desktop dmg download failed; the tap gets no desktop entry"
+            fi
+          elif have "$D"; then
+            echo "::notice::the release carries an unsigned (or pre-ADR-0143) dmg; no desktop entry"
+          else
+            echo "::notice::no desktop dmg in this release"
+          fi
+          # A dmg whose checksum does not match is an integrity failure and stops the tap update.
+          (cd assets && for f in *.sha256; do sha256sum -c "$f"; done)
+
       - name: Build the payload
         if: steps.gate.outputs.ready == 'true'
         env:
@@ -1244,6 +1293,11 @@ jobs:
             echo '```json'
             cat payload.json
             echo '```'
+            if jq -e '.platforms | has("desktop-macos-aarch64")' payload.json >/dev/null; then
+              echo 'Desktop entry: yes (notarised dmg, ADR-0143).'
+            else
+              echo 'Desktop entry: no (no notarised dmg in this release).'
+            fi
             echo 'Manual alternative: `gh workflow run update-formula.yml -R kstep-lang/homebrew-kstep -f version=<v> -f macos_sha256=<sha> -f linux_sha256=<sha>`'
           } >> "$GITHUB_STEP_SUMMARY"
 

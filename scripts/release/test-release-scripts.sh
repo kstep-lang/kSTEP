@@ -487,6 +487,82 @@ PY
   expect_rc "tap-payload repo with space" 2 bash "$TP" "$d" 1.2.3 'kstep-lang/kSTEP x'
   expect_rc "tap-payload repo with quote" 2 bash "$TP" "$d" 1.2.3 'a/b"c'
   expect_rc "tap-payload usage" 2 bash "$TP" "$d"
+  # ---- optional notarised desktop dmg entry (ADR-0143) ----
+  tsum() { "${TS[@]}" | cut -d' ' -f1; }
+  mh="$(printf 'zip-macos-aarch64' | tsum)"; lh="$(printf 'zip-linux-x86-64' | tsum)"
+  # The exact bytes the payload had before ADR-0143 (jq -n default layout), written out as a literal so no git history is needed.
+  want_plain() {
+    printf '{\n  "version": "1.2.3",\n  "platforms": {\n    "macos-aarch64": {\n      "url": "https://github.com/kstep-lang/kSTEP/releases/download/v1.2.3/kstep-1.2.3-macos-aarch64-native.zip",\n      "sha256": "%s"\n    },\n    "linux-x86-64": {\n      "url": "https://github.com/kstep-lang/kSTEP/releases/download/v1.2.3/kstep-1.2.3-linux-x86-64-native.zip",\n      "sha256": "%s"\n    }\n  }\n}\n' "$mh" "$lh"
+  }
+  want_plain > "$WORK/want-plain.json"
+  mkdmg() { # <dir> <version> [signed]: dmg + .sha256 (+ marker identical to the .sha256)
+    local d="$1" v="$2"
+    printf 'dmg-bytes' > "$d/kSTEP-$v.dmg"
+    (cd "$d" && "${TS[@]}" "kSTEP-$v.dmg" > "kSTEP-$v.dmg.sha256")
+    if [ "${3:-}" = signed ]; then cp "$d/kSTEP-$v.dmg.sha256" "$d/kSTEP-$v.dmg.notarised"; fi
+  }
+  same_plain() { # <name> <dir>: rc 0 and byte-identical to the pre-ADR-0143 payload
+    expect_rc "$1 (rc 0)" 0 bash "$TP" "$2" 1.2.3 kstep-lang/kSTEP
+    cmp -s "$WORK/out" "$WORK/want-plain.json"; check "$1: payload byte-identical to the old form" $?
+  }
+  d="$(mkassets plain)"; same_plain "tap-payload without a dmg" "$d"
+  [ ! -s "$WORK/err" ]; check "tap-payload without a dmg prints nothing on stderr" $?
+  d="$(mkassets dmgok)"; mkdmg "$d" 1.2.3 signed
+  expect_rc "tap-payload with a notarised dmg" 0 bash "$TP" "$d" 1.2.3 kstep-lang/kSTEP
+  cp "$WORK/out" "$WORK/payload-dmg.json"
+  dmgh="$(printf 'dmg-bytes' | tsum)"
+  python3 -I - "$WORK/payload-dmg.json" "$dmgh" "$mh" "$lh" <<'PY'
+import json, sys
+p = json.load(open(sys.argv[1])); dh, mh, lh = sys.argv[2:5]
+pl = p["platforms"]
+assert list(pl) == ["macos-aarch64", "linux-x86-64", "desktop-macos-aarch64"], list(pl)
+assert pl["desktop-macos-aarch64"] == {"url": "https://github.com/kstep-lang/kSTEP/releases/download/v1.2.3/kSTEP-1.2.3.dmg", "sha256": dh}
+assert pl["macos-aarch64"]["sha256"] == mh and pl["linux-x86-64"]["sha256"] == lh
+assert p["version"] == "1.2.3" and len(pl) == 3
+PY
+  check "tap-payload desktop entry structure (3 platforms, native entries unchanged)" $?
+  d="$(mkassets unsigned)"; mkdmg "$d" 1.2.3
+  same_plain "tap-payload with an unsigned dmg (no marker)" "$d"
+  contains "$WORK/err" "no notarised marker"; check "tap-payload unsigned dmg: stderr names the missing marker" $?
+  d="$(mkassets dmgtamper)"; mkdmg "$d" 1.2.3 signed; printf 'evil' > "$d/kSTEP-1.2.3.dmg"
+  expect_rc "tap-payload dmg that does not match its .sha256" 1 bash "$TP" "$d" 1.2.3 kstep-lang/kSTEP
+  contains "$WORK/err" "does not match"; check "tap-payload dmg mismatch is reported" $?
+  d="$(mkassets stale)"; mkdmg "$d" 1.2.3; printf '%s  kSTEP-1.2.3.dmg\n' "$(printf 'other-bytes' | tsum)" > "$d/kSTEP-1.2.3.dmg.notarised"
+  same_plain "tap-payload stale marker (hash of other bytes)" "$d"
+  contains "$WORK/err" "::warning::"; check "tap-payload stale marker warns" $?
+  d="$(mkassets onlymarker)"; mkdmg "$d" 1.2.3 signed; rm "$d/kSTEP-1.2.3.dmg" "$d/kSTEP-1.2.3.dmg.sha256"
+  same_plain "tap-payload marker without a dmg" "$d"
+  contains "$WORK/err" "::warning::"; check "tap-payload marker without a dmg warns" $?
+  d="$(mkassets nosha)"; mkdmg "$d" 1.2.3 signed; rm "$d/kSTEP-1.2.3.dmg.sha256"
+  expect_rc "tap-payload dmg without its .sha256" 1 bash "$TP" "$d" 1.2.3 kstep-lang/kSTEP
+  d="$(mkassets shaname)"; mkdmg "$d" 1.2.3 signed; printf '%s  kSTEP-1.2.4.dmg\n' "$dmgh" > "$d/kSTEP-1.2.3.dmg.sha256"
+  expect_rc "tap-payload .sha256 naming another version" 1 bash "$TP" "$d" 1.2.3 kstep-lang/kSTEP
+  d="$(mkassets markname)"; mkdmg "$d" 1.2.3; printf '%s  other.dmg\n' "$dmgh" > "$d/kSTEP-1.2.3.dmg.notarised"
+  same_plain "tap-payload marker naming another file" "$d"
+  d="$(mkassets wrongver)"; mkdmg "$d" 1.2.4 signed; mkdmg "$d" 9.9.9 signed
+  printf 'x' > "$d/xkSTEP-1.2.3.dmg"; printf 'x' > "$d/kSTEP-1.2.3.dmgx"
+  same_plain "tap-payload dmgs of other versions or spelling are ignored" "$d"
+  [ ! -s "$WORK/err" ]; check "tap-payload ignores unrelated dmgs silently" $?
+  d="$(mkassets hostile)"; ( cd "$d" || exit 1
+    for n in 'kSTEP-1.2.3.dmg;rm -rf x' $'kSTEP-1.2.3.dmg\n' 'kSTEP-$(id).dmg' '"q.dmg'; do
+      printf 'dmg-bytes' > "$n"; "${TS[@]}" "$n" > "$n.sha256" 2>/dev/null; cp "$n.sha256" "$n.notarised"
+    done )
+  same_plain "tap-payload hostile file names in the directory" "$d"
+  [ ! -e "$d/x" ]; check "tap-payload hostile names cause no side effects" $?
+  d="$(mkassets symdmg)"; mkdmg "$d" 1.2.3 signed; mv "$d/kSTEP-1.2.3.dmg" "$d/real.bin"; ln -s real.bin "$d/kSTEP-1.2.3.dmg"
+  expect_rc "tap-payload dmg as a symlink" 1 bash "$TP" "$d" 1.2.3 kstep-lang/kSTEP
+  d="$(mkassets symmark)"; mkdmg "$d" 1.2.3 signed; mv "$d/kSTEP-1.2.3.dmg.notarised" "$d/real.bin"; ln -s real.bin "$d/kSTEP-1.2.3.dmg.notarised"
+  expect_rc "tap-payload marker as a symlink" 1 bash "$TP" "$d" 1.2.3 kstep-lang/kSTEP
+  d="$(mkassets symsha)"; mkdmg "$d" 1.2.3 signed; mv "$d/kSTEP-1.2.3.dmg.sha256" "$d/real.bin"; ln -s real.bin "$d/kSTEP-1.2.3.dmg.sha256"
+  expect_rc "tap-payload .sha256 as a symlink" 1 bash "$TP" "$d" 1.2.3 kstep-lang/kSTEP
+  d="$(mkassets bigmark)"; mkdmg "$d" 1.2.3 signed; { cat "$d/kSTEP-1.2.3.dmg.notarised"; head -c 400 /dev/zero | tr '\0' ' '; echo; } > "$d/m.tmp"; mv "$d/m.tmp" "$d/kSTEP-1.2.3.dmg.notarised"
+  same_plain "tap-payload oversized marker" "$d"
+  d="$(mkassets mark2)"; mkdmg "$d" 1.2.3 signed; printf 'second line\n' >> "$d/kSTEP-1.2.3.dmg.notarised"
+  same_plain "tap-payload marker with a second line" "$d"
+  d="$(mkassets markcr)"; mkdmg "$d" 1.2.3 signed; printf '%s  kSTEP-1.2.3.dmg\r\n' "$dmgh" > "$d/kSTEP-1.2.3.dmg.notarised"
+  same_plain "tap-payload marker with CRLF" "$d"
+  d="$(mkassets markdir)"; mkdmg "$d" 1.2.3 signed; rm "$d/kSTEP-1.2.3.dmg.notarised"; mkdir "$d/kSTEP-1.2.3.dmg.notarised"
+  expect_rc "tap-payload marker that is a directory" 1 bash "$TP" "$d" 1.2.3 kstep-lang/kSTEP
 else
   echo "note: jq/python3 missing, skipping tap-payload tests" >&2
 fi
@@ -1055,6 +1131,7 @@ STUB
 case "$1 $2" in
   "notarytool submit") echo "{\"id\":\"11111111-2222-3333-4444-555555555555\",\"status\":\"${STUB_NOTARY_STATUS:-Accepted}\"}" ;;
   "notarytool log") echo "LOG-OUTPUT" ;;
+  "stapler validate") exit "${STUB_STAPLER_RC:-0}" ;;
 esac
 exit 0
 STUB
@@ -1069,6 +1146,12 @@ case "$1" in
   find-identity) echo '  1) 47DC8CC9EBA6075498E087397000B42E8D875B0F "Developer ID Application: Test (ABCDE12345)"'; echo "     1 valid identities found" ;;
 esac
 exit 0
+STUB
+  cat > "$SB/spctl" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "${STUB_SPCTL-x.dmg: accepted
+source=Notarized Developer ID}"
+exit "${STUB_SPCTL_RC:-0}"
 STUB
   chmod +x "$SB"/*
   stub_env() { env PATH="$SB:$PATH" STUB_CALLS="$CALLS" STUB_SLOG="$SLOG" STUB_HLOG="$HLOG" STUB_XLOG="$XLOG" STUB_SECLOG="$SECLOG" "$@"; }
@@ -1288,6 +1371,36 @@ PY
     rmdir "$DS/mnt/extra"
     expect_rc "verify-dmg: a clean volume reaches the app verification" 1 stub_env STUB_MOUNT_SRC="$DS/mnt" bash "$VD2" "$DS/vd/kSTEP-0.8.0.dmg" 0.8.0 --unsigned
     contains "$WORK/err" "verify-desktop-app failed on the unsigned app"; check "verify-dmg: the volume checks passed (app check reached)" $?
+
+    # -- the notarised marker (ADR-0143). The signed path runs a copy of the script next to a stub verify-desktop-app.sh,
+    # because the real one needs a real signed app; the script under test is byte-identical to the production one.
+    SV="$DS/sv"; rm -rf "${SV:?}"; mkdir -p "$SV/release" "$SV/desktop"
+    cp "$VD2" "$SV/release/verify-desktop-dmg.sh"
+    printf '#!/usr/bin/env bash\nexit "${STUB_APP_RC:-0}"\n' > "$SV/desktop/verify-desktop-app.sh"
+    VDS="$SV/release/verify-desktop-dmg.sh"; MK="$DS/vd/kSTEP-0.8.0.dmg.notarised"
+    dmghash="$(cut -d' ' -f1 "$DS/vd/kSTEP-0.8.0.dmg.sha256")"
+    rm -f "$MK"; printf '%s  kSTEP-0.8.0.dmg\n' "$dmghash" > "$MK"; resetlogs
+    expect_rc "verify-dmg: --unsigned refuses a marker next to the dmg" 1 stub_env STUB_MOUNT_SRC="$DS/mnt" bash "$VD2" "$DS/vd/kSTEP-0.8.0.dmg" 0.8.0 --unsigned
+    contains "$WORK/err" "notarised marker exists"; check "verify-dmg: --unsigned names the marker" $?
+    [ ! -s "$HLOG" ]; check "verify-dmg: --unsigned stops before the dmg is attached" $?
+    rm -f "$MK"; ln -s /etc/hosts "$MK"
+    expect_rc "verify-dmg: --unsigned refuses a marker symlink" 1 stub_env STUB_MOUNT_SRC="$DS/mnt" bash "$VD2" "$DS/vd/kSTEP-0.8.0.dmg" 0.8.0 --unsigned
+    rm -f "$MK"
+    expect_rc "verify-dmg: --signed happy path" 0 stub_env STUB_MOUNT_SRC="$DS/mnt" bash "$VDS" "$DS/vd/kSTEP-0.8.0.dmg" 0.8.0 --signed ABCDE12345
+    cmp -s "$MK" "$DS/vd/kSTEP-0.8.0.dmg.sha256"; check "verify-dmg: the marker is byte-identical to the .sha256" $?
+    [ "$(wc -l < "$MK" | tr -d ' ')" = "1" ] && [ -z "$(ls "$DS/vd" | grep 'tmp')" ]; check "verify-dmg: one marker line, no temp file left" $?
+    contains "$WORK/out" "kSTEP-0.8.0.dmg.notarised"; check "verify-dmg: the OK message names the marker" $?
+    # every failing check leaves no marker, also not an old one
+    for fcase in "stapler:STUB_STAPLER_RC=1" "spctl-not-notarized:STUB_SPCTL=x.dmg: accepted
+source=Developer ID" "spctl-rejected:STUB_SPCTL=x.dmg: rejected" "app:STUB_APP_RC=1"; do
+      printf '%s  kSTEP-0.8.0.dmg\n' "$dmghash" > "$MK"
+      expect_rc "verify-dmg: --signed with a failing check [${fcase%%:*}]" 1 stub_env STUB_MOUNT_SRC="$DS/mnt" "${fcase#*:}" bash "$VDS" "$DS/vd/kSTEP-0.8.0.dmg" 0.8.0 --signed ABCDE12345
+      [ ! -e "$MK" ] && [ ! -L "$MK" ]; check "verify-dmg: no marker after a failing check [${fcase%%:*}]" $?
+    done
+    printf 'tampered' > "$DS/vd/kSTEP-0.8.0.dmg"
+    expect_rc "verify-dmg: --signed with a wrong .sha256" 1 stub_env STUB_MOUNT_SRC="$DS/mnt" bash "$VDS" "$DS/vd/kSTEP-0.8.0.dmg" 0.8.0 --signed ABCDE12345
+    [ ! -e "$MK" ]; check "verify-dmg: no marker after a checksum mismatch" $?
+    printf 'DMG' > "$DS/vd/kSTEP-0.8.0.dmg"
   fi
 else
   echo "note: python3/zip/unzip missing, skipping the desktop signing script tests" >&2
@@ -1457,7 +1570,7 @@ if [ -f "$WF" ]; then
     # (e) the release gates on the desktop job and carries the dmg through the allow list
     grep -q 'needs: \[build, native, docker-build, deb, desktop-dmg\]' "$wf" || { echo "desktop policy (e): publish does not need desktop-dmg" >&2; bad=1; }
     [ "$(grep -o 'needs.desktop-dmg.result' "$nw" | wc -l)" -ge 2 ] || { echo "desktop policy (e): publish does not check the desktop result" >&2; bad=1; }
-    grep -qF 'kSTEP-$VERSION\\.dmg(\\.sha256)?' "$wf" || { echo "desktop policy (e): the allow list lacks the dmg" >&2; bad=1; }
+    grep -qF 'kSTEP-$VERSION\\.dmg(\\.sha256|\\.notarised)?' "$wf" || { echo "desktop policy (e): the allow list lacks the dmg" >&2; bad=1; }
     grep -q 'apple-signing-gate.sh' "$nw" && grep -q 'apple-signing-gate.sh' "$np" || { echo "desktop policy (f): the gate script is not used" >&2; bad=1; }
     # (g) the probe cannot release or write
     grep -qE 'contents: write|gh release|softprops|packages: write|gh api' "$np" && { echo "desktop policy (g): the probe can write or release" >&2; bad=1; }
@@ -1465,6 +1578,29 @@ if [ -f "$WF" ]; then
     grep -qE '^  (pull_request|pull_request_target):' "$nw" && { echo "desktop policy (g): release.yml has a pull_request trigger" >&2; bad=1; }
     # (h) the artifacts hold only the dmg and its checksum, never a key
     grep -qE 'path:.*(p12|p8|keychain|notary)' "$nw" "$np" && { echo "desktop policy (h): a key path is uploaded" >&2; bad=1; }
+    # (l) ADR-0143: the marker name appears in no command of job desktop-dmg; only verify-desktop-dmg.sh --signed writes it
+    awk '/^  [a-z-]+:$/ {job=$1} job == "desktop-dmg:" && /\.notarised/ {n++} END {exit n > 0}' "$nw" \
+      || { echo "desktop policy (l): the marker name appears in job desktop-dmg" >&2; bad=1; }
+    # (m) --signed runs only in the then-branch of the HAS_SIGN test, --unsigned only in its else-branch
+    awk '/^  [a-z-]+:$/ {job=$1}
+         job == "desktop-dmg:" {
+           if ($0 ~ /HAS_SIGN" = "true" \]; then/) st = 1
+           else if (st == 1 && $0 ~ /^ *else$/) st = 2
+           else if (st >= 1 && $0 ~ /^ *fi$/) st = 0
+           if ($0 ~ /verify-desktop-dmg\.sh.* --signed/) { sg++; if (st != 1) badc++ }
+           if ($0 ~ /verify-desktop-dmg\.sh.* --unsigned/) { un++; if (st != 2) badc++ }
+         }
+         END {exit !(sg == 1 && un == 1 && !badc)}' "$nw" \
+      || { echo "desktop policy (m): verify-desktop-dmg.sh --signed/--unsigned are not in the matching branches of the HAS_SIGN test" >&2; bad=1; }
+    # (n) publish compares the marker with the signing state and with the dmg checksum
+    awk '/^  [a-z-]+:$/ {job=$1} job == "publish:" && /DMG_SIGNED: \$\{\{ needs\.desktop-dmg\.outputs\.signed \}\}/ {e++} job == "publish:" && /cmp -s "\$MK" "kSTEP-\$VERSION\.dmg\.sha256"/ {c++} job == "publish:" && /DMG_SIGNED" = "true"/ {t++} END {exit !(e >= 2 && c == 1 && t >= 1)}' "$nw" \
+      || { echo "desktop policy (n): publish does not cross-check the marker (DMG_SIGNED in both steps, cmp -s of marker and .sha256)" >&2; bad=1; }
+    # (o) the tap job does not depend on the desktop job
+    awk '/^  [a-z-]+:$/ {job=$1} job == "homebrew-tap:" && /desktop-dmg/ {d++} job == "homebrew-tap:" && /^    needs: \[build, publish\]$/ {n++} END {exit !(d == 0 && n == 1)}' "$nw" \
+      || { echo "desktop policy (o): homebrew-tap must need exactly [build, publish] and never mention desktop-dmg" >&2; bad=1; }
+    # (p) the tap job downloads the dmg by exact names, never with a wildcard
+    awk '/^  [a-z-]+:$/ {job=$1} job == "homebrew-tap:" && /-p "\$D" -p "\$D\.sha256" -p "\$D\.notarised"/ {e++} job == "homebrew-tap:" && /kSTEP-[*?]|kSTEP\*/ {w++} END {exit !(e == 1 && w == 0)}' "$nw" \
+      || { echo "desktop policy (p): the tap job must download the dmg, its .sha256 and the marker by exact names" >&2; bad=1; }
     # (i) the Apple secrets arrive only through env:, never inline in a run block (covered by the no-expression check too)
     return "$bad"
   }
@@ -1492,7 +1628,15 @@ PY
   desk_mutant "probe cleanup without if: always()" probe "Remove the signing keychain and the notary key" "if: always()" "if: success()"
   desk_mutant "desktop-dmg gets contents: write" release "  desktop-dmg:" "contents: read" "contents: write"
   desk_mutant "an Apple secret in the publish job" release "  publish:" "    runs-on: ubuntu-latest" $'    runs-on: ubuntu-latest\n    env:\n      LEAK: ${{ secrets.APPLE_TEAM_ID }}'
-  desk_mutant "the allow list loses the dmg" release "NRE=" '|kSTEP-$VERSION\\.dmg(\\.sha256)?' ""
+  desk_mutant "the allow list loses the dmg" release "NRE=" '|kSTEP-$VERSION\\.dmg(\\.sha256|\\.notarised)?' ""
+  desk_mutant "the allow list loses the marker" release "NRE=" '|\\.notarised' ""
+  desk_mutant "the marker is touched in the unsigned branch" release "Verify the dmg" "STATE='UNSIGNED (Apple secrets not set)'" $'STATE=\'UNSIGNED (Apple secrets not set)\'\n            touch "dmg-out/kSTEP-$VERSION.dmg.notarised"'
+  desk_mutant "the marker is written by a workflow step" release "Checksum" 'run: bash tools/scripts/release/checksum.sh "dmg-out/kSTEP-$VERSION.dmg"' $'run: |\n          bash tools/scripts/release/checksum.sh "dmg-out/kSTEP-$VERSION.dmg"\n          cp "dmg-out/kSTEP-$VERSION.dmg.sha256" "dmg-out/kSTEP-$VERSION.dmg.notarised"'
+  desk_mutant "--signed runs outside the HAS_SIGN branch" release "Verify the dmg" 'if [ "$HAS_SIGN" = "true" ]; then' 'if [ "$HAS_SIGN" = "false" ]; then'
+  desk_mutant "publish no longer compares the marker" release "  publish:" 'cmp -s "$MK" "kSTEP-$VERSION.dmg.sha256" ||' 'true ||'
+  desk_mutant "publish verify step loses DMG_SIGNED" release "Re-validate tag and verify checksum" 'DMG_SIGNED: ${{ needs.desktop-dmg.outputs.signed }}' 'DMG_UNUSED: x'
+  desk_mutant "the tap job needs desktop-dmg" release "  homebrew-tap:" "needs: [build, publish]" "needs: [build, publish, desktop-dmg]"
+  desk_mutant "the tap downloads the dmg with a wildcard" release "Download the notarised desktop dmg" '-p "$D" -p "$D.sha256" -p "$D.notarised"' "-p 'kSTEP-*'"
   desk_mutant "publish no longer needs desktop-dmg" release "  publish:" "needs: [build, native, docker-build, deb, desktop-dmg]" "needs: [build, native, docker-build, deb]"
   desk_mutant "publish ignores the desktop result" release "  publish:" "needs.desktop-dmg.result" "needs.deb.result"
   desk_mutant "the desktop build keeps the Gradle daemon (release)" release "Build the app image" "--no-daemon " ""

@@ -1,0 +1,73 @@
+= ADR-0143: The Homebrew tap dispatch carries the notarised desktop dmg (Welle M3)
+:toc:
+
+== Status
+
+Accepted (Welle M3). Scope: `scripts/release/tap-payload.sh`, `scripts/release/verify-desktop-dmg.sh`, `scripts/release/test-release-scripts.sh`, `.github/workflows/release.yml`, documentation. Amends ADR-0100 (the `client_payload` of `kstep-release` gains an optional entry) and ADR-0142 (the dmg gets a notarisation marker). No Kotlin code, no database, so no migration and no new error code. The tap repository `kstep-lang/homebrew-kstep` is not changed here; what it does with the new entry is a separate wave there. *Nothing in this ADR has run in CI or against Apple's notary service*, see <<verified>>.
+
+== Context
+
+ADR-0142 publishes `kSTEP-<version>.dmg`, signed and notarised when the Apple secrets exist and unsigned otherwise. The signed and the unsigned dmg have the same file name and the same `.sha256` form, so nothing in the release assets tells them apart. The only signal today is the job output `desktop-dmg.outputs.signed`, which `publish` uses for a warning. A Homebrew cask that points at the dmg must never be fed an unsigned one, and the tap job runs on Ubuntu: it cannot run `codesign`, `stapler` or `spctl` itself.
+
+== Decision
+
+=== D1: Contract with the tap
+
+The `client_payload` of `kstep-release` keeps `version` and `platforms."macos-aarch64"` and `platforms."linux-x86-64"` unchanged. When, and only when, the release carries a notarised dmg, a third entry `platforms."desktop-macos-aarch64"` with `url` and `sha256` is appended after the other two. Without a notarised dmg the payload is byte-identical to the one before this ADR (a literal comparison in the self-test). A consumer that ignores unknown platforms is unaffected.
+
+=== D2: The marker
+
+The release gets a third asset next to the dmg, `kSTEP-<version>.dmg.notarised`, only for a signed and notarised dmg. Its content is one line in `sha256sum` form, `<64 hex>  kSTEP-<version>.dmg`, with the hash recomputed from the dmg (not copied from the `.sha256`).
+
+* *Who writes it.* Only `verify-desktop-dmg.sh --signed`, as its last step, after `codesign --verify`, `stapler validate` and `spctl` (accepted, source `Notarized Developer ID`) passed in the same process. There is no workflow step that writes it, so no fallback path can copy one. `--signed` removes an existing marker first, so a failed run leaves none. `--unsigned` refuses to run (exit 1) when a marker lies next to the dmg.
+* *Hash binding.* The marker names the exact bytes. A stale marker from an earlier signed run does not match a later, unsigned dmg uploaded with `--clobber`, and `tap-payload.sh` ignores it with a warning.
+* A policy in the self-test forbids the string `.notarised` in any command of the job `desktop-dmg` and requires `--signed` in the then-branch and `--unsigned` in the else-branch of the `HAS_SIGN` test (with mutation tests).
+
+=== D3: Behaviour of `tap-payload.sh`
+
+The call signature and exit codes (0, 1, 2) stay. Only the three fixed names derived from the validated version are looked at; the directory is never listed, so no foreign file name can reach the logic or the JSON. All values reach `jq` through `--arg`; the old call is kept literally and used when there is no desktop entry.
+
+[cols="3,2,3"]
+|===
+|Case |Result |Notes
+
+|none of dmg, `.sha256`, marker |no entry |silent
+|one of the three is a symbolic link or not a regular file |exit 1 |
+|dmg without `.sha256` |exit 1 |inconsistent release
+|`.sha256` malformed, naming another file, or not matching the dmg |exit 1 |checksum is recomputed
+|dmg and `.sha256` fine, no marker |no entry |`::notice::` (unsigned or pre-ADR-0143)
+|marker without dmg |no entry |`::warning::`
+|marker larger than 200 bytes, with a second line, CRLF, naming another file or carrying another hash |no entry |`::warning::`, not an error: a stale marker must not block the tap
+|everything matches |entry with the recomputed hash |url `https://github.com/<repo>/releases/download/v<version>/kSTEP-<version>.dmg`
+|===
+
+=== D4: Workflow gates
+
+* `desktop-dmg` changes nothing except a summary line; the marker travels in the existing artefact.
+* `publish` allows the name `kSTEP-<version>.dmg.notarised` and cross-checks it with `needs.desktop-dmg.outputs.signed`: signed requires a marker byte-identical to the `.sha256`; unsigned requires none; a marker without a desktop dmg fails. This catches a fallback path that would ship a marker next to an unsigned dmg.
+* When the release exists already and this run is unsigned, a stale marker asset is deleted (`gh release delete-asset`, only in `publish`, failure is a warning). The hash binding already makes it harmless; the removal keeps the release page honest.
+* `homebrew-tap` keeps `needs: [build, publish]` and does not depend on `desktop-dmg`, so a skipped or unsigned desktop job never skips or breaks the tap update. A new step downloads the three files by exact names, and only when all three are in the release. A failed download removes the partial files and gives no desktop entry; a checksum mismatch of a downloaded file fails the tap job (integrity break). The job timeout rises from 10 to 15 minutes for the extra download of about 250 MB.
+
+=== D5: Remaining risks
+
+* The tap job cannot verify the notarisation; it trusts the marker as a release asset. Whoever can write release assets can also replace the dmg itself, so the trust boundary is the same as for the native zips.
+* The residual risk of ADR-0142 (build and signing in one job) remains.
+* The marker proves that this pipeline checked the bytes at build time, not that Apple still accepts them later.
+
+== Consequences
+
+* The tap can offer a cask for the desktop app without guessing whether the dmg is signed.
+* Old tags and unsigned releases produce the same payload as before.
+* One more small asset per signed release.
+
+[[verified]]
+== Verified / not verified
+
+Verified: the self-test (`scripts/release/test-release-scripts.sh`, stubs for `codesign`, `xcrun`, `spctl`, `hdiutil`) covers the cases of D3 including hostile file names, symlinks and the byte-identical old payload, the marker logic of `verify-desktop-dmg.sh` (written only on success, removed on every failure, refused next to an unsigned dmg) and the workflow policy with mutation tests; `actionlint` reports nothing new.
+
+*Not verified*, and not claimed: any CI run of `release.yml`, a real notarisation, the `gh release download`/`delete-asset` steps against a real release, and the receiving side in `homebrew-kstep` (a parallel wave decides what it does with `desktop-macos-aarch64`).
+
+== Known gaps
+
+* The manual fallback `gh workflow run update-formula.yml ...` has no input for the dmg; see `homebrew-kstep`.
+* Intel Macs and a dmg with native OCCT libraries are still not covered (ADR-0142).

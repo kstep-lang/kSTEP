@@ -36,7 +36,7 @@ The workflow has several jobs with separated rights:
 | `desktop-dmg`
 | `contents: read`
 | Gate before `publish` (ADR-0142). Builds the JVM-only `kSTEP.app` on a macOS arm64 runner, signs it (Developer ID, Hardened Runtime, `scripts/desktop/sign-desktop-app.sh`),
-  wraps it with `hdiutil`, notarises and staples the dmg and uploads `kSTEP-<version>.dmg`. The only job that sees the Apple secrets; see <<desktop-dmg,Desktop dmg>>.
+  wraps it with `hdiutil`, notarises and staples the dmg and uploads `kSTEP-<version>.dmg` (and, when signed and notarised, the marker `kSTEP-<version>.dmg.notarised`, ADR-0143). The only job that sees the Apple secrets; see <<desktop-dmg,Desktop dmg>>.
   Skipped for tags whose source has no `packageDmg`.
 | `deb`
 | `contents: read`
@@ -60,6 +60,7 @@ The workflow has several jobs with separated rights:
 | `contents: read`
 | Runs after `publish` and dispatches `kstep-release` to `kstep-lang/homebrew-kstep` (needs `HOMEBREW_TAP_TOKEN`, otherwise a notice). The
   tap is public and the token was set after the v0.6.0 run; the dispatch has not yet been exercised by a real release. Can never fail the release.
+  Adds the notarised desktop dmg to the payload when the release carries one (ADR-0143); does not depend on `desktop-dmg`.
 | `apt-repo`
 | `contents: read`
 | Runs after `publish`, only with the secret `APT_DISPATCH_TOKEN` (otherwise a notice). Downloads the published `.deb`, checks it
@@ -71,7 +72,7 @@ The workflow has several jobs with separated rights:
 |===
 
 Assets: `kstep-cli-X.Y.Z.zip`, `kstep-X.Y.Z-linux-x86-64-native.zip`, `kstep-X.Y.Z-macos-aarch64-native.zip`, `kstep_X.Y.Z_amd64.deb`
-(from v0.6.0 on), `kSTEP-X.Y.Z.dmg` (macOS desktop app, from the first release after ADR-0142) and the `.sha256` file of each. Verify a download with
+(from v0.6.0 on), `kSTEP-X.Y.Z.dmg` (macOS desktop app, from the first release after ADR-0142), `kSTEP-X.Y.Z.dmg.notarised` (only for a signed and notarised dmg, ADR-0143) and the `.sha256` file of each archive, package and dmg. Verify a download with
 `sha256sum -c kstep-cli-X.Y.Z.zip.sha256`. The launcher inside the zip is `bin/kstep-cli`
 (the usage text calls the command `kstep`). Releases of a `0.x` version are marked as pre-release
 automatically. Only plain `vX.Y.Z` tags are accepted, no suffixes.
@@ -188,6 +189,11 @@ Manual route:
 gh workflow run update-formula.yml -R kstep-lang/homebrew-kstep \
   -f version=<version> -f macos_sha256=<sha> -f linux_sha256=<sha>
 ----
+
+*Desktop dmg in the payload (ADR-0143).* The payload is `{"version": ..., "platforms": {"macos-aarch64": {url, sha256}, "linux-x86-64": {url, sha256}}}`. When the release carries
+`kSTEP-<version>.dmg`, its `.sha256` and a matching marker `kSTEP-<version>.dmg.notarised`, a third entry `"desktop-macos-aarch64": {url, sha256}` follows. An unsigned dmg, an older
+release or a marker that does not match the dmg give the payload without that entry (a notice or warning in the log); a dmg whose checksum does not match fails the job. To check a
+payload by hand: `bash scripts/release/tap-payload.sh <assets-dir> <version> kstep-lang/kSTEP`. The manual `update-formula.yml` route above has no dmg input; see `homebrew-kstep`.
 
 A trial run on GitHub (`workflow_dispatch`, `dry_run=true`) is only possible after the workflow is on `master`. Status: the new jobs
 were checked with `actionlint`/`yamllint` and their scripts with the self-test. First run on GitHub: v0.6.0. Check the outcome of
@@ -336,6 +342,11 @@ a probe dmg (`kSTEP-<version>-probe-<sha>.dmg`), notarises and staples it, verif
 checks `stapler validate` and `spctl`, and runs `PackagedAppWorkerTest` against the app under the Hardened Runtime. The dmg is a workflow artefact for three days.
 `workflow_dispatch` is visible only for workflows on the default branch, so the probe can first run after the merge to `master`. Run it after every change to
 `scripts/desktop/`, `kstep-hardened.entitlements` or the dmg part of `release.yml`, and before the first release that carries a dmg.
+
+*Notarisation marker (ADR-0143).* `verify-desktop-dmg.sh --signed` is the only writer of `kSTEP-<version>.dmg.notarised`: one line `<sha256>  kSTEP-<version>.dmg`, written after `codesign`,
+`stapler validate` and `spctl` succeeded (it also runs on a developer machine and writes the marker there). A failed run removes any old marker. The unsigned fallback runs
+`--unsigned`, which refuses to continue when a marker lies next to the dmg, so an unsigned release has no marker. `publish` compares marker and signing state; the tap job reads the marker
+to decide whether the dmg goes into the payload.
 
 The release dmg is named `kSTEP-<version>.dmg` (`kSTEP-0.8.0.dmg`) while the app inside has the macOS-mapped version `8.0.0` (ADR-0082 D8). If notarisation reports
 `Invalid`, the job prints the notary log. If the signed app does not start because of Library Validation, the accepted fallback is the entitlement

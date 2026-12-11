@@ -70,6 +70,8 @@ Verified on macOS arm64 (Darwin 27, JDK 21.0.12), with the ad-hoc test mode (`KS
 
 == Known gaps
 
+_Follow-up (ADR-0143, Welle M3):_ `verify-desktop-dmg.sh --signed` writes the marker `kSTEP-<version>.dmg.notarised`, and the Homebrew tap dispatch carries the notarised dmg as an optional platform entry.
+
 * Apple Silicon only; no Intel build.
 * JVM-only: no geometry preview or export in the app (ADR-0082 D6).
 * No Homebrew cask yet (a later wave, after the signed dmg exists).

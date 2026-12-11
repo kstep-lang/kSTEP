@@ -9,6 +9,8 @@ distribution). Scope: `.github/workflows/release.yml`, `scripts/release/` (`chec
 `kstep-lang/homebrew-kstep` (created locally, not yet on GitHub). No Kotlin code, no database, so there is no migration, and no
 new error code.
 
+_Amended by ADR-0143:_ the `client_payload` of `kstep-release` may carry an optional third entry `platforms."desktop-macos-aarch64"` (url and sha256 of the notarised desktop dmg); without it the payload is unchanged.
+
 *What is verified and what is not.* Verified on a real machine (macOS 27, Apple Silicon, Homebrew OCCT 7.9.3_1): building the
 archive, `verify-native-dist.sh`, `check-native-linkage.sh`, and a Homebrew install of the formula from a temporary tap with
 `brew test`, `brew linkage` and `brew audit --strict` (see Measured results). Not verified: Linux (neither the new Linux release leg
