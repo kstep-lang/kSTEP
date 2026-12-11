@@ -16,8 +16,11 @@ import java.util.IdentityHashMap
 // Welle X (ADR-0046) extends this to occurrences of sub-assemblies: the colour hangs on the usage, the STYLED_ITEMs sit on the
 // solids of the leaves below it.
 
-/** What an instance colour is attached to: a part with a shape of its own (ADR-0044) or a sub-assembly without one (ADR-0046). */
-internal enum class StyledChildKind { PART, SUBASSEMBLY }
+/**
+ * What an instance colour is attached to: a part with a shape of its own (ADR-0044), a sub-assembly without one
+ * (ADR-0046) or a sketch product (ADR-0144: curve style on the wireframe curves, opaque only).
+ */
+internal enum class StyledChildKind { PART, SUBASSEMBLY, SKETCH }
 
 /** One validated instance colour: [usageIndex] is the index of its usage in [AssemblyGeometryPlan.usages]. */
 internal data class PlannedUsageStyle(
@@ -52,6 +55,25 @@ internal object Ap242InstanceStyleBridge {
             "SURFACE_STYLE_RENDERING_WITH_PROPERTIES",
             "SURFACE_STYLE_TRANSPARENT",
         )
+
+    /**
+     * Own allow-list of the sketch block (ADR-0144): a curve style instead of a surface style, because the sketch
+     * product is a wireframe. A separate set on purpose, like [SUBASSEMBLY_STYLE_ENTITY_NAMES].
+     */
+    val SKETCH_STYLE_ENTITY_NAMES: Set<String> =
+        setOf(
+            "COLOUR_RGB",
+            "DRAUGHTING_PRE_DEFINED_CURVE_FONT",
+            "CURVE_STYLE",
+            "SHAPE_REPRESENTATION",
+            "SHAPE_DEFINITION_REPRESENTATION",
+            "PRESENTATION_STYLE_BY_CONTEXT",
+            "STYLED_ITEM",
+            "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
+        )
+
+    /** Line width of a sketch curve style in millimetres (the value OCCT writes for its own curve styles). */
+    const val SKETCH_CURVE_WIDTH: Double = 0.1
 
     /** DoS guard (ADR-0046): upper bound on the STYLED_ITEMs of all sub-assembly occurrences of one export. */
     const val MAX_SUBASSEMBLY_STYLED_ITEMS: Int = 65_536
@@ -91,6 +113,7 @@ internal object Ap242InstanceStyleBridge {
         styles: List<UsageStyle>,
         plan: AssemblyGeometryPlan,
         shapedDefinitions: Collection<ProductDefinition>,
+        sketchDefinitions: Collection<ProductDefinition> = emptyList(),
     ): List<PlannedUsageStyle> {
         if (styles.isEmpty()) return emptyList()
         if (styles.size > MAX_INSTANCE_STYLES) {
@@ -100,6 +123,8 @@ internal object Ap242InstanceStyleBridge {
         for ((i, u) in plan.usages.withIndex()) indexOf[u.usage] = i
         val shaped = IdentityHashMap<ProductDefinition, Boolean>()
         for (d in shapedDefinitions) shaped[d] = true
+        val sketched = IdentityHashMap<ProductDefinition, Boolean>()
+        for (d in sketchDefinitions) sketched[d] = true
         val seen = IdentityHashMap<NextAssemblyUsageOccurrence, Boolean>()
         val planned = mutableListOf<PlannedUsageStyle>()
         for (s in styles) {
@@ -118,15 +143,20 @@ internal object Ap242InstanceStyleBridge {
             if (!(alpha.isFinite() && alpha in 0.0..1.0)) {
                 throw ShapeExportException("instance colour of usage '$id' has an invalid alpha $alpha")
             }
+            val child = plan.usages[index].child
             val kind =
-                if (shaped.containsKey(
-                        plan.usages[index].child,
-                    )
-                ) {
-                    StyledChildKind.PART
-                } else {
-                    StyledChildKind.SUBASSEMBLY
+                when {
+                    shaped.containsKey(child) -> StyledChildKind.PART
+                    sketched.containsKey(child) -> StyledChildKind.SKETCH
+                    else -> StyledChildKind.SUBASSEMBLY
                 }
+            if (kind == StyledChildKind.SKETCH && alpha < 1.0) {
+                // a STEP curve style has no transparency (same reason as KSTEP-S-012 for translucent edge colours)
+                throw ShapeExportException(
+                    "instance colour of usage '$id' on a sketch product must be opaque: " +
+                        "a STEP curve style has no transparency",
+                )
+            }
             planned += PlannedUsageStyle(s, index, kind)
         }
         return planned.sortedBy { it.usageIndex }
@@ -190,8 +220,150 @@ internal object Ap242InstanceStyleBridge {
             childOf,
             SUBASSEMBLY_STYLE_ENTITY_NAMES,
             maxStyledItems,
-            "the sub-assembly of assembly usage '%s' has no solid below it to carry an instance colour",
+            "the sub-assembly of assembly usage '%s' has no solid below it to carry an instance colour " +
+                "(sketches below a sub-assembly are not coloured; colour the sketch usage itself)",
         )
+
+    /**
+     * Builds the block of the [StyledChildKind.SKETCH] entries of [planned] (ADR-0144), the third and last block of the
+     * instance colours: per coloured usage a `COLOUR_RGB`, a `DRAUGHTING_PRE_DEFINED_CURVE_FONT('continuous')`, a
+     * `CURVE_STYLE` of width [SKETCH_CURVE_WIDTH], a one-item `SHAPE_REPRESENTATION` on the usage's placement axis tied to
+     * the usage's `PRODUCT_DEFINITION_SHAPE('Placement', ...)` by a `SHAPE_DEFINITION_REPRESENTATION`, one
+     * `PRESENTATION_STYLE_BY_CONTEXT` and one `STYLED_ITEM` per curve of the sketch ([curveIdsOfChild]); then one
+     * `MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION` for all. Verified against [SKETCH_STYLE_ENTITY_NAMES]; the
+     * allowed external references are exactly the placement entities, the context and the curves.
+     *
+     * @param maxStyledItems upper bound on the STYLED_ITEMs of the whole block (default [MAX_SUBASSEMBLY_STYLED_ITEMS])
+     * @throws ShapeExportException if a sketch has no curve or the item bound is exceeded
+     */
+    fun buildSketch(
+        planned: List<PlannedUsageStyle>,
+        refs: List<UsageEntityRefs>,
+        startId: Int,
+        curveIdsOfChild: (ProductDefinition) -> List<Int>,
+        contextIdOf: (representationId: Int) -> Int,
+        childOf: (UsageEntityRefs) -> ProductDefinition,
+        maxStyledItems: Int = MAX_SUBASSEMBLY_STYLED_ITEMS,
+    ): List<Part21EntityInstance> {
+        val mine = planned.filter { it.kind == StyledChildKind.SKETCH }
+        if (mine.isEmpty()) return emptyList()
+        val alloc = IdAllocator(startId)
+        val out = mutableListOf<Part21EntityInstance>()
+        val allowedExternal = linkedSetOf<Int>()
+        val styledIds = mutableListOf<Int>()
+        var mdgprContext = -1
+
+        fun simple(
+            id: Int,
+            name: String,
+            vararg args: Part21Value,
+        ) {
+            out += Part21SimpleInstance(id, name, args.toList())
+        }
+
+        for ((style, index, _) in mine) {
+            val r = refs[index]
+            check(r.usage === style.usage) { "usage refs are out of step with the plan" }
+            val curves = curveIdsOfChild(childOf(r))
+            if (curves.isEmpty()) {
+                throw ShapeExportException(
+                    "the sketch of assembly usage '${style.usage.id}' has no curve to carry an instance colour",
+                )
+            }
+            if (styledIds.size.toLong() + curves.size > maxStyledItems) {
+                throw ShapeExportException("too many styled items for instance colours: limit $maxStyledItems")
+            }
+            val context = contextIdOf(r.parentRepresentationId)
+            if (mdgprContext < 0) mdgprContext = context
+            allowedExternal += listOf(r.placementShapeId, r.placementAxisId, context) + curves
+            val colour = alloc.next()
+            val font = alloc.next()
+            val curveStyle = alloc.next()
+            val representation = alloc.next()
+            val definition = alloc.next()
+            val byContext = alloc.next()
+            val c = style.colour
+            simple(
+                colour,
+                "COLOUR_RGB",
+                Part21Value.Str(""),
+                Part21Value.Num(stepReal(c.r)),
+                Part21Value.Num(stepReal(c.g)),
+                Part21Value.Num(stepReal(c.b)),
+            )
+            simple(font, "DRAUGHTING_PRE_DEFINED_CURVE_FONT", Part21Value.Str("continuous"))
+            simple(
+                curveStyle,
+                "CURVE_STYLE",
+                Part21Value.Str(""),
+                Part21Value.Ref(font),
+                Part21Value.Typed("POSITIVE_LENGTH_MEASURE", listOf(Part21Value.Num(stepReal(SKETCH_CURVE_WIDTH)))),
+                Part21Value.Ref(colour),
+            )
+            simple(
+                representation,
+                "SHAPE_REPRESENTATION",
+                Part21Value.Str(""),
+                Part21Value.ListValue(listOf(Part21Value.Ref(r.placementAxisId))),
+                Part21Value.Ref(context),
+            )
+            simple(
+                definition,
+                "SHAPE_DEFINITION_REPRESENTATION",
+                Part21Value.Ref(r.placementShapeId),
+                Part21Value.Ref(representation),
+            )
+            simple(
+                byContext,
+                "PRESENTATION_STYLE_BY_CONTEXT",
+                Part21Value.ListValue(listOf(Part21Value.Ref(curveStyle))),
+                Part21Value.Ref(representation),
+            )
+            for (curve in curves) {
+                val styled = alloc.next()
+                simple(
+                    styled,
+                    "STYLED_ITEM",
+                    Part21Value.Str("color"),
+                    Part21Value.ListValue(listOf(Part21Value.Ref(byContext))),
+                    Part21Value.Ref(curve),
+                )
+                styledIds += styled
+            }
+        }
+        simple(
+            alloc.next(),
+            "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
+            Part21Value.Str(""),
+            Part21Value.ListValue(styledIds.map { Part21Value.Ref(it) }),
+            Part21Value.Ref(mdgprContext),
+        )
+        verify(out, allowedExternal, SKETCH_STYLE_ENTITY_NAMES)
+        return out
+    }
+
+    /**
+     * The curve ids of the sketch representation [representationId] (the items of its `GEOMETRIC_CURVE_SET`), looked up in
+     * [byId]. Empty when the representation has no curve set.
+     */
+    internal fun curveIdsOf(
+        byId: Map<Int, Part21EntityInstance>,
+        representationId: Int,
+    ): List<Int> {
+        val rep = byId[representationId] as? Part21SimpleInstance ?: return emptyList()
+        val items = (rep.args.getOrNull(1) as? Part21Value.ListValue)?.items.orEmpty()
+        for (item in items) {
+            val id = (item as? Part21Value.Ref)?.id ?: continue
+            val set = byId[id] as? Part21SimpleInstance ?: continue
+            if (set.entityName != "GEOMETRIC_CURVE_SET") continue
+            return (set.args.getOrNull(1) as? Part21Value.ListValue)
+                ?.items
+                .orEmpty()
+                .filterIsInstance<Part21Value.Ref>()
+                .map { it.id }
+        }
+        return emptyList()
+    }
 
     /**
      * The solids of [child] and of everything below it in [plan], each once, in the order of [AssemblyGeometryPlan.usages]
@@ -432,30 +604,41 @@ object Ap242InstanceStyleReader {
             it.entityName ==
                 "PRESENTATION_STYLE_BY_CONTEXT"
         }) {
-            val usageStyle = simple(single(psbc.args[0]), "SURFACE_STYLE_USAGE")
-            val side = simple(ref(usageStyle.args[1]), "SURFACE_SIDE_STYLE")
-            val sideItems = (side.args[1] as? Part21Value.ListValue)?.items
-            require(
-                sideItems != null && sideItems.size in 1..2,
-            ) { "expected one or two side style items, got ${side.args[1]}" }
-            val fill = simple(ref(simple(ref(sideItems[0]), "SURFACE_STYLE_FILL_AREA").args[0]), "FILL_AREA_STYLE")
-            val fillColour = simple(single(fill.args[1]), "FILL_AREA_STYLE_COLOUR")
-            val rgbId = ref(fillColour.args[1])
-            val rgb = simple(rgbId, "COLOUR_RGB")
-            var alpha = 1.0
-            if (sideItems.size == 2) {
-                val rendering = simple(ref(sideItems[1]), "SURFACE_STYLE_RENDERING_WITH_PROPERTIES")
-                require(
-                    (rendering.args[0] as? Part21Value.Enumeration)?.name == "NORMAL_SHADING",
-                ) { "expected NORMAL_SHADING" }
-                require(ref(rendering.args[1]) == rgbId) { "the rendering refers to a different colour than the fill" }
-                val transparent = simple(single(rendering.args[2]), "SURFACE_STYLE_TRANSPARENT")
-                require(transparent.args.size == 1) { "SURFACE_STYLE_TRANSPARENT takes one argument" }
-                val t = num(transparent.args[0])
-                require(t.isFinite() && t in 0.0..1.0) { "transparency $t is outside 0..1" }
-                alpha = 1.0 - t
-            }
-            val colour = StepColour.rgba(num(rgb.args[1]), num(rgb.args[2]), num(rgb.args[3]), alpha)
+            val styleItem = byId[single(psbc.args[0])] as? Part21SimpleInstance
+            val colour: StepColour =
+                if (styleItem?.entityName == "CURVE_STYLE") {
+                    // ADR-0144: a sketch product, always opaque
+                    val rgb = simple(ref(styleItem.args[3]), "COLOUR_RGB")
+                    StepColour.rgba(num(rgb.args[1]), num(rgb.args[2]), num(rgb.args[3]), 1.0)
+                } else {
+                    val usageStyle = simple(single(psbc.args[0]), "SURFACE_STYLE_USAGE")
+                    val side = simple(ref(usageStyle.args[1]), "SURFACE_SIDE_STYLE")
+                    val sideItems = (side.args[1] as? Part21Value.ListValue)?.items
+                    require(
+                        sideItems != null && sideItems.size in 1..2,
+                    ) { "expected one or two side style items, got ${side.args[1]}" }
+                    val fill =
+                        simple(ref(simple(ref(sideItems[0]), "SURFACE_STYLE_FILL_AREA").args[0]), "FILL_AREA_STYLE")
+                    val fillColour = simple(single(fill.args[1]), "FILL_AREA_STYLE_COLOUR")
+                    val rgbId = ref(fillColour.args[1])
+                    val rgb = simple(rgbId, "COLOUR_RGB")
+                    var alpha = 1.0
+                    if (sideItems.size == 2) {
+                        val rendering = simple(ref(sideItems[1]), "SURFACE_STYLE_RENDERING_WITH_PROPERTIES")
+                        require(
+                            (rendering.args[0] as? Part21Value.Enumeration)?.name == "NORMAL_SHADING",
+                        ) { "expected NORMAL_SHADING" }
+                        require(
+                            ref(rendering.args[1]) == rgbId,
+                        ) { "the rendering refers to a different colour than the fill" }
+                        val transparent = simple(single(rendering.args[2]), "SURFACE_STYLE_TRANSPARENT")
+                        require(transparent.args.size == 1) { "SURFACE_STYLE_TRANSPARENT takes one argument" }
+                        val t = num(transparent.args[0])
+                        require(t.isFinite() && t in 0.0..1.0) { "transparency $t is outside 0..1" }
+                        alpha = 1.0 - t
+                    }
+                    StepColour.rgba(num(rgb.args[1]), num(rgb.args[2]), num(rgb.args[3]), alpha)
+                }
             val shapeId =
                 usageOfRepresentation[ref(psbc.args[1])]
                     ?: throw IllegalArgumentException(

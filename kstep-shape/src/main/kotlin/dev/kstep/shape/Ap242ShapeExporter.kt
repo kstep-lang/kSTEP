@@ -72,13 +72,14 @@ object Ap242ShapeExporter {
      * @param usageStyles instance colours (ADR-0044, ADR-0046): at most one colour per usage, which may be translucent (Welle Y); the usage must be a
      *   root whose child has a shape of its own or carries geometry below it (a sub-assembly). They are written at the very
      *   end of the file, behind every other entity: first the block of the parts (ADR-0044), then the block of the
-     *   sub-assemblies (ADR-0046). So a file without instance colours is a byte-for-byte prefix of the same file with
+     *   sub-assemblies (ADR-0046), then the block of the sketch products (ADR-0144). So a file without instance colours is a byte-for-byte prefix of the same file with
      *   them, and a file with only part colours is a prefix of the same file with sub-assembly colours added.
      *
      * @param sketches wireframe sketches written next to the solids (ADR-0132, amends ADR-0130). Each is one product of
      *   its own (`PRODUCT_DEFINITION_SHAPE` + `SHAPE_DEFINITION_REPRESENTATION` on a wireframe representation); sketch
-     *   products are leaf products, never placed and without an instance colour, so a usage whose child is a sketch
-     *   product fails closed in [placements] and [usageStyles]. Sketch products not reachable from [roots] are emitted as
+     *   products can be placed and carry an opaque instance colour (ADR-0144, opt-in: a placement or colour on a usage
+     *   whose child is the sketch product; otherwise nothing about the sketch changes). Their colours are the last block
+     *   of the instance colours (curve styles). Sketch products not reachable from [roots] are emitted as
      *   extra roots after them. Their ids come after those of the shapes; without sketches nothing changes.
      *
      * @throws ShapeExportException if [assignments] is empty or exceeds [MAX_SHAPES], two
@@ -132,9 +133,17 @@ object Ap242ShapeExporter {
                 }
             }
 
-        val plan = AssemblyGeometryGraph.plan(roots, assignments.map { it.productDefinition }, placements)
+        // sketch products targeted by a placement or an instance colour take part like solids (ADR-0144, opt-in)
+        val placedSketchDefs = PlacedSketches.definitions(sketches, placements, usageStyles)
+        val plan =
+            AssemblyGeometryGraph.plan(roots, assignments.map { it.productDefinition } + placedSketchDefs, placements)
         val plannedStyles =
-            Ap242InstanceStyleBridge.plan(usageStyles, plan, assignments.map { it.productDefinition })
+            Ap242InstanceStyleBridge.plan(
+                usageStyles,
+                plan,
+                assignments.map { it.productDefinition },
+                placedSketchDefs,
+            )
 
         var offset = structure.nextId - 1
         var totalInstances = 0
@@ -192,7 +201,7 @@ object Ap242ShapeExporter {
         }
 
         if (sketches.isNotEmpty()) {
-            // Sketches are NOT put into representationOf: they have no CONTEXT_DEPENDENT_SHAPE_REPRESENTATION chain.
+            // Only placed sketches (ADR-0144) go into representationOf and get a CONTEXT_DEPENDENT_SHAPE_REPRESENTATION chain.
             val sketchIds = SketchIdAllocator(addExactId(offset, 1))
             for (sketch in sketches) {
                 val block =
@@ -210,6 +219,9 @@ object Ap242ShapeExporter {
                 val productDefinitionShapeId = sketchIds.next()
                 val shapeDefinitionRepresentationId = sketchIds.next()
                 geometryAll += block.instances
+                if (placedSketchDefs.any { it === sketch.productDefinition }) {
+                    representationOf[sketch.productDefinition] = block.representationId
+                }
                 bridge +=
                     Ap242ShapeBridgeEntities.productDefinitionShape(
                         productDefinitionShapeId,
@@ -303,6 +315,25 @@ object Ap242ShapeExporter {
                     childOf = childOfRefs,
                 )
             bridge += subassemblyEntities
+            // block 3: colours of sketch products (ADR-0144), curve styles; absent without a coloured sketch
+            val sketchEntities =
+                Ap242InstanceStyleBridge.buildSketch(
+                    planned = plannedStyles,
+                    refs = usageRefs,
+                    startId =
+                        addExactId(
+                            subassemblyEntities.maxOfOrNull { it.id }
+                                ?: partEntities.maxOfOrNull { it.id }
+                                ?: productRelatedProductCategoryId,
+                            1,
+                        ),
+                    curveIdsOfChild = {
+                        Ap242InstanceStyleBridge.curveIdsOf(everything, representationOf.getValue(it))
+                    },
+                    contextIdOf = { sharedContextOf(everything, it) },
+                    childOf = childOfRefs,
+                )
+            bridge += sketchEntities
         }
 
         // Part21Document.concat's own duplicate-#N guard (Part21WriteException) is real

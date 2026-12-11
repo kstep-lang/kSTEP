@@ -102,7 +102,7 @@ internal object AssemblyGeometryGraph {
             if (!geometricSet.containsKey(p.usage)) {
                 throw ShapeExportException(
                     "a placement refers to assembly usage '$id', whose child carries no geometry " +
-                        "(no shape is bound to it or to any of its descendants)",
+                        "(no shape or sketch is bound to it or to any of its descendants)",
                 )
             }
             if (placementOf.put(p.usage, p.placement) != null) {

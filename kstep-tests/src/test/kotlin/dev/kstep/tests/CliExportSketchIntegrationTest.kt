@@ -158,14 +158,42 @@ class CliExportSketchIntegrationTest :
             geometry["curveCount"]!!.jsonPrimitive.int shouldBe 2
         }
 
-        "a sketch product under an assembly usage cannot be placed and fails closed".config(enabled = occt) {
-            val script = copyFixture("export-sketch-placed-fails.kstep.kts")
-            val out = File(workDir, "placed-fails.step").apply { delete() }
+        "a placed and coloured sketch product is exported without any native bridge (ADR-0144)" {
+            val script = copyFixture("export-sketch-placed-only.kstep.kts")
+            val out = File(workDir, "placed-only.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--output", "json", "--require-geometry")
+            result.exitCode shouldBe 0
+            val geometry = Json.parseToJsonElement(result.stdout.trim()).jsonObject["geometry"]!!.jsonObject
+            geometry["usageCount"]!!.jsonPrimitive.int shouldBe 1
+            geometry["placementCount"]!!.jsonPrimitive.int shouldBe 1
+            geometry["curveCount"]!!.jsonPrimitive.int shouldBe 2
+            val text = out.readText()
+            Regex("=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION\\(").findAll(text).count() shouldBe 1
+            Regex("=CURVE_STYLE\\(").findAll(text).count() shouldBe 1
+            Regex("=STYLED_ITEM\\(").findAll(text).count() shouldBe 2
+        }
+
+        "the same sketch usage placed twice fails closed and writes no file" {
+            val script = copyFixture("export-sketch-placed-twice.kstep.kts")
+            val out = File(workDir, "placed-twice.step").apply { delete() }
             val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
             result.exitCode shouldBe 1
             val json = Json.parseToJsonElement(result.stdout.trim()).jsonObject
             json["errorKind"]!!.jsonPrimitive.content shouldBe "geometry_export_failed"
+            json["message"]!!.jsonPrimitive.content shouldContain "placed more than once"
             out.exists() shouldBe false
+        }
+
+        "a placed and coloured sketch product beside a placed box is written (ADR-0144)".config(enabled = occt) {
+            val script = copyFixture("export-sketch-placed.kstep.kts")
+            val out = File(workDir, "placed.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
+            result.exitCode shouldBe 0
+            val geometry = Json.parseToJsonElement(result.stdout.trim()).jsonObject["geometry"]!!.jsonObject
+            geometry["usageCount"]!!.jsonPrimitive.int shouldBe 2
+            val text = out.readText()
+            text shouldContain "MANIFOLD_SOLID_BREP"
+            Regex("=CURVE_STYLE\\(").findAll(text).count() shouldBe 1
         }
 
         "one product definition bound to a sketch and a shape is rejected and writes no file".config(enabled = occt) {

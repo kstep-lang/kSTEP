@@ -60,3 +60,5 @@ next to it, or two sketches of different parts, had no way to export both.
 == Not covered
 
 Placement and instance colour of a sketch product, sketches in assemblies, kSTEP Desktop and MCP export of sketches.
+
+Update: placing sketch products and colouring them is done, see ADR-0144 (it amends decision 2).

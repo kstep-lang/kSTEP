@@ -4,6 +4,8 @@ import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.ProfilePoint
 import dev.kstep.geometry.style.StepColour
+import dev.kstep.shape.Ap242InstanceStyleReader
+import dev.kstep.shape.Ap242PlacementReader
 import dev.kstep.shape.Ap242ShapeExporter
 import dev.kstep.shape.RigidPlacement
 import dev.kstep.shape.ShapeAssignment
@@ -19,8 +21,10 @@ import dev.kstep.step21.Part21Reader
 import dev.kstep.step21.referencedIds
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Welle L2 (ADR-0132): sketches next to solids in one export, through [Ap242ShapeExporter]. Gated on OCCT like the other
@@ -145,7 +149,81 @@ class Ap242ShapeExporterSketchOcctTest :
             }
         }
 
-        "placing a sketch product fails closed".config(enabled = occt) {
+        "a placed sketch product beside a placed solid gets its own chain, the solid is unchanged (ADR-0144)"
+            .config(enabled = occt, timeout = 120.seconds) {
+                val m = AssemblyTestModel()
+                val asm = m.pd("ASM")
+                val part = m.pd("PART")
+                val sketch = m.pd("SK")
+                val nPart = m.usage("NAUO-P", asm, part)
+                val nSketch = m.usage("NAUO-S", asm, sketch)
+                val partPose = UsagePlacement(nPart, RigidPlacement(translation = Vec3(5.0, 0.0, 0.0)))
+                val sketchPose = UsagePlacement(nSketch, RigidPlacement(translation = Vec3(0.0, 7.0, 2.0)))
+                OcctKernel.makeBox(10.0, 20.0, 30.0).use { box ->
+                    val assignments = listOf(ShapeAssignment(part, box))
+                    val text =
+                        Ap242ShapeExporter.export(
+                            header,
+                            listOf<Any>(nPart, nSketch),
+                            assignments,
+                            listOf(partPose, sketchPose),
+                            sketches = listOf(SketchAssignment(sketch, outline)),
+                        )
+                    count(text, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION") shouldBe 2
+                    val raw = Part21Reader.readRawDocument(text, Part21ReadMode.TOLERANT)
+                    val read = Ap242PlacementReader.read(raw)
+                    read.getValue("NAUO-P").translation.x shouldBe 5.0
+                    read.getValue("NAUO-S").translation.y shouldBe 7.0
+                    read.getValue("NAUO-S").translation.z shouldBe 2.0
+                    val ids = raw.instances.map { it.id }
+                    ids.size shouldBe ids.toSet().size
+                    val known = ids.toSet()
+                    raw.instances.flatMap { it.referencedIds() }.all { it in known } shouldBe true
+                }
+            }
+
+        "a coloured sketch and a coloured solid: the solid block comes first, the sketch block last (ADR-0144)"
+            .config(enabled = occt, timeout = 120.seconds) {
+                val m = AssemblyTestModel()
+                val asm = m.pd("ASM")
+                val part = m.pd("PART")
+                val sketch = m.pd("SK")
+                val nPart = m.usage("NAUO-P", asm, part)
+                val nSketch = m.usage("NAUO-S", asm, sketch)
+                val blue = StepColour(0.0, 0.0, 1.0)
+                val red = StepColour(1.0, 0.0, 0.0)
+                OcctKernel.makeBox(10.0, 20.0, 30.0).use { box ->
+                    val assignments = listOf(ShapeAssignment(part, box))
+                    val solidOnly =
+                        Ap242ShapeExporter.export(
+                            header,
+                            listOf<Any>(nPart, nSketch),
+                            assignments,
+                            usageStyles = listOf(UsageStyle(nPart, blue)),
+                            sketches = listOf(SketchAssignment(sketch, outline)),
+                        )
+                    // a sketch usage needs a placement or colour to be "placed"; without it the solid file stays legacy
+                    count(solidOnly, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION") shouldBe 1
+                    val both =
+                        Ap242ShapeExporter.export(
+                            header,
+                            listOf<Any>(nPart, nSketch),
+                            assignments,
+                            usageStyles = listOf(UsageStyle(nPart, blue), UsageStyle(nSketch, red)),
+                            sketches = listOf(SketchAssignment(sketch, outline)),
+                        )
+                    val colours =
+                        Ap242InstanceStyleReader.read(
+                            Part21Reader.readRawDocument(both, Part21ReadMode.TOLERANT),
+                        )
+                    colours shouldBe mapOf("NAUO-P" to blue, "NAUO-S" to red)
+                    count(both, "CURVE_STYLE") shouldBe 1
+                    // the curve style block is the last one: no surface style entity follows it
+                    both.lastIndexOf("=CURVE_STYLE(") shouldBeGreaterThan both.lastIndexOf("=SURFACE_STYLE_USAGE(")
+                }
+            }
+
+        "a translucent colour on a sketch product is refused beside solids".config(enabled = occt) {
             val m = AssemblyTestModel()
             val asm = m.pd("ASM")
             val part = m.pd("PART")
@@ -158,30 +236,29 @@ class Ap242ShapeExporterSketchOcctTest :
                         header,
                         listOf<Any>(nPart, nSketch),
                         listOf(ShapeAssignment(part, box)),
-                        listOf(UsagePlacement(nSketch, RigidPlacement())),
+                        usageStyles = listOf(UsageStyle(nSketch, StepColour.rgba(1.0, 0.0, 0.0, 0.5))),
                         sketches = listOf(SketchAssignment(sketch, outline)),
                     )
-                }
+                }.message!! shouldContain "must be opaque"
             }
         }
 
-        "an instance colour on a sketch product fails closed".config(enabled = occt) {
+        "a placement on a usage whose child is no shape and no sketch is refused".config(enabled = occt) {
             val m = AssemblyTestModel()
             val asm = m.pd("ASM")
             val part = m.pd("PART")
-            val sketch = m.pd("SK")
+            val ghost = m.pd("GHOST")
             val nPart = m.usage("NAUO-P", asm, part)
-            val nSketch = m.usage("NAUO-S", asm, sketch)
+            val nGhost = m.usage("NAUO-G", asm, ghost)
             OcctKernel.makeBox(10.0, 20.0, 30.0).use { box ->
                 shouldThrow<ShapeExportException> {
                     Ap242ShapeExporter.export(
                         header,
-                        listOf<Any>(nPart, nSketch),
+                        listOf<Any>(nPart, nGhost),
                         listOf(ShapeAssignment(part, box)),
-                        usageStyles = listOf(UsageStyle(nSketch, StepColour(1.0, 0.0, 0.0))),
-                        sketches = listOf(SketchAssignment(sketch, outline)),
+                        listOf(UsagePlacement(nGhost, RigidPlacement())),
                     )
-                }
+                }.message!! shouldContain "no shape or sketch is bound"
             }
         }
     })

@@ -1089,10 +1089,15 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   No vendored rule uses it, so no verdict changes. Not covered: set operators, string `+`/substring, `ARRAY` bounds, BAG/SET indexing,
   nested aggregates, the `?` literal.
 * Welle L2 (ADR-0132, unreleased): several `sketchShape(...)` calls per script and sketches next to `shape(...)` and `root(...)` in
-  one `kstep export`. Each sketch is one wireframe product of its own (leaf product, not placeable, no instance colour); sketch-only
+  one `kstep export`. Each sketch is one wireframe product of its own (a leaf product until Welle M4, which makes it placeable, see below); sketch-only
   scripts stay pure Kotlin and need no OCCT, with shapes and no OCCT the sketches are still written and the shapes skipped with a
   warning. Limits 256 sketches and 50 000 curves in total. The single-sketch export is byte-identical to v0.8.0. JSON `geometry`
-  gains `sketchCount` (only when it adds information). Not covered: placing sketch products, kSTEP Desktop and MCP.
+  gains `sketchCount` (only when it adds information). Not covered: placing sketch products (done since Welle M4), kSTEP Desktop and MCP.
+* Welle M4 (ADR-0144, unreleased; the sketch-placement wave, not the EXPRESS Welle M1): sketch products can be placed and coloured.
+  `place(...)` and `styleInstance(...)` accept a usage whose child is a sketch product; the placement chain is the one of a solid
+  (ADR-0028), the colour is a curve style on every curve, written as the last block, opaque only (alpha below 1 fails closed).
+  Opt-in: without a placement or colour on a sketch usage the files are byte-identical to before. Pure Kotlin for sketch-only
+  scripts. Not covered: kSTEP Desktop/MCP UI, 3D preview, translucent wireframe colours, sketch colour via a sub-assembly, DXF/SVG placement.
 * Welle L3 (ADR-0133, unreleased): sketches and the model check in MCP and kSTEP Desktop. `kstep mcp --allow-scripts` adds `run_script`
   (opt-in, local code with the user's rights, working-folder boundary without links, 120 s limit, 1 MiB output bound, child process
   of the desktop export worker); the CLI error of a failing sketch is a structured `sketch_failed` with a `sketch` block, and the

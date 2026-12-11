@@ -1,0 +1,77 @@
+= ADR-0144: Placeable sketch products and instance colours
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave M4, unreleased). Amends ADR-0132 decision 2 ("Sketch products are leaf products") and the
+"Not covered" line of ADR-0132; builds on ADR-0028 (placement chain), ADR-0044 / ADR-0046 (instance colours), ADR-0116
+(sketch export) and ADR-0130. The wave label M4 here is the sketch-placement wave of the M-series that also holds the
+release-tooling waves M2/M3 (ADR-0142, ADR-0143); it is unrelated to the EXPRESS wave M1 (ADR-0141).
+
+== Context
+
+A sketch product (ADR-0132) is one wireframe product. Until now `place(usage, ...)` and `styleInstance(usage, ...)` on a
+usage whose child is a sketch product failed closed (`KSTEP-S-008`), because the planner (`AssemblyGeometryGraph`) only knew
+shaped products. A script that models an assembly of outlines (a layout, a frame, a 2D drawing placed in 3D) could not
+position them.
+
+== Decisions
+
+. *No new DSL.* `place(usage, translation, rotation)` / `place(usage, RigidPlacement)` and `styleInstance(usage, colour)` are
+  unchanged. The usage's child is simply the sketch's product definition.
+. *Opt-in, so legacy bytes stay identical (D1).* A sketch product counts as "placed" only if at least one placement or
+  instance colour names a usage whose `relatedProductDefinition` is that product definition (identity;
+  `PlacedSketches.definitions`). If there is none, every code path runs exactly as before ADR-0144: same entities, same ids,
+  same bytes (the v0.8.0 goldens are untouched). Only when there is one, the placed sketch products are added to the
+  "shaped" definitions of the placement plan. Consequence, as for solids: other, unplaced usages of the same sketch product
+  and the parents of it become geometric and get an identity chain.
+. *Same code, sketch-only and mixed (D2).* `Ap242SketchExporter.export(header, roots, sketches, placements, usageStyles)`
+  (new overload; the 2- and 3-argument forms delegate and are unchanged) and `Ap242ShapeExporter` (parameter `sketches`,
+  unchanged signature) both use the planner and `Ap242PlacementBridge` as they are. Pure Kotlin, no OCCT for sketch-only.
+. *Placement chain (D3).* Identical to a solid: the sketch's wireframe representation id goes into `representationOf`, and
+  `Ap242PlacementBridge.build` appends the child's origin axis and the parent's placement axes, writes the
+  `ITEM_DEFINED_TRANSFORMATION`, the complex `SHAPE_REPRESENTATION_RELATIONSHIP`, the `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`
+  and the usage's `PRODUCT_DEFINITION_SHAPE('Placement', ...)`. The wireframe representation keeps its id and gains one axis
+  item (it already carries one `AXIS2_PLACEMENT_3D` today). Parents without geometry of their own get a synthesized
+  `SHAPE_REPRESENTATION` in the unit context of the first placed sketch (sketch-only) or of the first shape (mixed); both are
+  millimetre/radian/steradian contexts.
+. *Instance colour of a sketch (D4).* A third style block, written at the very end after the part and sub-assembly blocks
+  (`StyledChildKind.SKETCH`), so a file without sketch colours is an entity prefix of the file with them. Per coloured
+  usage: `COLOUR_RGB`, `DRAUGHTING_PRE_DEFINED_CURVE_FONT('continuous')`, `CURVE_STYLE('', font, POSITIVE_LENGTH_MEASURE(0.1),
+  colour)`, a one-item `SHAPE_REPRESENTATION` on the usage's placement axis tied to the usage's placement
+  `PRODUCT_DEFINITION_SHAPE` by a `SHAPE_DEFINITION_REPRESENTATION`, one `PRESENTATION_STYLE_BY_CONTEXT`, one `STYLED_ITEM`
+  per curve of the sketch (the items of its `GEOMETRIC_CURVE_SET`), and one
+  `MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION` for all. Own allow-list `SKETCH_STYLE_ENTITY_NAMES`, checked by
+  the existing `verify`. The STYLED_ITEMs are bounded by `MAX_SUBASSEMBLY_STYLED_ITEMS` (65 536); above it the export fails
+  closed. `Ap242InstanceStyleReader` also reads the curve-style chain (always opaque).
+. *Alpha (D5).* A STEP curve style has no transparency (the same reason translucent edge colours are `KSTEP-S-012`). An
+  opaque colour (alpha 1.0) is accepted; alpha below 1 on a sketch usage fails closed with the stable message
+  `instance colour of usage '<id>' on a sketch product must be opaque: a STEP curve style has no transparency`. An invalid
+  alpha (NaN, outside 0..1) stays `KSTEP-S-012` from `StepColour`, with the existing defence in depth in the bridge. Alpha is
+  never dropped silently.
+. *Colour on a sub-assembly stays solids-only (D6).* Sketches below a coloured sub-assembly are not coloured. A sub-assembly
+  with only sketches below it and a colour on its usage fails closed with the existing "no solid below it" message, extended
+  by "colour the sketch usage itself". Surface and curve styles are never mixed in one chain.
+. *Errors (D7).* All are `ShapeExportException` (`KSTEP-S-008`, `geometry_export_failed`, nothing written, messages
+  test-pinned): an unknown child ("...whose child carries no geometry (no shape or sketch is bound to it or to any of its
+  descendants)"), a usage placed twice ("assembly usage '<id>' is placed more than once"), the translucent colour above.
+  One sketch product used by two different usages is allowed (distinct instances, like a screw); two sketch assignments on
+  one product definition stay `DUPLICATE_PRODUCT`. Non-finite or out-of-range numbers are refused already at construction
+  (`Rotation`, `RigidPlacement`: finite, translation at most 1e7 mm), `stepReal` additionally requires finite values; no new
+  check was needed. A placed sketch with no curves is `SketchExportErrorKind.EMPTY`.
+. *Sketch-only leniency (D8).* If no placement or colour targets a sketch product, `place`/`styleInstance` next to sketch-only
+  scripts are ignored with the existing stderr note, exactly as before. If at least one does, all entries are validated fail
+  closed (an unrelated stray placement then errors, like next to shapes). `planExportGeometry` takes `placedSketchCount`; the
+  CLI computes it with `PlacedSketches.count`. With shapes but no OCCT the branch stays legacy (sketches written, shapes
+  skipped, placements ignored with the note), so a warning is not turned into a failure. DXF and SVG ignore placements: they
+  draw the flat sketch plane.
+. *JSON and codes.* The `geometry` object is unchanged; `placementCount` and `usageCount` are now filled for a placed
+  sketch-only export. No new error code (reuse of `KSTEP-S-008`); a dedicated code was rejected because all neighbouring
+  placement failures use `KSTEP-S-008`.
+. *No migration.* There is no database, schema or Flyway; the change is Part 21 writer logic only.
+
+== Not covered
+
+kSTEP Desktop and MCP UI work (they call the CLI and get the behaviour), the 3D preview (`AssemblyInstanceExpander` is not
+given sketch products; sketches are ignored there), dragging sketch points, translucent wireframe colours, a sketch colour
+inherited from a sub-assembly, and placement in DXF/SVG.

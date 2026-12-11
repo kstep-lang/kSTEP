@@ -3,6 +3,7 @@ package dev.kstep.cli
 import dev.kstep.script.KStepModel
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
+import dev.kstep.shape.PlacedSketches
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -156,5 +157,59 @@ class MergeSketchTest :
         "one sketch gives messages without a sketch prefix" {
             val r = mergeSketch(model("emptyList()"))
             r.exceptionOrNull()!!.message shouldBe "the sketch has no curve to export"
+        }
+
+        // ADR-0144: placing and colouring sketch products
+        val asmPrelude =
+            multiPrelude +
+                """
+
+                val asm = pdOf("ASM")
+                val skt = pdOf("SKT")
+                val use = nextAssemblyUsageOccurrence("U-1") {
+                    name = "U-1"; relatingProductDefinition = asm; relatedProductDefinition = skt
+                }.getOrThrow()
+                """.trimIndent()
+
+        fun placed(body: String): KStepModel =
+            KStepScriptHost
+                .eval(
+                    "$asmPrelude\nstepFile(fileName = \"s.step\") { root(use); " +
+                        "sketchShape(SketchAssignment(skt, rect)); $body }\n",
+                ).shouldBeInstanceOf<KStepScriptOutcome.Success>()
+                .model
+
+        "a placed and coloured sketch writes the placement chain and the curve style" {
+            val m =
+                placed(
+                    "place(use, Vec3(10.0, 0.0, 0.0), Rotation.about(Vec3.Z, 90.0)); styleInstance(use, StepColours.RED)",
+                )
+            PlacedSketches.count(m.sketches, m.placements, m.usageStyles) shouldBe 1
+            val text = mergeSketch(m, placeSketches = true).getOrThrow()
+            count(text, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION") shouldBe 1
+            count(text, "CURVE_STYLE") shouldBe 1
+            count(text, "STYLED_ITEM") shouldBe 1
+            countPlacedUsages(text) shouldBe 1
+        }
+
+        "a translucent colour on a sketch usage fails with a message, nothing is returned" {
+            val m = placed("styleInstance(use, StepColour.rgba(1.0, 0.0, 0.0, 0.5))")
+            val r = mergeSketch(m, placeSketches = true)
+            r.exceptionOrNull().shouldBeInstanceOf<GeometryExportFailure>().message!! shouldContain "must be opaque"
+        }
+
+        "without the flag the legacy export ignores placements and colours" {
+            val m = placed("place(use, Vec3(10.0, 0.0, 0.0)); styleInstance(use, StepColours.RED)")
+            val text = mergeSketch(m).getOrThrow()
+            count(text, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION") shouldBe 0
+            count(text, "CURVE_STYLE") shouldBe 0
+        }
+
+        "placing one usage twice maps to a GeometryExportFailure" {
+            val m = placed("place(use, Vec3(1.0, 0.0, 0.0)); place(use, Vec3(2.0, 0.0, 0.0))")
+            mergeSketch(m, placeSketches = true)
+                .exceptionOrNull()
+                .shouldBeInstanceOf<GeometryExportFailure>()
+                .message!! shouldContain "placed more than once"
         }
     })

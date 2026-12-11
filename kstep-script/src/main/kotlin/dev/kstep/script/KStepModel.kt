@@ -304,7 +304,8 @@ class KStepModelBuilder internal constructor() {
      * itself has. The colour may be translucent (Welle Y, alpha < 1; an alpha outside 0..1 or not finite is refused by
      * [StepColour] with `KSTEP-S-012`); a second colour for the same usage is `KSTEP-S-014`. The
      * usage must be registered via `root(...)` and its child must have a shape of its own or carry shapes below it,
-     * otherwise the export fails closed. The child may be a sub-assembly (ADR-0046): the colour then applies to every
+     * otherwise the export fails closed. The child may also be a sketch product (ADR-0144); its colour must then be
+     * opaque (a STEP curve style has no transparency) and sketches below a coloured sub-assembly stay uncoloured. The child may be a sub-assembly (ADR-0046): the colour then applies to every
      * part below that occurrence, and the colour of a part or of an inner occurrence wins over it (ADR-0046 D5). It takes
      * effect in `kstep export`; `kstep render` draws it as well (ADR-0045), translucent where alpha < 1.
      */
@@ -335,7 +336,7 @@ class KStepModelBuilder internal constructor() {
      * `Rotation.fromAxes`). The placement belongs to the *usage*, not to the part, so one part can be
      * used several times (a screw) at different places. It only takes effect in `kstep export` when
      * geometry is merged, and the usage must be registered via `root(...)` and have a child that
-     * carries geometry -- otherwise the export fails closed. A usage without `place(...)` whose
+     * carries geometry (a shape or, since ADR-0144, a sketch product) -- otherwise the export fails closed. A usage without `place(...)` whose
      * child has geometry is placed at the identity.
      *
      * A placement is rigid: no mirroring and no scaling (see ADR-0036). To mirror or scale a body use

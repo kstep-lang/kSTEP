@@ -443,7 +443,10 @@ object PreviewRenderer {
                 AssemblyInstanceExpander.expand(
                     model.roots,
                     model.shapes.map { it.productDefinition },
-                    model.placements,
+                    // sketch products are not drawn in the preview (ADR-0144): their placements are not an error here
+                    model.placements.filter { p ->
+                        model.sketches.none { it.productDefinition === p.usage.relatedProductDefinition }
+                    },
                 )
             } catch (e: ShapeExportException) {
                 return notice(e.message ?: "invalid assembly placement", RenderFallbackReasons.PLACEMENT_INVALID)

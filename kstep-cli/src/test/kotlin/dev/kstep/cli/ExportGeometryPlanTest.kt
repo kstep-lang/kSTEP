@@ -102,3 +102,42 @@ class ExportGeometryPlanSketchTest :
             planExportGeometry(0, false, unavailable) shouldBe ExportGeometryPlan.StructureOnly()
         }
     })
+
+class ExportGeometryPlanPlacedSketchTest :
+    StringSpec({
+        "placements that target a sketch are applied (no ignored note) when there are no shapes" {
+            val plan =
+                planExportGeometry(
+                    0,
+                    false,
+                    unavailable,
+                    placementCount = 2,
+                    instanceColourCount = 1,
+                    sketchCount = 1,
+                    placedSketchCount = 1,
+                ).shouldBeInstanceOf<ExportGeometryPlan.MergeSketch>()
+            plan.placeSketches shouldBe true
+            plan.ignoredPlacementsNote shouldBe null
+        }
+
+        "without a placed sketch the legacy ignored note stays and nothing is applied" {
+            val plan =
+                planExportGeometry(0, false, unavailable, placementCount = 1, sketchCount = 1, placedSketchCount = 0)
+                    .shouldBeInstanceOf<ExportGeometryPlan.MergeSketch>()
+            plan.placeSketches shouldBe false
+            plan.ignoredPlacementsNote shouldBe "1 placement(s) ignored: the script registers no shape(...)"
+        }
+
+        "a placed sketch next to shapes without OCCT keeps the legacy branch (shapes are skipped)" {
+            val plan =
+                planExportGeometry(1, false, unavailable, placementCount = 1, sketchCount = 1, placedSketchCount = 1)
+                    .shouldBeInstanceOf<ExportGeometryPlan.MergeSketch>()
+            plan.placeSketches shouldBe false
+            plan.ignoredPlacementsNote shouldBe "1 placement(s) ignored: no geometry was merged (OCCT unavailable)"
+        }
+
+        "a placed sketch next to shapes merges everything when OCCT is available" {
+            planExportGeometry(1, false, available, sketchCount = 1, placedSketchCount = 1) shouldBe
+                ExportGeometryPlan.Merge
+        }
+    })

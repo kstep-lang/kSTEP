@@ -46,6 +46,11 @@ internal sealed interface ExportGeometryPlan {
         val unmergedShapesReason: String? = null,
         /** Non-null when `place(...)` calls or instance colours were made but have no effect (no geometric child). */
         val ignoredPlacementsNote: String? = null,
+        /**
+         * True when at least one placement or instance colour targets a sketch product and the sketches are written
+         * without shapes: placements and colours are then applied and validated fail closed (ADR-0144, D8).
+         */
+        val placeSketches: Boolean = false,
     ) : ExportGeometryPlan
 
     /** Fail closed (exit 1, nothing written). */
@@ -64,13 +69,20 @@ internal fun planExportGeometry(
     instanceColourCount: Int = 0,
     sketchCount: Int = 0,
     rootCount: Int = 0,
+    placedSketchCount: Int = 0,
 ): ExportGeometryPlan =
     when {
         // sketches only: pure Kotlin, no OCCT, with or without roots (ADR-0132); placements/colours have no geometric child
+        // ... unless one of them targets a sketch product (ADR-0144): then they are applied and validated
         sketchCount > 0 && shapeCount == 0 ->
             ExportGeometryPlan.MergeSketch(
                 ignoredPlacementsNote =
-                    ignoredNote(placementCount, instanceColourCount, "the script registers no shape(...)"),
+                    if (placedSketchCount > 0) {
+                        null
+                    } else {
+                        ignoredNote(placementCount, instanceColourCount, "the script registers no shape(...)")
+                    },
+                placeSketches = placedSketchCount > 0,
             )
         sketchCount > 0 && occt is OcctAvailability.Available -> ExportGeometryPlan.Merge
         sketchCount > 0 && requireGeometry -> geometryUnavailable(occt)
@@ -218,11 +230,28 @@ internal fun mergeGeometry(model: KStepModel): Result<String> =
     }
 
 /** Writes the model's sketches and product structure as wireframe STEP text; fail closed like [mergeGeometry] (ADR-0132). */
-internal fun mergeSketch(model: KStepModel): Result<String> =
+internal fun mergeSketch(
+    model: KStepModel,
+    placeSketches: Boolean = false,
+): Result<String> =
     try {
-        Result.success(Ap242SketchExporter.export(model.header, model.roots, model.sketches))
+        Result.success(
+            if (placeSketches) {
+                Ap242SketchExporter.export(
+                    model.header,
+                    model.roots,
+                    model.sketches,
+                    model.placements,
+                    model.usageStyles,
+                )
+            } else {
+                Ap242SketchExporter.export(model.header, model.roots, model.sketches)
+            },
+        )
     } catch (e: SketchExportException) {
         Result.failure(GeometryExportFailure(e.message ?: "sketch export failed (${e.kind})"))
+    } catch (e: ShapeExportException) {
+        Result.failure(GeometryExportFailure(e.message ?: "sketch placement failed"))
     } catch (e: Part21WriteException) {
         Result.failure(GeometryExportFailure(e.message ?: "Part 21 write failed"))
     } catch (e: Part21EncodingException) {

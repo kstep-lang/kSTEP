@@ -19,6 +19,7 @@ import dev.kstep.script.ScriptExportFormat
 import dev.kstep.script.ScriptExportNames
 import dev.kstep.script.ScriptExportTarget
 import dev.kstep.script.passedText
+import dev.kstep.shape.PlacedSketches
 import dev.kstep.shape.SketchDxfWriter
 import dev.kstep.shape.SketchExportException
 import dev.kstep.shape.SketchSvgWriter
@@ -179,6 +180,7 @@ internal fun produceStepText(
             model.usageStyles.size,
             model.sketches.size,
             model.roots.size,
+            PlacedSketches.count(model.sketches, model.placements, model.usageStyles),
         )
     return when (plan) {
         is ExportGeometryPlan.Fail -> StepProduction.Failed(plan.errorKind, plan.code, plan.message, null)
@@ -210,7 +212,7 @@ internal fun produceStepText(
             }
         }
         is ExportGeometryPlan.MergeSketch -> {
-            val merged = mergeSketch(model)
+            val merged = mergeSketch(model, plan.placeSketches)
             val text = merged.getOrNull()
             if (text == null) {
                 StepProduction.Failed(
@@ -235,6 +237,8 @@ internal fun produceStepText(
                         shapeCount = shapeCount,
                         occt = occt,
                         unmergedReason = plan.unmergedShapesReason,
+                        placementCount = if (plan.placeSketches) placementCount else 0,
+                        usageCount = if (plan.placeSketches) countPlacedUsages(text) else 0,
                         curveCount = model.sketches.sumOf { it.curves.size },
                         sketchCount = model.sketches.size,
                         sketches = sketchSummaries(model),

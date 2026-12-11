@@ -1,4 +1,4 @@
-// export-sketch-placed-fails.kstep.kts -- a sketch product under an assembly usage cannot be placed (ADR-0132); fails closed. Needs OCCT for the box.
+// export-sketch-placed-only.kstep.kts -- a placed and coloured sketch product without any shape: pure Kotlin, no OCCT (ADR-0144).
 val appCtx = applicationContext { application = "configuration control" }.getOrThrow()
 val prodCtx = productContext { name = "engineering"; frameOfReference = appCtx; disciplineType = "mechanical" }.getOrThrow()
 val defCtx = productDefinitionContext { name = "engineering"; frameOfReference = appCtx; lifeCycleStage = "design" }.getOrThrow()
@@ -13,12 +13,10 @@ val lineA = SketchCurve.Line(ProfilePoint(0.0, 0.0), ProfilePoint(30.0, 40.0))
 val circleB = SketchCurve.Circle(ProfilePoint(10.0, 10.0), 5.0)
 val asm = part("ASM")
 val sk = part("SK-A")
-val box = part("BOX-001")
 val nSketch = usage("NAUO-SK", asm, sk)
-val nBox = usage("NAUO-BOX", asm, box)
-stepFile(fileName = "never-written.step") {
-    roots(nSketch, nBox)
-    shape(box, OcctKernel.makeBox(10.0, 20.0, 30.0))
-    sketchShape(SketchAssignment(sk, listOf(lineA)))
+stepFile(fileName = "placed-only.step") {
+    root(nSketch)
+    sketchShape(SketchAssignment(sk, listOf(lineA, circleB)))
     place(nSketch, translation = vec(5.0, 0.0, 0.0))
+    styleInstance(nSketch, StepColours.RED)
 }

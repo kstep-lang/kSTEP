@@ -233,9 +233,8 @@ stepFile(fileName = "plate.step") {
 }
 ----
 
-The file holds the solid and both sketches as three products; the sketch products come after the script's roots. Sketch products
-are leaf products: they are not placed (`place(...)` or an instance colour on a usage whose child is a sketch fails closed) and
-carry no instance colour. Without `shape(...)` a sketch needs no OCCT, so `--require-geometry` is satisfied; with `shape(...)` and
+The file holds the solid and both sketches as three products; the sketch products come after the script's roots. A sketch product
+is not placed unless the script asks for it (see "Placing sketches" below). Without `shape(...)` a sketch needs no OCCT, so `--require-geometry` is satisfied; with `shape(...)` and
 no OCCT the sketches are still written, the shapes are skipped with a warning on stderr (JSON: `reason` is set), and with
 `--require-geometry` nothing is written. `--output json` reports `sketchCount` when there are several sketches or a sketch next
 to shapes, and `curveCount` is the total over all sketches. A single sketch alone is written exactly as before.
@@ -255,7 +254,42 @@ not part of GLB. Export STEP to keep them."
 Failures exit with status 1 and write nothing (`geometry_export_failed`, `KSTEP-S-008`): one product definition used by two
 sketches or by a sketch and a shape, more than 10 000 curves in one sketch, 256 sketches or 50 000 curves in total, and numbers
 the exporter refuses (empty sketch, non-finite value, magnitude above 1e7; with several sketches the message starts with
-`sketch N:`). Open: placing sketch products, sketches in the 3D preview, dragging sketch points in kSTEP Desktop.
+`sketch N:`). Open: sketches in the 3D preview, dragging sketch points in kSTEP Desktop.
+
+== Placing sketches (ADR-0144)
+
+A sketch product can be a component of an assembly: `place(...)` and `styleInstance(...)` work on a usage whose child is the
+product definition of a sketch, with the same arguments as for a solid.
+
+[source,kotlin]
+----
+val frame = ...      // product definition of the assembly
+val outline = ...    // product definition of the sketch
+val use = nextAssemblyUsageOccurrence("outline-1") {
+    name = "outline-1"; relatingProductDefinition = frame; relatedProductDefinition = outline
+}.getOrThrow()
+
+stepFile(fileName = "frame.step") {
+    root(use)
+    sketchShape(outline, solvedOutline, "outline")
+    place(use, Vec3(0.0, 0.0, 12.0), Rotation.about(Vec3.X, 90.0))
+    styleInstance(use, StepColours.RED)
+}
+----
+
+Rules:
+
+* Opt-in. A sketch is placed only if a `place(...)` or `styleInstance(...)` names a usage whose child is that sketch's product.
+  Without that, the file is byte-identical to before ADR-0144.
+* One sketch product can sit under several usages (distinct instances, each with its own placement and colour). Placing the
+  same usage twice, or placing a usage whose child carries neither a shape nor a sketch, fails closed (`KSTEP-S-008`).
+* The colour must be opaque: a STEP curve style has no transparency, so an alpha below 1 fails with "instance colour of usage
+  '...' on a sketch product must be opaque". An invalid alpha stays `KSTEP-S-012`. The colour is drawn as a curve style
+  (0.1 mm wide) on every curve of that instance.
+* A colour on a sub-assembly colours the solids below it only; sketches below it stay uncoloured. Colour the sketch usage itself.
+* Sketch-only scripts stay lenient when no placement or colour targets a sketch: they are ignored with a note. Once one does,
+  all placements and colours of the script are validated.
+* DXF and SVG ignore placements (they draw the flat sketch plane), and the 3D preview does not show sketches.
 
 == DXF and SVG drawings (ADR-0136)
 
