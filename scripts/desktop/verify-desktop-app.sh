@@ -91,7 +91,7 @@ if [ "$MODE" = adhoc-hardened ] || [ "$MODE" = signed ] || [ "$MODE" = signed-no
   is_macho() { case "$(file -b -- "$1" 2>/dev/null || true)" in *Mach-O*) return 0 ;; *) return 1 ;; esac; }
   check_signed() { # <path> <label>
     local info
-    info="$(codesign -dv "$1" 2>&1)" || fail "no signature on $2"
+    info="$(codesign -dvv "$1" 2>&1)" || fail "no signature on $2"
     grep -qE '^CodeDirectory .*flags=0x[0-9a-f]+\(([a-z,]*,)?runtime(,[a-z,]*)?\)' <<<"$info" || fail "no Hardened Runtime flag on $2"
     if [ "$MODE" != adhoc-hardened ]; then
       grep -qxF "TeamIdentifier=$TEAM" <<<"$info" || fail "wrong or missing team on $2"
