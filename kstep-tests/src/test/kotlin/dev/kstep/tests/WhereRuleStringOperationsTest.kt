@@ -77,7 +77,7 @@ class WhereRuleStringOperationsTest :
             error("'a' + 1") shouldContain "STRING and INTEGER"
             error("1 + 'a'") shouldContain "INTEGER and STRING"
             error("'a' + TRUE", options = limited(100)) shouldContain "STRING"
-            error("'a' + SELF.l", mapOf("l" to intList(1))) shouldContain "STRING and an aggregate"
+            error("'a' + SELF.l", mapOf("l" to intList(1))) shouldContain "combines"
             error("'a' - 'b'") shouldContain "requires INTEGER or REAL"
             error("'a' * 2") shouldContain "requires INTEGER or REAL"
         }

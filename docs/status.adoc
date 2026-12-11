@@ -1082,7 +1082,7 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   for DERIVE or code generation). Exact, overflow-checked INTEGER arithmetic; division by zero, overflow, a non-finite REAL,
   an out-of-range index and `0 ** 0` are evaluation errors, never a verdict. Comparison fixes: exact INTEGER compare, `-0.0 = 0.0`,
   literal range checks. New `FunctionEvaluationLimits.maxAggregateSize`. No vendored rule uses it, so no verdict changes.
-  Not covered (see M1 below): aggregate literals, `INSERT`/`REMOVE`, set operators, `ARRAY` bounds, BAG/SET indexing (string `+`/substring: Welle M5).
+  Not covered (see M1 below): aggregate literals, `INSERT`/`REMOVE`, set operators (Welle M6), `ARRAY` bounds, BAG/SET indexing (string `+`/substring: Welle M5).
 * Welle M1 (ADR-0141, unreleased): aggregate literals `[a, b : n]` and the built-in `INSERT`/`REMOVE` on LIST variables in WHERE rules and
   function bodies, behind `allowArithmetic`. A literal is a LIST that adopts the kind of its typed boundary (SET: duplicates are an error),
   repetition and size are bounded by `maxAggregateSize` and the step budget, `INSERT`/`REMOVE` are copy-on-write and charge `1 + size` steps.
@@ -1140,4 +1140,12 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   `LENGTH(s)` in WHERE rules and function bodies, behind `allowArithmetic`. Out-of-range, empty-string and empty/reversed-range access are
   evaluation errors, never a verdict (to be confirmed against ISO 10303-11). New `FunctionEvaluationLimits.maxStringLength` (UTF-16 units,
   checked before allocating); string work charges `1 + length / 256` steps. No vendored rule uses it, so no verdict changes. Not covered:
-  `BLENGTH`, binary and encoded string literals, `||`, set operators, `ARRAY` bounds, BAG/SET indexing, sublists.
+  `BLENGTH`, binary and encoded string literals, `||`, `ARRAY` bounds, BAG/SET indexing, sublists (set operators: Welle M6).
+* Welle M6 (ADR-0146, unreleased; EXPRESS aggregate operators): `+` (union/append), `-` (difference), `*` (intersection) on BAG/SET
+  (LIST only for `+` with a LIST), `<=`/`>=` as subset/superset, `e IN aggregate`, `HIINDEX`/`LOINDEX` and `SIZEOF(a * b)` in WHERE rules and
+  function bodies, behind `allowArithmetic`. A literal adopts the kind of the other operand; element equality promotes INTEGER and REAL and is
+  hashed (O(n+m)); `?` operands/elements, nested aggregates, LIST misuse and aggregates of entity instances are evaluation errors. The steps
+  `1 + n + m` are charged before any work, the result size is checked against `maxAggregateSize`. The equality of `Comparison` is unchanged (the
+  flag lives in the class body), so DERIVE and the vendored-rule regression test are unaffected. No vendored rule uses it, so no verdict
+  changes. Not covered: aggregates of instances (`x IN USEDIN(...)`), aggregate `=`/`<>`, `HIBOUND`/`LOBOUND`, `ARRAY`, `QUERY` over computed
+  aggregates, `SIZEOF` over a function call. To be confirmed against ISO 10303-11: result kinds of mixed BAG/SET operands.

@@ -3,6 +3,8 @@
 
 == Status
 
+Amended by ADR-0146 (aggregate operators `+ - *`, `<=`/`>=`, `IN`, `HIINDEX`/`LOINDEX`).
+
 Accepted, implemented (kSTEP wave M1, unreleased). Amends ADR-0127, ADR-0128 and ADR-0131, whose "no aggregate
 literals, no `INSERT`/`REMOVE`" limitation is lifted behind the existing `allowArithmetic` opt-in.
 

@@ -1,0 +1,106 @@
+= ADR-0146: EXPRESS aggregate operators `+ - *`, `<=`/`>=`, `IN`, `HIINDEX`/`LOINDEX` in WHERE rules and the user-`FUNCTION` interpreter
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave M6, unreleased). Amends ADR-0131, ADR-0141 and ADR-0145, whose "set operators on
+aggregates" limitation is lifted behind the existing `allowArithmetic` opt-in.
+
+== Context
+
+After ADR-0131 `aggregate + x` failed with "aggregate union/difference/intersection is not supported", `<=`/`>=` on
+aggregates with "use SIZEOF()", `IN` was refused by the builder and `HIINDEX`/`LOINDEX` fell into the general "function
+call" refusal. ISO 10303-11 section 12.6 defines these operators on BAG, SET and LIST.
+
+== Decision
+
+. *Gate.* Everything is built only with `BuildOptions.allowArithmetic`. DERIVE initializers and code generation never
+  set it and keep refusing: `Membership` and `AggregateIndexBound` are listed in `ARITHMETIC_UNSUPPORTED` next to
+  `Substring`/`StringLength`.
+. *D1: `<=`/`>=` without changing the equality of `Comparison`.* `Comparison` keeps its three constructor properties and
+  gains `internal var aggregateLimits` in the class body, which a data class leaves out of `equals`/`hashCode`/`toString`.
+  The builder sets it (`withAggregateOperators`) only with `allowArithmetic`. `VendoredRuleArithmeticRegressionTest`
+  compares ASTs built with and without `allowArithmetic` by data-class equality (also DERIVE texts such as
+  `weight >= count`), so a new node type or a new constructor parameter would break it; a run-time switch in the evaluation
+  trace was rejected because `DerivedAttributeEvaluator` runs on real value bags that can contain aggregates, which would
+  open DERIVE. `copy()` drops the property on purpose (no `copy` call in main).
+. *D2: `+ - *` keep the node `Arithmetic`.* The evaluator dispatches at run time: if an operand is an aggregate the call
+  goes to `ExpressAggregates.binary`, otherwise STRING `+` (ADR-0145) or numeric arithmetic, byte-identical to before.
+  `/ DIV MOD **` with an aggregate fail with "is not defined for aggregates".
+. *D3: new sealed subtypes* `Membership(element, aggregate, limits)`, `AggregateIndexBound(function, operand)` and the enum
+  `IndexBoundFunction { HIINDEX, LOINDEX }`.
+. *D4: `ExpressAggregates`* (internal, stateless, hash structures per call) holds all semantics.
+
+=== Result kinds (L = LIST, B = BAG, S = SET, e = a single element)
+
+[cols="1,3"]
+|===
+| Expression | Result
+
+| `L+L` | L, left then right
+| `L+e`, `e+L` | L, appended / prepended
+| `B+B`, `B+S` | B, all left then all right elements
+| `B+e`, `e+B` | B, one occurrence added (`e+B`: first)
+| `S+S`, `S+B` | S, left, then right elements not yet present
+| `S+e`, `e+S` | S, `e` only if not yet present
+| `B-B`, `B-S` | B, every right element removes one occurrence
+| `B-e` | B, one occurrence removed
+| `S-S`, `S-B`, `S-e` | S, all matching elements removed
+| `B*B` | B, minimal multiplicity, order of the left operand
+| `B*S`, `S*B`, `S*S` | S
+| `A <= B`, `A >= B` | TRUE iff for every element `count_A <= count_B` (`>=`: sides swapped); in a SET each element counts once
+|===
+
+Always refused with a `WhereRuleEvaluationException` (never a verdict): LIST together with BAG/SET in `+`; LIST in `-`,
+`*`, `<=`, `>=`; `e - aggregate`; `*` with an element; `<`, `>`, `=`, `<>` on aggregates (precise message); aggregates of
+entity instances (`USEDIN`, `INVERSE`: instance equality is not modelled); nested aggregates; an `Unset` operand or
+element; elements of different sorts (STRING / numeric / BOOLEAN); a SET operand with duplicates (fail closed).
+
+=== Literals (ADR-0141)
+
+A literal takes the kind of the other aggregate operand; becoming a SET with duplicates is an error. Two literals
+concatenate under `+` and stay a literal (so they can still adopt a kind at a typed boundary); under `- * <= >=` and for
+`literal - e` the kind cannot be determined and the call is refused ("assign one to a typed LOCAL").
+
+=== Element equality
+
+Follows `=` of values: INTEGER against INTEGER exact, INTEGER against REAL by promotion (`1 = 1.0`), `-0.0 = 0.0`.
+Equality is hashed through a canonical key (Long, or Double when INTEGER and REAL are mixed; a mixed INTEGER beyond 2^53
+is refused because promotion through Double is not transitive there), so every operator is O(n+m). The result order is
+deterministic (first occurrence; in a SET the left value wins). *Deviation to note:* ADR-0141 compares SET elements
+exactly (`1` and `1.0` differ) when a literal adopts SET; the new operators use promotion equality. ADR-0141 is not changed.
+
+=== `IN`, `HIINDEX`, `LOINDEX`, `SIZEOF`
+
+* `e IN agg`: `agg` is any value aggregate (also a LIST or a literal); an empty aggregate gives FALSE; `e` must be a
+  primitive of the right sort. Without `allowArithmetic` it stays "unsupported: IN".
+* `HIINDEX(agg)` is the number of elements, `LOINDEX(agg)` is 1, for LIST, BAG and SET (also instance aggregates, where
+  they only count). Anything else is an error.
+* `HIBOUND`/`LOBOUND` need the declared bounds of the aggregate type, which values do not carry: refused with that reason.
+* `SIZEOF` accepts an `Arithmetic` `+ - *` operand (for example `SIZEOF(SELF.a * SELF.b) = 0`).
+* BAG/SET indexing stays refused (no element order); ARRAY is not modelled.
+
+=== Limits and cost
+
+The steps `1 + n + m` (`IN`: `1 + n`) are charged before any sort check, hashing or allocation. The exact result size of
+LIST/BAG concatenation is checked in Long arithmetic against `maxAggregateSize` before allocating; a SET union is checked
+while it is built; difference and intersection are checked on the result. With `maxSteps` and `maxAggregateSize` both at
+most 1 000 000, repeated unions in a loop use neither unbounded time nor unbounded memory. Messages that show values go
+through `clipForMessage`.
+
+== To be confirmed against the ISO text
+
+The ISO 10303-11 text is not in the repository. To be confirmed: `S+B` is a SET and `B+S` a BAG (the left operand decides);
+`B*S` is a SET; `B-S` and `B-e` remove one occurrence per right element; the order of `e+S` and `e+B` (element first).
+ISO yields UNKNOWN or `?` for `?` operands and `?` elements; kSTEP throws instead, as everywhere else.
+
+== Consequences
+
+* No vendored rule uses it (`IN` appears in none of ap242-v1, the AP242 subset and the DERIVE fixture): no verdict changes.
+* Deliberately changed test: `aggregate + 1` in `WhereRuleArithmeticEvaluationTest` is now evaluated (it was an error).
+* Source note: `WhereRuleExpression` is sealed; an exhaustive `when` needs `Membership` and `AggregateIndexBound`. The
+  equality of `Comparison` is unchanged and no constructor parameter was added.
+* Behaviour change: `SIZEOF(a * b)` and `aggregate + x` are evaluated instead of refused; with `allowArithmetic`, `x IN
+  TYPEOF(SELF)` now reports the `TYPEOF` reason instead of "IN".
+* Not covered: aggregates of instances (`x IN USEDIN(...)`), aggregate `=`/`<>`, `HIBOUND`/`LOBOUND`, `ARRAY`, `QUERY`
+  over computed aggregates, `SIZEOF` over a function call.

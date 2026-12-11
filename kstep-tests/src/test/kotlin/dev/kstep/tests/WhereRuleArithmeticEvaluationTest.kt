@@ -126,7 +126,11 @@ class WhereRuleArithmeticEvaluationTest :
                 WhereRuleValue.StringValue("ax")
             error("SELF.s + 1", attrs("s" to WhereRuleValue.StringValue("a"))) shouldContain "STRING and INTEGER"
             error("SELF.b + 1", attrs("b" to WhereRuleValue.BooleanValue(true))) shouldContain "INTEGER or REAL"
-            error("SELF.xs + 1", attrs("xs" to intList(1, 2))) shouldContain "aggregate"
+            value("SELF.xs + 1", attrs("xs" to intList(1, 2))).let {
+                (it as WhereRuleValue.ValueAggregate).elements shouldBe
+                    listOf(int(1), int(2), int(1))
+            }
+            error("SELF.xs / 1", attrs("xs" to intList(1, 2))) shouldContain "aggregate"
             error("-SELF.s", attrs("s" to WhereRuleValue.StringValue("a"))) shouldContain "INTEGER or REAL"
         }
 

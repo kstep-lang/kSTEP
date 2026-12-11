@@ -299,15 +299,9 @@ internal object ExpressArithmetic {
         value: WhereRuleValue,
     ) {
         if (value is WhereRuleValue.IntegerValue || value is WhereRuleValue.RealValue) return
-        val symbol = symbol(op)
-        val hint =
-            when {
-                value is WhereRuleValue.ValueAggregate || value is WhereRuleValue.InstanceAggregate ->
-                    ": aggregate union/difference/intersection is not supported"
-                else -> ""
-            }
+        // Aggregates never get here: the evaluator routes them to ExpressAggregates (ADR-0146).
         throw WhereRuleEvaluationException(
-            "'$symbol' requires INTEGER or REAL operands but got ${describe(value)}$hint",
+            "'${symbol(op)}' requires INTEGER or REAL operands but got ${describe(value)}",
         )
     }
 

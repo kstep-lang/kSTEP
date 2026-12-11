@@ -341,6 +341,8 @@ internal object DerivedAttributeCodeGen {
             is WhereRuleExpression.Index,
             is WhereRuleExpression.Substring,
             is WhereRuleExpression.StringLength,
+            is WhereRuleExpression.Membership,
+            is WhereRuleExpression.AggregateIndexBound,
             is WhereRuleExpression.AggregateLiteral,
             -> throw DeriveUnsupported(ARITHMETIC_UNSUPPORTED)
         }
@@ -648,6 +650,8 @@ internal object DerivedAttributeCodeGen {
                 is WhereRuleExpression.Index,
                 is WhereRuleExpression.Substring,
                 is WhereRuleExpression.StringLength,
+                is WhereRuleExpression.Membership,
+                is WhereRuleExpression.AggregateIndexBound,
                 is WhereRuleExpression.AggregateLiteral,
                 -> unsupported(ARITHMETIC_UNSUPPORTED)
                 is WhereRuleExpression.QualifiedChain ->

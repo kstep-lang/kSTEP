@@ -8,7 +8,7 @@ package dev.kstep.express.validation
  * instance-graph form `SIZEOF(USEDIN(SELF, '<role>'))` (ADR-0022) — plus, behind their own opt-in
  * options, multi-hop `SELF\a.x\b.y` chains and the fixed AP242 schema-function intrinsics (ADR-0023). This is deliberately not a
  * general EXPRESS expression AST: constructs outside this subset (other built-in functions,
- * aggregate/set operations, ...) never reach this type — `QUERY` only with the opt-in
+ * other aggregate operations, ...) never reach this type — `QUERY` only with the opt-in
  * [WhereRuleExpressionBuilder.BuildOptions.allowQuery] (ADR-0126), calls of user-declared schema
  * `FUNCTION`s only with [WhereRuleExpressionBuilder.BuildOptions.functions] (ADR-0127) —
  * [WhereRuleExpressionBuilder] throws [UnsupportedWhereExpressionException] for them instead of
@@ -19,7 +19,20 @@ sealed interface WhereRuleExpression {
         val operator: ComparisonOperator,
         val left: WhereRuleExpression,
         val right: WhereRuleExpression,
-    ) : WhereRuleExpression
+    ) : WhereRuleExpression {
+        /**
+         * ADR-0146: non-null only when built with allowArithmetic; enables `<=`/`>=` as BAG/SET subset/superset.
+         * Deliberately outside the primary constructor: equality, hashCode and toString stay identical with and
+         * without allowArithmetic (VendoredRuleArithmeticRegressionTest, DERIVE `weight >= count`), and DERIVE
+         * (which never builds with allowArithmetic) keeps rejecting aggregate comparisons. `copy()` drops it on
+         * purpose.
+         */
+        internal var aggregateLimits: FunctionEvaluationLimits? = null
+            private set
+
+        internal fun withAggregateOperators(limits: FunctionEvaluationLimits): Comparison =
+            Comparison(operator, left, right).also { it.aggregateLimits = limits }
+    }
 
     data class And(
         val left: WhereRuleExpression,
@@ -211,6 +224,19 @@ sealed interface WhereRuleExpression {
         val repetition: WhereRuleExpression?,
     )
 
+    /** `element IN aggregate` (ADR-0146); only with allowArithmetic. */
+    data class Membership(
+        val element: WhereRuleExpression,
+        val aggregate: WhereRuleExpression,
+        val limits: FunctionEvaluationLimits = FunctionEvaluationLimits(),
+    ) : WhereRuleExpression
+
+    /** `HIINDEX(agg)` / `LOINDEX(agg)` (ADR-0146): number of elements / 1 for LIST, BAG, SET; only with allowArithmetic. */
+    data class AggregateIndexBound(
+        val function: IndexBoundFunction,
+        val operand: WhereRuleExpression,
+    ) : WhereRuleExpression
+
     data class StringLiteral(
         val value: String,
     ) : WhereRuleExpression
@@ -232,6 +258,11 @@ enum class ArithmeticOperator {
     INTEGER_DIVIDE,
     MODULO,
     POWER,
+}
+
+enum class IndexBoundFunction {
+    HIINDEX,
+    LOINDEX,
 }
 
 enum class ComparisonOperator {
@@ -282,6 +313,10 @@ private fun WhereRuleExpression.requiresInstanceGraph(depth: Int): Boolean {
                 from.requiresInstanceGraph(depth + 1) ||
                 to.requiresInstanceGraph(depth + 1)
         is WhereRuleExpression.StringLength -> operand.requiresInstanceGraph(depth + 1)
+        is WhereRuleExpression.Membership ->
+            element.requiresInstanceGraph(depth + 1) ||
+                aggregate.requiresInstanceGraph(depth + 1)
+        is WhereRuleExpression.AggregateIndexBound -> operand.requiresInstanceGraph(depth + 1)
         is WhereRuleExpression.AggregateLiteral ->
             elements.any {
                 it.value.requiresInstanceGraph(depth + 1) || it.repetition?.requiresInstanceGraph(depth + 1) == true

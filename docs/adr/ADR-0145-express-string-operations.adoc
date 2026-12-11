@@ -3,6 +3,8 @@
 
 == Status
 
+Amended by ADR-0146 (aggregate operators `+ - *`, `<=`/`>=`, `IN`, `HIINDEX`/`LOINDEX`).
+
 Accepted, implemented (kSTEP wave M5, unreleased). Amends ADR-0131 and ADR-0141, whose "no string concatenation and
 substring" limitation is lifted behind the existing `allowArithmetic` opt-in.
 
@@ -53,4 +55,4 @@ in ADR-0131.
   `StringLength`; `Arithmetic` and `Index` gained a trailing `limits` parameter and `FunctionEvaluationLimits` a trailing
   parameter (`copy`/`componentN` change).
 * Not covered: `BLENGTH`, binary literals (`%0101`) and encoded string literals (`"0000..."`) (unchanged refusals), `||`,
-  set operators, `ARRAY` bounds, BAG/SET indexing, sublists.
+  set operators (now done, ADR-0146), `ARRAY` bounds, BAG/SET indexing, sublists.

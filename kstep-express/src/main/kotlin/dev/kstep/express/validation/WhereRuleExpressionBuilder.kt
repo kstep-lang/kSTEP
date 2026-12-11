@@ -100,6 +100,8 @@ object WhereRuleExpressionBuilder {
 
     private const val MAX_LISTED_FUNCTIONS = 10
     private const val MAX_LITERAL_ELEMENTS = 1_000
+    private val AGGREGATE_ARITHMETIC =
+        setOf(ArithmeticOperator.ADD, ArithmeticOperator.SUBTRACT, ArithmeticOperator.MULTIPLY)
 
     private fun unsupported2(message: String): Nothing = throw UnsupportedWhereExpressionException(message)
 
@@ -137,14 +139,24 @@ object WhereRuleExpressionBuilder {
             if (relOpExtended == null) {
                 return buildSimpleExpression(simpleExpressions[0], depth + 1)
             }
-            if (relOpExtended.IN() != null) unsupported("IN")
+            if (relOpExtended.IN() != null) {
+                if (!options.allowArithmetic) unsupported("IN")
+                val element = buildSimpleExpression(simpleExpressions[0], depth + 1)
+                val aggregate = buildSimpleExpression(simpleExpressions[1], depth + 1)
+                return WhereRuleExpression.Membership(element, aggregate, evaluationLimits())
+            }
             if (relOpExtended.LIKE() != null) unsupported("LIKE")
             val relOp = relOpExtended.relOp() ?: unsupported(relOpExtended.text)
             val operator = mapRelOp(relOp)
             val left = buildSimpleExpression(simpleExpressions[0], depth + 1)
             val right = buildSimpleExpression(simpleExpressions[1], depth + 1)
-            return WhereRuleExpression.Comparison(operator, left, right)
+            val comparison = WhereRuleExpression.Comparison(operator, left, right)
+            // ADR-0146: `<=`/`>=` on aggregates only where arithmetic is allowed; equality of the node is unchanged.
+            return if (options.allowArithmetic) comparison.withAggregateOperators(evaluationLimits()) else comparison
         }
+
+        private fun evaluationLimits(): FunctionEvaluationLimits =
+            options.functions?.limits ?: FunctionEvaluationLimits()
 
         // relOp's eight alternatives are all distinct anonymous-token spellings on a single-token
         // rule (never shared with another operator category the way AND/OR/XOR are), so matching
@@ -701,7 +713,11 @@ object WhereRuleExpressionBuilder {
                                     operand is WhereRuleExpression.SelfAttribute ||
                                         operand is WhereRuleExpression.QualifiedSelfAttribute ||
                                         operand is WhereRuleExpression.LocalRef ||
-                                        operand is WhereRuleExpression.AggregateLiteral
+                                        operand is WhereRuleExpression.AggregateLiteral ||
+                                        (
+                                            operand is WhereRuleExpression.Arithmetic &&
+                                                operand.operator in AGGREGATE_ARITHMETIC
+                                        )
                                 )
                         )
                 if (!allowed) {
@@ -710,12 +726,40 @@ object WhereRuleExpressionBuilder {
                             listOfNotNull(
                                 "USEDIN(SELF, '<role>')".takeIf { options.allowInstanceGraphFunctions },
                                 "QUERY(...)".takeIf { options.allowQuery },
-                                "an aggregate attribute or LOCAL".takeIf { options.allowArithmetic },
+                                "an aggregate attribute, LOCAL or `+`/`-`/`*` expression".takeIf {
+                                    options.allowArithmetic
+                                },
                             ).joinToString(" or ") +
                             " ('${ctx.text}')",
                     )
                 }
                 return WhereRuleExpression.SizeOf(operand)
+            }
+            if (options.allowArithmetic && builtIn != null && params.size == 1) {
+                val bound =
+                    when {
+                        builtIn.HIINDEX() != null -> IndexBoundFunction.HIINDEX
+                        builtIn.LOINDEX() != null -> IndexBoundFunction.LOINDEX
+                        else -> null
+                    }
+                if (bound != null) {
+                    return WhereRuleExpression.AggregateIndexBound(
+                        bound,
+                        buildExpression(
+                            params[0].expression(),
+                            depth + 1,
+                        ),
+                    )
+                }
+            }
+            if (options.allowArithmetic &&
+                builtIn != null &&
+                (builtIn.HIBOUND() != null || builtIn.LOBOUND() != null)
+            ) {
+                unsupported2(
+                    "HIBOUND/LOBOUND need the declared bounds of the aggregate type, which values do not carry " +
+                        "(ADR-0146)",
+                )
             }
             if (options.allowArithmetic && builtIn != null && builtIn.LENGTH() != null && params.size == 1) {
                 return WhereRuleExpression.StringLength(

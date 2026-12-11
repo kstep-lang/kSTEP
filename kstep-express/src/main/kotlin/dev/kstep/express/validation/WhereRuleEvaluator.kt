@@ -110,7 +110,16 @@ object WhereRuleEvaluator {
             is WhereRuleExpression.Comparison -> {
                 val left = sub(expression.left)
                 val right = sub(expression.right)
-                WhereRuleValue.BooleanValue(evaluateComparison(expression.operator, left, right))
+                val aggregateLimits = expression.aggregateLimits
+                if (aggregateLimits != null && (isAggregate(left) || isAggregate(right))) {
+                    WhereRuleValue.BooleanValue(
+                        evaluateAggregateComparison(expression.operator, left, right) {
+                            chargeSteps(trace, aggregateLimits, it)
+                        },
+                    )
+                } else {
+                    WhereRuleValue.BooleanValue(evaluateComparison(expression.operator, left, right))
+                }
             }
             is WhereRuleExpression.And -> {
                 val left =
@@ -166,7 +175,11 @@ object WhereRuleEvaluator {
             is WhereRuleExpression.Arithmetic -> {
                 val left = sub(expression.left)
                 val right = sub(expression.right)
-                if (expression.operator == ArithmeticOperator.ADD &&
+                if (isAggregate(left) || isAggregate(right)) {
+                    ExpressAggregates.binary(expression.operator, left, right, expression.limits) {
+                        chargeSteps(trace, expression.limits, it)
+                    }
+                } else if (expression.operator == ArithmeticOperator.ADD &&
                     (left is WhereRuleValue.StringValue || right is WhereRuleValue.StringValue)
                 ) {
                     ExpressArithmetic.addStrings(left, right, expression.limits) {
@@ -194,6 +207,15 @@ object WhereRuleEvaluator {
             }
             is WhereRuleExpression.StringLength ->
                 ExpressArithmetic.length(sub(expression.operand)) { chargeSteps(trace, expression.limits, it) }
+            is WhereRuleExpression.Membership -> {
+                val element = sub(expression.element)
+                val aggregate = sub(expression.aggregate)
+                WhereRuleValue.BooleanValue(
+                    ExpressAggregates.membership(element, aggregate) { chargeSteps(trace, expression.limits, it) },
+                )
+            }
+            is WhereRuleExpression.AggregateIndexBound ->
+                ExpressAggregates.indexBound(expression.function, sub(expression.operand))
             is WhereRuleExpression.AggregateLiteral -> evaluateAggregateLiteral(expression, sub, trace)
             is WhereRuleExpression.Query -> evaluateQuery(expression, attributeValues, trace, depth, bindings, frame)
             is WhereRuleExpression.VariableRef -> lookupVariable(expression.name, bindings)
@@ -559,13 +581,41 @@ object WhereRuleEvaluator {
                 )
         }
 
+    // `<=`/`>=` are subset/superset of BAG/SET values; every other comparison of aggregates is refused (ADR-0146).
+    private fun evaluateAggregateComparison(
+        operator: ComparisonOperator,
+        left: WhereRuleValue,
+        right: WhereRuleValue,
+        charge: (Long) -> Unit,
+    ): Boolean =
+        when (operator) {
+            ComparisonOperator.LESS_THAN_OR_EQUAL,
+            ComparisonOperator.GREATER_THAN_OR_EQUAL,
+            -> ExpressAggregates.subset(operator, left, right, charge)
+            else ->
+                throw WhereRuleEvaluationException(
+                    "'${operatorSymbol(operator)}' is not defined for aggregates; '<=' and '>=' test " +
+                        "subset/superset on BAG/SET; aggregate '=' and '<>' are not supported (ADR-0146); " +
+                        "use SIZEOF() to compare sizes",
+                )
+        }
+
+    private fun operatorSymbol(operator: ComparisonOperator): String =
+        when (operator) {
+            ComparisonOperator.LESS_THAN -> "<"
+            ComparisonOperator.LESS_THAN_OR_EQUAL -> "<="
+            ComparisonOperator.GREATER_THAN -> ">"
+            ComparisonOperator.GREATER_THAN_OR_EQUAL -> ">="
+            ComparisonOperator.EQUAL -> "="
+            ComparisonOperator.NOT_EQUAL -> "<>"
+        }
+
     private fun compareNumeric(
         a: Double,
         b: Double,
     ): Int = if (a == b) 0 else a.compareTo(b)
 
-    private fun isAggregate(value: WhereRuleValue): Boolean =
-        value is WhereRuleValue.InstanceAggregate || value is WhereRuleValue.ValueAggregate
+    private fun isAggregate(value: WhereRuleValue): Boolean = ExpressAggregates.isAggregate(value)
 
     private fun isNumeric(value: WhereRuleValue): Boolean =
         value is WhereRuleValue.IntegerValue || value is WhereRuleValue.RealValue
