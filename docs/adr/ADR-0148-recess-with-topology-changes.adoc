@@ -1,0 +1,71 @@
+= ADR-0148: Recess that consumes blind pockets below a planar face
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave M8, unreleased). Amends ADR-0112 (rule R3, "topology is kept") and ADR-0140 (Q5).
+
+== Context
+
+`recess` (ADR-0112) moves a face inward with `BRepOffset_MakeOffset` and refuses everything that would change the
+topology. A face with a blind pocket opening in it is the common case: ADR-0112 spike RC4 (box 40 x 30 x 20, pocket
+10 x 10 x 5, depth 5 or 6) shows OCCT gives the right volume (18000 and 16800) while faces vanish; the pocket is
+consumed, no stump remains. The reach rule `g5bRecessReach` refused it because the pocket floor touches the volume
+below the face. RC6 (a step crossed) returns a valid but wrong body and RC11 (cavity) returns garbage; both stay refused.
+
+== Decision
+
+. *Entry.* Only a planar selection for which `g5bRecessReach` reports a violation, and only if every face it names
+  belongs to a pocket component the depth consumes completely. All other inputs run the old code with the old messages,
+  so everything that worked before is unchanged.
+. *Components.* For every inner wire of a selected face the faces reachable without crossing that face form a component.
+  Classification by the extent along the face normal: consumed (all faces above the depth by more than the margin),
+  coincident (deepest face within the margin of the depth, refused with a message containing "reaches through" and
+  "ADR-0148"), boss (nothing below the face; refused together with a consumed pocket, because the cut leaves a column whose walls split into two coplanar faces), other (deeper, crossing or mixed, old behaviour). The margin is
+  `max(1e-3, 1e-3 * diagonal)`, as in ADR-0112 R2; it is coarse, so very small pockets may not count as consumed.
+. *Side walls.* The faces next to the outer wire and the retained inner wires must be planes containing the recess
+  direction or cylinders along it; otherwise the result of the cut and the offset semantics differ ("needs side walls
+  parallel to the recess direction"). Two selected faces sharing a vertex are refused.
+. *Construction.* The tool is the prism (depth along the inward normal) of the face with its consumed inner wires
+  removed (`EmptyCopied` plus the outer and the retained wires, so the edges keep their identity). The result is the
+  `BRepAlgoAPI_Cut` (non-destructive, not parallel, no fuzzy value).
+. *Checks.* One solid and one shell (a split body is refused), validity, bounds, `removed = Common(body, tools)`,
+  `removed <= area * depth`, nothing added, nothing left in the tools, and a cross-check against the offset result by
+  symmetric difference when the offset gives a solid; if it gives none, the invariants decide.
+. *History* (ADR-0139 rules, one-to-one or LOST, never guessed). Edges: identity, `Modified`, and the image of the
+  prism copy of an edge. Faces: identity, `Modified`, and for a selected face the swept floor face. Consumed pocket
+  faces and edges are `IsDeleted` and so DELETED; `FeatureRebuilder` reports them as "deleted", not "lost".
+
+== Cases
+
+[cols="1,3,3"]
+|===
+| Case | Behaviour | Test
+| Pocket consumed (RC4, depth 6) | done | `OcctRecessTopologyFeatureTest` RC4, history, determinism
+| Two pockets, one consumed | done | two pockets
+| Blind bore consumed | done | bore
+| Boss beside a consumed pocket | refused (boss walls would split) | boss
+| Depth at the pocket floor | refused (coincident) | coincident
+| Sub-pocket deeper than the depth (RC6-like) | old message | sub-pocket
+| Drafted walls | refused (ADR-0148) | drafted
+| Faces sharing a vertex | refused | share a vertex
+| Groove open to the rim | old refusal | share a vertex / groove
+| Curved selection | old behaviour | curved
+|===
+
+== Measurements
+
+On macOS arm64 with OCCT 7.9.3: 36 consumed pockets in a plate take about 0.35 s. A separate spike script was not
+written; the cases above run directly through the Kotlin API.
+
+== Consequences
+
+No new API, no new JNI function and no new error code; the history format stays version 1. A history with such a recess
+fails closed in v0.8.0 to M7 with "reaches through". The only changed test is `OcctRecessFeatureTest`, whose depth 6
+case is now a success (moved to the new test); depth 5 stays refused.
+
+== Not covered
+
+Grooves open to the rim that the depth consumes, a depth at a pocket floor, partly consumed pockets, curved selections
+with topology changes, an old-path recess whose topology changes without a reach violation (still refused by the
+topology check).

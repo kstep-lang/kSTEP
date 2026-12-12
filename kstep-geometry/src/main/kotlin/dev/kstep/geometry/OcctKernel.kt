@@ -2189,8 +2189,10 @@ object OcctKernel {
      * the counterpart of [thicken]. Planar, cylindrical, conical, spherical and toroidal faces are supported, convex
      * (a shaft, a ball) and concave (a bore, a countersink, a dimple). With a depth of 2 the top of a 40 x 30 x 20 box
      * moves to z = 18, and the mantle of a cylinder of radius 10 shrinks to radius 8. Material is only removed and the
-     * topology is kept: no face, edge or vertex appears or vanishes; a recess that would change it (for example by
-     * merging two bores) fails. A convex curved face must stay larger than the depth (radius, tube radius, or
+     * topology is kept: no face, edge or vertex appears or vanishes, except that a planar face whose opening holds blind
+     * pockets the depth consumes completely (a depth beyond the pocket floor, ADR-0148) is done as a cut: the faces and
+     * edges of such a pocket are DELETED in the history and the face moves to the new floor. Any other recess that would
+     * change the topology (for example by merging two bores, or a depth at a pocket floor) fails. A convex curved face must stay larger than the depth (radius, tube radius, or
      * r_min * cos(semi-angle) for a cone, each minus 1e-3); a cone must not reach its apex. A selected curved face needs
      * its whole tangent chain selected (a filleted box: the sides and the roundings); otherwise the call fails and
      * names the missing faces, kSTEP never widens the selection. Free-form, revolution and extrusion surfaces are refused.

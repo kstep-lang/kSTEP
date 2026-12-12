@@ -141,7 +141,8 @@ class OcctRecessFeatureTest :
                 shouldThrow<RuntimeException> { OcctKernel.recess(b, b.faces.map { it.index }, 15.0) }
             }
             notched(10.0, 10.0, 5.0, 15.0, 10.0, 15.0).use { pocket ->
-                for (depth in listOf(5.0, 6.0)) {
+                // 6.0 consumes the pocket completely and is done since Welle M8 (ADR-0148, OcctRecessTopologyFeatureTest)
+                for (depth in listOf(5.0)) {
                     shouldThrow<IllegalArgumentException> {
                         OcctKernel.recess(pocket, listOf(planeAt(pocket, 20.0)), depth)
                     }.message!! shouldContain "reaches through"

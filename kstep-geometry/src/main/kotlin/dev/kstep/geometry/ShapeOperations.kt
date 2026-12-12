@@ -96,7 +96,7 @@ fun thicken(
 
 /**
  * A copy of [shape] with the planar faces [faces] select pushed inward by [depth] (> 0); their neighbours are
- * shortened. See [OcctKernel.recess] and ADR-0112.
+ * shortened; blind pockets the depth consumes completely vanish (ADR-0148). See [OcctKernel.recess] and ADR-0112.
  */
 fun recess(
     shape: OcctShape,

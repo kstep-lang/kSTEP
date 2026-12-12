@@ -8708,6 +8708,382 @@ static std::string g5bRecessReach(const TopTools_IndexedMapOfShape& faces, const
     return std::string();
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Welle M8 (ADR-0148): recess that consumes blind pockets below a planar face.
+// The recess is the Boolean cut of the body by the prism of the selected face with its consumed pocket openings
+// filled. Only entered when g5bRecessReach reports a violation that is explained entirely by such pockets; every
+// other input keeps the unchanged ADR-0112/0140 path and its messages.
+// ---------------------------------------------------------------------------------------------------------------
+
+enum class M8Kind { Consumed, Coincident, Boss, Other };
+
+struct M8FacePlan {
+    TopoDS_Face filled;
+    std::vector<int> consumed;  // 0-based face indices of the consumed pocket components
+};
+
+/** Faces reachable from `wire` without crossing face `faceIndex` (the pocket or boss behind an inner wire). */
+static std::vector<int> m8Component(
+    const TopTools_IndexedDataMapOfShapeListOfShape& edgeFaces, const TopTools_IndexedMapOfShape& faces, int faceIndex,
+    const TopoDS_Wire& wire) {
+    std::vector<int> comp;
+    std::vector<bool> seen(static_cast<size_t>(faces.Extent()), false);
+    seen[static_cast<size_t>(faceIndex)] = true;
+    auto visit = [&](const TopoDS_Shape& s) {
+        TopTools_IndexedMapOfShape es;
+        TopExp::MapShapes(s, TopAbs_EDGE, es);
+        for (int e = 1; e <= es.Extent(); ++e) {
+            const int at = edgeFaces.FindIndex(es(e));
+            if (at <= 0) continue;
+            for (TopTools_ListIteratorOfListOfShape it(edgeFaces.FindFromIndex(at)); it.More(); it.Next()) {
+                const int f = faces.FindIndex(it.Value()) - 1;
+                if (f >= 0 && !seen[static_cast<size_t>(f)]) {
+                    seen[static_cast<size_t>(f)] = true;
+                    comp.push_back(f);
+                }
+            }
+        }
+    };
+    visit(wire);
+    for (size_t q = 0; q < comp.size(); ++q) visit(faces(comp[q] + 1));
+    return comp;
+}
+
+/** The face of `comp` that reaches deepest below the plane (origin, n); -1 for an empty component. */
+static int m8DeepestFace(const TopTools_IndexedMapOfShape& faces, const std::vector<int>& comp, const gp_Pnt& origin, const gp_Dir& n) {
+    // Walls and floor of a pocket share the same lowest point; the floor is the one that does not reach higher (smallest hi).
+    const double tie = 1e-6;
+    int best = -1;
+    double bestLo = 1e300, bestHi = 1e300;
+    for (int f : comp) {
+        double lo, hi;
+        g5bProjection(faces(f + 1), origin, n, lo, hi);
+        if (lo < bestLo - tie || (lo <= bestLo + tie && hi < bestHi)) {
+            bestLo = lo;
+            bestHi = hi;
+            best = f;
+        }
+    }
+    return best;
+}
+
+static M8Kind m8Classify(
+    const TopTools_IndexedMapOfShape& faces, const std::vector<int>& comp, const gp_Pnt& origin, const gp_Dir& n, double depth,
+    double margin) {
+    const double tol = 1e-6;
+    double minLo = 1e300, maxHi = -1e300;
+    for (int f : comp) {
+        double lo, hi;
+        g5bProjection(faces(f + 1), origin, n, lo, hi);
+        minLo = std::min(minLo, lo);
+        maxHi = std::max(maxHi, hi);
+    }
+    if (!(minLo < -tol)) return M8Kind::Boss;
+    if (maxHi > tol) return M8Kind::Other;
+    if (minLo < -(depth + margin)) return M8Kind::Other;
+    if (minLo <= -(depth - margin)) return M8Kind::Coincident;
+    return M8Kind::Consumed;
+}
+
+/** "" if every face next to a retained wire of the face is parallel to `n` (plane containing it, or cylinder along it). */
+static std::string m8ParallelWalls(
+    const TopTools_IndexedDataMapOfShapeListOfShape& edgeFaces, const TopTools_IndexedMapOfShape& faces, int faceIndex,
+    const std::vector<TopoDS_Wire>& wires, const gp_Dir& n) {
+    for (const TopoDS_Wire& w : wires) {
+        TopTools_IndexedMapOfShape es;
+        TopExp::MapShapes(w, TopAbs_EDGE, es);
+        for (int e = 1; e <= es.Extent(); ++e) {
+            const int at = edgeFaces.FindIndex(es(e));
+            if (at <= 0) continue;
+            for (TopTools_ListIteratorOfListOfShape it(edgeFaces.FindFromIndex(at)); it.More(); it.Next()) {
+                if (faces.FindIndex(it.Value()) - 1 == faceIndex) continue;
+                BRepAdaptor_Surface s(TopoDS::Face(it.Value()));
+                bool ok = false;
+                if (s.GetType() == GeomAbs_Plane) ok = std::abs(s.Plane().Axis().Direction().Dot(n)) <= 1e-9;
+                else if (s.GetType() == GeomAbs_Cylinder) ok = std::abs(s.Cylinder().Axis().Direction().Dot(n)) >= 1.0 - 1e-9;
+                if (!ok) {
+                    return "recess with a topology change needs side walls parallel to the recess direction around face " +
+                           std::to_string(faceIndex) + " (ADR-0148)";
+                }
+            }
+        }
+    }
+    return std::string();
+}
+
+/**
+ * Decides whether the reach violation of g5bRecessReach is a recess M8 can do. Returns 0 (not applicable: keep the
+ * old message), 1 (refuse with `refusal`) or 2 (go, `plans` filled, one per selected face).
+ */
+static int m8Evaluate(
+    const TopoDS_Shape& shape, const TopTools_IndexedMapOfShape& faces, const std::vector<jint>& idx,
+    const std::vector<TopoDS_Shape>& slabs, double depth, double margin, std::vector<M8FacePlan>& plans, std::string& refusal) {
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    plans.clear();
+    bool anyConsumed = false;
+    int bossOn = -1;
+    std::vector<std::vector<TopoDS_Wire>> retainedWires;
+    for (size_t s = 0; s < idx.size(); ++s) {
+        const TopoDS_Face face = TopoDS::Face(faces(idx[s] + 1));
+        BRepAdaptor_Surface surface(face);
+        const gp_Dir normal = g5bOutwardNormal(face, surface);
+        const gp_Pnt origin = surface.Plane().Location();
+        const TopoDS_Wire outer = BRepTools::OuterWire(face);
+        M8FacePlan plan;
+        std::vector<TopoDS_Wire> retained;
+        retained.push_back(outer);
+        std::vector<TopoDS_Wire> kept;
+        for (TopoDS_Iterator it(face, Standard_False, Standard_False); it.More(); it.Next()) {
+            if (it.Value().ShapeType() != TopAbs_WIRE || it.Value().IsSame(outer)) continue;
+            const TopoDS_Wire w = TopoDS::Wire(it.Value());
+            const std::vector<int> comp = m8Component(edgeFaces, faces, idx[s], w);
+            const M8Kind kind = m8Classify(faces, comp, origin, normal, depth, margin);
+            if (kind == M8Kind::Consumed) {
+                plan.consumed.insert(plan.consumed.end(), comp.begin(), comp.end());
+            } else if (kind == M8Kind::Coincident) {
+                refusal = "recess depth reaches through the body or into face " + std::to_string(m8DeepestFace(faces, comp, origin, normal)) +
+                          " below face " + std::to_string(idx[s]) + ": the depth lies within the tolerance of a pocket floor, coincident faces would merge (ADR-0148)";
+                return 1;
+            } else {
+                if (kind == M8Kind::Boss && bossOn < 0) bossOn = idx[s];
+                retained.push_back(w);
+                kept.push_back(w);
+            }
+        }
+        if (!plan.consumed.empty()) anyConsumed = true;
+        BRep_Builder builder;
+        TopoDS_Face filled = TopoDS::Face(face.EmptyCopied());
+        builder.Add(filled, outer);
+        for (const TopoDS_Wire& w : kept) builder.Add(filled, w);
+        plan.filled = filled;
+        plans.push_back(plan);
+        retainedWires.push_back(retained);
+    }
+    if (!anyConsumed) return 0;
+    if (bossOn >= 0) {
+        // The cut leaves a column below a boss: its walls would be split in two coplanar faces, so it is refused.
+        refusal = "recess with a topology change cannot take face " + std::to_string(bossOn) +
+                  " that also carries a raised boss: the boss walls would be split (ADR-0148)";
+        return 1;
+    }
+    // every face the old rule refuses must belong to a pocket the depth consumes
+    for (size_t s = 0; s < idx.size(); ++s) {
+        for (int j = 0; j < faces.Extent(); ++j) {
+            const TopoDS_Shape& other = faces(j + 1);
+            if (j == idx[s] || g5bBoxesApart(slabs[s], other, 1e-6) || g5bShareVertex(faces(idx[s] + 1), other)) continue;
+            BRepExtrema_DistShapeShape distance(slabs[s], other);
+            if (distance.IsDone() && distance.Value() > 1e-6) continue;
+            if (std::find(plans[s].consumed.begin(), plans[s].consumed.end(), j) == plans[s].consumed.end()) return 0;
+        }
+    }
+    for (size_t a = 0; a < idx.size(); ++a) {
+        for (size_t b = a + 1; b < idx.size(); ++b) {
+            if (g5bShareVertex(faces(idx[a] + 1), faces(idx[b] + 1))) {
+                refusal = "recess with a topology change cannot take faces " + std::to_string(idx[a]) + " and " + std::to_string(idx[b]) +
+                          " that share a vertex (ADR-0148)";
+                return 1;
+            }
+        }
+    }
+    for (size_t s = 0; s < idx.size(); ++s) {
+        const TopoDS_Face face = TopoDS::Face(faces(idx[s] + 1));
+        BRepAdaptor_Surface surface(face);
+        const std::string why = m8ParallelWalls(edgeFaces, faces, idx[s], retainedWires[s], g5bOutwardNormal(face, surface));
+        if (!why.empty()) {
+            refusal = why;
+            return 1;
+        }
+    }
+    return 2;
+}
+
+/** Volume of the symmetric difference of two solids, or a large value if a Boolean fails. */
+static double m8SymmetricDifference(const TopoDS_Shape& a, const TopoDS_Shape& b) {
+    double total = 0.0;
+    for (int pass = 0; pass < 2; ++pass) {
+        BRepAlgoAPI_Cut cut(pass == 0 ? a : b, pass == 0 ? b : a);
+        if (!cut.IsDone()) return 1e300;
+        GProp_GProps p;
+        BRepGProp::VolumeProperties(cut.Shape(), p);
+        total += std::abs(p.Mass());
+    }
+    return total;
+}
+
+static void m8RecessByCut(
+    const std::string& name, const TopoDS_Shape& shape, const TopTools_IndexedMapOfShape& allFaces, const std::vector<jint>& idx,
+    const std::vector<M8FacePlan>& plans, double depth, bool wantHistory, OpFailure& fail, TopoDS_Shape& result,
+    std::vector<jint>& history) {
+    GProp_GProps before;
+    BRepGProp::VolumeProperties(shape, before);
+    const double v0 = before.Mass();
+    const double tolerance = 1e-9 * v0 + 1e-9;
+    std::vector<std::shared_ptr<BRepPrimAPI_MakePrism>> prisms;
+    TopTools_ListOfShape arguments, tools;
+    arguments.Append(shape);
+    double areaDepth = 0.0;
+    for (size_t k = 0; k < idx.size(); ++k) {
+        const TopoDS_Face face = TopoDS::Face(allFaces(idx[k] + 1));
+        BRepAdaptor_Surface surface(face);
+        const gp_Dir normal = g5bOutwardNormal(face, surface);
+        auto prism = std::make_shared<BRepPrimAPI_MakePrism>(plans[k].filled, gp_Vec(normal) * -depth);
+        if (!prism->IsDone()) {
+            failOp(fail, "java/lang/IllegalStateException", name + ": cannot build the recess volume below face " + std::to_string(idx[k]));
+            return;
+        }
+        tools.Append(prism->Shape());
+        GProp_GProps area;
+        BRepGProp::SurfaceProperties(plans[k].filled, area);
+        areaDepth += area.Mass() * depth;
+        prisms.push_back(prism);
+    }
+    BRepAlgoAPI_Cut cut;
+    cut.SetArguments(arguments);
+    cut.SetTools(tools);
+    cut.SetNonDestructive(Standard_True);
+    cut.SetRunParallel(Standard_False);
+    cut.SetFuzzyValue(0.0);
+    cut.Build();
+    if (!cut.IsDone() || cut.HasErrors()) {
+        failOp(fail, "java/lang/IllegalStateException", name + ": the recess volume could not be cut from the body (ADR-0148)");
+        return;
+    }
+    const TopoDS_Shape raw = cut.Shape();
+    const int solids = countSolids(raw);
+    if (solids > 1) {
+        failOp(fail, "java/lang/IllegalArgumentException", name + ": the recess would split the body into " + std::to_string(solids) + " pieces (ADR-0148)");
+        return;
+    }
+    if (solids != 1 || countShells(raw) != 1) {
+        failOp(fail, "java/lang/IllegalStateException", name + ": the recess did not leave exactly one solid with one shell (ADR-0148)");
+        return;
+    }
+    const TopoDS_Shape cutResult = unwrapSingleSolid(raw);
+    const SolidCheckResult chk = runSolidChecks(cutResult);
+    if (!chk.valid || !chk.positiveVolume) {
+        failOp(fail, "java/lang/IllegalStateException", name + ": the result failed OCCT's own validity check");
+        return;
+    }
+    Bnd_Box rb;
+    BRepBndLib::AddOptimal(cutResult, rb, Standard_False, Standard_False);
+    bool inBounds = !rb.IsVoid();
+    if (inBounds) {
+        double x0, y0, z0, x1, y1, z1;
+        rb.Get(x0, y0, z0, x1, y1, z1);
+        for (double c : {x0, y0, z0, x1, y1, z1}) inBounds = inBounds && std::isfinite(c) && std::abs(c) <= kMaxAbsCoordinate;
+    }
+    if (!inBounds) {
+        failOp(fail, "java/lang/IllegalArgumentException", name + ": result must stay within +/-" + std::to_string(kMaxAbsCoordinate));
+        return;
+    }
+    GProp_GProps after;
+    BRepGProp::VolumeProperties(cutResult, after);
+    const double removed = v0 - after.Mass();
+    if (!(removed > 1e-12 * v0) || removed > areaDepth * (1.0 + 1e-3) + 1e-6) {
+        failOp(fail, "java/lang/IllegalStateException", name + ": implausible volume change " + std::to_string(-removed) + " (inward offset expected, at most area * depth)");
+        return;
+    }
+    if (!BRepAlgoAPI_Check(cutResult, Standard_True, Standard_True).IsValid()) {
+        failOp(fail, "java/lang/IllegalStateException", name + ": recess result intersects itself");
+        return;
+    }
+    {
+        TopTools_ListOfShape resultList;
+        resultList.Append(cutResult);
+        BRepAlgoAPI_Common taken;
+        TopTools_ListOfShape bodyList;
+        bodyList.Append(shape);
+        taken.SetArguments(bodyList);
+        taken.SetTools(tools);
+        taken.Build();
+        GProp_GProps takenProps;
+        if (taken.IsDone()) BRepGProp::VolumeProperties(taken.Shape(), takenProps);
+        if (!taken.IsDone() || !(std::abs(takenProps.Mass() - removed) <= tolerance)) {
+            failOp(fail, "java/lang/IllegalStateException", name + ": the removed volume differs from the recess volume (ADR-0148)");
+            return;
+        }
+        BRepAlgoAPI_Cut added(cutResult, shape);
+        GProp_GProps addedProps;
+        if (added.IsDone()) BRepGProp::VolumeProperties(added.Shape(), addedProps);
+        if (!added.IsDone() || !(std::abs(addedProps.Mass()) <= tolerance)) {
+            failOp(fail, "java/lang/IllegalStateException", name + ": the recess would add material");
+            return;
+        }
+        BRepAlgoAPI_Common left;
+        left.SetArguments(resultList);
+        left.SetTools(tools);
+        left.Build();
+        GProp_GProps leftProps;
+        if (left.IsDone()) BRepGProp::VolumeProperties(left.Shape(), leftProps);
+        if (!left.IsDone() || !(std::abs(leftProps.Mass()) <= tolerance)) {
+            failOp(fail, "java/lang/IllegalStateException", name + ": material remains within the depth below a recessed face");
+            return;
+        }
+    }
+    // Cross-check against the offset (the ADR-0112 semantics). If the offset gives no solid, the invariants above stand alone.
+    try {
+        BRepOffset_MakeOffset offset;
+        offset.Initialize(shape, 0.0, Precision::Confusion(), BRepOffset_Skin, Standard_True, Standard_False, GeomAbs_Intersection, Standard_False);
+        for (jint i : idx) offset.SetOffsetOnFace(TopoDS::Face(allFaces(i + 1)), -depth);
+        offset.MakeOffsetShape();
+        if (offset.IsDone() && !offset.Shape().IsNull() && countSolids(offset.Shape()) == 1 && countShells(offset.Shape()) == 1) {
+            const TopoDS_Shape viaOffset = unwrapSingleSolid(offset.Shape());
+            const SolidCheckResult oc = runSolidChecks(viaOffset);
+            if (oc.valid && oc.positiveVolume && !(m8SymmetricDifference(viaOffset, cutResult) <= 1e-7 * v0 + 1e-9)) {
+                failOp(fail, "java/lang/IllegalStateException", name + ": offset and boolean results disagree (ADR-0148)");
+                return;
+            }
+        }
+    } catch (const Standard_Failure&) {
+        // no usable offset: the invariants above decide
+    }
+    result = cutResult;
+    if (!wantHistory) return;
+    const bool encoded = encodeOneToOneHistory(
+        shape, result,
+        [&](const TopoDS_Shape& edge, const TopTools_IndexedMapOfShape& out, std::vector<jint>& images) {
+            addResultEdge(out, edge, images);
+            for (TopTools_ListIteratorOfListOfShape it(cut.Modified(edge)); it.More(); it.Next()) addResultEdge(out, it.Value(), images);
+            for (const auto& prism : prisms) {
+                TopoDS_Shape last;
+                try {
+                    last = prism->LastShape(edge);
+                } catch (const Standard_Failure&) {
+                    last.Nullify();
+                }
+                if (last.IsNull() || last.ShapeType() != TopAbs_EDGE) continue;
+                addResultEdge(out, last, images);
+                for (TopTools_ListIteratorOfListOfShape it(cut.Modified(last)); it.More(); it.Next()) addResultEdge(out, it.Value(), images);
+            }
+        },
+        [&](const TopoDS_Shape& edge) { return static_cast<bool>(cut.IsDeleted(edge)); }, history);
+    if (!encoded) {
+        failOp(fail, "java/lang/IllegalArgumentException", name + ": edge history exceeds the size limit");
+        return;
+    }
+    const size_t edgeEnd = history.size();
+    bool faceOk = false;
+    try {
+        faceOk = appendOneToOneSection(
+            TopAbs_FACE, shape, result,
+            [&](const TopoDS_Shape& face, const TopTools_IndexedMapOfShape& out, std::vector<jint>& images) {
+                addResultFace(out, face, images);
+                for (TopTools_ListIteratorOfListOfShape it(cut.Modified(face)); it.More(); it.Next()) addResultFace(out, it.Value(), images);
+                for (size_t k = 0; k < idx.size(); ++k) {
+                    if (!face.IsSame(allFaces(idx[k] + 1))) continue;
+                    const TopoDS_Shape last = prisms[k]->LastShape();
+                    addResultFace(out, last, images);
+                    for (TopTools_ListIteratorOfListOfShape it(cut.Modified(last)); it.More(); it.Next()) addResultFace(out, it.Value(), images);
+                }
+            },
+            [&](const TopoDS_Shape& face) { return static_cast<bool>(cut.IsDeleted(face)); }, kMaxHistoryInts, history);
+    } catch (const Standard_Failure&) {
+        faceOk = false;
+    }
+    if (!faceOk) history.resize(edgeEnd);
+}
+
 /** Name of a surface kind for the draft refusal message (ADR-0138). */
 static const char* draftSurfaceKindName(GeomAbs_SurfaceType t) {
     switch (t) {
@@ -9257,6 +9633,8 @@ static jlong offsetFacesImpl(
                 }
                 // Recess only: the volume below each selected face, and the check that nothing else lies in it.
                 std::vector<TopoDS_Shape> slabs;
+                bool m8 = false;
+                std::vector<M8FacePlan> m8Plans;
                 if (fail.cls == nullptr && inward) {
                     Bnd_Box all;
                     BRepBndLib::AddOptimal(*shape, all, Standard_False, Standard_False);
@@ -9287,7 +9665,18 @@ static jlong offsetFacesImpl(
                     }
                     if (fail.cls == nullptr) {
                         const std::string violation = g5bRecessReach(allFaces, idx, slabs);
-                        if (!violation.empty()) failOp(fail, "java/lang/IllegalArgumentException", name + ": " + violation);
+                        if (!violation.empty()) {
+                            // ADR-0148: a violation explained entirely by blind pockets the depth consumes is done by a cut.
+                            std::string m8Refusal;
+                            const int verdict = anyCurved ? 0 : m8Evaluate(*shape, allFaces, idx, slabs, distance, margin, m8Plans, m8Refusal);
+                            if (verdict == 2) {
+                                m8 = true;
+                            } else if (verdict == 1) {
+                                failOp(fail, "java/lang/IllegalArgumentException", name + ": " + m8Refusal);
+                            } else {
+                                failOp(fail, "java/lang/IllegalArgumentException", name + ": " + violation);
+                            }
+                        }
                     }
                     if (fail.cls == nullptr && anyCurved) {
                         // ADR-0140: the volumes below two selected faces that share no vertex must not touch each other.
@@ -9303,7 +9692,9 @@ static jlong offsetFacesImpl(
                         }
                     }
                 }
-                if (fail.cls == nullptr) {
+                if (fail.cls == nullptr && m8) {
+                    m8RecessByCut(name, *shape, allFaces, idx, m8Plans, distance, outHistory != nullptr, fail, result, history);
+                } else if (fail.cls == nullptr) {
                     GProp_GProps before, total;
                     BRepGProp::VolumeProperties(*shape, before);
                     BRepGProp::SurfaceProperties(*shape, total);
