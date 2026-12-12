@@ -3,7 +3,8 @@
 
 == Status
 
-Amended by ADR-0146 (aggregate operators `+ - *`, `<=`/`>=`, `IN`, `HIINDEX`/`LOINDEX`).
+Amended by ADR-0146 (aggregate operators `+ - *`, `<=`/`>=`, `IN`, `HIINDEX`/`LOINDEX`), ADR-0147 (`ARRAY` and `BINARY`) and
+ADR-0149 (consolidation of the rules and of the "still refused" list).
 
 Accepted, implemented (kSTEP wave M1, unreleased). Amends ADR-0127, ADR-0128 and ADR-0131, whose "no aggregate
 literals, no `INSERT`/`REMOVE`" limitation is lifted behind the existing `allowArithmetic` opt-in.
@@ -51,5 +52,7 @@ and is unchanged.
 * No vendored schema uses literals, `INSERT` or `REMOVE`, so no verdict changes.
 * Source note: `WhereRuleExpression` and `FunctionStatement` are sealed; an exhaustive `when` needs the new subtypes
   `AggregateLiteral` and `AggregateMutation`.
-* Still refused with a clear message: aggregate union/difference/intersection with `+ - *`, string `+` and substring (done: ADR-0145),
-  `ARRAY` types, indexing a SET or BAG, comparing aggregates (use `SIZEOF`), `IN`, nested literals, the `?` literal.
+* Still refused with a clear message (state of wave M9, ADR-0149): nested literals, the `?` literal, comparing aggregates
+  (use `SIZEOF`), `INSERT`/`REMOVE` on SET, BAG and `ARRAY`, and literals in DERIVE initializers and the code generator.
+  Done since this ADR: aggregate `+ - *`, `<=`/`>=` and `IN` (ADR-0146), string `+` and substring (ADR-0145), `ARRAY` types
+  and `HIBOUND`/`LOBOUND` (ADR-0147).

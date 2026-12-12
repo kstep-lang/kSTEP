@@ -5,6 +5,7 @@ import dev.kstep.express.validation.WhereRuleValue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import kotlin.time.Duration.Companion.seconds
 
 /** Evaluation side of ADR-0141: aggregate literals, kind adoption, repetition and limits. */
 class WhereRuleAggregateLiteralEvaluationTest :
@@ -105,6 +106,51 @@ class WhereRuleAggregateLiteralEvaluationTest :
             holds("loc(SELF.n)", lib) shouldBe true
             error("dup_user(SELF.n)", lib) shouldContain "duplicate element"
             error("as_set([1, 1])", lib) shouldContain "duplicate element"
+        }
+
+        "a SET literal with duplicates fails at every typed boundary" {
+            val lib =
+                functionLibrary(
+                    fnDecl("arg", "RETURN (TRUE);", params = "v : SET OF INTEGER"),
+                    fnDecl("loc", "RETURN (TRUE);", locals = "s : SET OF INTEGER := [1, 1];"),
+                    fnDecl("asg", "s := [2, 2]; RETURN (TRUE);", locals = "s : SET OF INTEGER;"),
+                    fnDecl("ret", "RETURN ([3, 3]);", result = "SET OF INTEGER"),
+                    fnDecl("callret", "s := ret(x); RETURN (TRUE);", locals = "s : SET OF INTEGER;"),
+                    procDecl("fill", "v := [4, 4];", params = "VAR v : SET OF INTEGER"),
+                    fnDecl("copyout", "fill(s); RETURN (TRUE);", locals = "s : SET OF INTEGER;"),
+                )
+            for (call in listOf("arg([1, 1])", "loc(SELF.n)", "asg(SELF.n)", "callret(SELF.n)", "copyout(SELF.n)")) {
+                error(call, lib) shouldContain "duplicate element"
+            }
+            holds("arg([1, 2])", lib) shouldBe true
+        }
+
+        "a SET literal compares elements exactly: 1 and 1.0 are distinct" {
+            val lib = functionLibrary(fnDecl("arg", "RETURN (SIZEOF(v) = 2);", params = "v : SET OF NUMBER"))
+            holds("arg([1, 1.0])", lib) shouldBe true
+        }
+
+        "the repetition count is checked at the maxAggregateSize boundary" {
+            val limit = functionLibrary(limits = FunctionEvaluationLimits(maxAggregateSize = 50))
+            holds("SIZEOF([1 : 50]) = 50", limit) shouldBe true
+            error("SIZEOF([1 : 51]) = 51", limit) shouldContain "maxAggregateSize 50"
+            error("SIZEOF([1 : -1]) = 0", limit) shouldContain "must not be negative"
+            error("SIZEOF([1 : 'a']) = 0", limit) shouldContain "must be an INTEGER"
+            error("SIZEOF([1 : TRUE]) = 0", limit) shouldContain "must be an INTEGER"
+        }
+
+        "a loop building literals of 1000 entries is ended by the step budget".config(timeout = 60.seconds) {
+            val entries = (1..1000).joinToString(", ")
+            val lib =
+                functionLibrary(
+                    fnDecl(
+                        "f",
+                        "REPEAT i := 1 TO 1000000; l := [$entries]; END_REPEAT; RETURN (TRUE);",
+                        locals = "l : LIST OF INTEGER;",
+                    ),
+                    limits = FunctionEvaluationLimits(maxSteps = 100_000),
+                )
+            error("f(SELF.n)", lib) shouldContain "exceeds 100000 steps"
         }
 
         "a heterogeneous literal fails at the first typed boundary" {

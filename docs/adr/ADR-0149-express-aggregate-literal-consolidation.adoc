@@ -1,0 +1,53 @@
+= ADR-0149: EXPRESS aggregate literals and INSERT/REMOVE, consolidated rules and remaining gaps
+:toc:
+
+== Status
+
+Accepted, documentation and tests only (kSTEP wave M9, unreleased). Amends ADR-0131 and ADR-0141: it changes no behaviour.
+
+== Context
+
+The task for wave M9 was phrased as "add aggregate literals and `INSERT`/`REMOVE`". That work was delivered in wave M1
+(ADR-0141) and refined by ADR-0145, ADR-0146 and ADR-0147. The "open" lists in ADR-0131 ("Not covered / open (wave L2)")
+and ADR-0141 ("Still refused") had not been updated and led to the false impression that it is still open. Re-implementing
+it would duplicate ADR-0141 and risk verdict changes, so this wave consolidates the rules in one place and closes test gaps.
+
+== Decision
+
+The rules below are the single reference for the current behaviour. They are unchanged.
+
+. *Gate.* Literals, repetition, `INSERT` and `REMOVE` are built only with `BuildOptions.allowArithmetic`. DERIVE
+  initializers and the code generator refuse them with the `ARITHMETIC_UNSUPPORTED` reason, in both the strict and the
+  report mode (report mode lists the attribute as unsupported and generates no property).
+. *Kind inference.* An untyped literal is a LIST with the internal flag `literal = true`. At the five typed boundaries
+  (argument, `LOCAL` initializer, assignment, `RETURN`, `VAR` copy-out) it adopts LIST, SET, BAG or `AGGREGATE` (which
+  gives LIST) of the target. A heterogeneous literal fails at the first typed boundary ("incompatible value").
+. *SET semantics.* A SET built from a literal with a duplicate is a `WhereRuleEvaluationException` at the boundary
+  (fail closed). Duplicates use exact equality, so `1` and `1.0` are distinct in a literal. The aggregate operators of
+  ADR-0146 use promotion equality instead; the two are deliberately not unified here (see "Not planned").
+. *Limits.* A literal has at most 1000 entries (checked when it is built, `unsupported`). A repetition `[x : n]` needs an
+  INTEGER `n >= 0`; the running size is checked against `maxAggregateSize` in `Long` arithmetic before allocating, and
+  every produced element is charged one step against `maxSteps`.
+. *`INSERT(v, e, p)` / `REMOVE(v, p)`.* The target is a bare identifier naming a `LOCAL` or a `VAR` parameter of type LIST
+  or `AGGREGATE`. The operation is copy-on-write, charges `1 + size` steps before doing the work, and checks the element
+  type, the position range and `maxAggregateSize`.
+. *Refused, with a clear message.* `INSERT`/`REMOVE` on SET, BAG and `ARRAY` (ISO 10303-11 defines them for LIST only; an
+  `ARRAY` is read-only, ADR-0147), a target that is not a plain variable, a non-`VAR` parameter or a `REPEAT` variable.
+. *Error messages* contain no literal or string content beyond the existing clipping.
+. In code and in later ADRs refer to the symbols (`WhereRuleEvaluator.evaluateAggregateLiteral`, `FunctionInterpreter`
+  mutation handling, `DerivedAttributeCodeGen.ARITHMETIC_UNSUPPORTED`), not to line numbers.
+
+=== Not planned
+
+* Nested literals and literals of entity instances (a representation change; an evaluation error today).
+* `INSERT`/`REMOVE` on SET and BAG (not defined by ISO 10303-11 for these types).
+* Promotion equality for SET duplicates in literals (it would change the verdicts of ADR-0141).
+* The `?` literal.
+
+== Consequences
+
+* No production code change and no verdict change; `VendoredRuleArithmeticRegressionTest` stays green.
+* New tests close gaps: hostile growth loops of `INSERT` and of 1000-entry literals ending in a limit error, a wrong-kind
+  `INSERT` into a `VAR` parameter, two `VAR` parameters copied out independently, SET duplicates at each typed boundary,
+  the repetition boundary at `maxAggregateSize`, and the DERIVE refusal of literals.
+* The stale lists in ADR-0131 and ADR-0141 now point to the waves that closed them.

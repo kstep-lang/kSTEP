@@ -5,6 +5,7 @@ import dev.kstep.express.validation.SchemaFunctionLibrary
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import kotlin.time.Duration.Companion.seconds
 
 private const val L = "l : LIST OF INTEGER := [10, 20, 30];"
 
@@ -121,6 +122,55 @@ class WhereRuleAggregateMutationTest :
                     limits = FunctionEvaluationLimits(maxSteps = 2_000),
                 )
             failure(lib) shouldContain "exceeds 2000 steps"
+        }
+
+        "a REPEAT loop of INSERT at maxAggregateSize ends with a limit error, never an out-of-memory".config(
+            timeout = 60.seconds,
+        ) {
+            val lib =
+                functionLibrary(
+                    body(
+                        "REPEAT i := 1 TO 1000000; INSERT(l, i, SIZEOF(l)); END_REPEAT;",
+                        "TRUE",
+                        "l : LIST OF INTEGER := [];",
+                    ),
+                    limits = FunctionEvaluationLimits(maxAggregateSize = 100),
+                )
+            failure(lib).let { (it.contains("maxAggregateSize 100") || it.contains("steps")) shouldBe true }
+            val drain =
+                functionLibrary(
+                    body(
+                        "REPEAT i := 1 TO 1000000; INSERT(l, i, 0); REMOVE(l, 1); END_REPEAT;",
+                        "TRUE",
+                        "l : LIST OF INTEGER := [1];",
+                    ),
+                    limits = FunctionEvaluationLimits(maxSteps = 10_000),
+                )
+            failure(drain) shouldContain "exceeds 10000 steps"
+        }
+
+        "INSERT of a wrong-kind element into a VAR parameter is an error" {
+            val add = procDecl("add_text", "INSERT(v, 'x', 0);", params = "VAR v : LIST OF INTEGER")
+            failure(functionLibrary(add, body("add_text(l);", "TRUE"))) shouldContain "does not fit"
+        }
+
+        "two VAR parameters are copied out independently" {
+            val both =
+                procDecl(
+                    "both",
+                    "INSERT(a, 1, 0); INSERT(b, 2, 0); INSERT(b, 3, 0);",
+                    params = "VAR a : LIST OF INTEGER; VAR b : LIST OF INTEGER",
+                )
+            val lib =
+                functionLibrary(
+                    both,
+                    body(
+                        "both(l, m);",
+                        "(SIZEOF(l) = 4) AND (l[1] = 1) AND (SIZEOF(m) = 2) AND (m[1] = 3) AND (m[2] = 2)",
+                        "l : LIST OF INTEGER := [10, 20, 30]; m : LIST OF INTEGER := [];",
+                    ),
+                )
+            holds(lib) shouldBe true
         }
 
         "build-time misuse" {

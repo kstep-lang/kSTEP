@@ -110,6 +110,19 @@ class DerivedAttributeCodeGenTest :
             strictFailure("n : INTEGER := SIZEOF(USEDIN(SELF, 'X.Y.Z'));") shouldContain "SIZEOF"
         }
 
+        "DERIVE initializers with aggregate literals are refused, not generated (ADR-0141)" {
+            val literal = strictFailure("n : BOOLEAN := count IN [1, 2];")
+            literal.isNotEmpty() shouldBe true
+            val repeated = strictFailure("n : BOOLEAN := count IN [1 : 3];")
+            repeated.isNotEmpty() shouldBe true
+            val report = generate(entityWith("n : BOOLEAN := count IN [1, 2];"), REPORT)
+            report.unsupportedDerived.map { it.attribute } shouldContainExactly listOf("n")
+            report.fileSpec.typeSpecs
+                .single()
+                .propertySpecs
+                .none { it.name == "n" } shouldBe true
+        }
+
         "STRICT rejects a multi-hop chain whose first attribute does not resolve, naming it" {
             val message = strictFailure("n : STRING := SELF\\a.b\\c.id;")
             message shouldContain "SELF.b does not resolve"
