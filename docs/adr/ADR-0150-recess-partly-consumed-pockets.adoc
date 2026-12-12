@@ -1,0 +1,133 @@
+= ADR-0150: Recess of partly consumed pockets
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave M10, unreleased). Amends ADR-0148, ADR-0112 (rule R3) and ADR-0140 (Q5).
+
+== Context
+
+ADR-0148 lets `recess` consume blind pockets that lie entirely above the depth. Four refusals remained: (A) grooves and
+notches open to the rim (the outer wire of the face changes), (B) curved selections with topology changes, (C) a pocket
+that the depth cuts only partly, i.e. a sub-pocket in a pocket floor that reaches deeper than the depth, and (D)
+coincident floors, step merges and faces sharing a vertex. This wave measures all four with the construction of ADR-0148
+and lifts the one that is trustworthy and smallest to implement.
+
+== Spike
+
+`scripts/interop/spike_recess_topology.cpp`, run by `scripts/interop/verify-recess-topology.sh --spike` (one process per
+case, macOS arm64, OCCT 7.9.3). Box 40 x 30 x 20, pocket 10 x 10 x 5 at (15, 10, 15), depth 6 unless noted. Every case
+uses the ADR-0148 construction (prism of the face with its openings dropped, `BRepAlgoAPI_Cut`, non-destructive, not
+parallel, fuzzy 0). "1:1" means: every input face and edge has exactly one image or is deleted, and no result shape is
+claimed twice (the encoding of `appendOneToOneSection`).
+
+[cols="1,3,2,2,2,2",options="header"]
+|===
+| Case | What | Valid (`BRepCheck`, `BRepAlgoAPI_Check`) | Volume error | History 1:1 | ms
+
+| A1 | groove 10 x 30 x 5 open on three sides (tool built by hand: the face prism alone leaves 300 too much) | yes, yes | 0 | yes | 14
+| A2 | corner notch | yes, yes | 0 | yes | 14
+| A3 | pocket touching the rim | yes, yes | 0 | yes | 13
+| B1-B3 | curved mantle with a bore, merging bores, dimple | not applicable: the tool is an offset slab, a second construction path; merging faces are never 1:1 | | |
+| C1 | stepped pocket, sub-pocket 4 x 4 x 6 (V = 16720) | yes, yes | 2e-16 | yes | 22
+| C1b | the same with depth 7 (V = 15536) | yes, yes | 1e-16 | yes | 22
+| C2 | blind bore R1.5 in the floor | yes, yes | 0 | yes | 13
+| C3 | two sub-pockets | yes, yes | 2e-16 | yes | 33
+| C4 | through hole in the floor | yes, yes | 2e-16 | yes (but reaches the outer faces) | 23
+| C5 | conical sub-pocket | yes, yes | (no reference) | yes | 13
+| C6 | sub-pocket floor exactly at the depth | yes, yes | (no reference) | *no* (one face with two images) | 21
+| C7a/b/c | tiny 0.01 sub-pocket; body x 1000, plain and with sub-pocket | yes, yes | 2e-16 | yes | 22
+| D1 | depth = pocket floor | yes, yes | | *no* | 8
+| D1b | depth = pocket floor + 4e-4 | yes, yes | | yes (by luck: the sliver is not a face) | 8
+| D2 | step merge | yes, yes | | *no* (an edge claimed twice) | 6
+| P1 | 36 stepped pockets on a plate | yes, yes | 2e-15 | yes | 380
+|===
+
+All cases are deterministic (two runs give the identical history signature). The offset reference
+(`BRepOffset_MakeOffset`) gave no solid for these spike bodies. In the bridge it does give a solid for a plate with
+16 stepped pockets and for a stepped body with two selected faces, and that solid *differs*: it drops the sub-pockets
+(symmetric difference 1280 on the plate, 32 on the step: exactly the sub-pocket volumes, while the hand-computed
+volumes confirm the Boolean).
+
+*Decision rule* (fixed before the measurements). A candidate is eligible only if all its happy cases are valid in both
+checkers, within 1e-9 relative of the hand-computed volume, 1:1 in the history, deterministic, and the offset
+cross-check agrees or gives no solid. Among eligible candidates take the one with the smallest native change.
+
+* *A* is eligible by the numbers but needs a new tool construction (the footprint of the openings merged with the outer
+  wire; the face prism alone gives a wrong volume) and the edges of the outer wire of the selected face change identity.
+  Larger change, not taken.
+* *B* needs a second construction path (slab plus cut) and merging bores cannot be 1:1. Not eligible.
+* *C* reuses the ADR-0148 construction unchanged: the filled face drops the inner wire, only the classification
+  changes. Eligible and smallest. *Taken.*
+* *D* is not 1:1 for coincident floors and step merges (D1, D2, C6). Not eligible.
+
+== Decision
+
+. *Entry.* Unchanged from ADR-0148 (planar selection, reach violation). The component classification gets one more
+  step: a component that `m8Classify` calls "other" is passed to `m10ClassifyPartial`; everything it does not accept
+  stays "other" and keeps its old message, so ADR-0148 behaviour and messages are byte-identical.
+. *Partial component.* Rules in this order, fail closed:
+  .. no face of the component is a selected face, and none shares an edge with the outer wire of the selected face
+     (a through hole or an opening to the rim reaches the boundary of the body: refused as before);
+  .. no face reaches above the face plane;
+  .. every face is above (`lo >= -(d - margin)`), below (`hi <= -(d + margin)`) or crossing
+     (`lo < -(d + margin)` and `hi > -(d - margin)`); any other face lies within the margin of the depth plane and the
+     component is *coincident* (the ADR-0148 message "reaches through ... coincident faces would merge (ADR-0148)");
+  .. every crossing face is a plane containing the recess direction or a cylinder along it (a cone or a free-form
+     wall stays "other");
+  .. at least one face above and one crossing face.
+. *Construction and checks.* Unchanged (`m8RecessByCut`). Partial components are treated like consumed ones: their inner
+  wire is dropped from the tool face, and the faces the old reach rule names must belong to a consumed or partial component.
+. *Offset cross-check.* Skipped when a plan has a partial component, because the offset is the unreliable side there
+  (see Spike). The invariants decide: one solid and shell, valid in both checkers, bounds, `removed = Common(body, tools)`,
+  `removed <= area * depth`, nothing added, nothing left in the tools. This is a deliberate, narrow departure from
+  "do not loosen the cross-check": the cross-check stays for every ADR-0148 input.
+. *History* (ADR-0139 rules, one-to-one or LOST, never guessed). The faces above the depth are DELETED; a crossing wall
+  has one image (MODIFIED, shortened); a face entirely below stays (KEPT or MODIFIED with one image); the selected face is
+  MODIFIED to the new floor. The sub-pocket rim edges at the old pocket floor are reported DELETED: OCCT says they are
+  deleted and the new rim at the depth has no source. A later fillet on "the sub-pocket rim" therefore fails with
+  "deleted" (ADR-0139: nothing is guessed).
+
+== Cases
+
+[cols="1,3,3"]
+|===
+| Case | Behaviour | Test (`OcctRecessPartialPocketFeatureTest` unless noted)
+| Stepped pocket (C1), depth 6 and 7 | done, V = 16720 and 15536 | C1
+| Blind bore in the floor (C2) | done, cylinder wall shortened | C2
+| Two sub-pockets (C3) | done | C3
+| Partly and fully consumed pocket on one face | done | next to a fully consumed one
+| Two separate selected faces | done | two separate step faces
+| History | walls MODIFIED (centroid 11.5), floor at 9, upper pocket DELETED, 16 edges DELETED | history
+| Feature tree | recess succeeds; a fillet on the deleted corners fails with "deleted" | feature tree
+| Sub-pocket floor at the depth (C6) and at +-4e-4 | refused, coincident, ADR-0148 message | coincident
+| Depth at the upper pocket floor (D1) | refused, coincident | stays coincident
+| Conical sub-pocket (C5) | old message | conical
+| Through hole in the floor (C4) | old message "reaches through" | through hole
+| Groove (A1), shared vertex, curved mantle, boss | as before | candidates not taken
+| Margin edge | floor at depth + 1.01 margin done, at 0.99 margin coincident | margin
+| Tiny sub-pocket, body x 1000 | done, correct volume | tiny, huge
+| NaN, infinity, negative depth | `IllegalArgumentException` as before | NaN
+|===
+
+`OcctRecessTopologyFeatureTest` lost the test "a pocket that crosses below the depth keeps the old refusal": that input
+succeeds now and is covered by C1.
+
+== Measurements
+
+macOS arm64, OCCT 7.9.3. 16 stepped pockets in a plate (166 input faces; the limit of 200 input faces allows at most 19
+such pockets): 383 ms in the test; 36 pockets in the spike (a plain `BRepAlgoAPI_Cut`): 380 ms. Linux and Windows are
+verified only by the CI.
+
+== Consequences
+
+* An input that was refused with "reaches through" now succeeds. Format version 1 of the history is unchanged, there is
+  no new API, JNI entry point or error code. A history with such a recess is refused by M9 and earlier ("reaches
+  through"), exactly as for ADR-0148.
+* The face limit is the input limit of 200 faces.
+
+== Not covered
+
+Grooves and notches open to the rim (A), curved selections with topology changes (B), coincident floors, step merges and
+faces sharing a vertex (D), through holes in a pocket floor (they reach the outer faces), sub-pockets with conical or
+free-form walls, a mapping of the sub-pocket rim edges to the new rim.

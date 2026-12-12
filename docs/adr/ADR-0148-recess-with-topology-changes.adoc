@@ -66,6 +66,6 @@ case is now a success (moved to the new test); depth 5 stays refused.
 
 == Not covered
 
-Grooves open to the rim that the depth consumes, a depth at a pocket floor, partly consumed pockets, curved selections
+Grooves open to the rim that the depth consumes, a depth at a pocket floor, partly consumed pockets (done in Welle M10, ADR-0150), curved selections
 with topology changes, an old-path recess whose topology changes without a reach violation (still refused by the
 topology check).

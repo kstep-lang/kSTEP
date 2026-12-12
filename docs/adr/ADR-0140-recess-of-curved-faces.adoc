@@ -124,7 +124,7 @@ its volume and orientation are correct. The bridge wraps it with `BRepBuilderAPI
   curved selections (measured values were exactly 0), `1e-9 v0 + 1e-9` for planar ones.
 * *Face limit (Q4):* none; the limits of ADR-0112 (64 faces, 200 input faces) hold. No new public constant.
 * *Topology (Q5):* unchanged is required. A recess that would change it (a rounding that collapses, bores that merge)
-  fails with the topology message or a "merges" refusal; recess with topology change stays open.
+  fails with the topology message or a "merges" refusal; recess with topology change stays open (consumed blind pockets: ADR-0148; partly consumed pockets: ADR-0150).
 * *History:* the one-to-one edge and face history of ADR-0139 is unchanged; a face without a unique image is LOST.
 
 == Error codes

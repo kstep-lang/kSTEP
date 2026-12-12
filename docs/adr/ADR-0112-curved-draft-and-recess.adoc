@@ -74,7 +74,7 @@ R2:: *Reach rule, before OCCT.* `depth < extent - margin` along the inward norma
 face that shares no vertex with a selected face may touch the volume `face x [0, depth]`. Both say "recess depth reaches
 through ...".
 
-R3:: *Result checks.* One solid, one shell, valid, `0 < V0 - V1 <= area depth`; **the same number of faces, edges and
+R3 (amended by ADR-0148 and ADR-0150 for pockets the depth consumes or cuts partly):: *Result checks.* One solid, one shell, valid, `0 < V0 - V1 <= area depth`; **the same number of faces, edges and
 vertices** (RC6); `BRepAlgoAPI_Check`; nothing added (`result - original` has no volume); nothing left in the volume below
 the selected faces. Conservative: a recess that merges or removes faces is refused even where OCCT is correct (RC4 -5, -6).
 

@@ -8713,13 +8713,16 @@ static std::string g5bRecessReach(const TopTools_IndexedMapOfShape& faces, const
 // The recess is the Boolean cut of the body by the prism of the selected face with its consumed pocket openings
 // filled. Only entered when g5bRecessReach reports a violation that is explained entirely by such pockets; every
 // other input keeps the unchanged ADR-0112/0140 path and its messages.
+// Welle M10 (ADR-0150): partly consumed components (a sub-pocket deeper than the depth) are cut down to the depth plane;
+// the classification differs, the construction and its checks are unchanged.
 // ---------------------------------------------------------------------------------------------------------------
 
-enum class M8Kind { Consumed, Coincident, Boss, Other };
+enum class M8Kind { Consumed, Partial, Coincident, Boss, Other };
 
 struct M8FacePlan {
     TopoDS_Face filled;
     std::vector<int> consumed;  // 0-based face indices of the consumed pocket components
+    std::vector<int> partial;   // Welle M10: components that cross the depth plane (walls shortened, deeper faces kept)
 };
 
 /** Faces reachable from `wire` without crossing face `faceIndex` (the pocket or boss behind an inner wire). */
@@ -8785,6 +8788,64 @@ static M8Kind m8Classify(
     return M8Kind::Consumed;
 }
 
+/** True if a face of `comp` shares an edge with the outer wire of face `faceIndex` (the component reaches the body's boundary). */
+static bool m10TouchesOuterWire(
+    const TopTools_IndexedMapOfShape& faces, const TopoDS_Wire& outer, const std::vector<int>& comp) {
+    TopTools_IndexedMapOfShape outerEdges;
+    TopExp::MapShapes(outer, TopAbs_EDGE, outerEdges);
+    for (int f : comp) {
+        TopTools_IndexedMapOfShape es;
+        TopExp::MapShapes(faces(f + 1), TopAbs_EDGE, es);
+        for (int e = 1; e <= es.Extent(); ++e) {
+            if (outerEdges.Contains(es(e))) return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Welle M10 (ADR-0150): classifies a component that m8Classify left as Other because it reaches below the depth.
+ * Partial if it crosses the depth plane only through side walls parallel to n (planes containing n, cylinders along n),
+ * has faces above the plane (deleted) and faces below it (kept), and never touches the outer wire of the selected face
+ * or another selected face. Coincident if a face lies within `margin` of the depth plane. Everything unsure stays Other
+ * (the old message), fail closed.
+ */
+static M8Kind m10ClassifyPartial(
+    const TopTools_IndexedMapOfShape& faces, const std::vector<jint>& idx, const TopoDS_Wire& outer, const std::vector<int>& comp,
+    const gp_Pnt& origin, const gp_Dir& n, double depth, double margin) {
+    const double tol = 1e-6;
+    for (int f : comp) {
+        if (std::find(idx.begin(), idx.end(), static_cast<jint>(f)) != idx.end()) return M8Kind::Other;
+    }
+    if (m10TouchesOuterWire(faces, outer, comp)) return M8Kind::Other;
+    int above = 0, crossing = 0;
+    std::vector<int> crossingFaces;
+    for (int f : comp) {
+        double lo, hi;
+        g5bProjection(faces(f + 1), origin, n, lo, hi);
+        if (hi > tol) return M8Kind::Other;
+        if (lo >= -(depth - margin)) {
+            ++above;
+        } else if (hi <= -(depth + margin)) {
+            continue;  // below: stays
+        } else if (lo < -(depth + margin) && hi > -(depth - margin)) {
+            ++crossing;
+            crossingFaces.push_back(f);
+        } else {
+            return M8Kind::Coincident;
+        }
+    }
+    for (int f : crossingFaces) {
+        BRepAdaptor_Surface s(TopoDS::Face(faces(f + 1)));
+        bool ok = false;
+        if (s.GetType() == GeomAbs_Plane) ok = std::abs(s.Plane().Axis().Direction().Dot(n)) <= 1e-9;
+        else if (s.GetType() == GeomAbs_Cylinder) ok = std::abs(s.Cylinder().Axis().Direction().Dot(n)) >= 1.0 - 1e-9;
+        if (!ok) return M8Kind::Other;
+    }
+    if (above == 0 || crossing == 0) return M8Kind::Other;
+    return M8Kind::Partial;
+}
+
 /** "" if every face next to a retained wire of the face is parallel to `n` (plane containing it, or cylinder along it). */
 static std::string m8ParallelWalls(
     const TopTools_IndexedDataMapOfShapeListOfShape& edgeFaces, const TopTools_IndexedMapOfShape& faces, int faceIndex,
@@ -8838,9 +8899,12 @@ static int m8Evaluate(
             if (it.Value().ShapeType() != TopAbs_WIRE || it.Value().IsSame(outer)) continue;
             const TopoDS_Wire w = TopoDS::Wire(it.Value());
             const std::vector<int> comp = m8Component(edgeFaces, faces, idx[s], w);
-            const M8Kind kind = m8Classify(faces, comp, origin, normal, depth, margin);
+            M8Kind kind = m8Classify(faces, comp, origin, normal, depth, margin);
+            if (kind == M8Kind::Other) kind = m10ClassifyPartial(faces, idx, outer, comp, origin, normal, depth, margin);
             if (kind == M8Kind::Consumed) {
                 plan.consumed.insert(plan.consumed.end(), comp.begin(), comp.end());
+            } else if (kind == M8Kind::Partial) {
+                plan.partial.insert(plan.partial.end(), comp.begin(), comp.end());
             } else if (kind == M8Kind::Coincident) {
                 refusal = "recess depth reaches through the body or into face " + std::to_string(m8DeepestFace(faces, comp, origin, normal)) +
                           " below face " + std::to_string(idx[s]) + ": the depth lies within the tolerance of a pocket floor, coincident faces would merge (ADR-0148)";
@@ -8851,7 +8915,7 @@ static int m8Evaluate(
                 kept.push_back(w);
             }
         }
-        if (!plan.consumed.empty()) anyConsumed = true;
+        if (!plan.consumed.empty() || !plan.partial.empty()) anyConsumed = true;
         BRep_Builder builder;
         TopoDS_Face filled = TopoDS::Face(face.EmptyCopied());
         builder.Add(filled, outer);
@@ -8874,7 +8938,10 @@ static int m8Evaluate(
             if (j == idx[s] || g5bBoxesApart(slabs[s], other, 1e-6) || g5bShareVertex(faces(idx[s] + 1), other)) continue;
             BRepExtrema_DistShapeShape distance(slabs[s], other);
             if (distance.IsDone() && distance.Value() > 1e-6) continue;
-            if (std::find(plans[s].consumed.begin(), plans[s].consumed.end(), j) == plans[s].consumed.end()) return 0;
+            if (std::find(plans[s].consumed.begin(), plans[s].consumed.end(), j) == plans[s].consumed.end() &&
+                std::find(plans[s].partial.begin(), plans[s].partial.end(), j) == plans[s].partial.end()) {
+                return 0;
+            }
         }
     }
     for (size_t a = 0; a < idx.size(); ++a) {
@@ -9022,7 +9089,13 @@ static void m8RecessByCut(
         }
     }
     // Cross-check against the offset (the ADR-0112 semantics). If the offset gives no solid, the invariants above stand alone.
-    try {
+    // Welle M10 (ADR-0150): not for partly consumed pockets. There the offset of OCCT 7.9.3 either gives no solid or drops
+    // the sub-pocket (measured: the symmetric difference is exactly the volume of the sub-pockets, 1280 on the 16-pocket
+    // plate, 32 on the step), while the hand-computed volumes confirm the Boolean. The invariants above (removed volume =
+    // Common with the tools, nothing added, nothing left in the tools, one valid solid) decide alone.
+    bool anyPartial = false;
+    for (const M8FacePlan& plan : plans) anyPartial = anyPartial || !plan.partial.empty();
+    if (!anyPartial) try {
         BRepOffset_MakeOffset offset;
         offset.Initialize(shape, 0.0, Precision::Confusion(), BRepOffset_Skin, Standard_True, Standard_False, GeomAbs_Intersection, Standard_False);
         for (jint i : idx) offset.SetOffsetOnFace(TopoDS::Face(allFaces(i + 1)), -depth);

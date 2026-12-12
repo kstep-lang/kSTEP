@@ -294,23 +294,6 @@ class OcctRecessTopologyFeatureTest :
             }
         }
 
-        "a pocket that crosses below the depth keeps the old refusal".config(enabled = occt, timeout = limit) {
-            pocket().use { p ->
-                // a sub-pocket in the floor that reaches deeper than the depth
-                cutBlock(p, 4.0, 4.0, 6.0, 18.0, 13.0, 9.0).use { deep ->
-                    val e =
-                        shouldThrow<IllegalArgumentException> {
-                            OcctKernel.recess(
-                                deep,
-                                listOf(planeAt(deep, 20.0)),
-                                6.0,
-                            )
-                        }
-                    e.message!! shouldContain "reaches through"
-                }
-            }
-        }
-
         "a pocket in a drafted body is refused for non-parallel walls".config(enabled = occt, timeout = limit) {
             val z = Direction3.Z
             box().use { b ->

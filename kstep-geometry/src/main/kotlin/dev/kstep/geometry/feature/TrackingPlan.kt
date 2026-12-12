@@ -663,7 +663,8 @@ internal object TrackingPlanner {
             // Measured (ADR-0109): DraftAngle::ModifiedShape and BRepOffset_MakeOffset::Generated map edges one-to-one.
             is DraftFeature,
             is ThickenFeature,
-            // Recess (ADR-0112) is one-to-one; a pocket the depth consumes completely is DELETED (ADR-0148).
+            // Recess (ADR-0112) is one-to-one; a pocket the depth consumes completely is DELETED (ADR-0148);
+            // walls of a sub-pocket that crosses the depth are MODIFIED (shortened, one image each), ADR-0150.
             is RecessFeature,
             -> true
             // MakeThickSolid keeps every original edge by identity (ADR-0037). INWARD that is the outer skin; OUTWARD it
