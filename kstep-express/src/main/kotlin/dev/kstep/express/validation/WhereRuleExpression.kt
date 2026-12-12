@@ -231,9 +231,24 @@ sealed interface WhereRuleExpression {
         val limits: FunctionEvaluationLimits = FunctionEvaluationLimits(),
     ) : WhereRuleExpression
 
-    /** `HIINDEX(agg)` / `LOINDEX(agg)` (ADR-0146): number of elements / 1 for LIST, BAG, SET; only with allowArithmetic. */
+    /**
+     * `HIINDEX`/`LOINDEX` (ADR-0146: number of elements / 1 for LIST, BAG, SET) and `HIBOUND`/`LOBOUND` (ADR-0147:
+     * the index bounds of an ARRAY value); only with allowArithmetic.
+     */
     data class AggregateIndexBound(
         val function: IndexBoundFunction,
+        val operand: WhereRuleExpression,
+    ) : WhereRuleExpression
+
+    /** A BINARY literal `%0101` (ADR-0147); only with allowArithmetic. [bits] holds `0`/`1` characters only. */
+    data class BinaryLiteral(
+        val value: WhereRuleValue.BinaryValue,
+    ) : WhereRuleExpression {
+        val bits: String get() = value.bits
+    }
+
+    /** `BLENGTH(binary)`: the number of bits of a BINARY value, leading zeros included (ADR-0147). */
+    data class BinaryLength(
         val operand: WhereRuleExpression,
     ) : WhereRuleExpression
 
@@ -263,6 +278,8 @@ enum class ArithmeticOperator {
 enum class IndexBoundFunction {
     HIINDEX,
     LOINDEX,
+    HIBOUND,
+    LOBOUND,
 }
 
 enum class ComparisonOperator {
@@ -317,6 +334,7 @@ private fun WhereRuleExpression.requiresInstanceGraph(depth: Int): Boolean {
             element.requiresInstanceGraph(depth + 1) ||
                 aggregate.requiresInstanceGraph(depth + 1)
         is WhereRuleExpression.AggregateIndexBound -> operand.requiresInstanceGraph(depth + 1)
+        is WhereRuleExpression.BinaryLength -> operand.requiresInstanceGraph(depth + 1)
         is WhereRuleExpression.AggregateLiteral ->
             elements.any {
                 it.value.requiresInstanceGraph(depth + 1) || it.repetition?.requiresInstanceGraph(depth + 1) == true
@@ -333,6 +351,7 @@ private fun WhereRuleExpression.requiresInstanceGraph(depth: Int): Boolean {
         is WhereRuleExpression.StringLiteral,
         is WhereRuleExpression.IntegerLiteral,
         is WhereRuleExpression.RealLiteral,
+        is WhereRuleExpression.BinaryLiteral,
         -> false
     }
 }

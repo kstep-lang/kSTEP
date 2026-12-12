@@ -740,6 +740,8 @@ object WhereRuleExpressionBuilder {
                     when {
                         builtIn.HIINDEX() != null -> IndexBoundFunction.HIINDEX
                         builtIn.LOINDEX() != null -> IndexBoundFunction.LOINDEX
+                        builtIn.HIBOUND() != null -> IndexBoundFunction.HIBOUND
+                        builtIn.LOBOUND() != null -> IndexBoundFunction.LOBOUND
                         else -> null
                     }
                 if (bound != null) {
@@ -751,14 +753,16 @@ object WhereRuleExpressionBuilder {
                         ),
                     )
                 }
+                if (builtIn.BLENGTH() != null) {
+                    return WhereRuleExpression.BinaryLength(buildExpression(params[0].expression(), depth + 1))
+                }
             }
             if (options.allowArithmetic &&
                 builtIn != null &&
                 (builtIn.HIBOUND() != null || builtIn.LOBOUND() != null)
             ) {
                 unsupported2(
-                    "HIBOUND/LOBOUND need the declared bounds of the aggregate type, which values do not carry " +
-                        "(ADR-0146)",
+                    "HIBOUND/LOBOUND take exactly one aggregate argument ('${clipForMessage(ctx.text)}') (ADR-0147)",
                 )
             }
             if (options.allowArithmetic && builtIn != null && builtIn.LENGTH() != null && params.size == 1) {
@@ -1007,7 +1011,17 @@ object WhereRuleExpressionBuilder {
                 }
                 unsupported("logical literal '${it.text}' (TRUE/FALSE/UNKNOWN)")
             }
-            ctx.BinaryLiteral()?.let { unsupported("binary literal '${it.text}'") }
+            ctx.BinaryLiteral()?.let {
+                if (options.allowArithmetic) {
+                    val bits = it.text.substring(1)
+                    val max = evaluationLimits().maxBinaryLength
+                    if (bits.length > max) {
+                        unsupported2("binary literal of ${bits.length} bits exceeds maxBinaryLength $max (ADR-0147)")
+                    }
+                    return WhereRuleExpression.BinaryLiteral(WhereRuleValue.BinaryValue.of(bits))
+                }
+                unsupported("binary literal '${clipForMessage(it.text)}'")
+            }
             error("literal matched none of its five alternatives — grammar/generated-code mismatch")
         }
 

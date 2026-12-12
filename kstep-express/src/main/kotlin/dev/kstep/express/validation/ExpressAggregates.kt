@@ -26,7 +26,9 @@ internal object ExpressAggregates {
     }
 
     fun isAggregate(value: WhereRuleValue): Boolean =
-        value is WhereRuleValue.InstanceAggregate || value is WhereRuleValue.ValueAggregate
+        value is WhereRuleValue.InstanceAggregate ||
+            value is WhereRuleValue.ValueAggregate ||
+            value is WhereRuleValue.ArrayValue
 
     /** `left op right` for `+ - *` where at least one operand is an aggregate. */
     fun binary(
@@ -96,6 +98,8 @@ internal object ExpressAggregates {
         val values =
             when (aggregate) {
                 is WhereRuleValue.ValueAggregate -> aggregate.elements
+                is WhereRuleValue.ArrayValue ->
+                    throw WhereRuleEvaluationException("'IN' is not defined for ARRAY values (ADR-0147)")
                 is WhereRuleValue.InstanceAggregate ->
                     throw WhereRuleEvaluationException(
                         "'IN' on an aggregate of entity instances is not supported (instance equality is not " +
@@ -117,11 +121,19 @@ internal object ExpressAggregates {
         return keyer.key(probe) in keys
     }
 
-    /** `HIINDEX(a)` = number of elements, `LOINDEX(a)` = 1, for LIST/BAG/SET (ADR-0146). */
+    /**
+     * `HIINDEX`/`LOINDEX`/`HIBOUND`/`LOBOUND`. For an ARRAY value they are its upper/lower index (ADR-0147). For
+     * LIST/BAG/SET, `HIINDEX(a)` is the number of elements and `LOINDEX(a)` is 1 (ADR-0146); `HIBOUND`/`LOBOUND`
+     * need declared bounds, which such values do not carry, and are refused.
+     */
     fun indexBound(
         function: IndexBoundFunction,
         operand: WhereRuleValue,
     ): WhereRuleValue.IntegerValue {
+        if (operand is WhereRuleValue.ArrayValue) {
+            val upper = function == IndexBoundFunction.HIINDEX || function == IndexBoundFunction.HIBOUND
+            return WhereRuleValue.IntegerValue(if (upper) operand.upperIndex else operand.lowerIndex)
+        }
         val size =
             when (operand) {
                 is WhereRuleValue.ValueAggregate -> operand.size
@@ -131,6 +143,12 @@ internal object ExpressAggregates {
                         "$function() requires an aggregate but got ${clipForMessage(operand.toString())}",
                     )
             }
+        if (function == IndexBoundFunction.HIBOUND || function == IndexBoundFunction.LOBOUND) {
+            throw WhereRuleEvaluationException(
+                "$function() of a LIST/BAG/SET needs declared bounds, which values do not carry; it is defined " +
+                    "for ARRAY values only (ADR-0147)",
+            )
+        }
         return WhereRuleValue.IntegerValue(if (function == IndexBoundFunction.HIINDEX) size.toLong() else 1L)
     }
 
@@ -282,6 +300,8 @@ internal object ExpressAggregates {
                     "'$symbol' on aggregates of entity instances is not supported (instance equality is not " +
                         "modelled) (ADR-0146)",
                 )
+            is WhereRuleValue.ArrayValue ->
+                throw WhereRuleEvaluationException("'$symbol' is not defined for ARRAY values (ADR-0147)")
             is WhereRuleValue.Unset ->
                 throw WhereRuleEvaluationException("'$symbol' has an indeterminate (?) operand")
             else -> Operand(null, listOf(requireElement(symbol, value)), false)
@@ -300,6 +320,7 @@ internal object ExpressAggregates {
             is WhereRuleValue.Unset -> throw WhereRuleEvaluationException("'$symbol' has an indeterminate (?) operand")
             is WhereRuleValue.ValueAggregate,
             is WhereRuleValue.InstanceAggregate,
+            is WhereRuleValue.ArrayValue,
             -> throw WhereRuleEvaluationException("'$symbol': nested aggregates are not modelled (ADR-0146)")
             else ->
                 throw WhereRuleEvaluationException(

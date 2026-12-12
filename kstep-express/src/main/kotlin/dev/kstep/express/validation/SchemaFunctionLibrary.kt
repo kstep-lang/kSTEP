@@ -232,6 +232,20 @@ internal sealed interface FunctionValueType {
         val kind: AggregateKind?,
         val element: FunctionValueType,
     ) : FunctionValueType
+
+    /**
+     * `ARRAY [lower:upper] OF [OPTIONAL] element` (ADR-0147). The bounds are integer literals; both are `null` for
+     * a generic `ARRAY OF T` parameter, which accepts an ARRAY value of any bounds but no aggregate literal.
+     */
+    data class ArrayOf(
+        val lower: Long?,
+        val upper: Long?,
+        val optional: Boolean,
+        val element: FunctionValueType,
+    ) : FunctionValueType
+
+    /** `BINARY` without a width specification (ADR-0147). */
+    data object Binary : FunctionValueType
 }
 
 internal enum class MutationKind { INSERT, REMOVE }
@@ -706,7 +720,7 @@ internal class FunctionBodyCompiler(
             val result = mutableListOf<FunctionParameter>()
             val seen = HashSet<String>()
             for (formal in head.formalParameter()) {
-                val type = mapType(formal.parameterType(), 0)
+                val type = mapType(formal.parameterType(), 0, allowGenericArray = true)
                 for (id in formal.parameterId()) {
                     val name = id.text.lowercase()
                     if (!seen.add(name)) fail("duplicate parameter name '${clipForMessage(name)}'")
@@ -722,7 +736,7 @@ internal class FunctionBodyCompiler(
             val seen = HashSet<String>()
             for (parameter in head.procedureHeadParameter()) {
                 val formal = parameter.formalParameter()
-                val type = mapType(formal.parameterType(), 0)
+                val type = mapType(formal.parameterType(), 0, allowGenericArray = true)
                 for (id in formal.parameterId()) {
                     val name = id.text.lowercase()
                     if (!seen.add(name)) fail("duplicate parameter name '${clipForMessage(name)}'")
@@ -736,6 +750,7 @@ internal class FunctionBodyCompiler(
         fun mapType(
             ctx: ExpressParser.ParameterTypeContext,
             depth: Int,
+            allowGenericArray: Boolean = false,
         ): FunctionValueType {
             if (depth > MAX_TYPE_NESTING) fail("type nesting exceeds $MAX_TYPE_NESTING levels")
             ctx.simpleTypes()?.let { return mapSimple(it) }
@@ -760,8 +775,36 @@ internal class FunctionBodyCompiler(
                 if (it.boundSpec() != null) fail("BAG with bounds")
                 return aggregate(AggregateKind.BAG, it.parameterType(), depth)
             }
-            fail("ARRAY type '${clipForMessage(ctx.text)}'")
+            general.generalArrayType()?.let {
+                if (it.UNIQUE() != null) fail("ARRAY with UNIQUE")
+                val spec = it.boundSpec()
+                if (spec == null && !allowGenericArray) fail("ARRAY without bounds outside a parameter")
+                val mapped = mapType(it.parameterType(), depth + 1)
+                if (mapped is FunctionValueType.Aggregate || mapped is FunctionValueType.ArrayOf) {
+                    fail("nested aggregate types")
+                }
+                if (mapped is FunctionValueType.Binary) fail("ARRAY OF BINARY (aggregates of BINARY are not modelled)")
+                if (spec == null) return FunctionValueType.ArrayOf(null, null, it.OPTIONAL() != null, mapped)
+                val lower = arrayBound(spec.bound1().text)
+                val upper = arrayBound(spec.bound2().text)
+                if (lower > upper) fail("ARRAY bounds [$lower:$upper] are empty")
+                try {
+                    Math.addExact(Math.subtractExact(upper, lower), 1L)
+                } catch (_: ArithmeticException) {
+                    fail("ARRAY bounds [$lower:$upper] are too large")
+                }
+                return FunctionValueType.ArrayOf(lower, upper, it.OPTIONAL() != null, mapped)
+            }
+            fail("generic type '${clipForMessage(ctx.text)}'")
         }
+
+        // An ARRAY bound is an integer literal with an optional sign; expressions, parameters and `?` are refused.
+        private fun arrayBound(text: String): Long {
+            if (!ARRAY_BOUND.matches(text)) fail("ARRAY bound '${clipForMessage(text)}' must be an integer literal")
+            return text.toLongOrNull() ?: fail("ARRAY bound '${clipForMessage(text)}' is too large")
+        }
+
+        private val ARRAY_BOUND = Regex("[+-]?[0-9]{1,30}")
 
         private fun aggregate(
             kind: AggregateKind?,
@@ -769,7 +812,10 @@ internal class FunctionBodyCompiler(
             depth: Int,
         ): FunctionValueType {
             val mapped = mapType(element, depth + 1)
-            if (mapped is FunctionValueType.Aggregate) fail("nested aggregate types")
+            if (mapped is FunctionValueType.Aggregate || mapped is FunctionValueType.ArrayOf) {
+                fail("nested aggregate types")
+            }
+            if (mapped is FunctionValueType.Binary) fail("aggregate OF BINARY (aggregates of BINARY are not modelled)")
             return FunctionValueType.Aggregate(kind, mapped)
         }
 
@@ -787,7 +833,11 @@ internal class FunctionBodyCompiler(
                     FunctionValueType.Str
                 }
                 ctx.logicalType() != null -> fail("LOGICAL type (three-valued logic is not modelled)")
-                else -> fail("BINARY type")
+                ctx.binaryType() != null -> {
+                    if (ctx.binaryType().widthSpec() != null) fail("BINARY with a width specification")
+                    FunctionValueType.Binary
+                }
+                else -> fail("type '${clipForMessage(ctx.text)}'")
             }
     }
 }

@@ -18,6 +18,7 @@ object WhereRuleEvaluator {
 
     /** Total number of `QUERY` element iterations per evaluation (ADR-0126), bounding nested queries. */
     private const val MAX_QUERY_ITERATIONS = 1_000_000
+    private const val BITS_PER_STEP = 256L
 
     /** Evaluates [expression], requiring the top-level result to be boolean (as any WHERE-rule domainRule must be). */
     fun evaluate(
@@ -111,7 +112,18 @@ object WhereRuleEvaluator {
                 val left = sub(expression.left)
                 val right = sub(expression.right)
                 val aggregateLimits = expression.aggregateLimits
-                if (aggregateLimits != null && (isAggregate(left) || isAggregate(right))) {
+                if (left is WhereRuleValue.BinaryValue || right is WhereRuleValue.BinaryValue) {
+                    if (aggregateLimits == null) {
+                        throw WhereRuleEvaluationException("BINARY comparison requires allowArithmetic (ADR-0147)")
+                    }
+                    WhereRuleValue.BooleanValue(
+                        evaluateComparison(
+                            expression.operator,
+                            left,
+                            right,
+                        ) { chargeSteps(trace, aggregateLimits, it) },
+                    )
+                } else if (aggregateLimits != null && (isAggregate(left) || isAggregate(right))) {
                     WhereRuleValue.BooleanValue(
                         evaluateAggregateComparison(expression.operator, left, right) {
                             chargeSteps(trace, aggregateLimits, it)
@@ -168,6 +180,7 @@ object WhereRuleEvaluator {
                     when (operand) {
                         is WhereRuleValue.InstanceAggregate -> operand.size
                         is WhereRuleValue.ValueAggregate -> operand.size
+                        is WhereRuleValue.ArrayValue -> operand.size
                         else -> throw WhereRuleEvaluationException("SIZEOF() requires an aggregate but got $operand")
                     }
                 WhereRuleValue.IntegerValue(size.toLong())
@@ -216,6 +229,16 @@ object WhereRuleEvaluator {
             }
             is WhereRuleExpression.AggregateIndexBound ->
                 ExpressAggregates.indexBound(expression.function, sub(expression.operand))
+            is WhereRuleExpression.BinaryLiteral -> expression.value
+            is WhereRuleExpression.BinaryLength -> {
+                val operand = sub(expression.operand)
+                val binary =
+                    operand as? WhereRuleValue.BinaryValue
+                        ?: throw WhereRuleEvaluationException(
+                            "BLENGTH() requires a BINARY but got ${clipForMessage(operand.toString())}",
+                        )
+                WhereRuleValue.IntegerValue(binary.bitLength.toLong())
+            }
             is WhereRuleExpression.AggregateLiteral -> evaluateAggregateLiteral(expression, sub, trace)
             is WhereRuleExpression.Query -> evaluateQuery(expression, attributeValues, trace, depth, bindings, frame)
             is WhereRuleExpression.VariableRef -> lookupVariable(expression.name, bindings)
@@ -326,6 +349,8 @@ object WhereRuleEvaluator {
             when (source) {
                 is WhereRuleValue.ValueAggregate -> source.kind to source.elements
                 is WhereRuleValue.InstanceAggregate -> source.kind to source.elements
+                is WhereRuleValue.ArrayValue ->
+                    throw WhereRuleEvaluationException("QUERY over an ARRAY is not supported (ADR-0147)")
                 else -> throw WhereRuleEvaluationException(
                     "QUERY source must be an aggregate but got ${clipForMessage(source.toString())}",
                 )
@@ -526,7 +551,9 @@ object WhereRuleEvaluator {
         operator: ComparisonOperator,
         left: WhereRuleValue,
         right: WhereRuleValue,
+        charge: (Long) -> Unit = {},
     ): Boolean {
+        chargeBinary(left, right, charge)
         val comparison = compareValues(left, right)
         return when (operator) {
             ComparisonOperator.LESS_THAN -> comparison < 0
@@ -547,7 +574,22 @@ object WhereRuleEvaluator {
     internal fun valuesEqual(
         left: WhereRuleValue,
         right: WhereRuleValue,
-    ): Boolean = compareValues(left, right) == 0
+        charge: (Long) -> Unit = {},
+    ): Boolean {
+        chargeBinary(left, right, charge)
+        return compareValues(left, right) == 0
+    }
+
+    // Comparing two BINARY values costs time proportional to their length (ADR-0147): charge it before comparing.
+    private fun chargeBinary(
+        left: WhereRuleValue,
+        right: WhereRuleValue,
+        charge: (Long) -> Unit,
+    ) {
+        if (left is WhereRuleValue.BinaryValue && right is WhereRuleValue.BinaryValue) {
+            charge(1L + maxOf(left.bitLength, right.bitLength) / BITS_PER_STEP)
+        }
+    }
 
     private fun compareValues(
         left: WhereRuleValue,
@@ -569,6 +611,9 @@ object WhereRuleEvaluator {
                 left.value.compareTo(
                     right.value,
                 )
+            // Bit by bit from the left; a proper prefix is the smaller value (ADR-0147).
+            left is WhereRuleValue.BinaryValue && right is WhereRuleValue.BinaryValue ->
+                left.bits.compareTo(right.bits).coerceIn(-1, 1)
             // INTEGER vs INTEGER is compared exactly (a Double loses precision above 2^53); every other numeric
             // pair is promoted to REAL, where -0.0 equals 0.0 (ADR-0131).
             left is WhereRuleValue.IntegerValue && right is WhereRuleValue.IntegerValue ->

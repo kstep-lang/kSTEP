@@ -39,11 +39,11 @@ class WhereRuleAggregateOperationsBuilderTest :
             unsupported("1 IN SELF.xs", PLAIN) shouldContain "IN"
         }
 
-        "HIINDEX and LOINDEX build index-bound nodes, HIBOUND and LOBOUND are rejected explicitly" {
+        "HIINDEX, LOINDEX, HIBOUND and LOBOUND build index-bound nodes (HIBOUND/LOBOUND since ADR-0147)" {
             (build("HIINDEX(SELF.xs)") is WhereRuleExpression.AggregateIndexBound) shouldBe true
             (build("LOINDEX(SELF.xs)") is WhereRuleExpression.AggregateIndexBound) shouldBe true
-            unsupported("HIBOUND(SELF.xs)") shouldContain "declared bounds"
-            unsupported("LOBOUND(SELF.xs)") shouldContain "declared bounds"
+            (build("HIBOUND(SELF.xs)") is WhereRuleExpression.AggregateIndexBound) shouldBe true
+            (build("LOBOUND(SELF.xs)") is WhereRuleExpression.AggregateIndexBound) shouldBe true
             unsupported("HIINDEX(SELF.xs)", PLAIN) shouldContain "function call"
             unsupported("HIBOUND(SELF.xs)", PLAIN) shouldContain "function call"
         }

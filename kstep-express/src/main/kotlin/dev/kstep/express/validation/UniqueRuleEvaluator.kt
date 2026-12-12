@@ -162,7 +162,10 @@ object UniqueRuleEvaluator {
             WhereRuleValue.EntityReference -> throw Unknown()
             is WhereRuleValue.InstanceAggregate,
             is WhereRuleValue.ValueAggregate,
+            is WhereRuleValue.ArrayValue,
             ->
                 throw UnsupportedUniqueRuleException("UNIQUE over an aggregate value is not supported")
+            is WhereRuleValue.BinaryValue ->
+                throw UnsupportedUniqueRuleException("UNIQUE over a BINARY value is not supported")
         }
 }

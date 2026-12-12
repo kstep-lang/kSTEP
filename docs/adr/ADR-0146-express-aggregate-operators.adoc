@@ -76,7 +76,8 @@ exactly (`1` and `1.0` differ) when a literal adopts SET; the new operators use 
   primitive of the right sort. Without `allowArithmetic` it stays "unsupported: IN".
 * `HIINDEX(agg)` is the number of elements, `LOINDEX(agg)` is 1, for LIST, BAG and SET (also instance aggregates, where
   they only count). Anything else is an error.
-* `HIBOUND`/`LOBOUND` need the declared bounds of the aggregate type, which values do not carry: refused with that reason.
+* `HIBOUND`/`LOBOUND` need the declared bounds of the aggregate type, which values do not carry: refused with that reason
+  (since ADR-0147 they are evaluated for ARRAY values; for LIST/BAG/SET they still fail, now when evaluated).
 * `SIZEOF` accepts an `Arithmetic` `+ - *` operand (for example `SIZEOF(SELF.a * SELF.b) = 0`).
 * BAG/SET indexing stays refused (no element order); ARRAY is not modelled.
 

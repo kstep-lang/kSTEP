@@ -157,14 +157,14 @@ internal object ExpressArithmetic {
             val start = text.offsetByCodePoints(0, (position - 1L).toInt())
             return WhereRuleValue.StringValue(text.substring(start, text.offsetByCodePoints(start, 1)))
         }
+        if (aggregate is WhereRuleValue.ArrayValue) return indexArray(aggregate, index, charge)
         val list =
             when (aggregate) {
                 is WhereRuleValue.ValueAggregate -> {
                     if (aggregate.kind != AggregateKind.LIST) {
                         throw WhereRuleEvaluationException(
                             "indexing a ${aggregate.kind} is not supported: its element order is not defined " +
-                                "(only LIST can be indexed; ARRAY, whose order is defined, is rejected only " +
-                                "because its declared bounds are not evaluated yet, ADR-0131)",
+                                "(only LIST and ARRAY can be indexed)",
                         )
                     }
                     aggregate
@@ -188,6 +188,28 @@ internal object ExpressArithmetic {
         val element = list.elements[(position - 1L).toInt()]
         if (element is WhereRuleValue.Unset) {
             throw WhereRuleEvaluationException("element $position of the LIST is `?` and cannot be used")
+        }
+        return element
+    }
+
+    // ARRAY [l:u]: the index runs over l..u (ADR-0147). Compared as Long before any subtraction, so no overflow.
+    private fun indexArray(
+        array: WhereRuleValue.ArrayValue,
+        index: WhereRuleValue,
+        charge: (Long) -> Unit,
+    ): WhereRuleValue {
+        val position =
+            (index as? WhereRuleValue.IntegerValue)?.value
+                ?: throw WhereRuleEvaluationException("an index must be an INTEGER but got ${describe(index)}")
+        charge(1L)
+        if (position < array.lowerIndex || position > array.upperIndex) {
+            throw WhereRuleEvaluationException(
+                "index $position out of bounds ${array.lowerIndex}..${array.upperIndex}",
+            )
+        }
+        val element = array.elements[(position - array.lowerIndex).toInt()]
+        if (element is WhereRuleValue.Unset) {
+            throw WhereRuleEvaluationException("element $position of the ARRAY is `?` and cannot be used")
         }
         return element
     }

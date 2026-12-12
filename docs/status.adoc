@@ -1149,3 +1149,10 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   flag lives in the class body), so DERIVE and the vendored-rule regression test are unaffected. No vendored rule uses it, so no verdict
   changes. Not covered: aggregates of instances (`x IN USEDIN(...)`), aggregate `=`/`<>`, `HIBOUND`/`LOBOUND`, `ARRAY`, `QUERY` over computed
   aggregates, `SIZEOF` over a function call. To be confirmed against ISO 10303-11: result kinds of mixed BAG/SET operands.
+* Welle M7 (ADR-0147, unreleased; ARRAY bounds and BINARY literals): `ARRAY [l:u] OF [OPTIONAL] T` as `FUNCTION` parameter, `LOCAL` and
+  result type (integer-literal bounds; generic `ARRAY OF T` for parameters), `a[i]` over `l..u`, `SIZEOF`, `HIINDEX`/`LOINDEX` and
+  `HIBOUND`/`LOBOUND` on ARRAY values, `%0101` BINARY literals (leading zeros count), `BLENGTH` and bit-by-bit BINARY comparison, behind
+  `allowArithmetic`. ARRAYs are read-only; ARRAY in `+ - * IN = <> <= >=`, QUERY and `UNIQUE` is an evaluation error. New
+  `FunctionEvaluationLimits.maxBinaryLength`; ARRAY size uses `maxAggregateSize` and is checked from the declaration. `HIBOUND`/`LOBOUND` of a
+  LIST/BAG/SET now fail when evaluated instead of when built. No vendored rule uses it, so no verdict changes. Not covered: element assignment,
+  LIST/BAG/SET bounds, BINARY indexing/concatenation, hexadecimal literals (the grammar has none), ARRAY/BINARY attributes in the V1 describers.

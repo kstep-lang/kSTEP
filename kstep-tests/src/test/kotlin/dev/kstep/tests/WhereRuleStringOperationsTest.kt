@@ -1,6 +1,7 @@
 package dev.kstep.tests
 
 import dev.kstep.express.ExpressParserFactory
+import dev.kstep.express.validation.ComparisonOperator
 import dev.kstep.express.validation.FunctionEvaluationLimits
 import dev.kstep.express.validation.UnsupportedWhereExpressionException
 import dev.kstep.express.validation.WhereRuleEvaluationException
@@ -215,8 +216,16 @@ class WhereRuleStringOperationsTest :
             shouldThrow<UnsupportedWhereExpressionException> { build("'a' + 'b' = 'ab'", plain) }
         }
 
-        "binary and encoded literals stay refused" {
-            unsupported("SELF.s = %0101") shouldContain "binary"
+        "binary literals are built only with allowArithmetic (ADR-0147), encoded strings stay refused" {
+            build("SELF.s = %0101") shouldBe
+                WhereRuleExpression.Comparison(
+                    ComparisonOperator.EQUAL,
+                    WhereRuleExpression.SelfAttribute("s"),
+                    WhereRuleExpression.BinaryLiteral(WhereRuleValue.BinaryValue.of("0101")),
+                )
+            shouldThrow<UnsupportedWhereExpressionException> {
+                build("SELF.s = %0101", WhereRuleExpressionBuilder.BuildOptions())
+            }.message shouldContain "binary literal '%0101'"
             shouldThrow<UnsupportedWhereExpressionException> { build("SELF.s = \"00000041\"") }
         }
     })

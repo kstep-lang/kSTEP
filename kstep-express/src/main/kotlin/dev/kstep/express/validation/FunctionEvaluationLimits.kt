@@ -13,12 +13,15 @@ package dev.kstep.express.validation
  *   1..[MAX_STRING_LENGTH_CAP] (ADR-0145). It is counted in UTF-16 units because it bounds memory; EXPRESS
  *   positions are code points, and a code-point count is never greater than the UTF-16 length, so the cap is
  *   conservative.
+ * @property maxBinaryLength maximum length in bits of a BINARY literal (`%0101`), 1..[MAX_BINARY_LENGTH_CAP]
+ *   (ADR-0147). Checked when the literal is built, so a hostile literal is never carried further.
  */
 data class FunctionEvaluationLimits(
     val maxCallDepth: Int = DEFAULT_MAX_CALL_DEPTH,
     val maxSteps: Int = DEFAULT_MAX_STEPS,
     val maxAggregateSize: Int = DEFAULT_MAX_AGGREGATE_SIZE,
     val maxStringLength: Int = DEFAULT_MAX_STRING_LENGTH,
+    val maxBinaryLength: Int = DEFAULT_MAX_BINARY_LENGTH,
 ) {
     init {
         require(maxCallDepth in 1..MAX_CALL_DEPTH_CAP) { "maxCallDepth must be in 1..$MAX_CALL_DEPTH_CAP" }
@@ -28,6 +31,9 @@ data class FunctionEvaluationLimits(
         }
         require(maxStringLength in 1..MAX_STRING_LENGTH_CAP) {
             "maxStringLength must be in 1..$MAX_STRING_LENGTH_CAP"
+        }
+        require(maxBinaryLength in 1..MAX_BINARY_LENGTH_CAP) {
+            "maxBinaryLength must be in 1..$MAX_BINARY_LENGTH_CAP"
         }
     }
 
@@ -40,5 +46,7 @@ data class FunctionEvaluationLimits(
         const val MAX_AGGREGATE_SIZE_CAP = 1_000_000
         const val DEFAULT_MAX_STRING_LENGTH = 100_000
         const val MAX_STRING_LENGTH_CAP = 1_000_000
+        const val DEFAULT_MAX_BINARY_LENGTH = 100_000
+        const val MAX_BINARY_LENGTH_CAP = 1_000_000
     }
 }

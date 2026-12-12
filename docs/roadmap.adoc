@@ -179,7 +179,7 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   xref:status.adoc#status[Status]. Constructs outside that subset (other function
   calls -- the fixed AP242 schema functions are opt-in, ADR-0023 --,
   `SIZEOF(USEDIN(...))` without the population-level opt-in,
-  set operators on aggregates of entity instances and aggregate `=`/`<>` (value aggregates: Welle M6, ADR-0146), `QUERY` other than the ADR-0126 form,
+  set operators on aggregates of entity instances and aggregate `=`/`<>` (value aggregates: Welle M6, ADR-0146; `ARRAY` bounds and `BINARY` literals: Welle M7, ADR-0147), `QUERY` other than the ADR-0126 form,
   the tri-state `LOGICAL` type) are not evaluated
   and raise a structured exception instead. Note that WHERE-rule
   evaluation is not the same thing as EXPRESS mandatory-attribute-
@@ -303,7 +303,7 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   **(Welle L8, done, unreleased)** Face names through thicken and recess; a negative thicken distance points to `recess` -- see ADR-0139; open: recess with
   topology changes (recess of curved faces: Welle L9).
   **(Welle L9, done, unreleased)** `recess` of cylindrical, conical, spherical and toroidal faces, convex and concave, with the whole tangent chain -- see ADR-0140; open: recess with topology changes, free-form faces, thicken of curved faces.
-  **(Welle M1, done, unreleased)** EXPRESS aggregate literals and `INSERT`/`REMOVE` in WHERE rules and function bodies -- see ADR-0141; open: `ARRAY` bounds, BAG/SET indexing. **(Welle M5, done, unreleased)** string `+`, `s[i]`, `s[a:b]`, `LENGTH` -- see ADR-0145. **(Welle M6, done, unreleased)** aggregate `+ - *`, `<=`/`>=`, `IN`, `HIINDEX`/`LOINDEX` -- see ADR-0146; open: aggregates of instances, aggregate `=`/`<>`, `HIBOUND`/`LOBOUND`, `ARRAY`.
+  **(Welle M1, done, unreleased)** EXPRESS aggregate literals and `INSERT`/`REMOVE` in WHERE rules and function bodies -- see ADR-0141; open: BAG/SET indexing (`ARRAY` bounds: Welle M7, ADR-0147). **(Welle M5, done, unreleased)** string `+`, `s[i]`, `s[a:b]`, `LENGTH` -- see ADR-0145. **(Welle M6, done, unreleased)** aggregate `+ - *`, `<=`/`>=`, `IN`, `HIINDEX`/`LOINDEX` -- see ADR-0146; open: aggregates of instances, aggregate `=`/`<>`. **(Welle M7, done, unreleased)** `ARRAY [l:u] OF T` values, `HIBOUND`/`LOBOUND`, `BINARY` literals, `BLENGTH` -- see ADR-0147; open: ARRAY element assignment and set operators, LIST/BAG/SET bounds, BINARY indexing.
   **(Geometrie Welle 6, pulled forward, done)**
   `kstep-constraints` now exists: a PlaneGCS 2D geometric constraint-solver
   bridge, initially solving point systems under distance constraints — see

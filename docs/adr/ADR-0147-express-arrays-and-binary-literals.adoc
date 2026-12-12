@@ -1,0 +1,120 @@
+= ADR-0147: EXPRESS `ARRAY [l:u] OF T` values, `HIBOUND`/`LOBOUND`, `BINARY` literals and `BLENGTH` in WHERE rules and the user-`FUNCTION` interpreter
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave M7, unreleased). Amends ADR-0127 (the `FUNCTION` type subset), ADR-0131 (indexing) and
+ADR-0146 (`HIBOUND`/`LOBOUND` were refused there). Both parts stay behind the existing `BuildOptions.allowArithmetic`
+opt-in.
+
+== Context
+
+ADR-0127 refused `ARRAY` parameter, `LOCAL` and result types, ADR-0131 refused indexing anything but a LIST "because its
+declared bounds are not evaluated yet", and ADR-0146 refused `HIBOUND`/`LOBOUND` because a LIST/BAG/SET value does not carry
+bounds. A `BINARY` literal (`%0101`) was refused by the builder. ISO 10303-11 defines the index range `[l:u]` of an ARRAY
+(section 8.1, 12.2) and the bit-string comparison of BINARY values (section 12.2.1).
+
+The grammar knows exactly one non-decimal literal form, `BinaryLiteral : '%' Bit Bit*`. There are no hexadecimal or other
+base literals in `Express.g4`.
+
+== Decision
+
+=== ARRAY
+
+. *D1: a class of its own.* `WhereRuleValue.ArrayValue(lowerIndex, upperIndex, elements)` instead of a fourth
+  `AggregateKind`. About thirty places test `is ValueAggregate` or `kind == LIST`; an ARRAY that reused the class would be
+  treated as a BAG/SET there (for example in `ExpressAggregates.union`). A separate class falls into the refusing `else`
+  branch everywhere and leaves the M1-M6 behaviour of LIST/BAG/SET physically unchanged. It is a new subtype of a public
+  sealed interface, so a foreign exhaustive `when` needs it; kstep-core only constructs values.
+. *D2: bounds are integer literals.* `FunctionValueType.ArrayOf(lower, upper, optional, element)`. Both bounds must be
+  integer literals with an optional sign; a parameter reference, `?` or an expression is refused when the function is
+  prepared, as are empty bounds (`[1:0]`), bounds whose size overflows `Long`, `UNIQUE` and nested aggregates. `OPTIONAL`
+  elements may be `?`. A generic `ARRAY OF T` is allowed for parameters only (no bounds; it takes an ARRAY value of any
+  bounds, never an aggregate literal); for a `LOCAL` or a result it is refused.
+. *D3: a literal adopts the ARRAY type at a typed boundary.* EXPRESS has no ARRAY literal; `[...]` stays a LIST and becomes
+  an `ArrayValue` when it reaches a typed `LOCAL`, assignment, argument or `RETURN`. It must have exactly the declared
+  number of elements (precise message otherwise); an `ArrayValue` must have exactly the declared bounds. The declared size
+  is checked against `maxAggregateSize` before any element is visited; no value is ever allocated from declared bounds, so
+  `ARRAY [1:2000000000] OF INTEGER` without initializer is free. `AGGREGATE OF T` also accepts an ARRAY value; `LIST OF`,
+  `SET OF` and `BAG OF` do not, and a LIST does not fit an ARRAY.
+. *D4: access.* `a[i]` runs over `lowerIndex..upperIndex` (compared as `Long` before any subtraction, so no overflow);
+  `SIZEOF`, `HIINDEX`/`HIBOUND` (upper index) and `LOINDEX`/`LOBOUND` (lower index) are defined. A `?` element is an
+  evaluation error on access.
+. *D5: `HIBOUND`/`LOBOUND` are evaluated, not refused when built.* The builder knows no operand types (`SELF.attr` is
+  untyped), so it builds an `AggregateIndexBound` (enum `IndexBoundFunction` gained `HIBOUND` and `LOBOUND`) and the
+  evaluator decides: ARRAY gives the bound, LIST/BAG/SET give a `WhereRuleEvaluationException` ("defined for ARRAY values
+  only"). *Deliberate change to M6:* what used to be "unsupported" when the rule was built is now an exception when it is
+  evaluated; neither is ever a verdict. Without `allowArithmetic` the old "function call" refusal is unchanged.
+. *D6: everything else is refused.* `+ - *`, `IN`, `=`, `<>`, `<`, `<=`, `>`, `>=`, QUERY, `UNIQUE`, `INSERT`/`REMOVE`
+  and `a[i] := v` on an ARRAY fail (evaluation error or, for the statements, "outside the supported FUNCTION subset").
+  `ExpressAggregates.isAggregate` includes `ArrayValue`, so the existing aggregate dispatch reaches an explicit refusal and
+  an ARRAY is never treated as a single element.
+
+=== BINARY
+
+. *D7: value and AST.* `WhereRuleValue.BinaryValue(bits)` holds the bits as an immutable string of `0`/`1` (exact, leading
+  zeros significant: `%0001` has four bits); not a data class, so there is no `copy` that skips validation. New nodes
+  `BinaryLiteral(bits)` and `BinaryLength(operand)` (`BLENGTH`).
+. *D8: limit.* `FunctionEvaluationLimits.maxBinaryLength` (default 100 000 bits, cap 1 000 000) is checked when the literal
+  is built; the message gives the length and the limit, never the literal. ANTLR tokenises a huge literal while the schema
+  is parsed; that cost belongs to the schema parser and grows with the source size, the limit only stops further work.
+. *D9: comparison.* Two BINARY values compare bit by bit from the left; a proper prefix is the smaller value
+  (`%01 < %1`, `%0 < %00`, `%0001 <> %1`). The comparison is charged `1 + max(bits) / 256` steps before it is done
+  (`Comparison`, and `CASE` labels through `valuesEqual`); an uncharged BINARY comparison (no `allowArithmetic`) is an
+  error. A BINARY against any other kind is "incompatible value kinds".
+. *D10: `FunctionValueType.Binary`* (parameter, `LOCAL`, result). `BINARY(n)` and `BINARY(n) FIXED` are refused.
+. *D11: message hardening.* Without `allowArithmetic` the old refusal of a binary literal is kept, but the literal in the
+  message is now clipped (`clipForMessage`); for short literals the text is identical, and no vendored schema contains a
+  `%` literal.
+
+=== DERIVE and code generation
+
+DERIVE never sets `allowArithmetic`, so the new nodes cannot be built there; `DerivedAttributeCodeGen` lists
+`BinaryLiteral` and `BinaryLength` next to the other arithmetic nodes as `ARITHMETIC_UNSUPPORTED`. `UniqueRuleEvaluator`
+refuses ARRAY and BINARY values. `TypeMapping` (BINARY has no Kotlin mapping, ARRAY becomes `List`) is unchanged.
+
+== Results
+
+[cols="2,3"]
+|===
+| Expression | Result
+
+| `a[i]`, `i` in `l..u` | the element; any other `i`: error naming `l..u`
+| `HIBOUND(a)`, `HIINDEX(a)` | `u`
+| `LOBOUND(a)`, `LOINDEX(a)` | `l`
+| `SIZEOF(a)` | number of elements
+| `HIBOUND(list)` | error (ARRAY values only)
+| `BLENGTH(%0001)` | 4
+| `%01 = %01` / `%0001 = %1` | TRUE / FALSE
+|===
+
+== Limits and cost
+
+ARRAY size is bounded by the existing `maxAggregateSize` (no new field), checked from the declaration before iteration;
+every element check is charged one step. BINARY length is bounded by `maxBinaryLength` at build time; comparisons are
+charged. Index arithmetic cannot overflow (`Math.addExact`/`subtractExact` or a range check first).
+
+== Not covered
+
+* `a[i] := v`, `INSERT`/`REMOVE` on an ARRAY (arrays are read-only), ARRAY in `+ - * IN = <> <= >=` and QUERY, bounds given
+  as expressions, `ARRAY OF UNIQUE`.
+* LIST/BAG/SET with declared bounds, and `HIBOUND`/`LOBOUND` on them.
+* BINARY: indexing, `b[a:b]`, concatenation, `BINARY(n) FIXED`, `AND`/`OR`/`NOT`.
+* BINARY and ARRAY attributes in the V1 instance describers (the factories `ArrayValue.of` and `BinaryValue.of` exist for
+  future describers).
+* Hexadecimal and other base literals (the grammar has none) and encoded strings (still refused, ADR-0145).
+* Aggregates of instances.
+
+== To be confirmed against the ISO text
+
+The ISO 10303-11 text is not in the repository. To be confirmed: the exact clause of the BINARY comparison (prefix is
+smaller), and that `HIINDEX`/`LOINDEX` of an ARRAY are its upper/lower index.
+
+== Consequences
+
+* No vendored rule uses it, so no verdict changes; `VendoredRuleArithmeticRegressionTest` is unchanged.
+* Deliberately changed tests: the M6 builder test that expected `HIBOUND`/`LOBOUND` to be refused when built, and the
+  M5 string test that expected a binary literal to be refused with `allowArithmetic`; `DerivedAttributeRuntimeParityTest`
+  only gained two `when` branches.
+* API: new `WhereRuleValue.ArrayValue`/`BinaryValue`, `WhereRuleExpression.BinaryLiteral`/`BinaryLength`,
+  `IndexBoundFunction.HIBOUND`/`LOBOUND`, `FunctionEvaluationLimits.maxBinaryLength` (trailing parameter with a default).

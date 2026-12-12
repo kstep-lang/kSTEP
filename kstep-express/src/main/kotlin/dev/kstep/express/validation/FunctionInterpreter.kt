@@ -282,7 +282,12 @@ internal object FunctionInterpreter {
             for (label in action.labels) {
                 // Labels are evaluated lazily, first match wins; each one is charged.
                 charge(trace, limits)
-                if (WhereRuleEvaluator.valuesEqual(selector, evaluate(label, frame, trace, depth))) {
+                val labelValue = evaluate(label, frame, trace, depth)
+                val matched =
+                    WhereRuleEvaluator.valuesEqual(selector, labelValue) {
+                        WhereRuleEvaluator.chargeSteps(trace, limits, it)
+                    }
+                if (matched) {
                     chosen = action.statement
                     break@search
                 }
@@ -383,17 +388,82 @@ internal object FunctionInterpreter {
             FunctionValueType.Number -> value is WhereRuleValue.RealValue || value is WhereRuleValue.IntegerValue
             FunctionValueType.Str -> value is WhereRuleValue.StringValue
             FunctionValueType.Bool -> value is WhereRuleValue.BooleanValue
+            FunctionValueType.Binary -> value is WhereRuleValue.BinaryValue
             is FunctionValueType.Aggregate ->
-                value is WhereRuleValue.ValueAggregate &&
-                    (type.kind == null || value.literal || type.kind == value.kind) &&
-                    checkAggregateSize(value, limits) &&
-                    value.elements.all {
-                        // Every element visit is charged to the step budget: a hostile model must not be able
-                        // to turn repeated type checks of huge aggregates into unbounded work.
-                        charge(trace, limits)
-                        matches(type.element, it, trace, limits)
-                    }
+                when (value) {
+                    // An ARRAY value is accepted by `AGGREGATE OF` only (ADR-0147).
+                    is WhereRuleValue.ArrayValue ->
+                        type.kind == null &&
+                            checkAggregateSize(value.size, limits) &&
+                            value.elements.all {
+                                charge(trace, limits)
+                                matches(type.element, it, trace, limits)
+                            }
+                    is WhereRuleValue.ValueAggregate ->
+                        (type.kind == null || value.literal || type.kind == value.kind) &&
+                            checkAggregateSize(value.size, limits) &&
+                            value.elements.all {
+                                // Every element visit is charged to the step budget: a hostile model must not be
+                                // able to turn repeated type checks of huge aggregates into unbounded work.
+                                charge(trace, limits)
+                                matches(type.element, it, trace, limits)
+                            }
+                    else -> false
+                }
+            is FunctionValueType.ArrayOf -> matchesArray(type, value, trace, limits)
         }
+
+    // `ARRAY [l:u] OF T` (ADR-0147). An ARRAY value must have exactly the declared bounds; an aggregate literal
+    // is accepted if it has exactly the declared number of elements. A wrong shape is a precise failure, not a
+    // plain mismatch, because the rule author needs to know which bound is wrong. The declared size is checked
+    // against maxAggregateSize before any element is visited.
+    private fun matchesArray(
+        type: FunctionValueType.ArrayOf,
+        value: WhereRuleValue,
+        trace: WhereRuleEvaluator.EvaluationTrace,
+        limits: FunctionEvaluationLimits,
+    ): Boolean {
+        val lower = type.lower
+        val upper = type.upper
+        val elements: List<WhereRuleValue>
+        when {
+            value is WhereRuleValue.ArrayValue -> {
+                if (lower != null && (value.lowerIndex != lower || value.upperIndex != upper)) {
+                    throw WhereRuleEvaluationException(
+                        "ARRAY bounds [${value.lowerIndex}:${value.upperIndex}] do not match declared [$lower:$upper]",
+                    )
+                }
+                elements = value.elements
+            }
+            value is WhereRuleValue.ValueAggregate && value.literal -> {
+                if (lower == null || upper == null) {
+                    throw WhereRuleEvaluationException(
+                        "an aggregate literal needs declared ARRAY bounds; a generic ARRAY OF parameter takes " +
+                            "an ARRAY value only (ADR-0147)",
+                    )
+                }
+                val declared = upper - lower + 1L
+                if (declared > limits.maxAggregateSize.toLong()) {
+                    throw WhereRuleEvaluationException(
+                        "ARRAY [$lower:$upper] has $declared elements, which exceeds maxAggregateSize " +
+                            limits.maxAggregateSize,
+                    )
+                }
+                if (value.size.toLong() != declared) {
+                    throw WhereRuleEvaluationException(
+                        "ARRAY [$lower:$upper] expects $declared elements but the literal has ${value.size}",
+                    )
+                }
+                elements = value.elements
+            }
+            else -> return false
+        }
+        checkAggregateSize(elements.size, limits)
+        return elements.all {
+            charge(trace, limits)
+            if (it is WhereRuleValue.Unset) type.optional else matches(type.element, it, trace, limits)
+        }
+    }
 
     // A literal `[...]` (ADR-0141) that passed [matches] takes the kind of its target type; for SET the elements must
     // be pairwise distinct (exact element equality, so 1 and 1.0 differ). Other values are returned as they are.
@@ -403,6 +473,15 @@ internal object FunctionInterpreter {
         trace: WhereRuleEvaluator.EvaluationTrace,
         limits: FunctionEvaluationLimits,
     ): WhereRuleValue {
+        if (type is FunctionValueType.ArrayOf && value is WhereRuleValue.ValueAggregate && value.literal) {
+            // matches() has already checked that the bounds are declared and the size is exact.
+            val lower = type.lower ?: error("a literal reached a generic ARRAY OF parameter")
+            return try {
+                WhereRuleValue.ArrayValue.of(lower, value.elements)
+            } catch (e: IllegalArgumentException) {
+                throw WhereRuleEvaluationException("invalid ARRAY value: ${clipForMessage(e.message ?: "")}")
+            }
+        }
         if (type !is FunctionValueType.Aggregate || value !is WhereRuleValue.ValueAggregate || !value.literal) {
             return value
         }
@@ -494,12 +573,12 @@ internal object FunctionInterpreter {
 
     // Hard cap on aggregate values crossing a function boundary (ADR-0131); a budget failure, never a verdict.
     private fun checkAggregateSize(
-        value: WhereRuleValue.ValueAggregate,
+        size: Int,
         limits: FunctionEvaluationLimits,
     ): Boolean {
-        if (value.size > limits.maxAggregateSize) {
+        if (size > limits.maxAggregateSize) {
             throw WhereRuleEvaluationException(
-                "aggregate of ${value.size} elements exceeds maxAggregateSize ${limits.maxAggregateSize}",
+                "aggregate of $size elements exceeds maxAggregateSize ${limits.maxAggregateSize}",
             )
         }
         return true
@@ -512,6 +591,11 @@ internal object FunctionInterpreter {
             FunctionValueType.Number -> "NUMBER"
             FunctionValueType.Str -> "STRING"
             FunctionValueType.Bool -> "BOOLEAN"
+            FunctionValueType.Binary -> "BINARY"
             is FunctionValueType.Aggregate -> "${type.kind?.name ?: "AGGREGATE"} OF ${describe(type.element)}"
+            is FunctionValueType.ArrayOf -> {
+                val bounds = if (type.lower != null) " [${type.lower}:${type.upper}]" else ""
+                "ARRAY$bounds OF ${if (type.optional) "OPTIONAL " else ""}${describe(type.element)}"
+            }
         }
 }

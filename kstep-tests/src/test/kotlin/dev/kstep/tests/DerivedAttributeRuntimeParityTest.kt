@@ -98,6 +98,8 @@ private fun checkParity(
                 // USEDIN/INVERSE aggregates need an instance graph; DERIVE evaluation has none (ADR-0022).
                 is WhereRuleValue.InstanceAggregate -> error("DERIVE evaluation never yields an instance aggregate")
                 is WhereRuleValue.ValueAggregate -> error("DERIVE evaluation never yields a value aggregate (no QUERY)")
+                is WhereRuleValue.ArrayValue -> error("DERIVE evaluation never yields an ARRAY value (ADR-0147)")
+                is WhereRuleValue.BinaryValue -> error("DERIVE evaluation never yields a BINARY value (ADR-0147)")
                 WhereRuleValue.EntityReference -> error("DERIVE evaluation never yields an entity reference marker")
                 is WhereRuleValue.StringValue -> reference.value
                 is WhereRuleValue.BooleanValue -> reference.value
