@@ -60,6 +60,13 @@ class WhereRuleAggregateOperationsBuilderTest :
             with shouldBe without
             with.hashCode() shouldBe without.hashCode()
             with.toString() shouldBe without.toString()
+            for (text in listOf("SELF.a = SELF.b", "SELF.a <> SELF.b")) {
+                val w = build(text)
+                val wo = build(text, PLAIN)
+                w shouldBe wo
+                w.hashCode() shouldBe wo.hashCode()
+                w.toString() shouldBe wo.toString()
+            }
         }
 
         "subset needs the flag: a plain build keeps the old message" {

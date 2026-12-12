@@ -42,7 +42,7 @@ sealed interface WhereRuleValue {
 
     /**
      * An EXPRESS BAG/SET of entity usages (the `USEDIN` result, or an `INVERSE` attribute value).
-     * Identity semantics, hence not a data class. Never comparable: only `SIZEOF` consumes it.
+     * Identity semantics, hence not a data class. Not comparable (instance equality is not modelled): only `SIZEOF` consumes it.
      */
     class InstanceAggregate internal constructor(
         val kind: AggregateKind,

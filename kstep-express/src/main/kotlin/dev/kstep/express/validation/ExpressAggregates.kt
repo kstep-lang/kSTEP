@@ -3,7 +3,7 @@ package dev.kstep.express.validation
 /**
  * EXPRESS operators on BAG/SET/LIST values (ADR-0146), ISO 10303-11 section 12.6 in the kSTEP variant without `?`:
  * `+` (union/append), `-` (difference), `*` (intersection), `<=`/`>=` (subset/superset), `IN` and the
- * `HIINDEX`/`LOINDEX` functions. Every undefined outcome is a [WhereRuleEvaluationException], never a verdict and
+ * `HIINDEX`/`LOINDEX` functions, plus `=`/`<>` value equality of two LIST or two BAG/SET values (ADR-0151). Every undefined outcome is a [WhereRuleEvaluationException], never a verdict and
  * never an unchecked JVM exception. Stateless: hash structures are created per call.
  *
  * Cost model: the steps `1 + n + m` are charged BEFORE any hashing or allocation, and the result size is checked
@@ -87,6 +87,57 @@ internal object ExpressAggregates {
             if ((counts[key] ?: 0) < needed) return false
         }
         return true
+    }
+
+    /**
+     * `left = right` / `left <> right` of two LIST or two BAG/SET values (ADR-0151); `<>` is the negation (there is
+     * no UNKNOWN). Every element is checked before any shortcut so that a `?` element is always an error.
+     */
+    fun equality(
+        op: ComparisonOperator,
+        left: WhereRuleValue,
+        right: WhereRuleValue,
+        charge: (Long) -> Unit,
+    ): Boolean {
+        require(op == ComparisonOperator.EQUAL || op == ComparisonOperator.NOT_EQUAL)
+        val symbol = if (op == ComparisonOperator.EQUAL) "=" else "<>"
+        val l = operand(symbol, left)
+        val r = operand(symbol, right)
+        if (!l.isAggregate || !r.isAggregate) {
+            throw WhereRuleEvaluationException(
+                "'$symbol' on aggregates requires two aggregate operands; use IN or SIZEOF() (ADR-0151)",
+            )
+        }
+        val (a, b) = resolveForEquality(symbol, l, r)
+        charge(1L + a.elements.size + b.elements.size)
+        val all = a.elements + b.elements
+        checkSort(symbol, all)
+        val keyer = Keyer(all)
+        requireUniqueSet(symbol, a, keyer)
+        requireUniqueSet(symbol, b, keyer)
+        val equal =
+            if (a.kind == AggregateKind.LIST) {
+                a.elements.size == b.elements.size &&
+                    a.elements.indices.all { keyer.key(a.elements[it]) == keyer.key(b.elements[it]) }
+            } else {
+                a.elements.size == b.elements.size && counts(a, keyer) == counts(b, keyer)
+            }
+        return if (op == ComparisonOperator.EQUAL) equal else !equal
+    }
+
+    // Both operands are aggregates: a literal adopts the other kind; LIST pairs only with LIST, BAG with BAG/SET.
+    private fun resolveForEquality(
+        symbol: String,
+        left: Operand,
+        right: Operand,
+    ): Pair<Operand, Operand> {
+        if (left.literal && right.literal) throw WhereRuleEvaluationException(literalKindMessage(symbol))
+        val a = if (left.literal) adopt(left, right.kind!!) else left
+        val b = if (right.literal) adopt(right, left.kind!!) else right
+        if ((a.kind == AggregateKind.LIST) != (b.kind == AggregateKind.LIST)) {
+            throw WhereRuleEvaluationException("'$symbol' cannot compare a LIST with a BAG/SET (ADR-0151)")
+        }
+        return a to b
     }
 
     /** `element IN aggregate`; the aggregate may be of any kind (also a LIST or an unadopted literal). */

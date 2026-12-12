@@ -164,6 +164,6 @@ class WhereRuleAggregateLiteralEvaluationTest :
         }
 
         "literals are not comparable" {
-            error("[1, 2] = [1, 2]") shouldContain "SIZEOF"
+            error("[1, 2] = [1, 2]") shouldContain "kind of two literals"
         }
     })

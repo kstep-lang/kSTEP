@@ -1,0 +1,73 @@
+= ADR-0151: EXPRESS aggregate value equality `=`/`<>` for LIST, BAG and SET
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave M11, unreleased). Amends ADR-0146, whose "aggregate `=`/`<>`" limitation is lifted for
+value aggregates behind the existing `allowArithmetic` opt-in. ADR-0147 D6 (ARRAY is not comparable) stays.
+
+== Context
+
+After ADR-0146 `A <= B` and `A >= B` work on BAG/SET values, but `A = B` and `A <> B` still failed with "aggregate '='
+and '<>' are not supported". ISO 10303-11 defines value equality of aggregates of the same kind. The interpreter has no
+UNKNOWN logic (see the KDoc of `WhereRuleValue.Unset`).
+
+== Decision
+
+. *D1: gate and carrier.* `=`/`<>` on aggregates run only where `Comparison.aggregateLimits` is set, that is behind
+  `allowArithmetic`. No new node type, no new constructor parameter: data-class equality, `hashCode` and `toString` of
+  `Comparison` are unchanged (as in ADR-0146 D1). Without the flag nothing changes: `compareValues` still reports "cannot
+  compare aggregate ... use SIZEOF()".
+. *D2: LIST = LIST* is true iff both have the same length and element `i` equals element `i`.
+. *D3: BAG/SET = BAG/SET* is true iff every key has the same multiplicity on both sides; a SET counts each element
+  once. BAG against SET is allowed, consistent with `<=`/`>=` of ADR-0146. Invariant: `A = B` iff `A <= B AND A >= B`.
+  A SET operand with duplicates (also a literal that adopts SET) is refused, not silently deduplicated.
+. *D4: element equality* uses the existing `Keyer` for all kinds, LIST included: INTEGER/INTEGER exact, INTEGER/REAL by
+  promotion (`[1] = [1.0]` is TRUE), `-0.0 = 0.0`. Deviation from scalar `=`: if INTEGER and REAL occur together in the
+  two operands and an INTEGER lies beyond +-2^53, the comparison is refused (the scalar `=` compares lossily through
+  Double). NaN equals NaN, as in the scalar `compareNumeric` (`Double.compare`).
+. *D5: refused* with a `WhereRuleEvaluationException`: ARRAY (ADR-0147 D6), aggregates of entity instances (instance
+  equality is not modelled), LIST against BAG/SET, aggregate against scalar, two literals (kind undeterminable, same
+  message as ADR-0146), elements of mixed sorts, nested aggregates, and `<`/`>` as before.
+. *D6: `?`.* An unset operand or element is an error ("indeterminate (?)"), where ISO yields UNKNOWN. The error is
+  deterministic: all elements are sort-checked before any length shortcut, so `[?] = [1, 2]` is an error, never FALSE.
+. *D7: `<>` is exactly `NOT (=)`* because there is no UNKNOWN.
+. *D8: cost.* `1 + n + m` steps are charged through the `charge` callback after the O(1) operand resolution and before
+  the sort check, `Keyer`, concatenation and hash maps. Allocation is therefore bounded by `maxSteps`. No result
+  aggregate is created, `maxAggregateSize` is not involved.
+. *D9: DERIVE and code generation do not change.* The DERIVE run-time path builds without `allowArithmetic`
+  (`aggregateLimits` is null, old message). `DerivedAttributeCodeGen` already refuses aggregate operands ("type
+  mismatch: cannot compare ...") and aggregate literals (`ARITHMETIC_UNSUPPORTED`). Tests pin this.
+. *D10: out of scope.* A `CASE` selector that is an aggregate (`valuesEqual`) stays refused because `compareValues` is
+  unchanged. Instance equality, `:=:`/`:<>:` and ARRAY equality are not covered.
+
+=== Semantics per kind
+
+[cols="2,3",options="header"]
+|===
+| Operands | `=`
+| LIST, LIST | same length, element-wise equal in order
+| BAG/SET, BAG/SET | equal multiplicity per key (SET: once per element)
+| literal, typed aggregate | the literal adopts the kind of the typed operand (SET literal with duplicates: refused)
+| LIST, BAG/SET | refused
+| anything with ARRAY, instances, scalar, `?`, two literals | refused
+|===
+
+== Deviations from ISO 10303-11
+
+* `?` operands and elements raise an error instead of UNKNOWN.
+* INTEGER beyond 2^53 next to REAL is refused (D4).
+* A SET operand with duplicates is refused instead of being treated as a SET.
+* BAG against SET is compared by multiplicity; the ISO text is not in the repository and was not checked for this pair.
+
+== Cost model
+
+Steps `1 + n + m` are charged before any allocation, so a loop comparing large aggregates ends with a step error at
+`maxSteps` (capped by `MAX_STEPS_CAP`). Messages that show values go through `clipForMessage`.
+
+== Consequences
+
+* No vendored rule verdict changes (`VendoredRuleArithmeticRegressionTest` unchanged and green).
+* Deliberately changed test: `SELF.s = SELF.s` in `WhereRuleAggregateOperationsTest` is now TRUE (it was an error).
+* The `<`/`>` message now mentions `=`/`<>` (ADR-0151); the old prefix "'<' is not defined for aggregates" is kept.
+* Not covered: ARRAY equality, aggregates of instances, `CASE` over aggregates, `:=:`/`:<>:`.

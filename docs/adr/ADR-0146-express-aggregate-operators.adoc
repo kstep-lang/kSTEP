@@ -52,7 +52,7 @@ call" refusal. ISO 10303-11 section 12.6 defines these operators on BAG, SET and
 |===
 
 Always refused with a `WhereRuleEvaluationException` (never a verdict): LIST together with BAG/SET in `+`; LIST in `-`,
-`*`, `<=`, `>=`; `e - aggregate`; `*` with an element; `<`, `>`, `=`, `<>` on aggregates (precise message); aggregates of
+`*`, `<=`, `>=`; `e - aggregate`; `*` with an element; `<`, `>` on aggregates (precise message; `=`/`<>`: see ADR-0151); aggregates of
 entity instances (`USEDIN`, `INVERSE`: instance equality is not modelled); nested aggregates; an `Unset` operand or
 element; elements of different sorts (STRING / numeric / BOOLEAN); a SET operand with duplicates (fail closed).
 
@@ -103,5 +103,5 @@ ISO yields UNKNOWN or `?` for `?` operands and `?` elements; kSTEP throws instea
   equality of `Comparison` is unchanged and no constructor parameter was added.
 * Behaviour change: `SIZEOF(a * b)` and `aggregate + x` are evaluated instead of refused; with `allowArithmetic`, `x IN
   TYPEOF(SELF)` now reports the `TYPEOF` reason instead of "IN".
-* Not covered: aggregates of instances (`x IN USEDIN(...)`), aggregate `=`/`<>`, `HIBOUND`/`LOBOUND`, `ARRAY`, `QUERY`
+* Not covered: aggregates of instances (`x IN USEDIN(...)`), aggregate `=`/`<>` (done in ADR-0151), `HIBOUND`/`LOBOUND`, `ARRAY`, `QUERY`
   over computed aggregates, `SIZEOF` over a function call.

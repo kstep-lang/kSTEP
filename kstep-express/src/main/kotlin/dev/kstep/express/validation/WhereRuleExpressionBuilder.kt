@@ -151,7 +151,7 @@ object WhereRuleExpressionBuilder {
             val left = buildSimpleExpression(simpleExpressions[0], depth + 1)
             val right = buildSimpleExpression(simpleExpressions[1], depth + 1)
             val comparison = WhereRuleExpression.Comparison(operator, left, right)
-            // ADR-0146: `<=`/`>=` on aggregates only where arithmetic is allowed; equality of the node is unchanged.
+            // ADR-0146/0151: `<=`/`>=`/`=`/`<>` on aggregates only where arithmetic is allowed; equality of the node is unchanged.
             return if (options.allowArithmetic) comparison.withAggregateOperators(evaluationLimits()) else comparison
         }
 

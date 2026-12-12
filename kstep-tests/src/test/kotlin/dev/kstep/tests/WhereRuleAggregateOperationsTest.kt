@@ -178,8 +178,8 @@ class WhereRuleAggregateOperationsTest :
             error("SELF.s <= 1", a) shouldContain "two aggregate operands"
             error("SELF.s < SELF.s", a) shouldContain "'<' is not defined for aggregates"
             error("SELF.s > SELF.s", a) shouldContain "'>' is not defined for aggregates"
-            error("SELF.s = SELF.s", a) shouldContain "aggregate '=' and '<>' are not supported"
-            error("SELF.s <> SELF.s", a) shouldContain "'<>'"
+            truth("SELF.s = SELF.s", a) shouldBe true
+            truth("SELF.s <> SELF.s", a) shouldBe false
         }
 
         "IN tests membership over any aggregate kind" {

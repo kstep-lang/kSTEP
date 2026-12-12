@@ -21,7 +21,7 @@ sealed interface WhereRuleExpression {
         val right: WhereRuleExpression,
     ) : WhereRuleExpression {
         /**
-         * ADR-0146: non-null only when built with allowArithmetic; enables `<=`/`>=` as BAG/SET subset/superset.
+         * ADR-0146: non-null only when built with allowArithmetic; enables `<=`/`>=` as BAG/SET subset/superset and `=`/`<>` equality (ADR-0146, ADR-0151).
          * Deliberately outside the primary constructor: equality, hashCode and toString stay identical with and
          * without allowArithmetic (VendoredRuleArithmeticRegressionTest, DERIVE `weight >= count`), and DERIVE
          * (which never builds with allowArithmetic) keeps rejecting aggregate comparisons. `copy()` drops it on

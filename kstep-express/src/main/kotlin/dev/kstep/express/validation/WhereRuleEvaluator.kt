@@ -626,7 +626,7 @@ object WhereRuleEvaluator {
                 )
         }
 
-    // `<=`/`>=` are subset/superset of BAG/SET values; every other comparison of aggregates is refused (ADR-0146).
+    // `<=`/`>=` are subset/superset of BAG/SET values, `=`/`<>` value equality (ADR-0146, ADR-0151); `<`/`>` are refused.
     private fun evaluateAggregateComparison(
         operator: ComparisonOperator,
         left: WhereRuleValue,
@@ -637,10 +637,13 @@ object WhereRuleEvaluator {
             ComparisonOperator.LESS_THAN_OR_EQUAL,
             ComparisonOperator.GREATER_THAN_OR_EQUAL,
             -> ExpressAggregates.subset(operator, left, right, charge)
+            ComparisonOperator.EQUAL,
+            ComparisonOperator.NOT_EQUAL,
+            -> ExpressAggregates.equality(operator, left, right, charge)
             else ->
                 throw WhereRuleEvaluationException(
                     "'${operatorSymbol(operator)}' is not defined for aggregates; '<=' and '>=' test " +
-                        "subset/superset on BAG/SET; aggregate '=' and '<>' are not supported (ADR-0146); " +
+                        "subset/superset on BAG/SET and '=' and '<>' value equality (ADR-0146, ADR-0151); " +
                         "use SIZEOF() to compare sizes",
                 )
         }
