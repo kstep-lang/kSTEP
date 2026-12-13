@@ -622,6 +622,8 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
           HAS_SIGN: ${{ steps.gate.outputs.has_sign }}
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # The tooling checkout is sparse (scripts only); the fixture lives in the tagged source.
+          KSTEP_DESKTOP_FIXTURE: ${{ github.workspace }}/src/kstep-tests/src/test/resources/hello-assembly.kstep.kts
         run: |
           if [ "$HAS_SIGN" = "true" ]; then
             bash tools/scripts/release/verify-desktop-dmg.sh "dmg-out/kSTEP-$VERSION.dmg" "$VERSION" --signed "$TEAM_ID"
