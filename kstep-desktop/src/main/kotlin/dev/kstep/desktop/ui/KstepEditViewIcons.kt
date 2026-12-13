@@ -252,6 +252,14 @@ internal object KstepEditViewIcons {
                         verticalLineTo(4.5f)
                     },
                 )
+            // Four small squares pushed apart: the exploded view.
+            MenuIconId.EXPLODE ->
+                listOf(
+                    { square(1.5f, 1.5f) },
+                    { square(10.5f, 1.5f) },
+                    { square(1.5f, 10.5f) },
+                    { square(10.5f, 10.5f) },
+                )
             // A rhombus eye with a slash.
             MenuIconId.HIDE ->
                 listOf(
@@ -441,5 +449,16 @@ internal object KstepEditViewIcons {
                 horizontalLineTo(x(6.5f))
             },
         )
+    }
+
+    private fun PathBuilder.square(
+        left: Float,
+        top: Float,
+    ) {
+        moveTo(left, top)
+        horizontalLineTo(left + 4f)
+        verticalLineTo(top + 4f)
+        horizontalLineTo(left)
+        close()
     }
 }

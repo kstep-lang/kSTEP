@@ -41,6 +41,7 @@ enum class MenuIconId {
     INFO,
     TREE,
     OPEN_FEATURE_HISTORY,
+    EXPLODE,
 }
 
 /** The icon of a File action. Exhaustive: a new [FileAction] does not compile without an icon. */
@@ -100,6 +101,9 @@ fun iconOf(action: HelpAction): MenuIconId =
 object MenuIcons {
     val OPEN_RECENT_SUBMENU: MenuIconId = MenuIconId.OPEN_RECENT
     val CLEAR_RECENT_ITEM: MenuIconId = MenuIconId.CLEAR_RECENT
+
+    /** The icon beside the exploded view slider of the toolbar; there is no menu entry for it (ADR-0152). */
+    val EXPLODE_CONTROL: MenuIconId = MenuIconId.EXPLODE
 
     /** Dynamic recent entries and the "No Recent Items" placeholder deliberately have no icon (ADR-0073). */
     val RECENT_ITEM: MenuIconId? = null

@@ -48,6 +48,17 @@ fun opacityTooltip(
         "Opacity of transparent parts: ${alphaStep * ToolbarModel.PERCENT_PER_STEP} %"
     }
 
+/** The tooltip of the exploded view control: the percentage, or why there is nothing to explode (ADR-0152). */
+fun explodeTooltip(
+    step: Int,
+    disabledReason: String?,
+): String =
+    if (disabledReason != null) {
+        "Exploded view" + TOOLTIP_SEPARATOR + disabledReason
+    } else {
+        "Exploded view: ${step * ToolbarModel.PERCENT_PER_STEP} % (H fits the view)"
+    }
+
 /** The state description of a toggle for assistive technology. */
 fun stateDescription(selected: Boolean): String = if (selected) "On" else "Off"
 

@@ -139,6 +139,7 @@ import dev.kstep.desktop.okf.WorkspaceEntry
 import dev.kstep.desktop.okf.WorkspaceState
 import dev.kstep.desktop.pick.AssemblyTree
 import dev.kstep.desktop.pick.CopyNames
+import dev.kstep.desktop.pick.EXPLODE_PERCENT_PER_STEP
 import dev.kstep.desktop.pick.GroupInspection
 import dev.kstep.desktop.pick.HoverThrottle
 import dev.kstep.desktop.pick.InspectionText
@@ -163,6 +164,10 @@ import dev.kstep.desktop.pick.VisibilityCounts
 import dev.kstep.desktop.pick.VisibilityMachine
 import dev.kstep.desktop.pick.VisibilityScene
 import dev.kstep.desktop.pick.VisibilityState
+import dev.kstep.desktop.pick.explodeDisabledReason
+import dev.kstep.desktop.pick.explodeFactor
+import dev.kstep.desktop.pick.explodeVectors
+import dev.kstep.desktop.pick.explodedScene
 import dev.kstep.desktop.recent.RecentCheck
 import dev.kstep.desktop.recent.RecentEntry
 import dev.kstep.desktop.recent.RecentFilesStore
@@ -186,6 +191,7 @@ import dev.kstep.desktop.status.PreviewOriginLabel
 import dev.kstep.desktop.status.StatusSegment
 import dev.kstep.desktop.status.StatusSegments
 import dev.kstep.desktop.status.previewOriginLabel
+import dev.kstep.geometry.ColoredMesh
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.TriangleMesh
@@ -384,15 +390,36 @@ fun FrameWindowScope.DesktopApp(
     // Selection (ADR-0053): the part list and the pick index belong to the displayed model; the selection itself is
     // a part NAME, so it survives a re-run that keeps the part.
     val parts: PartTable? = display?.parts
+    // Exploded view (ADR-0152): a view setting only. What is drawn, picked and fitted is a derived copy; `parts`,
+    // the inspector, the tree, MCP and export keep the original model. The step is per open file.
+    var explodeStep by rememberExplodeStep(openCount)
+    val explodeVectors = remember(parts) { parts?.let(::explodeVectors) }
+    val explodeReason = explodeDisabledReason(parts, explodeVectors)
+    // computed during composition: the reset below would be one frame late
+    val effectiveStep = if (display?.mesh != null && explodeReason == null) explodeStep else 0
+    LaunchedEffect(display?.mesh, explodeReason) {
+        if (display?.mesh != null && explodeReason != null) explodeStep = 0
+    }
+    val exploded =
+        remember(display?.mesh, parts, effectiveStep) {
+            val mesh = display?.mesh
+            if (mesh != null && parts != null && explodeVectors != null) {
+                explodedScene(mesh, parts, explodeVectors, explodeFactor(effectiveStep))
+            } else {
+                null
+            }
+        }
+    val shownMesh = exploded?.mesh ?: display?.mesh
+    val pickParts = exploded?.pickParts ?: parts
     val selection = remember { mutableStateOf(SelectionState()) }
     // Context menu (ADR-0092): one request at a time, from the canvas or from the tree.
     val menuRequest = remember { mutableStateOf<MenuRequest?>(null) }
     val canvasFocus = remember { FocusRequester() }
     val treeFocus = remember { FocusRequester() }
     val pickIndex =
-        remember(display?.generation, openCount) {
-            display?.mesh?.let { m ->
-                parts?.let { PickIndex(m, it) }
+        remember(shownMesh, pickParts, display?.generation, openCount) {
+            shownMesh?.let { m ->
+                pickParts?.let { PickIndex(m, it) }
             }
         }
     // Assembly tree (ADR-0054): the open state lives here so it survives re-runs; the panel draws it.
@@ -1080,7 +1107,8 @@ fun FrameWindowScope.DesktopApp(
     }
     val home: () -> Unit = {
         camera.value = ViewerCameraState.HOME
-        fitReference = displayMesh
+        // fits what is shown: at step 0 that is the model itself
+        fitReference = shownMesh?.mesh
     }
 
     val menuOs = remember { MenuOs.current() }
@@ -1446,6 +1474,10 @@ fun FrameWindowScope.DesktopApp(
                         onIsolate = { applyVisibility(target, VisibilityMachine::isolate) },
                         onHide = { applyVisibility(target, VisibilityMachine::hide) },
                         onAlpha = { visibilityState = VisibilityMachine.withAlpha(visibilityState, it) },
+                        explodeShown = display?.mesh != null,
+                        explodeStep = effectiveStep,
+                        explodeDisabledReason = explodeReason,
+                        onExplodeStep = { explodeStep = it },
                         aiOn = aiVisible && !knowledgeOpen,
                         onAi = {
                             aiVisible = !aiVisible
@@ -1638,6 +1670,7 @@ fun FrameWindowScope.DesktopApp(
                                     Canvas(
                                         state,
                                         display,
+                                        shownMesh,
                                         camera,
                                         fitReference,
                                         openFile,
@@ -1760,6 +1793,7 @@ fun FrameWindowScope.DesktopApp(
                                 aiStatusText(aiRepair, aiNow, ai.limitsInUse.maxAttempts),
                                 barCounts,
                                 editorView.dirty,
+                                effectiveStep * EXPLODE_PERCENT_PER_STEP,
                             ),
                         previewLabel =
                             previewOriginLabel(
@@ -1796,6 +1830,10 @@ private fun Toolbar(
     onIsolate: () -> Unit,
     onHide: () -> Unit,
     onAlpha: (Float) -> Unit,
+    explodeShown: Boolean,
+    explodeStep: Int,
+    explodeDisabledReason: String?,
+    onExplodeStep: (Int) -> Unit,
     aiOn: Boolean,
     onAi: () -> Unit,
 ) {
@@ -1817,6 +1855,11 @@ private fun Toolbar(
             if (visibilityEnabled) {
                 ToolbarDivider()
                 VisibilityControls(menuContext, counts, alphaStep, onShowAll, onIsolate, onHide, onAlpha)
+            }
+            // outside the block above: without a part list the control stays visible and says why it is disabled
+            if (explodeShown) {
+                ToolbarDivider()
+                ExplodeControls(explodeStep, explodeDisabledReason, onExplodeStep)
             }
         }
     }
@@ -1841,6 +1884,7 @@ private fun statusSegmentsFor(
     aiStatus: String?,
     counts: VisibilityCounts,
     dirty: Boolean,
+    explodedPercent: Int,
 ): List<StatusSegment> {
     val ok = state as? DesktopState.Ok
     val runState =
@@ -1864,6 +1908,7 @@ private fun statusSegmentsFor(
         hidden = counts.hidden,
         transparent = counts.transparent,
         dirty = dirty,
+        explodedPercent = explodedPercent,
     )
 }
 
@@ -1871,6 +1916,7 @@ private fun statusSegmentsFor(
 private fun Canvas(
     state: DesktopState,
     display: DesktopModel?,
+    shownMesh: ColoredMesh?,
     camera: androidx.compose.runtime.MutableState<ViewerCameraState>,
     fitReference: TriangleMesh?,
     onOpen: () -> Unit,
@@ -1942,7 +1988,17 @@ private fun Canvas(
                 heading = "kSTEP Desktop has no geometry to show.",
                 showInstallInstructions = false,
             )
-        else -> ShapeCanvas(display.mesh, modifier, camera, fitReference, highlight, picking, visibility, canvasFocus)
+        else ->
+            ShapeCanvas(
+                shownMesh ?: display.mesh,
+                modifier,
+                camera,
+                fitReference,
+                highlight,
+                picking,
+                visibility,
+                canvasFocus,
+            )
     }
 }
 

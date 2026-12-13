@@ -265,6 +265,9 @@ object MenuReasons {
     const val NO_UNSAVED_CHANGES = "No unsaved changes"
     const val NO_BANNER_ACTIONS = "No banner with actions is shown"
     const val NO_TRANSPARENT_PARTS = "No transparent parts"
+    const val NO_PART_LIST = "No part list for this preview"
+    const val SINGLE_PART = "Needs an assembly with at least two parts"
+    const val NO_SPREAD = "All parts share one centre"
 }
 
 private val ENABLED = ActionState(true, null)

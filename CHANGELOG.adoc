@@ -7,6 +7,10 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added
+
+* kSTEP Desktop: exploded view (Welle M12, ADR-0152). A toolbar slider (0 % to 100 % in 5 % steps) pulls the parts of an assembly away from its centre. It is a view setting only: the script, the inspector, the tree, MCP answers and export keep the original model. Picking and `H` (fit) work on the shown positions, and the status bar says "Exploded view N %". Without a part list, with a single part or with all parts around one centre the slider is disabled and its tooltip says why. New `ColoredMesh.withCoordinates` in `kstep-geometry`.
+
 == 0.9.1 — 2026-12-13 (pre-release)
 
 Patch release: the kSTEP Desktop app icon and the MCP server dialog.

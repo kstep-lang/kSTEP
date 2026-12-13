@@ -408,6 +408,8 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   a dmg with native OCCT libraries, Intel Macs.
   **(Welle M4, ADR-0144)** sketch products can be placed in assemblies with `place(...)` and coloured with an opaque
   `styleInstance(...)` (curve style); open: translucent wireframe colours, placing sketches in the 3D preview and in DXF/SVG.
+  **(Welle M12, done, unreleased)** exploded view in kSTEP Desktop, flat, from the assembly centre -- see ADR-0152; open:
+  hierarchical explosion, a direction per part, trace lines, a keyboard shortcut.
   Still open across the geometry layer: multi-platform distribution of the
   native bridges, viewer and CLI beyond Linux x86-64 and macOS arm64 (Windows
   and Intel Macs are not supported).

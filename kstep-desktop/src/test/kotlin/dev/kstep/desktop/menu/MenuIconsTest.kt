@@ -41,7 +41,7 @@ class MenuIconsTest :
                 FileAction.entries.map { iconOf(it) } + EditAction.entries.map { iconOf(it) } +
                     ViewAction.entries.map { iconOf(it) } + HelpAction.entries.map { iconOf(it) } +
                     MenuIcons.OPEN_RECENT_SUBMENU + MenuIcons.CLEAR_RECENT_ITEM +
-                    ToolbarButtonId.entries.map { it.icon }
+                    ToolbarButtonId.entries.map { it.icon } + MenuIcons.EXPLODE_CONTROL
             used.toSet() shouldBe MenuIconId.entries.toSet()
         }
 

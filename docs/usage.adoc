@@ -1171,6 +1171,13 @@ sketch rows stay selectable and say "Sketch availability is known after the next
 if there is no sketch. The dialog never switches the format for you, and the model-check checkbox is not shown for DXF and SVG. DXF and SVG are not
 remembered as the default format, so the dialog opens on the last solid format.
 
+Exploded view (ADR-0152): the slider with the four squares in the toolbar pulls the parts of an assembly apart, from 0 % to 100 % in 5 %
+steps (with the keyboard focus: arrow keys, `Home` and `End`). Each part moves along the line from the centre of the assembly to its own
+centre; parts are moved one by one, whatever their sub-assembly. The camera and the scale stay, press `H` to fit the exploded picture (and
+again after going back to 0 %). It is a view setting only: the script, the panels and an export do not change. It is kept over a re-run of
+the same file, starts at 0 % for another file and is not saved. It needs a part list with at least two parts that do not share one centre;
+otherwise the slider is disabled and its tooltip says why. Imported STEP geometry usually arrives as one part.
+
 A script without a `shape(...)` shows "Script has no shape(...)"; without the native bridge the window shows the OCCT notice
 with an install hint for the current operating system.
 

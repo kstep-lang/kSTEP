@@ -1,0 +1,47 @@
+= ADR-0152: Exploded view in kSTEP Desktop
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave M12, unreleased).
+
+== Context
+
+To see how an assembly is built, its parts have to be pulled apart without changing the model. kSTEP Desktop already
+draws one merged mesh with a validated part list (ADR-0053): a contiguous triangle range, a box and a centroid per drawn
+part, in world coordinates.
+
+== Decision
+
+. *D1: a view only.* A slider in the toolbar moves the parts in a *derived copy* of the mesh and of the part table. Only
+  the canvas, the picking and Home (`H`) use the copy. The original model is never changed: the inspector, the assembly
+  tree, the MCP tools, export and convert see it as before. Nothing is persisted.
+. *D2: formula.* Part `i` is translated by `(c_i - c_A) * f`, with `c_i` the centre of the part's box, `c_A` the centre
+  of the box around all parts and `f` from 0 to 1. The slider has 20 steps of 5 %. At 0 the original objects themselves
+  are used.
+. *D3: the assembly centre includes hidden and transparent parts*, so hiding a part does not move the others. A part
+  at the centre stays there; no substitute direction is invented. Centres within `1e-9` of the assembly diagonal count
+  as equal.
+. *D4: flat.* Every drawn leaf part moves on its own; the hierarchy is not used.
+. *D5: non-finite values and overflow.* A part without a finite box is left out of the assembly box and does not move.
+  A part whose offset, moved box or any moved corner would not be finite stays where it is as a whole. Coordinates are
+  `Double`; centres are computed from halves and lengths are scaled, so that large values do not overflow.
+. *D6: fit and camera.* Moving the slider changes neither the camera nor the scale, so parts can leave the window. `H`
+  fits what is shown; the exploded fit stays after going back to 0 until `H` is pressed again. "0 % looks as before"
+  therefore holds for an unchanged camera and fit. The projection centres the picture on the silhouette of the drawn
+  mesh, so an asymmetric assembly drifts slightly while the slider moves. This keeps the model in view; the viewer was
+  not changed.
+. *D7: disabled states.* The control is shown whenever there is geometry and is disabled, with the reason as tooltip:
+  "No part list for this preview" (no list, or an invalid one, `KSTEP-D-012`), "Needs an assembly with at least two
+  parts" (also the usual case for imported STEP geometry, which arrives as one part), "All parts share one centre".
+. *D8: lifetime and hint.* The step is kept over re-runs of the same file and is 0 for another file, or when the new
+  model cannot be exploded. Above 0 % the status bar says "Exploded view N %"; this segment is never dropped.
+. *D9: no key, no menu entry, no MCP control.*
+
+== Consequences
+
+* Each step costs O(triangles) on the UI thread (a coordinate copy and a new pick index); one copy is held, the size is
+  bounded by the existing triangle limit.
+* Export has no mesh input: the export code is unchanged and runs the script, so there is no export test for this
+  feature. The evidence is that code path plus tests that the original mesh, the table and the MCP answers are unchanged.
+* Open (next wave): hierarchical explosion, a direction per part, trace lines, a keyboard shortcut.

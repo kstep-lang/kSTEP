@@ -192,4 +192,17 @@ class ColoredMesh internal constructor(
     /** The [MeshColor] triangle [triangleIndex] (0-based, into [mesh]'s triangle soup) should be
      *  rendered in. */
     fun colorAt(triangleIndex: Int): MeshColor = palette[triangleColorIndex[triangleIndex]]
+
+    /**
+     * Same palette, triangle colours and vertex normals on new positions; this mesh is not changed. Meant for moving
+     * whole triangle ranges (a translation keeps normals valid), as the desktop's exploded view does (ADR-0152).
+     *
+     * @throws IllegalArgumentException if [coordinates] does not have as many values as this mesh.
+     */
+    fun withCoordinates(coordinates: DoubleArray): ColoredMesh {
+        require(coordinates.size == mesh.coordinates.size) {
+            "coordinates.size must be ${mesh.coordinates.size}, got ${coordinates.size}"
+        }
+        return ColoredMesh(TriangleMesh(coordinates, mesh.vertexNormals), palette, triangleColorIndex)
+    }
 }

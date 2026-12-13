@@ -21,8 +21,8 @@ data class FittedStatus(
 
 /**
  * The pure rules of the run status (ADR-0094). The line is made of whole segments; when it is too narrow the least
- * important segments are left out, never cut in the middle. The state, "hidden" and "unsaved changes" are essential and
- * never left out. No Compose here.
+ * important segments are left out, never cut in the middle. The state, "hidden", "Exploded view" and "unsaved changes"
+ * are essential and never left out. No Compose here.
  */
 object StatusSegments {
     /** A conservative width of one character at 12 sp: better one segment too early than a cut one. */
@@ -41,6 +41,7 @@ object StatusSegments {
         hidden: Int,
         transparent: Int,
         dirty: Boolean,
+        explodedPercent: Int = 0,
     ): List<StatusSegment> {
         val all =
             listOf(
@@ -58,6 +59,11 @@ object StatusSegments {
                 StatusSegment(aiStatus.orEmpty(), SegmentPriority.HIGH),
                 StatusSegment(if (hidden > 0) "$hidden hidden" else "", SegmentPriority.ESSENTIAL),
                 StatusSegment(if (transparent > 0) "$transparent transparent" else "", SegmentPriority.MEDIUM),
+                // essential: the picture is not the model's real geometry, the hint must not be dropped (ADR-0152)
+                StatusSegment(
+                    if (explodedPercent > 0) "Exploded view $explodedPercent %" else "",
+                    SegmentPriority.ESSENTIAL,
+                ),
                 StatusSegment(if (dirty) "unsaved changes" else "", SegmentPriority.ESSENTIAL),
             )
         return all.filter { it.text.isNotBlank() }

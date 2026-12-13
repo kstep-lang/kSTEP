@@ -44,9 +44,9 @@ import dev.kstep.desktop.pick.VisibilityState
 private const val ALPHA_MIN = 0.05f
 private const val ALPHA_MAX = 0.6f
 private const val ALPHA_STEPS = 10 // 12 positions: 5 %, 10 %, ... 60 %
-private val THUMB_SIZE = 12.dp
-private val THUMB_ACTIVE_SIZE = 16.dp
-private val TRACK_HEIGHT = 4.dp
+internal val THUMB_SIZE = 12.dp
+internal val THUMB_ACTIVE_SIZE = 16.dp
+internal val TRACK_HEIGHT = 4.dp
 
 /** The tooltip of a control that may be disabled: it also appears over a disabled button, which says why. */
 @OptIn(ExperimentalFoundationApi::class)
