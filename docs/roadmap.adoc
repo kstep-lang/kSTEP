@@ -285,7 +285,7 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   **(Welle J, done)** Booleans, cylinder, hole, revolve, chamfer and rigid
   transforms on the OCCT bridge — see ADR-0029; open: multi-body results. **(Welle G1, done)** Cone and truncated cone, sphere, and revolving about an arbitrary line in the
   profile plane -- see ADR-0107; open: partial cones and spheres. **(Welle G2, done)** Sweep along a planar path and
-  loft through parallel sections -- see ADR-0108; open: corners, spatial paths, loft holes and tilted sections. **(Welle K3, done, unreleased)** Persistent edge names for sweep and loft -- see ADR-0129; open: joint edges, intermediate-section edges, face names, sketch sources. **(Welle P, done)** Mirror and
+  loft through parallel sections -- see ADR-0108; open: corners, spatial paths, loft holes and tilted sections. **(Welle K3, done, v0.9.0)** Persistent edge names for sweep and loft -- see ADR-0129; open: joint edges, intermediate-section edges, face names, sketch sources. **(Welle P, done)** Mirror and
   uniform scale as shape operations, bodies combined with `OcctKernel.compound` — see ADR-0036.
   **(Welle Q, done)** Face and vertex selection, `nearest(point)` and shell — see ADR-0037.
   **(Welle Q2, done, v0.4.0)** Pocket or hole from a face, draft and per-face thickening — see ADR-0040;
@@ -296,16 +296,16 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   ADR-0112; still open: draft of free-form faces (cones: Welle L7, ADR-0138), recess of curved faces (Welle L9, ADR-0140) or with topology changes (partly: consumed blind pockets: Welle M8, ADR-0148; partly consumed pockets: Welle M10, ADR-0150).
   **(Welle G3, done)** Pocket wall and corner names, edge tracking through draft and thicken -- see ADR-0109; open:
   face names and names for the edges of drafted or offset faces.
-  **(Welle L4b, done, unreleased)** Pockets on convex cylindrical, conical and spherical faces, blind and inside, with the pocket names -- see
+  **(Welle L4b, done, v0.9.0)** Pockets on convex cylindrical, conical and spherical faces, blind and inside, with the pocket names -- see
   ADR-0135; open: through/open pockets on curved faces, concave faces, negative thickening.
-  **(Welle L7, done, unreleased)** Draft of cones whose axis is parallel to the pull direction and face names through draft -- see ADR-0138; open: draft of
+  **(Welle L7, done, v0.9.0)** Draft of cones whose axis is parallel to the pull direction and face names through draft -- see ADR-0138; open: draft of
   spheres, tori and free-form faces.
-  **(Welle L8, done, unreleased)** Face names through thicken and recess; a negative thicken distance points to `recess` -- see ADR-0139; open: recess with
+  **(Welle L8, done, v0.9.0)** Face names through thicken and recess; a negative thicken distance points to `recess` -- see ADR-0139; open: recess with
   topology changes (recess of curved faces: Welle L9).
-  **(Welle L9, done, unreleased)** `recess` of cylindrical, conical, spherical and toroidal faces, convex and concave, with the whole tangent chain -- see ADR-0140; open: recess with topology changes (partly: Welle M8 + M10, ADR-0148, ADR-0150), free-form faces, thicken of curved faces.
-  **(Welle M8, done, unreleased)** `recess` that consumes blind pockets below a planar face -- see ADR-0148; open: grooves open to the rim, a depth at the pocket floor, curved selections with topology changes.
-  **(Welle M10, done, unreleased)** `recess` that cuts a sub-pocket in a pocket floor down to the depth (partly consumed pockets) -- see ADR-0150; open: grooves open to the rim, curved selections with topology changes, coincident floors, step merges and faces sharing a vertex.
-  **(Welle M1, done, unreleased)** EXPRESS aggregate literals and `INSERT`/`REMOVE` in WHERE rules and function bodies -- see ADR-0141; open: BAG/SET indexing (`ARRAY` bounds: Welle M7, ADR-0147). **(Welle M5, done, unreleased)** string `+`, `s[i]`, `s[a:b]`, `LENGTH` -- see ADR-0145. **(Welle M6, done, unreleased)** aggregate `+ - *`, `<=`/`>=`, `IN`, `HIINDEX`/`LOINDEX` -- see ADR-0146; open: aggregates of instances. **(Welle M7, done, unreleased)** `ARRAY [l:u] OF T` values, `HIBOUND`/`LOBOUND`, `BINARY` literals, `BLENGTH` -- see ADR-0147; open: ARRAY element assignment and set operators, LIST/BAG/SET bounds, BINARY indexing. **(Welle M11, done, unreleased)** aggregate `=`/`<>` for LIST/BAG/SET -- see ADR-0151; open: ARRAY equality, instance aggregates, CASE over aggregates.
+  **(Welle L9, done, v0.9.0)** `recess` of cylindrical, conical, spherical and toroidal faces, convex and concave, with the whole tangent chain -- see ADR-0140; open: recess with topology changes (partly: Welle M8 + M10, ADR-0148, ADR-0150), free-form faces, thicken of curved faces.
+  **(Welle M8, done, v0.9.0)** `recess` that consumes blind pockets below a planar face -- see ADR-0148; open: grooves open to the rim, a depth at the pocket floor, curved selections with topology changes.
+  **(Welle M10, done, v0.9.0)** `recess` that cuts a sub-pocket in a pocket floor down to the depth (partly consumed pockets) -- see ADR-0150; open: grooves open to the rim, curved selections with topology changes, coincident floors, step merges and faces sharing a vertex.
+  **(Welle M1, done, v0.9.0)** EXPRESS aggregate literals and `INSERT`/`REMOVE` in WHERE rules and function bodies -- see ADR-0141; open: BAG/SET indexing (`ARRAY` bounds: Welle M7, ADR-0147). **(Welle M5, done, v0.9.0)** string `+`, `s[i]`, `s[a:b]`, `LENGTH` -- see ADR-0145. **(Welle M6, done, v0.9.0)** aggregate `+ - *`, `<=`/`>=`, `IN`, `HIINDEX`/`LOINDEX` -- see ADR-0146; open: aggregates of instances. **(Welle M7, done, v0.9.0)** `ARRAY [l:u] OF T` values, `HIBOUND`/`LOBOUND`, `BINARY` literals, `BLENGTH` -- see ADR-0147; open: ARRAY element assignment and set operators, LIST/BAG/SET bounds, BINARY indexing. **(Welle M11, done, v0.9.0)** aggregate `=`/`<>` for LIST/BAG/SET -- see ADR-0151; open: ARRAY equality, instance aggregates, CASE over aggregates.
   **(Geometrie Welle 6, pulled forward, done)**
   `kstep-constraints` now exists: a PlaneGCS 2D geometric constraint-solver
   bridge, initially solving point systems under distance constraints — see

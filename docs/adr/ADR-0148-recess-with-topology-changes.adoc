@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP wave M8, unreleased). Amends ADR-0112 (rule R3, "topology is kept") and ADR-0140 (Q5).
+Accepted, implemented (kSTEP wave M8, v0.9.0). Amends ADR-0112 (rule R3, "topology is kept") and ADR-0140 (Q5).
 
 == Context
 

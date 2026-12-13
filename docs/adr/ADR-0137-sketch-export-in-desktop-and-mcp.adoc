@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP wave L6, unreleased). Closes the "Not covered" items of ADR-0136 for the Desktop dialog and the MCP
+Accepted, implemented (kSTEP wave L6, v0.9.0). Closes the "Not covered" items of ADR-0136 for the Desktop dialog and the MCP
 tool. Builds on ADR-0057 (Desktop export), ADR-0133 (`run_script`, model check) and ADR-0136 (DXF/SVG writers). No stored data
 and no database: nothing to migrate. The only persisted item is `export.json` (see decision 8).
 

@@ -6,7 +6,7 @@
 Amended by ADR-0146 (aggregate operators `+ - *`, `<=`/`>=`, `IN`, `HIINDEX`/`LOINDEX`), ADR-0147 (`ARRAY` and `BINARY`) and
 ADR-0149 (consolidation of the rules and of the "still refused" list).
 
-Accepted, implemented (kSTEP wave M1, unreleased). Amends ADR-0127, ADR-0128 and ADR-0131, whose "no aggregate
+Accepted, implemented (kSTEP wave M1, v0.9.0). Amends ADR-0127, ADR-0128 and ADR-0131, whose "no aggregate
 literals, no `INSERT`/`REMOVE`" limitation is lifted behind the existing `allowArithmetic` opt-in.
 
 == Context

@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP wave M11, unreleased). Amends ADR-0146, whose "aggregate `=`/`<>`" limitation is lifted for
+Accepted, implemented (kSTEP wave M11, v0.9.0). Amends ADR-0146, whose "aggregate `=`/`<>`" limitation is lifted for
 value aggregates behind the existing `allowArithmetic` opt-in. ADR-0147 D6 (ARRAY is not comparable) stays.
 
 == Context

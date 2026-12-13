@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, partly implemented (kSTEP wave L8, unreleased). Amends ADR-0040 (thicken), ADR-0112 (recess), ADR-0134 and
+Accepted, partly implemented (kSTEP wave L8, v0.9.0). Amends ADR-0040 (thicken), ADR-0112 (recess), ADR-0134 and
 ADR-0138 ("face history through thicken and recess" was open). The history format stays version 1 and there is no stored
 data to migrate. *Recess of curved faces is not part of this wave*; it was done in wave L9, ADR-0140.
 

@@ -7,6 +7,15 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+== 0.9.0 — 2026-12-13 (pre-release)
+
+Highlights:
+
+* EXPRESS in WHERE rules and user `FUNCTION`s, all behind `BuildOptions.allowArithmetic`: arithmetic and LIST indexing, `PROCEDURE`/`REPEAT`/`CASE`, aggregate literals with `INSERT`/`REMOVE`, string operations, aggregate operators, `ARRAY` and `BINARY` values, and aggregate equality `=`/`<>` for LIST, BAG and SET (ADR-0128, ADR-0131, ADR-0141, ADR-0145 to ADR-0147, ADR-0149, ADR-0151). No vendored rule verdict changes (verdicts differ from v0.8.0 only in the comparison edge cases listed under Changed).
+* Geometry: pockets on convex cylindrical, conical and spherical faces, draft of cones, `recess` of curved faces and of faces that consume or partly consume blind pockets, persistent face names including through thicken, recess and draft (ADR-0134, ADR-0135, ADR-0138 to ADR-0140, ADR-0148, ADR-0150); persistent edge names for sweep and loft (ADR-0129).
+* Sketches: export from scripts and `kstep export`, several sketches and sketch plus shape in one export, placeable and coloured sketch products, DXF and SVG drawings, and sketches plus the model check in MCP and kSTEP Desktop (ADR-0130, ADR-0132, ADR-0133, ADR-0136, ADR-0137, ADR-0144).
+* Release pipeline: a signed and notarised macOS desktop dmg as a release asset, carried by the Homebrew tap dispatch (ADR-0142, ADR-0143). This is the first release that runs this job; it has not yet been verified against Apple's notary service.
+
 === Added
 
 * EXPRESS aggregate equality `=`/`<>` for LIST, BAG and SET (Welle M11, ADR-0151, amends ADR-0146). Behind `BuildOptions.allowArithmetic`: LIST compares in order, BAG/SET by multiplicity (BAG against SET allowed, `A = B` iff `A <= B AND A >= B`), INTEGER/REAL by promotion. Refused: ARRAY, aggregates of instances, LIST against BAG/SET, aggregate against scalar, two literals, `?` operands and elements, INTEGER beyond 2^53 next to REAL, SET operands with duplicates. DERIVE and code generation are unchanged. No vendored rule verdict changes. Cost `1 + n + m` steps is charged before any allocation.

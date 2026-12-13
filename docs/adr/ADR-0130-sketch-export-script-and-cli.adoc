@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP wave K4, unreleased). Builds on ADR-0115 (drag solver) and ADR-0116 (sketch export).
+Accepted, implemented (kSTEP wave K4, v0.9.0). Builds on ADR-0115 (drag solver) and ADR-0116 (sketch export).
 Amended by ADR-0132 (wave L2): decision 3 no longer holds.
 See ADR-0136 for the DXF and SVG drawings of the registered sketches.
 

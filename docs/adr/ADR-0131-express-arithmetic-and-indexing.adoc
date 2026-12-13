@@ -6,7 +6,7 @@
 Amended by ADR-0146 (aggregate operators `+ - *`, `<=`/`>=`, `IN`, `HIINDEX`/`LOINDEX`) and ADR-0149 (pointer to the later
 waves that closed the open list below).
 
-Accepted, implemented (kSTEP wave L1, unreleased). Extends ADR-0127 and ADR-0128, which are amended: their
+Accepted, implemented (kSTEP wave L1, v0.9.0). Extends ADR-0127 and ADR-0128, which are amended: their
 "no arithmetic, no aggregate indexing" limitation is lifted behind the opt-in described here.
 
 == Context

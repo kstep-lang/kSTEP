@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP wave M4, unreleased). Amends ADR-0132 decision 2 ("Sketch products are leaf products") and the
+Accepted, implemented (kSTEP wave M4, v0.9.0). Amends ADR-0132 decision 2 ("Sketch products are leaf products") and the
 "Not covered" line of ADR-0132; builds on ADR-0028 (placement chain), ADR-0044 / ADR-0046 (instance colours), ADR-0116
 (sketch export) and ADR-0130. The wave label M4 here is the sketch-placement wave of the M-series that also holds the
 release-tooling waves M2/M3 (ADR-0142, ADR-0143); it is unrelated to the EXPRESS wave M1 (ADR-0141).

@@ -5,7 +5,7 @@
 
 Amended by ADR-0131 (arithmetic, indexing).
 
-Accepted, implemented (kSTEP wave K2, unreleased). Extends ADR-0127 (user-declared `FUNCTION`s in WHERE rules); the
+Accepted, implemented (kSTEP wave K2, v0.9.0). Extends ADR-0127 (user-declared `FUNCTION`s in WHERE rules); the
 opt-in, the scoping rules, the error channel and the budgets of ADR-0127 are unchanged unless stated here.
 
 == Context
