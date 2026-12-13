@@ -403,8 +403,8 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   jars with the native bridges, a Homebrew tap, signatures and provenance for the
   release zip.
   **(Welle M2, ADR-0142)** the macOS desktop app as a signed, notarised dmg in the release (job `desktop-dmg`, probe workflow
-  `desktop-signing-probe.yml`; JVM-only, arm64); implemented, not yet run in CI or against Apple's notary service; **(Welle M3, ADR-0143)** the tap
-  dispatch carries the notarised dmg (marker `kSTEP-<version>.dmg.notarised`, optional payload entry); open: a Homebrew cask,
+  `desktop-signing-probe.yml`; JVM-only, arm64); built, notarised and attached by the release workflow (releases v0.9.0 and v0.9.1); **(Welle M3, ADR-0143)** the tap
+  dispatch carries the notarised dmg (marker `kSTEP-<version>.dmg.notarised`, optional payload entry), and the Homebrew cask `kstep-desktop` installs it from the tap; open:
   a dmg with native OCCT libraries, Intel Macs.
   **(Welle M4, ADR-0144)** sketch products can be placed in assemblies with `place(...)` and coloured with an opaque
   `styleInstance(...)` (curve style); open: translucent wireframe colours, placing sketches in the 3D preview and in DXF/SVG.
