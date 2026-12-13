@@ -46,6 +46,11 @@ MANIFEST="$WORKER/worker-classpath.txt"
 [ -x "$JAVA" ] || fail "the bundled runtime has no executable bin/java"
 "$JAVA" -version 2>&1 | head -1 | grep -q '"21' || fail "the bundled java is not 21: $("$JAVA" -version 2>&1 | head -1)"
 echo "bundled java: $("$JAVA" -version 2>&1 | head -1)"
+# The app icon is the kSTEP logo, not the jpackage default (the Java cup): Info.plist names an icon file that exists.
+ICON_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$APP/Contents/Info.plist" 2>/dev/null || true)"
+[ -n "$ICON_NAME" ] || fail "Info.plist has no CFBundleIconFile"
+[ -s "$APP/Contents/Resources/${ICON_NAME%.icns}.icns" ] || fail "the app icon $ICON_NAME is missing in Contents/Resources"
+cmp -s "$APP/Contents/Resources/${ICON_NAME%.icns}.icns" "$HERE/../../kstep-desktop/packaging/kSTEP.icns" || echo "note: the bundled icon differs from kstep-desktop/packaging/kSTEP.icns"
 # The built-in MCP server (ADR-0095) uses com.sun.net.httpserver: the runtime must carry jdk.httpserver.
 "$JAVA" --list-modules 2>/dev/null | grep -q '^jdk.httpserver' || fail "the bundled runtime has no jdk.httpserver module (ADR-0095)"
 

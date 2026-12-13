@@ -215,6 +215,9 @@ abstract class AppImageTask : PackagingTask() {
     @get:InputDirectory
     abstract val workerDir: DirectoryProperty
 
+    @get:InputFile
+    abstract val iconFile: RegularFileProperty
+
     @get:OutputDirectory
     abstract val destDir: DirectoryProperty
 
@@ -260,6 +263,9 @@ abstract class AppImageTask : PackagingTask() {
             "dev.kstep.desktop",
             "--mac-package-name",
             "kSTEP",
+            // App icon (kSTEP logo); regenerate with scripts/desktop/make-app-icon.sh. Without it jpackage uses the Java cup.
+            "--icon",
+            iconFile.get().asFile.absolutePath,
             "--vendor",
             "kSTEP",
         )
@@ -437,6 +443,7 @@ val createDistributable =
         inputDir.set(packagingDir.map { it.dir("input") })
         runtimeDir.set(packagingDir.map { it.dir("runtime") })
         workerDir.set(packagingDir.map { it.dir("kstep-worker") })
+        iconFile.set(layout.projectDirectory.file("packaging/kSTEP.icns"))
         destDir.set(packagingDir.map { it.dir("app") })
         dependsOn(desktopAppInput, desktopWorkerLib, desktopRuntimeImage)
     }

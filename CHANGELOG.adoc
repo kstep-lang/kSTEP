@@ -7,6 +7,10 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Fixed
+
+* kSTEP Desktop shows the kSTEP logo as app icon (Dock, Finder, dmg) instead of the default Java cup. `jpackage` now gets `--icon kstep-desktop/packaging/kSTEP.icns` (generated from `kstep-logo.svg` by `scripts/desktop/make-app-icon.sh`, committed), and `verify-desktop-app.sh` fails when the bundle has no icon file. The v0.9.0 dmg still has the Java icon.
+
 == 0.9.0 — 2026-12-13 (pre-release)
 
 Highlights:
