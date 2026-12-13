@@ -2,10 +2,14 @@ package dev.kstep.desktop.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
@@ -49,6 +53,7 @@ private const val COPIED_MS = 1500L
  * never shown; the command preview contains the literal `<token>`. Copying is always a click, and the clipboard is
  * never cleared by the application.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun McpServerDialog(
     manager: DesktopMcpServerManager,
@@ -87,7 +92,12 @@ internal fun McpServerDialog(
         modifier = Modifier.width(MCP_DIALOG_WIDTH_DP.dp),
         title = { Text(McpDialogText.TITLE) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Scrollable: a Column hands each child only the height that is left, so in a window that is too low for
+            // all the content the lower children (the copy buttons) were squeezed to nothing instead of scrolling.
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -101,7 +111,7 @@ internal fun McpServerDialog(
                 }
                 Row(
                     Modifier.padding(start = 24.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Switch(
@@ -116,8 +126,8 @@ internal fun McpServerDialog(
                     }
                 }
                 Row(
-                    Modifier.padding(start = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    Modifier.padding(start = 24.dp),
+                    verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Switch(
@@ -170,9 +180,12 @@ internal fun McpServerDialog(
                 Text("Token  ${McpDialogText.TOKEN_MASK}", fontSize = 12.sp, color = DIM)
                 if (regenerateFailed) Text(McpDialogText.TOKEN_FAILED, fontSize = 12.sp, color = DIM)
                 state.copyReason?.let { Text(it, fontSize = 12.sp, color = DIM) }
-                Row(
+                // FlowRow, not Row: three buttons do not fit in one line of the dialog, and a Row squeezes the later
+                // ones to nothing (empty buttons, "Regenerate Token…" gone).
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Button(
                         enabled = state.copyEnabled,
