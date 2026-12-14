@@ -5,6 +5,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import java.io.IOException
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -18,6 +19,8 @@ class PlaneGcsNativeLibraryBundleTest :
     StringSpec({
         val name = PlaneGcsNativeLibrary.libraryFileName(PlaneGcsNativeLibrary.PLATFORM_MACOS_AARCH64)
         val trusted: (Path) -> Boolean = { true }
+        // Skipped visibly where the file system has no POSIX permissions (Windows); the bundle exists on macOS only.
+        val posix = "posix" in FileSystems.getDefault().supportedFileAttributeViews()
 
         fun mode(
             path: Path,
@@ -67,14 +70,16 @@ class PlaneGcsNativeLibraryBundleTest :
             shouldThrow<IOException> { resolve(bundle, owner) }.message.orEmpty() shouldContain why
         }
 
-        "the bundle beats the classpath resource, also through a relative segment as in the launcher" {
+        "the bundle beats the classpath resource, also through a relative segment as in the launcher".config(
+            enabled = posix,
+        ) {
             withBundle { root, frameworks ->
                 Files.createDirectories(root.resolve("kSTEP.app/Contents/app"))
                 resolve("$root/kSTEP.app/Contents/app/../Frameworks") shouldBe frameworks.resolve(name)
             }
         }
 
-        "the override beats the bundle" {
+        "the override beats the bundle".config(enabled = posix) {
             withBundle { root, frameworks ->
                 val other = Files.writeString(root.resolve("other.dylib"), "x")
                 PlaneGcsNativeLibrary
@@ -87,7 +92,7 @@ class PlaneGcsNativeLibraryBundleTest :
             rejected("kSTEP.app/Contents/Frameworks", "not an absolute path")
         }
 
-        "a directory that is not Contents/Frameworks of an app is rejected" {
+        "a directory that is not Contents/Frameworks of an app is rejected".config(enabled = posix) {
             withBundle { root, _ ->
                 for (bad in listOf("plain/Contents/Frameworks", "x.app/Contents/Other", "x.app/Frameworks")) {
                     val dir = Files.createDirectories(root.resolve(bad))
@@ -97,14 +102,14 @@ class PlaneGcsNativeLibraryBundleTest :
             }
         }
 
-        "a missing bridge is rejected, without a fallback to the classpath resource" {
+        "a missing bridge is rejected, without a fallback to the classpath resource".config(enabled = posix) {
             withBundle { _, frameworks ->
                 Files.delete(frameworks.resolve(name))
                 rejected(frameworks.toString(), "no regular file")
             }
         }
 
-        "a bridge that is a symlink leaving the directory is rejected" {
+        "a bridge that is a symlink leaving the directory is rejected".config(enabled = posix) {
             withBundle { root, frameworks ->
                 val outside = Files.writeString(root.resolve("outside.dylib"), "x")
                 Files.delete(frameworks.resolve(name))
@@ -113,7 +118,7 @@ class PlaneGcsNativeLibraryBundleTest :
             }
         }
 
-        "a symlinked neighbour library is rejected" {
+        "a symlinked neighbour library is rejected".config(enabled = posix) {
             withBundle { root, frameworks ->
                 val outside = Files.writeString(root.resolve("outside.dylib"), "x")
                 Files.createSymbolicLink(frameworks.resolve("libdep.dylib"), outside)
@@ -121,21 +126,21 @@ class PlaneGcsNativeLibraryBundleTest :
             }
         }
 
-        "a group-writable directory is rejected" {
+        "a group-writable directory is rejected".config(enabled = posix) {
             withBundle { _, frameworks ->
                 mode(frameworks, "rwxrwxr-x")
                 rejected(frameworks.toString(), "writable by group or others")
             }
         }
 
-        "a neighbour library writable by others is rejected" {
+        "a neighbour library writable by others is rejected".config(enabled = posix) {
             withBundle { _, frameworks ->
                 mode(Files.writeString(frameworks.resolve("libdep.dylib"), "x"), "rw-r--rw-")
                 rejected(frameworks.toString(), "writable by group or others")
             }
         }
 
-        "a foreign owner is rejected, the current user is accepted by default" {
+        "a foreign owner is rejected, the current user is accepted by default".config(enabled = posix) {
             withBundle { _, frameworks ->
                 rejected(frameworks.toString(), "not owned", owner = { false })
                 PlaneGcsNativeLibrary.resolveLibraryPath(properties(frameworks.toString())) shouldBe
@@ -143,7 +148,7 @@ class PlaneGcsNativeLibraryBundleTest :
             }
         }
 
-        "another platform than macos-aarch64 is rejected" {
+        "another platform than macos-aarch64 is rejected".config(enabled = posix) {
             withBundle { _, frameworks ->
                 for ((os, arch) in listOf("Linux" to "amd64", "Mac OS X" to "x86_64")) {
                     shouldThrow<IOException> {

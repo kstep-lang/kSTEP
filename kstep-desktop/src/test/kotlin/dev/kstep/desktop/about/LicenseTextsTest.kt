@@ -1,5 +1,6 @@
 package dev.kstep.desktop.about
 
+import dev.kstep.desktop.TestPlatform
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -63,13 +64,18 @@ class LicenseTextsTest :
             loadThirdPartyLicenses(bundle()) shouldBe emptyList()
         }
 
-        "third-party licences: too large, odd name, link and too many rows give an empty list" {
+        "third-party licences: too large, odd name and too many rows give an empty list" {
             loadThirdPartyLicenses(bundle(*good), maxBytes = 4) shouldBe emptyList()
             loadThirdPartyLicenses(
                 bundle(*good, "native-licenses.tsv" to "liba.dylib\tAlpha\tMIT\t../a.txt\n"),
             ) shouldBe emptyList()
             val many = (1..65).joinToString("\n") { "lib$it.dylib\tC$it\tMIT\ta.txt" }
             loadThirdPartyLicenses(bundle(*good, "native-licenses.tsv" to many)) shouldBe emptyList()
+        }
+
+        "third-party licences: a linked licence text gives an empty list".config(
+            enabled = TestPlatform.symlinksSupported,
+        ) {
             val dir = bundle(*good)
             val licences = dir.resolve("../Resources/licenses").normalize()
             Files.delete(licences.resolve("a.txt"))
