@@ -17,6 +17,25 @@ allprojects {
     version = "0.9.1"
 }
 
+// cmd.exe rejects a line over 8191 characters, and a generated class path line gets longer than that (always for
+// kstep-desktop, for kstep-cli once the unpacked folder is deep): Windows scripts take every jar in lib\ instead.
+// An anonymous Action, so nothing captures the build script (configuration cache).
+allprojects {
+    tasks.withType<CreateStartScripts>().configureEach {
+        doLast(
+            object : Action<Task> {
+                override fun execute(t: Task) {
+                    val script = (t as CreateStartScripts).windowsScript
+                    val classPathLine = Regex("set CLASSPATH=[^\r\n]*")
+                    val text = script.readText()
+                    check(classPathLine.containsMatchIn(text)) { "no CLASSPATH line in " + script.name }
+                    script.writeText(classPathLine.replace(text) { "set CLASSPATH=%APP_HOME%\\lib\\*" })
+                }
+            },
+        )
+    }
+}
+
 // ---- Maven Central publishing (ADR-0043) ----------------------------------------------------
 // Allowlist by Project.path: a new module is never uploaded by accident. verifyPublicationCoverage
 // fails the build until every subproject is either published or explicitly excluded.

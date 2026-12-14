@@ -17,7 +17,7 @@ minor versions may contain breaking changes.
 
 === Changed
 
-* kSTEP Desktop on Windows, built from source (`installDist`): `kstep-desktop.bat` starts now; its class path line was too long for cmd.exe.
+* Windows start scripts: `kstep-desktop.bat` (built from source) starts now, and `kstep-cli.bat` also starts from a deeply nested folder. Their class path line could be too long for cmd.exe.
 * kSTEP Desktop on Windows, once after the update: crash drafts written by an earlier build have inherited rights, so they are deleted instead of offered for recovery, and the existing MCP token is replaced by a new one the next time the server is switched on; MCP clients need the new token.
 * The macOS dmg needs a newer macOS than before: the minimum is that of the bundled libraries (macOS 15 for builds on the `macos-15` release runner). It is about 40 MB larger.
 * kSTEP Desktop: if bundled libraries cannot be loaded, the window names the cause and asks to reinstall from the dmg.

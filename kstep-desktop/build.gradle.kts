@@ -19,22 +19,6 @@ application {
     mainClass.set("dev.kstep.desktop.MainKt")
 }
 
-// cmd.exe rejects a line over 8191 characters, and the generated class path line is longer: the Windows script takes
-// every jar in lib/ instead. An anonymous Action, so nothing captures the build script (configuration cache).
-tasks.named<CreateStartScripts>("startScripts") {
-    doLast(
-        object : Action<Task> {
-            override fun execute(t: Task) {
-                val script = (t as CreateStartScripts).windowsScript
-                val classPathLine = Regex("set CLASSPATH=[^\r\n]*")
-                val text = script.readText()
-                check(classPathLine.containsMatchIn(text)) { "no CLASSPATH line in " + script.name }
-                script.writeText(classPathLine.replace(text) { "set CLASSPATH=%APP_HOME%\\lib\\*" })
-            }
-        },
-    )
-}
-
 dependencies {
     implementation(project(":kstep-viewer"))
     // ImportWorkerSupervisor/ImportWorkerLaunch/DesktopRenderWorker (ADR-0051). Not published, so public-for-desktop is
