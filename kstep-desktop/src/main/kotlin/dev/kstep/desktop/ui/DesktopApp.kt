@@ -1372,7 +1372,7 @@ fun FrameWindowScope.DesktopApp(
                 confirmDiscard = { confirmUnsaved(window, session) },
                 bufferText = { session.view.value.text },
                 chooseTarget = { dir, name -> chooseScriptTarget(window, "New kSTEP script", dir, name) },
-                confirmOverwrite = { askOverwrite(window, it.fileName.toString()) },
+                confirmOverwrite = { askOverwrite(window, it) },
                 write = { path, bytes, overwrite -> saver.save(path, bytes, null, overwrite) },
                 openWithoutAsking = replaceWith,
                 report = reportFileProblem,
@@ -1386,7 +1386,7 @@ fun FrameWindowScope.DesktopApp(
                 SaveAsFlow(
                     currentPath = openScriptPath,
                     chooseTarget = { dir, name -> chooseScriptTarget(window, "Save As", dir, name) },
-                    confirmOverwrite = { askOverwrite(window, it.fileName.toString()) },
+                    confirmOverwrite = { askOverwrite(window, it) },
                     save = { session.save() },
                     saveAs = { path, overwrite -> session.saveAs(path, overwrite) },
                     retarget = { controller.open(it) },
@@ -1522,7 +1522,7 @@ fun FrameWindowScope.DesktopApp(
         ) {
             when (helpDialog) {
                 HelpAction.SHORTCUTS -> ShortcutsDialog(menuOs) { helpDialog = null }
-                HelpAction.ABOUT -> AboutDialog(aboutInfo) { helpDialog = null }
+                HelpAction.ABOUT -> AboutDialog(aboutInfo, onClose = { helpDialog = null })
                 HelpAction.DOCUMENTATION, null -> Unit
             }
             convertHost.ConvertDialogHost()

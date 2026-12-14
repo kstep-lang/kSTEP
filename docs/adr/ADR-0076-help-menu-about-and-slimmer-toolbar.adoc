@@ -66,3 +66,16 @@ D9. Two icons, drawn like the others (ADR-0073, ADR-0074): `KEYBOARD` and `INFO`
 * The single keys are blocked while any text field has the focus, not only the script editor. Every text field adds
   `Modifier.reportsTextInputFocus()`; `TextInputFocusSourceTest` checks that none is missing.
 * Not verified: that the Help menu opens in a real macOS window.
+
+== Update 2026-12 (desktop wave 6): About like kUML Desktop
+
+* `AboutInfo` has a description, the copyright line, rows (Version, Java) and the fixed links of `AboutLink` (kstep.dev,
+  Apache License 2.0). "unknown" is possible only in the Java row. There is no build date: the build records none, and an
+  "unknown" row would add nothing.
+* "Copy version info" puts the name and the rows on the clipboard and shows "Copied" for two seconds. A clipboard failure
+  is only logged, without content.
+* "Licenses" switches the same `AlertDialog` to a scrollable view of LICENSE and NOTICE, which `processResources` copies
+  into the jar (read with a 256 KiB limit). kUML Desktop uses its own window; this wave adds no operating system windows.
+* Keys (`aboutKey`): Escape and Enter close the About view and go back from the licence view. Escape is taken before the
+  focused control, Enter only if no control consumed it. The focus is on "Close" or "Back".
+* Not verified: the look on screen, the browser links and the system clipboard by hand.

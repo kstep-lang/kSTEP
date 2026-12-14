@@ -1266,13 +1266,24 @@ undo history stays. Camera, visibility and exploded view are reset as after open
 ("Open a script first"), in a knowledge workspace ("Not available in a knowledge workspace yet (planned)") and while a draft
 offer waits for Restore or Discard ("Resolve the draft offer first").
 
+If the chosen file already exists, New… and Save As… ask "Replace it?" (default Cancel). If it is a symbolic link, the
+question says so: it names the real file that will be replaced, or says that the link points to a file that does not exist
+(the link is then replaced by a regular file) or that its target cannot be determined (ADR-0153).
+
 === The Help menu (Desktop)
 
 The Help menu has Documentation…, Keyboard Shortcuts and, below a separator, About kSTEP Desktop, on every system.
 Documentation… opens https://github.com/kstep-lang/kSTEP/blob/master/docs/usage.adoc in the browser (the documentation of
 the current development state, not of the installed version). If no browser can be opened, the status bar shows the address
 and the app copies it to the clipboard. On macOS the
-application menu has a second About entry; both open the same dialog. The Keyboard Shortcuts list is built from the menu, so
+application menu has a second About entry; both open the same dialog.
+
+About shows the description, the copyright, links to kstep.dev and to the Apache License 2.0, the version and the Java
+runtime. "Copy version info" puts the name, version and Java line on the clipboard. "Licenses" shows LICENSE and NOTICE in
+the same dialog; "Back" returns. Enter and Escape close the dialog (a focused button or link takes Enter itself); in the
+licence view they go back.
+
+The Keyboard Shortcuts list is built from the menu, so
 it shows every key of the File, Edit, View and AI menus and the editor keys. Entries without a key (Soft Wrap, Preview Unsaved
 Changes) are not in the list. The list has a visible scroll bar; its height follows the window (at most 480 dp, at least
 160 dp), so Close stays in view when the window is small. Two keys for one command (Redo) are written with a slash.

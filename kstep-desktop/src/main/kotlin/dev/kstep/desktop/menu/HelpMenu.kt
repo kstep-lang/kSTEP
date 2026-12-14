@@ -71,17 +71,62 @@ fun stateOf(
     ctx: MenuContext,
 ): ActionState = ActionState(true, null)
 
-/** What the About dialog shows; the link is fixed, never user input. */
-data class AboutInfo(
-    val name: String,
-    val version: String,
-    val note: String,
-    val linkLabel: String,
+/** The fixed links of the About dialog (ADR-0076); never built from user input. */
+enum class AboutLink(
+    val label: String,
     val url: String,
 ) {
+    WEBSITE("kstep.dev", "https://kstep.dev"),
+    LICENSE("Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
+}
+
+/** One "label: value" line of the About dialog. */
+data class AboutRow(
+    val label: String,
+    val value: String,
+)
+
+/** What the About dialog shows. There is no build date: the build does not record one (ADR-0076). */
+data class AboutInfo(
+    val name: String,
+    val description: String,
+    val note: String,
+    val copyright: String,
+    val rows: List<AboutRow>,
+    val links: List<AboutLink> = AboutLink.entries,
+) {
     companion object {
-        fun of(version: String): AboutInfo =
-            AboutInfo("kSTEP Desktop", version, "Unpublished development tool", "kstep.dev", "https://kstep.dev")
+        fun of(
+            version: String,
+            javaVersion: String? = System.getProperty("java.version"),
+            javaVendor: String? = System.getProperty("java.vendor"),
+        ): AboutInfo =
+            AboutInfo(
+                name = "kSTEP Desktop",
+                description = "Type-safe Kotlin DSL for the STEP standard (ISO 10303).",
+                note = "Unpublished development tool",
+                copyright = "© 2026 Irakli Betchvaia",
+                rows =
+                    listOf(
+                        AboutRow("Version", version),
+                        AboutRow("Java", javaDescription(javaVersion, javaVendor) ?: "unknown"),
+                    ),
+            )
+
+        /** "21.0.5 (Eclipse Adoptium)", only the version without a vendor, null without a version. */
+        fun javaDescription(
+            version: String?,
+            vendor: String?,
+        ): String? {
+            if (version.isNullOrBlank()) return null
+            return if (vendor.isNullOrBlank()) version else "$version ($vendor)"
+        }
+
+        /** The text of "Copy version info": the name, then one "Label: value" line per row. */
+        fun clipboardText(
+            name: String,
+            rows: List<AboutRow>,
+        ): String = (listOf(name) + rows.map { "${it.label}: ${it.value}" }).joinToString("\n")
     }
 }
 

@@ -46,3 +46,19 @@ the AI provider dialog could only be reached from inside the AI panel.
 * The native save dialog of macOS probably asks about overwriting too, which would give two questions. Not verified: no
   window was opened.
 * The look of the new menus and icons on screen; Windows and Linux.
+
+== Update 2026-12 (desktop wave 6)
+
+* *Save As result.* `Saved` is reported iff the session switched to the target. Switch and result are decided under the same
+  lock; the crash draft of the old file is deleted afterwards, so a slow or failing delete cannot change the result.
+  Accepted: a timeout after the file was written but before the switch reports `Failed` although the target file exists.
+* *Overwrite question for symbolic links* (New and Save As). The saving itself is unchanged (ADR-0052). The question is one
+  of:
+** `"<name>" already exists. Replace it?` (not a link)
+** `"<name>" is a link to:` followed by the real path and `The linked file will be replaced. Replace it?`
+** `"<name>" is a link to a file that does not exist. The link will be replaced by a regular file. Replace it?`
+** `"<name>" is a link whose target cannot be determined. Replace it?`
+* Name and path are escaped (control and bidi characters) and shortened to 120 and 240 characters; no path is logged. Only
+  the file itself counts as a link; linked directories in the path are not shown.
+* Accepted: the link may change between the question and the save, which resolves it at the time of saving. The link is
+  resolved on the UI thread; on a slow network file system this can stall the window briefly.

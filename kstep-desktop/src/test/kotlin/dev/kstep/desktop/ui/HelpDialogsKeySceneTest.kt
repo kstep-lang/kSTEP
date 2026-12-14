@@ -6,6 +6,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import dev.kstep.desktop.menu.AboutInfo
 import dev.kstep.desktop.menu.MenuOs
@@ -45,10 +47,80 @@ class HelpDialogsKeySceneTest :
             }
         }
 
+        fun info() = AboutInfo.of("1.2.3", "21.0.5", "Eclipse Adoptium")
+
         "Escape and Enter close the About dialog once".config(timeout = 60.seconds) {
-            val info = AboutInfo("kSTEP Desktop", "0.0.0", "note", "kstep.dev", "https://kstep.dev")
-            for (key in listOf(Key.Escape, Key.Enter)) {
-                closes(key) { AboutDialog(info, it) } shouldBe 1
+            for (key in listOf(Key.Escape, Key.Enter, Key.NumPadEnter)) {
+                closes(key) { AboutDialog(info(), it) } shouldBe 1
+            }
+        }
+
+        fun withAbout(
+            clipboard: (String) -> Unit = {},
+            block: (SceneClock, BackInput, () -> Int) -> Unit,
+        ) {
+            var closed = 0
+            val scene = ImageComposeScene(width = 700, height = 700, density = Density(1f))
+            val clock = SceneClock(scene)
+            val back = BackInput()
+            try {
+                scene.setContent {
+                    back.Provide {
+                        AboutDialog(info(), { closed++ }, clipboard = clipboard, licenseTexts = { "licence text" })
+                    }
+                }
+                clock.advance(800)
+                block(clock, back) { closed }
+            } finally {
+                scene.close()
+            }
+        }
+
+        fun SceneClock.shows(text: String): Boolean =
+            nodes().any { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true }
+
+        "Licenses puts the focus on Back; Escape and Enter go back without closing".config(timeout = 60.seconds) {
+            withAbout { clock, back, closed ->
+                for (key in listOf(Key.Escape, Key.Enter, Key.NumPadEnter)) {
+                    clock.focus("Licenses")
+                    clock.pressKey(Key.Enter, back)
+                    clock.shows("licence text") shouldBe true
+                    clock.focusIsOn("Back") shouldBe true
+                    clock.pressKey(key, back)
+                    clock.shows("licence text") shouldBe false
+                    clock.focusIsOn("Close") shouldBe true
+                    closed() shouldBe 0
+                }
+                clock.pressKey(Key.Escape, back)
+                closed() shouldBe 1
+            }
+        }
+
+        "Copy version info copies the text and shows Copied for two seconds".config(timeout = 60.seconds) {
+            val copied = mutableListOf<String>()
+            withAbout({ copied += it }) { clock, back, closed ->
+                clock.focus("Copy version info")
+                clock.pressKey(Key.Enter, back)
+                copied shouldBe listOf("kSTEP Desktop\nVersion: 1.2.3\nJava: 21.0.5 (Eclipse Adoptium)")
+                clock.shows("Copied") shouldBe true
+                clock.advance(2_100)
+                clock.shows("Copy version info") shouldBe true
+                clock.shows("Copied") shouldBe false
+                closed() shouldBe 0
+            }
+        }
+
+        "a clipboard that fails leaves the label as it is".config(timeout = 60.seconds) {
+            var tried = 0
+            withAbout({
+                tried++
+                error("no clipboard")
+            }) { clock, back, _ ->
+                clock.focus("Copy version info")
+                clock.pressKey(Key.Enter, back)
+                tried shouldBe 1
+                clock.shows("Copy version info") shouldBe true
+                clock.shows("Copied") shouldBe false
             }
         }
     })

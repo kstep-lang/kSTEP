@@ -146,7 +146,7 @@ open class DraftStore(
     }
 
     /** Deletes the draft of [normalized]; a link is removed, never its target. */
-    fun delete(normalized: Path) {
+    open fun delete(normalized: Path) {
         if (prepared == null) return
         try {
             val file = dir.resolve(DraftKey.fileName(normalized))

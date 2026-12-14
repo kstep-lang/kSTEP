@@ -83,6 +83,7 @@ class EditorSessionSaveAsTest :
                 h.session.view.value.revision shouldBe revision
                 Files.readString(target) shouldBe "val a = 2\n"
                 Files.readString(old) shouldBe "val a = 1\n"
+                h.session.awaitIdle() // the draft is deleted after the result is reported
                 h.draftExists(old) shouldBe false
                 h.session.undo()
                 h.session.view.value.text shouldBe "val a = 1\n"
@@ -168,6 +169,90 @@ class EditorSessionSaveAsTest :
                 gate.countDown()
                 h.session.awaitIdle()
                 h.editing.path shouldBe old.toAbsolutePath().normalize()
+            }
+        }
+
+        fun sessionWith(
+            dir: Path,
+            drafts: (Path) -> DraftStore,
+            block: (EditorSession, Path) -> Unit,
+        ) {
+            val session = EditorSession(drafts = drafts(dir), draftTimer = DraftTimer { _, _ -> AutoCloseable { } })
+            try {
+                val old = TestSupport.script(dir, "s", "val a = 1\n")
+                session.open(old)
+                session.awaitIdle()
+                block(session, old)
+            } finally {
+                session.close()
+                dir.toFile().deleteRecursively()
+            }
+        }
+
+        "a slow draft delete does not turn a successful Save As into a failure".config(timeout = limit) {
+            val dir = TestSupport.newDir()
+            val gate = CountDownLatch(1)
+            val entered = CountDownLatch(1)
+            sessionWith(dir, {
+                object : DraftStore(it.resolve("d"), { 1L }) {
+                    override fun delete(normalized: Path) {
+                        entered.countDown()
+                        gate.await(30, TimeUnit.SECONDS)
+                    }
+                }
+            }) { session, _ ->
+                val target = dir.resolve("t.kstep.kts")
+                val result = session.saveAs(target, false, 5_000)
+                val stillDeleting = entered.await(30, TimeUnit.SECONDS)
+                gate.countDown()
+                stillDeleting shouldBe true
+                result shouldBe SaveAsResult.Saved
+                session.view.value.state.path shouldBe target.toAbsolutePath().normalize()
+                session.awaitIdle()
+            }
+        }
+
+        "a draft delete that throws leaves Save As successful".config(timeout = limit) {
+            val dir = TestSupport.newDir()
+            val calls = CopyOnWriteArrayList<Path>()
+            sessionWith(dir, {
+                object : DraftStore(it.resolve("d"), { 1L }) {
+                    override fun delete(normalized: Path) {
+                        calls.add(normalized)
+                        throw IllegalStateException("boom")
+                    }
+                }
+            }) { session, _ ->
+                val target = dir.resolve("t.kstep.kts")
+                session.saveAs(target, false) shouldBe SaveAsResult.Saved
+                session.awaitIdle()
+                calls.size shouldBe 1
+                session.view.value.state.path shouldBe target.toAbsolutePath().normalize()
+            }
+        }
+
+        "a timeout during the write reports Failed and keeps the old file and its draft".config(timeout = limit) {
+            val gate = CountDownLatch(1)
+            val atomic = AtomicSaver()
+            withHarness({ p, b, hash, f ->
+                gate.await(30, TimeUnit.SECONDS)
+                atomic.save(p, b, hash, f)
+            }) { h ->
+                val old = h.script()
+                h.open(old)
+                h.type("val a = 2\n")
+                h.session.writeDraftNow()
+                val target = h.work.resolve("t.kstep.kts")
+                h.session
+                    .saveAs(target, false, 50)
+                    .shouldBeInstanceOf<SaveAsResult.Failed>()
+                    .reason shouldBe SaveFailure.IO
+                gate.countDown()
+                h.session.awaitIdle()
+                h.editing.path shouldBe old.toAbsolutePath().normalize()
+                // accepted (ADR-0153): the write still happens, only the session does not switch
+                Files.exists(target) shouldBe true
+                h.draftExists(old) shouldBe true
             }
         }
 

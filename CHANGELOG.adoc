@@ -11,6 +11,7 @@ minor versions may contain breaking changes.
 
 * kSTEP Desktop: *File > New…* (Ctrl/Cmd+N) writes a new script and opens it; *File > Save As…* (Shift+Ctrl/Cmd+S) saves the script under another name (ADR-0153).
 * kSTEP Desktop: the menus *AI* (AI Provider Settings…, AI Panel, Clear Prompt History) and *Tools* (Convert…, Open Feature History…, MCP Server…).
+* kSTEP Desktop: the About dialog is aligned with kUML Desktop: description, copyright, a link to the Apache License 2.0, a Java row, *Copy version info*, and a licence view (LICENSE and NOTICE) behind *Licenses*. Enter and Escape close it; in the licence view they go back (ADR-0076).
 * kSTEP Desktop: exploded view (Welle M12, ADR-0152). A toolbar slider (0 % to 100 % in 5 % steps) pulls the parts of an assembly away from its centre. It is a view setting only: the script, the inspector, the tree, MCP answers and export keep the original model. Picking and `H` (fit) work on the shown positions, and the status bar says "Exploded view N %". Without a part list, with a single part or with all parts around one centre the slider is disabled and its tooltip says why. New `ColoredMesh.withCoordinates` in `kstep-geometry`.
 
 === Changed
@@ -19,6 +20,8 @@ minor versions may contain breaking changes.
 
 === Fixed
 
+* kSTEP Desktop: *Save As…* reports success exactly when the editor has moved to the new file; a slow clean-up of the old crash draft no longer causes a false "failed" (ADR-0153).
+* kSTEP Desktop: the overwrite question of *New…* and *Save As…* names the real target of a symbolic link, or says that the link points to a missing file or cannot be resolved (ADR-0153).
 * kSTEP Desktop: the unsent AI prompt is kept when the AI panel is hidden (Ctrl/Cmd+K, the knowledge view, a narrow window). It stays in memory only.
 * kSTEP Desktop, Convert dialog: Enter activates the focused button. Before, Enter on "Cancel" or "Choose file…" started the conversion, and Enter on "Back" closed the dialog.
 * kSTEP Desktop, dialogs: Convert, Export, AI provider, MCP server, AI consent, Keyboard Shortcuts and About put the focus on a harmless control when they open, so Enter right after opening starts no conversion or export and sends nothing.

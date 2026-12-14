@@ -1,7 +1,12 @@
 package dev.kstep.desktop.menu
 
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import dev.kstep.cli.kstepVersion
 import dev.kstep.desktop.recent.RecentList
+import dev.kstep.desktop.ui.AboutKeyResult
+import dev.kstep.desktop.ui.AboutView
+import dev.kstep.desktop.ui.aboutKey
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
@@ -146,13 +151,56 @@ class HelpMenuTest :
             for (a in HelpAction.entries) stateOf(a, ctx) shouldBe ActionState(true, null)
         }
 
-        "AboutInfo carries the fixed texts and link" {
-            val info = AboutInfo.of("1.2.3")
+        "AboutInfo carries the fixed texts, the Version and Java rows and no build date" {
+            val info = AboutInfo.of("1.2.3", "21.0.5", "Eclipse Adoptium")
             info.name shouldBe "kSTEP Desktop"
-            info.version shouldBe "1.2.3"
+            info.description shouldBe "Type-safe Kotlin DSL for the STEP standard (ISO 10303)."
             info.note shouldBe "Unpublished development tool"
-            info.linkLabel shouldBe "kstep.dev"
-            info.url shouldBe "https://kstep.dev"
+            info.copyright shouldBe "© 2026 Irakli Betchvaia"
+            info.rows shouldBe
+                listOf(AboutRow("Version", "1.2.3"), AboutRow("Java", "21.0.5 (Eclipse Adoptium)"))
+            info.links shouldBe listOf(AboutLink.WEBSITE, AboutLink.LICENSE)
+        }
+
+        "javaDescription with and without vendor; without a version the row says unknown" {
+            AboutInfo.javaDescription("21.0.5", "Eclipse Adoptium") shouldBe "21.0.5 (Eclipse Adoptium)"
+            AboutInfo.javaDescription("21.0.5", null) shouldBe "21.0.5"
+            AboutInfo.javaDescription("21.0.5", " ") shouldBe "21.0.5"
+            AboutInfo.javaDescription(null, "Eclipse Adoptium") shouldBe null
+            AboutInfo.javaDescription(" ", null) shouldBe null
+            AboutInfo.of("1", null, null).rows.last() shouldBe AboutRow("Java", "unknown")
+        }
+
+        "clipboardText is the name and one line per row" {
+            val info = AboutInfo.of("1.2.3", "21.0.5", "Eclipse Adoptium")
+            AboutInfo.clipboardText(info.name, info.rows) shouldBe
+                "kSTEP Desktop\nVersion: 1.2.3\nJava: 21.0.5 (Eclipse Adoptium)"
+        }
+
+        "the About links are fixed https addresses" {
+            AboutLink.entries.map { it.label to it.url } shouldBe
+                listOf(
+                    "kstep.dev" to "https://kstep.dev",
+                    "Apache License 2.0" to "https://www.apache.org/licenses/LICENSE-2.0",
+                )
+        }
+
+        "aboutKey: Escape and Enter on key down close About and go back from the licences, nothing else" {
+            val keys = listOf(Key.Escape, Key.Enter, Key.NumPadEnter, Key.A, Key.Spacebar)
+            for (view in AboutView.entries) {
+                for (key in keys) {
+                    for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) {
+                        val expected =
+                            when {
+                                type != KeyEventType.KeyDown || key == Key.A || key == Key.Spacebar ->
+                                    AboutKeyResult.NONE
+                                view == AboutView.ABOUT -> AboutKeyResult.CLOSE
+                                else -> AboutKeyResult.BACK
+                            }
+                        aboutKey(view, key, type) shouldBe expected
+                    }
+                }
+            }
         }
 
         "the menu mnemonics are F, E, V, A, T, H and all different" {

@@ -79,6 +79,12 @@ val desktopBench: String = providers.gradleProperty("kstep.desktop.bench").getOr
 val warmWorkerMode: String? = providers.gradleProperty("kstep.desktop.warmWorker").orNull
 val packagedApp: String? = providers.gradleProperty("kstep.desktop.packagedApp").orNull
 
+// LICENSE and NOTICE travel in the jar for the licence view of the About dialog (ADR-0076).
+tasks.processResources {
+    from(rootProject.layout.projectDirectory.file("LICENSE")) { into("dev/kstep/desktop/about") }
+    from(rootProject.layout.projectDirectory.file("NOTICE")) { into("dev/kstep/desktop/about") }
+}
+
 tasks.named<JavaExec>("run") {
     jvmArgumentProviders.add(workerClasspathArg)
     // The warm render worker's kill switch (ADR-0081): -Pkstep.desktop.warmWorker=off|spare|reuse.

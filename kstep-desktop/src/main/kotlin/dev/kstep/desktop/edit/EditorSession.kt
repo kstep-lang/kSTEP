@@ -429,6 +429,11 @@ class EditorSession(
      * running save, and waits for it (at most [timeoutMs]); must not be called on the IO thread. The undo history, the
      * caret and the revision stay. On any result but [SaveAsResult.Saved] the session stays on the old file; after a
      * timeout the task never switches later.
+     *
+     * Invariant: [SaveAsResult.Saved] is reported iff the session switched to the target. Both are decided under `lock`.
+     * The timeout branch either sees `done.isDone` (then it returns the real result) or sets `abandoned`, after which
+     * the task never switches. A timeout after writing but before switching reports Failed although the target file
+     * exists (known, accepted, ADR-0153). The crash draft of the old file is deleted after the result is reported.
      */
     fun saveAs(
         target: Path,
@@ -519,13 +524,18 @@ class EditorSession(
                     draftCreated = null
                     scheduleDraft()
                     publish()
+                    // under the lock: the result and the switch are one decision (see saveAs)
+                    done.complete(SaveAsResult.Saved)
                     true
                 }
             }
         if (!switched) return
         // on the IO thread, so no draft write of the old file can be running
-        drafts?.delete(DraftKey.normalize(snapshot.path))
-        done.complete(SaveAsResult.Saved)
+        try {
+            drafts?.delete(DraftKey.normalize(snapshot.path))
+        } catch (e: Exception) {
+            logger.warn { "draft delete after save as failed (${e::class.simpleName})" }
+        }
     }
 
     fun keepMine() = synchronized(lock) { apply(EditorEvent.KeepMineChosen) }

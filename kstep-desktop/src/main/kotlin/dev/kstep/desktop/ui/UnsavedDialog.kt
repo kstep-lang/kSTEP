@@ -1,13 +1,13 @@
 package dev.kstep.desktop.ui
 
-import dev.kstep.cli.okf.DisplayName
 import dev.kstep.desktop.edit.CloseDecision
 import dev.kstep.desktop.edit.EditorSession
+import dev.kstep.desktop.edit.linkTargetOf
 import dev.kstep.desktop.edit.mayProceed
+import dev.kstep.desktop.edit.overwriteMessage
 import java.awt.Component
+import java.nio.file.Path
 import javax.swing.JOptionPane
-
-private const val OVERWRITE_NAME_MAX = 120
 
 /**
  * The native three-button question of the platform (AWT has no such dialog, so a Swing option dialog): Save / Don't
@@ -45,13 +45,14 @@ internal fun confirmUnsaved(
  */
 internal fun askOverwrite(
     parent: Component?,
-    fileName: String,
+    target: Path,
 ): Boolean {
     val options = arrayOf("Replace", "Cancel")
     val answer =
         JOptionPane.showOptionDialog(
             parent,
-            "\"${DisplayName.escaped(fileName, OVERWRITE_NAME_MAX)}\" already exists. Replace it?",
+            // resolving the link here, on the UI thread, is a local file system call (ADR-0153)
+            overwriteMessage(target.fileName.toString(), linkTargetOf(target)),
             "kSTEP Desktop",
             JOptionPane.DEFAULT_OPTION,
             JOptionPane.WARNING_MESSAGE,
