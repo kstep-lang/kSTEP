@@ -10,15 +10,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +35,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -41,6 +45,7 @@ import dev.kstep.desktop.menu.MenuIconId
 import dev.kstep.desktop.menu.MenuIcons
 import dev.kstep.desktop.menu.MenuReasons
 import dev.kstep.desktop.menu.sectionTooltip
+import dev.kstep.desktop.pick.ContourKeep
 import dev.kstep.desktop.pick.SectionKeep
 import dev.kstep.desktop.pick.SectionMode
 import dev.kstep.desktop.pick.SectionState
@@ -49,6 +54,7 @@ import kotlin.math.roundToInt
 
 private const val PERCENT = 100f
 private const val PAGE_STEP = 10
+private const val DISABLED_ALPHA = 0.38f
 
 /** The label of a mode in the dropdown of the toolbar, the same words as in the View menu. */
 internal fun sectionModeLabel(mode: SectionMode): String =
@@ -58,6 +64,7 @@ internal fun sectionModeLabel(mode: SectionMode): String =
         SectionMode.Y -> "Cut Y"
         SectionMode.Z -> "Cut Z"
         SectionMode.Box -> "Section box"
+        SectionMode.Contour -> "Contour cut"
     }
 
 /**
@@ -72,6 +79,10 @@ internal fun SectionControls(
     onPosition: (Double) -> Unit,
     onBoxSize: (Double) -> Unit,
     onFlip: () -> Unit,
+    onContourAxis: (Int) -> Unit = {},
+    onEditContour: () -> Unit = {},
+    /** Why the face across an axis cannot hold a contour, or `null`. */
+    faceReason: (Int) -> String? = { null },
 ) {
     val enabled = disabledReason == null
     val summary = sectionSummary(state)
@@ -117,10 +128,57 @@ internal fun SectionControls(
                     }
                 }
             }
-            SectionSlider(state, enabled, onPosition, onBoxSize)
+            if (state.mode == SectionMode.Contour) {
+                ContourControls(state, disabledReason, faceReason, onContourAxis, onEditContour)
+            } else {
+                SectionSlider(state, enabled, onPosition, onBoxSize)
+            }
             FlipButton(state, disabledReason, onFlip)
         }
     }
+}
+
+/** In place of the slider in contour mode: the axis of the extrusion and the way back to the editor. */
+@Composable
+private fun ContourControls(
+    state: SectionState,
+    disabledReason: String?,
+    faceReason: (Int) -> String?,
+    onAxis: (Int) -> Unit,
+    onEdit: () -> Unit,
+) {
+    for (axis in 0..2) {
+        val name = "XYZ"[axis]
+        val reason = disabledReason ?: faceReason(axis)
+        val selected = axis == state.contourAxis
+        ToolbarTooltipArea(reason ?: "Contour on the $name face") {
+            Box(
+                Modifier
+                    .size(TOOLBAR_BUTTON_SIZE)
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                        CircleShape,
+                    ).selectable(
+                        selected = selected,
+                        enabled = reason == null,
+                        role = Role.RadioButton,
+                        onClick = { onAxis(axis) },
+                    ).semantics {
+                        contentDescription = "Contour axis $name"
+                        stateDescription = reason ?: if (selected) "selected" else "not selected"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    name.toString(),
+                    color =
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = if (reason == null) 1f else DISABLED_ALPHA),
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+            }
+        }
+    }
+    TextButton(onClick = onEdit, enabled = disabledReason == null) { Text("Edit contour…") }
 }
 
 /** Plane position 0..100 % or symmetric box size 10..100 % in 1 % steps; arrows move 1 %, Page Up/Down 10 %. */
@@ -210,7 +268,14 @@ private fun FlipButton(
                 SectionMode.Box -> MenuReasons.SECTION_BOX_HAS_NO_SIDE
                 else -> null
             }
-    val keeps = if (state.keep == SectionKeep.Below) "keeps below" else "keeps above"
+    val keeps =
+        if (state.mode == SectionMode.Contour) {
+            if (state.contourKeep == ContourKeep.Outside) "keeps outside" else "keeps inside"
+        } else if (state.keep == SectionKeep.Below) {
+            "keeps below"
+        } else {
+            "keeps above"
+        }
     IconButton(
         onClick = onFlip,
         enabled = reason == null,

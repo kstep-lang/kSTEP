@@ -342,6 +342,7 @@ internal object KstepMenuIcons {
             MenuIconId.SECTION_Y,
             MenuIconId.SECTION_Z,
             MenuIconId.SECTION_BOX,
+            MenuIconId.SECTION_CONTOUR,
             MenuIconId.SECTION_FLIP,
             -> KstepSectionIcons.shapesOf(id)
             else -> KstepEditViewIcons.shapesOf(id)

@@ -52,6 +52,7 @@ class EditViewMenuTest :
                     MenuEntry.ViewItem(ViewAction.SECTION_Y),
                     MenuEntry.ViewItem(ViewAction.SECTION_Z),
                     MenuEntry.ViewItem(ViewAction.SECTION_BOX),
+                    MenuEntry.ViewItem(ViewAction.SECTION_CONTOUR),
                     MenuEntry.ViewItem(ViewAction.SECTION_FLIP),
                     MenuEntry.Separator,
                     MenuEntry.ViewItem(ViewAction.SOFT_WRAP),
@@ -112,6 +113,7 @@ class EditViewMenuTest :
                     ViewAction.SECTION_Y,
                     ViewAction.SECTION_Z,
                     ViewAction.SECTION_BOX,
+                    ViewAction.SECTION_CONTOUR,
                 )
             for (a in ViewAction.entries) {
                 val checkable =

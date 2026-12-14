@@ -49,34 +49,72 @@ private const val WELD_TOLERANCE = 1e-7
 private const val WELD_CELL_FACTOR = 4.0
 private const val CHECK_TRIANGLES = 65_536
 
-/** One cutting plane: keeps `sign * (coordinate[axis] - at) <= 0`. */
-private class Plane(
-    val axis: Int,
-    val at: Double,
+/**
+ * One cutting plane: keeps `sign * (n . p - d) <= 0`. With [axis] 0..2 the normal is that unit vector, so the cut stays
+ * the exact comparison of one coordinate; with -1 it is free, perpendicular to the axis [along]. Only a [capped] plane
+ * closes the outline it leaves.
+ */
+internal class Plane(
+    val nx: Double,
+    val ny: Double,
+    val nz: Double,
+    val d: Double,
     val sign: Double,
-)
+    val axis: Int,
+    val along: Int = -1,
+    val capped: Boolean = true,
+) {
+    fun distance(
+        c: DoubleArray,
+        o: Int,
+    ): Double =
+        if (axis >= 0) {
+            sign * (c[o + axis] - d)
+        } else {
+            sign * (nx * c[o] + ny * c[o + 1] + nz * c[o + 2] - d)
+        }
+
+    /** The same plane that never gets a cap. */
+    fun open() = Plane(nx, ny, nz, d, sign, axis, along, capped = false)
+
+    companion object {
+        fun across(
+            axis: Int,
+            at: Double,
+            sign: Double,
+        ) = Plane(
+            if (axis == 0) 1.0 else 0.0,
+            if (axis == 1) 1.0 else 0.0,
+            if (axis == 2) 1.0 else 0.0,
+            at,
+            sign,
+            axis,
+        )
+    }
+}
 
 private fun planes(
     frame: SectionFrame,
     state: SectionState,
 ): List<Plane> =
     when (state.mode) {
-        SectionMode.Off -> emptyList()
+        // a contour cuts with its own pieces, not with planes of the whole part
+        SectionMode.Off, SectionMode.Contour -> emptyList()
         SectionMode.Box ->
             (0..2).flatMap { axis ->
                 listOf(
-                    Plane(axis, frame.world(axis, state.boxMinPercent[axis]), -1.0),
-                    Plane(axis, frame.world(axis, state.boxMaxPercent[axis]), 1.0),
+                    Plane.across(axis, frame.world(axis, state.boxMinPercent[axis]), -1.0),
+                    Plane.across(axis, frame.world(axis, state.boxMaxPercent[axis]), 1.0),
                 )
             }
         else -> {
             val axis = state.mode.ordinal - SectionMode.X.ordinal
             val sign = if (state.keep == SectionKeep.Below) 1.0 else -1.0
-            listOf(Plane(axis, frame.world(axis, state.positionPercent), sign))
+            listOf(Plane.across(axis, frame.world(axis, state.positionPercent), sign))
         }
     }
 
-private class Doubles(
+internal class Doubles(
     capacity: Int = 16,
 ) {
     var data = DoubleArray(capacity)
@@ -99,7 +137,7 @@ private class Doubles(
     fun toArray(): DoubleArray = data.copyOf(size)
 }
 
-private class Ints(
+internal class Ints(
     capacity: Int = 16,
 ) {
     var data = IntArray(capacity)
@@ -112,7 +150,7 @@ private class Ints(
 }
 
 /** A triangle set in the making: corner values per triangle, its source triangle, flags and welded point ids. */
-private class Soup(
+internal class Soup(
     withNormals: Boolean,
 ) {
     val corners = Doubles()
@@ -121,6 +159,24 @@ private class Soup(
     val flags = Ints()
     val ids = Ints()
     val count: Int get() = source.size
+
+    /** Appends the triangles of [other], without its point ids. */
+    fun addTriangles(other: Soup) {
+        for (i in 0 until other.corners.size) corners.add(other.corners.data[i])
+        other.normals?.let { n -> for (i in 0 until n.size) normals!!.add(n.data[i]) }
+        for (t in 0 until other.count) {
+            source.add(other.source.data[t])
+            flags.add(other.flags.data[t])
+        }
+    }
+
+    /** A copy that can be cut again. */
+    fun copy(): Soup {
+        val out = Soup(normals != null)
+        out.addTriangles(this)
+        for (i in 0 until ids.size) out.ids.add(ids.data[i])
+        return out
+    }
 }
 
 private class Vertex(
@@ -146,6 +202,7 @@ fun sectionScene(
     checkCancelled: () -> Unit = {},
 ): SectionResult {
     val cuts = planes(frame, state)
+    val contourWanted = state.mode == SectionMode.Contour && state.cuts
     val sizes = DoubleArray(3) { frame.max[it] - frame.min[it] }
     val largest = max(sizes[0], max(sizes[1], sizes[2]))
     val diagonal =
@@ -154,9 +211,16 @@ fun sectionScene(
         } else {
             0.0
         }
-    val usableFrame = diagonal > 0.0 && diagonal.isFinite() && cuts.all { it.at.isFinite() }
+    val usableFrame = diagonal > 0.0 && diagonal.isFinite() && cuts.all { it.d.isFinite() }
     val tolerance = WELD_TOLERANCE * diagonal
     val withNormals = mesh.mesh.hasVertexNormals
+
+    val contour =
+        if (contourWanted && usableFrame) {
+            checkNotNull(ContourCut.of(frame, state, checkCancelled)) { "the contour could not be computed" }
+        } else {
+            null
+        }
 
     val partCount = parts?.parts?.size ?: 1
     val coordinates = Doubles()
@@ -175,9 +239,13 @@ fun sectionScene(
         val from = source.size
         if (hidden == null || index >= hidden.size || !hidden[index]) {
             var soup = copyOf(mesh, first, count, checkCancelled)
-            if (cuts.isNotEmpty() && count > 0) {
+            if ((cuts.isNotEmpty() || contourWanted) && count > 0) {
                 if (!usableFrame || !allFinite(soup.corners)) {
                     uncapped[index] = UncapReason.NOT_FINITE
+                } else if (contour != null) {
+                    val done = contour.cut(soup, tolerance, checkCancelled)
+                    soup = done.soup
+                    done.failure?.let { uncapped[index] = it }
                 } else {
                     val cutter = Cutter(frame, tolerance, checkCancelled)
                     soup = cutter.cut(soup, cuts)
@@ -300,15 +368,25 @@ private fun described(
 }
 
 /** Cuts one part. Points are welded once, so that every later step works on ids instead of coordinates. */
-private class Cutter(
+internal class Cutter(
     private val frame: SectionFrame,
     private val tolerance: Double,
     private val checkCancelled: () -> Unit,
+    /** The points of an input that is welded already, or `null`. */
+    welded: DoubleArray? = null,
 ) {
     var failure: UncapReason? = null
         private set
 
     private val points = Doubles()
+    private val isWelded = welded != null
+
+    init {
+        welded?.forEach(points::add)
+    }
+
+    /** The points so far; after [weld] the ones the ids of the soup refer to. */
+    fun points(): DoubleArray = points.toArray()
 
     private data class Cell(
         val x: Long,
@@ -328,7 +406,7 @@ private class Cutter(
     }
 
     /** One id for all corners closer than the tolerance. */
-    private fun weld(soup: Soup) {
+    fun weld(soup: Soup) {
         val size = tolerance * WELD_CELL_FACTOR
         val cells = HashMap<Cell, Ints>()
         val c = soup.corners.data
@@ -382,13 +460,13 @@ private class Cutter(
         planes: List<Plane>,
     ): Soup {
         var soup = input
-        var welded = false
+        var welded = isWelded
         for (plane in planes) {
             checkCancelled()
             var low = Double.POSITIVE_INFINITY
             var high = Double.NEGATIVE_INFINITY
-            for (i in plane.axis until soup.corners.size step 3) {
-                val d = plane.sign * (soup.corners.data[i] - plane.at)
+            for (i in 0 until soup.corners.size step 3) {
+                val d = plane.distance(soup.corners.data, i)
                 low = minOf(low, d)
                 high = maxOf(high, d)
             }
@@ -400,7 +478,7 @@ private class Cutter(
                 welded = true
             }
             soup = clip(soup, plane)
-            if (failure == null) cap(soup, plane)
+            if (failure == null && plane.capped) cap(soup, plane)
         }
         return soup
     }
@@ -408,7 +486,7 @@ private class Cutter(
     private fun distance(
         id: Int,
         plane: Plane,
-    ): Double = plane.sign * (points.data[id * 3 + plane.axis] - plane.at)
+    ): Double = plane.distance(points.data, id * 3)
 
     private fun clip(
         soup: Soup,
@@ -441,9 +519,16 @@ private class Cutter(
         val o = t * VALUES
         val e = DoubleArray(3) { c[o + 3 + it] - c[o + it] }
         val f = DoubleArray(3) { c[o + 6 + it] - c[o + it] }
-        val a = (plane.axis + 1) % 3
-        val b = (plane.axis + 2) % 3
-        return plane.sign * (e[a] * f[b] - e[b] * f[a]) > 0.0
+        if (plane.axis >= 0) {
+            val a = (plane.axis + 1) % 3
+            val b = (plane.axis + 2) % 3
+            return plane.sign * (e[a] * f[b] - e[b] * f[a]) > 0.0
+        }
+        val dot =
+            plane.nx * (e[1] * f[2] - e[2] * f[1]) +
+                plane.ny * (e[2] * f[0] - e[0] * f[2]) +
+                plane.nz * (e[0] * f[1] - e[1] * f[0])
+        return plane.sign * dot > 0.0
     }
 
     private fun keep(
@@ -521,15 +606,17 @@ private class Cutter(
         crossings: HashMap<Long, Int>,
         edge: Boolean,
     ): Vertex {
-        val low = minOf(ids[i], ids[j])
-        val high = maxOf(ids[i], ids[j])
+        var low = minOf(ids[i], ids[j])
+        var high = maxOf(ids[i], ids[j])
         val id =
             crossings.getOrPut(edgeKey(low, high)) {
+                // a free plane is shared by two pieces whose ids differ: order the ends by place, not by id
+                if (plane.axis < 0 && before(high, low)) low = high.also { high = low }
                 val dl = distance(low, plane)
                 val dh = distance(high, plane)
                 val s = dl / (dl - dh)
                 val p = DoubleArray(3) { points.data[low * 3 + it] * (1.0 - s) + points.data[high * 3 + it] * s }
-                p[plane.axis] = plane.at
+                if (plane.axis >= 0) p[plane.axis] = plane.d
                 newPoint(p[0], p[1], p[2])
             }
         val values = points.data.copyOfRange(id * 3, id * 3 + 3)
@@ -547,6 +634,18 @@ private class Cutter(
                 }
             }
         return Vertex(id, values, 0, normals, edge)
+    }
+
+    private fun before(
+        a: Int,
+        b: Int,
+    ): Boolean {
+        for (k in 0 until 3) {
+            val x = points.data[a * 3 + k]
+            val y = points.data[b * 3 + k]
+            if (x != y) return x < y
+        }
+        return false
     }
 
     private fun edgeKey(
@@ -614,6 +713,35 @@ private class Cutter(
         triangulate(soup, plane, next, sourceOf)
     }
 
+    /** The points in coordinates of the plane: `u x v` points towards the removed side. */
+    private fun projected(
+        ids: IntArray,
+        plane: Plane,
+    ): Pair<DoubleArray, DoubleArray> {
+        if (plane.axis >= 0) {
+            var first = (plane.axis + 1) % 3
+            var second = (plane.axis + 2) % 3
+            if (plane.sign < 0) first = second.also { second = first }
+            return DoubleArray(ids.size) { points.data[ids[it] * 3 + first] } to
+                DoubleArray(ids.size) { points.data[ids[it] * 3 + second] }
+        }
+        // v is the extrusion axis and u = v x m for the outward normal m, both in the plane
+        val m = doubleArrayOf(plane.sign * plane.nx, plane.sign * plane.ny, plane.sign * plane.nz)
+        val v = DoubleArray(3).also { it[plane.along] = 1.0 }
+        val u =
+            doubleArrayOf(
+                v[1] * m[2] - v[2] * m[1],
+                v[2] * m[0] - v[0] * m[2],
+                v[0] * m[1] - v[1] * m[0],
+            )
+
+        fun dot(
+            a: DoubleArray,
+            id: Int,
+        ) = a[0] * points.data[id * 3] + a[1] * points.data[id * 3 + 1] + a[2] * points.data[id * 3 + 2]
+        return DoubleArray(ids.size) { dot(u, ids[it]) } to DoubleArray(ids.size) { dot(v, ids[it]) }
+    }
+
     private fun triangulate(
         soup: Soup,
         plane: Plane,
@@ -623,16 +751,8 @@ private class Cutter(
         val ids = next.keys.toIntArray()
         val local = HashMap<Int, Int>(ids.size * 2)
         for (i in ids.indices) local[ids[i]] = i
-        // (first, second) x-axis of the plane point towards the removed side
-        var first = (plane.axis + 1) % 3
-        var second = (plane.axis + 2) % 3
-        if (plane.sign < 0) first = second.also { second = first }
-        val triangulator =
-            CapTriangulator(
-                DoubleArray(ids.size) { points.data[ids[it] * 3 + first] },
-                DoubleArray(ids.size) { points.data[ids[it] * 3 + second] },
-                checkCancelled,
-            )
+        val (u, v) = projected(ids, plane)
+        val triangulator = CapTriangulator(u, v, checkCancelled)
         val visited = BooleanArray(ids.size)
         val loops = ArrayList<IntArray>()
         for (start in ids.indices) {
@@ -659,7 +779,12 @@ private class Cutter(
                     return
                 }
         }
-        val normal = DoubleArray(3).also { it[plane.axis] = plane.sign }
+        val normal =
+            if (plane.axis >= 0) {
+                DoubleArray(3).also { it[plane.axis] = plane.sign }
+            } else {
+                doubleArrayOf(plane.sign * plane.nx, plane.sign * plane.ny, plane.sign * plane.nz)
+            }
         for ((region, corners) in regions.zip(triangles)) {
             val source = sourceOf.getValue(ids[region.outer[0]])
             for (t in 0 until corners.size / 3) {

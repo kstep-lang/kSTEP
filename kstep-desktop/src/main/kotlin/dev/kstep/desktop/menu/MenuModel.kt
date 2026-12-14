@@ -139,6 +139,7 @@ enum class ViewAction(
     SECTION_Y("Cut Y", null),
     SECTION_Z("Cut Z", null),
     SECTION_BOX("Section Box", null),
+    SECTION_CONTOUR("Section Contour", null),
 
     /** Keeps the other side of the cutting plane. */
     SECTION_FLIP("Flip Section Side", null),
@@ -215,6 +216,7 @@ fun shortcutOf(
         ViewAction.SECTION_Y,
         ViewAction.SECTION_Z,
         ViewAction.SECTION_BOX,
+        ViewAction.SECTION_CONTOUR,
         ViewAction.SECTION_FLIP,
         ViewAction.SOFT_WRAP,
         ViewAction.PREVIEW_UNSAVED,
@@ -366,6 +368,7 @@ fun checkedOf(
         ViewAction.SECTION_Y -> ctx.sectionMode == SectionMode.Y
         ViewAction.SECTION_Z -> ctx.sectionMode == SectionMode.Z
         ViewAction.SECTION_BOX -> ctx.sectionMode == SectionMode.Box
+        ViewAction.SECTION_CONTOUR -> ctx.sectionMode == SectionMode.Contour
         else -> null
     }
 
@@ -455,7 +458,7 @@ fun stateOf(
             visibilityBlocker(ctx)
                 ?: if (ctx.nothingChanged) disabled(MenuReasons.NOTHING_CHANGED) else ENABLED
         ViewAction.SECTION_OFF, ViewAction.SECTION_X, ViewAction.SECTION_Y, ViewAction.SECTION_Z,
-        ViewAction.SECTION_BOX,
+        ViewAction.SECTION_BOX, ViewAction.SECTION_CONTOUR,
         -> if (ctx.sectionAvailable) ENABLED else disabled(MenuReasons.NO_GEOMETRY_SHOWN)
         ViewAction.SECTION_FLIP ->
             when {
@@ -624,6 +627,7 @@ fun viewMenu(): List<MenuEntry> =
         MenuEntry.ViewItem(ViewAction.SECTION_Y),
         MenuEntry.ViewItem(ViewAction.SECTION_Z),
         MenuEntry.ViewItem(ViewAction.SECTION_BOX),
+        MenuEntry.ViewItem(ViewAction.SECTION_CONTOUR),
         MenuEntry.ViewItem(ViewAction.SECTION_FLIP),
         MenuEntry.Separator,
         MenuEntry.ViewItem(ViewAction.SOFT_WRAP),

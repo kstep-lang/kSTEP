@@ -87,7 +87,7 @@ internal fun rememberSectionResult(
 ): SectionRun {
     val computeNow by rememberUpdatedState(compute)
     var done by remember { mutableStateOf<Done?>(null) }
-    val key = if (mesh != null && frame != null && state.active) Key(mesh, parts, state, hidden?.copyOf()) else null
+    val key = if (mesh != null && frame != null && state.cuts) Key(mesh, parts, state, hidden?.copyOf()) else null
     LaunchedEffect(key) {
         if (key == null) {
             done = null

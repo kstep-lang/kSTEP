@@ -16,9 +16,13 @@ fun sectionStatusText(
 ): String =
     when {
         !state.active -> ""
+        !state.cuts -> "No contour yet"
         computing -> "Computing section…"
+        failed && state.mode == SectionMode.Contour -> "Contour could not be computed"
         failed -> "Section could not be computed"
         state.mode == SectionMode.Box -> "Section box"
+        state.mode == SectionMode.Contour ->
+            "Section contour ${"XYZ"[state.contourAxis]}, ${state.contourPointCount} points"
         else -> "Section ${sectionSummary(state)}"
     }
 

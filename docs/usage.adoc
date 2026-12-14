@@ -908,13 +908,32 @@ stepFile(fileName = "two-boxes.step") {
 == Section view (Desktop)
 
 The section control in the toolbar, right of the exploded view, or the View menu (*Section Off*, *Cut X*, *Cut Y*,
-*Cut Z*, *Section Box*, *Flip Section Side*) cuts the preview open. The slider moves the plane (0 to 100 %) or sets the
+*Cut Z*, *Section Box*, *Section Contour*, *Flip Section Side*) cuts the preview open. The slider moves the plane (0 to 100 %) or sets the
 size of the box (10 to 100 %); arrow keys move by 1 %, Page Up and Page Down by 10 %. Percent refers to the box of the
 whole model. The cut comes before the exploded view.
 
 It is a view setting only: the script, the inspector, the tree and export keep the whole model, and another file starts
 without a section. Cut faces are darkened, hatched and outlined. A part whose surface is not closed (or non-manifold)
 is clipped without a cap; the status bar says how many parts are affected.
+
+=== Contour cut
+
+*Section Contour* cuts with a polygon drawn on the face across x, y or z (chosen with *X*, *Y*, *Z* in the toolbar; z at
+first) and extruded through the whole model. *Keep outside* removes what is inside the polygon, *Keep inside* removes the
+rest; *Flip Section Side* switches between the two.
+
+The panel below the toolbar opens with the mode, or with *Edit contour…*. It shows the face with the boxes of the visible
+parts, `u` to the right and `v` up (across x: y and z; across y: x and z; across z: x and y).
+
+* Click to add points. Click the first point, or press Enter, to close the contour.
+* Drag a point to move it; click an edge to insert one; Delete removes the selected point (at least 3 stay).
+* Escape goes back to the applied contour while drawing, then drops the selection, then closes the panel. The keys act
+  while the drawing has the focus; Escape also works in the rest of the panel.
+* Without a pointer: type the points into the text field, one `u v` pair in percent per line with a decimal point, and
+  press *Apply points* or Ctrl/Cmd+Enter.
+
+A contour has 3 to 64 points, neighbours at least 0.5 % apart, does not cross or touch itself and covers at least 1 % of
+the face. Without a contour nothing is cut.
 
 == Converting between scripts and notes
 
@@ -1368,8 +1387,9 @@ waits and answers `finished`, `failed` or `timeout`. At most one run per second.
 `parts` is left out; `opacityPercent` (5 to 60 in steps of 5) sets the one opacity of all transparent parts. `opaque` does not unhide.
 
 |`kstep_desktop_set_section`
-|`mode` `off`, `x`, `y`, `z` or `box`; `positionPercent` and `keep` (`below`, `above`) for a plane, `box` with `minPercent` and
-`maxPercent` for a box. Display only. The answer says `computing` or `ready`.
+|`mode` `off`, `x`, `y`, `z`, `box` or `contour`; `positionPercent` and `keep` (`below`, `above`) for a plane, `box` with
+`minPercent` and `maxPercent` for a box; for a contour `axis` (`x`, `y`, `z`), `points` (`[[u,v], ...]` in percent) and `keep`
+(`inside`, `outside`). Values left out stay as they are. Display only. The answer says `computing` or `ready`.
 
 |`kstep_desktop_show_in_script`
 |Selects, in the editor, the place where a part is made (needs a script that was run unchanged). The editor does not take the focus.

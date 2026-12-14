@@ -3,6 +3,8 @@ package dev.kstep.desktop.mcp
 import dev.kstep.desktop.edit.CaretMapper
 import dev.kstep.desktop.edit.PartSourceResolution
 import dev.kstep.desktop.edit.PartSourceResolver
+import dev.kstep.desktop.pick.ContourKeep
+import dev.kstep.desktop.pick.ContourRules
 import dev.kstep.desktop.pick.PartRef
 import dev.kstep.desktop.pick.SectionKeep
 import dev.kstep.desktop.pick.SectionMachine
@@ -186,14 +188,22 @@ internal object McpActionTools {
             McpToolDef(
                 name = "kstep_desktop_set_section",
                 description =
-                    PREFIX + "Cuts the preview for display only: a plane across x, y or z, or a section box; off " +
-                        "removes the cut. Model, script and export are unchanged. Percent values refer to the box " +
+                    PREFIX + "Cuts the preview for display only: a plane across x, y or z, a section box or a " +
+                        "contour; off removes the cut. contour: a closed polygon in percent of the " +
+                        "face (u, v) across " +
+                        "axis, extruded through the model; keep inside or outside. " +
+                        "Model, script and export are unchanged. Percent values refer to the box " +
                         "of the whole model (not cut, not exploded); the cut comes before the exploded view. Values " +
                         "left out stay as they are. The camera does not move.",
                 args =
                     McpArgSpec(
                         listOf(
-                            McpArg.EnumArg("mode", "What to cut.", true, listOf("off", "x", "y", "z", "box")),
+                            McpArg.EnumArg(
+                                "mode",
+                                "What to cut.",
+                                true,
+                                listOf("off", "x", "y", "z", "box", "contour"),
+                            ),
                             NumberArg(
                                 "positionPercent",
                                 "Position of the plane, for mode x, y or z.",
@@ -202,7 +212,25 @@ internal object McpActionTools {
                                 MAX_PERCENT,
                                 SectionMachine.BAD_POSITION,
                             ),
-                            McpArg.EnumArg("keep", "Which side of the plane stays.", false, listOf("below", "above")),
+                            McpArg.EnumArg(
+                                "keep",
+                                "What stays: below or above the plane (mode x, y, z), inside or outside the " +
+                                    "contour (mode contour).",
+                                false,
+                                listOf("below", "above", "inside", "outside"),
+                            ),
+                            McpArg.EnumArg(
+                                "axis",
+                                "For mode contour: the axis of the extrusion.",
+                                false,
+                                listOf("x", "y", "z"),
+                            ),
+                            PercentPointsArg(
+                                "points",
+                                "For mode contour: 3 to 64 corners [u,v] in percent; u,v are y,z for axis x, x,z " +
+                                    "for axis y and x,y for axis z.",
+                                ContourRules.BAD_VALUE,
+                            ),
                             PercentBoxArg("box", "The section box, for mode box.", SectionMachine.BAD_BOX),
                         ),
                     ),
@@ -679,13 +707,32 @@ internal object McpActionTools {
                 "y" -> SectionMode.Y
                 "z" -> SectionMode.Z
                 "box" -> SectionMode.Box
+                "contour" -> SectionMode.Contour
                 else -> throw McpToolException(McpToolCodes.INVALID_ARGUMENTS)
             }
         val position = a.double("positionPercent")
-        val keep = a.string("keep")?.let { if (it == "above") SectionKeep.Above else SectionKeep.Below }
+        val side = a.string("keep")
+        val contour = mode == SectionMode.Contour
+        val contourKeep =
+            when (side) {
+                "inside" -> ContourKeep.Inside
+                "outside" -> ContourKeep.Outside
+                else -> null
+            }
+        val keep =
+            when (side) {
+                "above" -> SectionKeep.Above
+                "below" -> SectionKeep.Below
+                else -> null
+            }
+        val axis = a.string("axis")?.let { "xyz".indexOf(it) }
+        val points = a.points("points")
         val box = a.box("box")
+        if (!contour && (axis != null || points != null)) throw invalid("axis and points are only for mode contour")
+        if (if (contour) keep != null else contourKeep != null) throw invalid(ContourRules.BAD_KEEP)
+        if (contour && position != null) throw invalid("positionPercent is only for mode x, y or z")
         val plane = mode == SectionMode.X || mode == SectionMode.Y || mode == SectionMode.Z
-        if (!plane && (position != null || keep != null)) {
+        if (!plane && !contour && (position != null || keep != null)) {
             throw invalid("positionPercent and keep are only for mode x, y or z")
         }
         if (mode != SectionMode.Box && box != null) throw invalid("box is only for mode box")
@@ -708,11 +755,23 @@ internal object McpActionTools {
                     if (mode != SectionMode.Off) throw noModel(emptyList())
                     return@onUiMutating Done(false, McpSectionView.of(status), editorText)
                 }
-                val next = SectionMachine.apply(status.state, mode, position, keep, box?.first, box?.second)
+                val next =
+                    if (contour) {
+                        if (!status.frame.contourFaceUsable(axis ?: status.state.contourAxis)) {
+                            throw invalid(ContourRules.FLAT_FACE)
+                        }
+                        try {
+                            SectionMachine.applyContour(status.state, axis, points, contourKeep)
+                        } catch (e: IllegalArgumentException) {
+                            throw invalid(e.message ?: ContourRules.BAD_VALUE)
+                        }
+                    } else {
+                        SectionMachine.apply(status.state, mode, position, keep, box?.first, box?.second)
+                    }
                 val changed = next != status.state
                 if (changed) port.setSection(next)
                 // a change is computed after this block, so the old state of the computation does not count
-                val computing = if (changed) next.active else status.computing
+                val computing = if (changed) next.cuts else status.computing
                 val after = McpSectionStatus(next, status.frame, computing, emptyList())
                 Done(changed, McpSectionView.of(after), editorText)
             }

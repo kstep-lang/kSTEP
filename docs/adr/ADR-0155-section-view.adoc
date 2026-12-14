@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP wave M13, unreleased). Related: ADR-0152 (exploded view), ADR-0055 (visibility),
+Accepted, implemented (kSTEP wave M13, unreleased; contour cut D11 in wave M13b). Related: ADR-0152 (exploded view), ADR-0055 (visibility),
 ADR-0105 (depth buffer), ADR-0096 and ADR-0097 (MCP).
 
 == Context
@@ -46,8 +46,34 @@ could not read or change a section.
 . *D10: not included.* No free cutting plane, no keyboard shortcut; the View menu has one check entry per mode and
   "Flip Section Side".
 
+== Addendum: contour cut (wave M13b)
+
+. *D11: contour cut.* A further mode cuts with a closed polygon on the face across x, y or z, extruded through the whole
+  model. It is, like D1, display state only.
+.. The points are percent of that face, `(u, v)` = `(y, z)` across x, `(x, z)` across y and `(x, y)` across z. No free
+   plane and no drawing in the 3D view; the camera does not move.
+.. 3 to 64 points; a repeated closing point is dropped; neighbours at least 0.5 % apart; no crossing, touching or
+   running back; at least 1 % of the face. The window and MCP use one check with fixed texts (D9).
+.. `keep` is `outside` (the default, the inside of the prism is removed) or `inside`. *Flip Section Side* switches it.
+.. Algorithm: the polygon (keep inside), or the face a little enlarged with the polygon as a hole (keep outside), is
+   triangulated; every part is clipped by the three half spaces of each triangle and the results are put together. Only
+   planes on polygon edges are capped; they are applied first. A plane between two triangles is shared by both with
+   opposite signs and crossing points on it are ordered by coordinates. After that the points of one piece that lie on a
+   free edge of another are inserted there, so that the pieces share their edges. A part that no polygon edge touches is
+   kept or removed as a whole. If one piece cannot be capped, the whole part is cut without caps.
+.. The editor is a panel below the toolbar, not a dialog: a drawing with the boxes of the visible parts, and the same
+   points as text for use without a pointer.
+.. MCP: `set_section` has `mode` `contour`, `axis`, `points` and `keep` `inside` or `outside`; the section of
+   `get_view` then has a `contour` object.
+
+Limits of D11: the cap of a wall is computed on the whole plane of that edge before the other planes trim it, so a part
+that is not manifold there is left without caps although the visible piece would be clean (the box mode behaves the
+same). Pieces are not merged, so their common lines stay as triangle edges; no cap is drawn there. Not done: a
+silhouette of the model in the editor, and merging the triangles into larger convex pieces.
+
 == Consequences
 
+* A contour cut costs O(triangles x pieces) off the UI thread, with at most 2n+2 pieces for n points.
 * A setting costs O(triangles) off the UI thread plus the cap work (a test cuts 24000 triangles with a box in well
   under a second on the development machine). One derived copy is held; there is no per part cache.
 * Highlight and visibility now use the part table of the drawn mesh, since a section changes the triangle numbers.

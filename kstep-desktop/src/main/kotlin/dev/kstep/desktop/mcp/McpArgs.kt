@@ -1,5 +1,6 @@
 package dev.kstep.desktop.mcp
 
+import dev.kstep.desktop.pick.ContourRules
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -261,6 +262,57 @@ internal class PercentBoxArg(
     }
 }
 
+/**
+ * `[[u,v], ...]` in percent (ADR-0155 D11), as `u0, v0, u1, v1, ...`. A list that is too long comes back as an array
+ * that is too long and a bad value as `NaN`, so that [dev.kstep.desktop.pick.ContourRules] says the same text as in the
+ * window; only a value that is no list at all is refused here.
+ */
+internal class PercentPointsArg(
+    name: String,
+    description: String,
+    override val invalidReason: String,
+) : McpArg(name, description, false) {
+    override fun schema(): JsonObject =
+        buildJsonObject {
+            put("type", "array")
+            put("description", description)
+            put(
+                "items",
+                buildJsonObject {
+                    put("type", "array")
+                    put(
+                        "items",
+                        buildJsonObject {
+                            put("type", "number")
+                            put("minimum", 0)
+                            put("maximum", 100)
+                        },
+                    )
+                    put("minItems", 2)
+                    put("maxItems", 2)
+                },
+            )
+            put("minItems", 1)
+            put("maxItems", ContourRules.MAX_POINTS)
+        }
+
+    override fun read(v: JsonElement): Any? {
+        val array = v as? JsonArray ?: return null
+        // the length first: nothing of a longer list is read
+        if (array.size > ContourRules.MAX_POINTS) return DoubleArray((ContourRules.MAX_POINTS + 1) * 2)
+        val out = DoubleArray(array.size * 2)
+        for (i in array.indices) {
+            val pair = (array[i] as? JsonArray)?.takeIf { it.size == 2 } ?: return null
+            for (k in 0..1) out[i * 2 + k] = NumberArg.number(pair[k], 0.0, PERCENT) ?: Double.NaN
+        }
+        return out
+    }
+
+    private companion object {
+        const val PERCENT = 100.0
+    }
+}
+
 /** The arguments a tool accepts. Anything else is refused (ADR-0096 D4). */
 internal class McpArgSpec(
     val args: List<McpArg> = emptyList(),
@@ -329,6 +381,8 @@ internal class McpParsedArgs(
 
     @Suppress("UNCHECKED_CAST")
     fun strings(name: String): List<String>? = values[name] as List<String>?
+
+    fun points(name: String): DoubleArray? = values[name] as DoubleArray?
 
     fun has(name: String): Boolean = name in values
 }

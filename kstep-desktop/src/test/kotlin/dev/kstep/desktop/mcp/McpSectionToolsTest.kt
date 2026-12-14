@@ -1,5 +1,8 @@
 package dev.kstep.desktop.mcp
 
+import dev.kstep.desktop.pick.ContourCheck
+import dev.kstep.desktop.pick.ContourKeep
+import dev.kstep.desktop.pick.ContourRules
 import dev.kstep.desktop.pick.SectionFrame
 import dev.kstep.desktop.pick.SectionMachine
 import dev.kstep.desktop.pick.SectionMode
@@ -124,6 +127,98 @@ class McpSectionToolsTest :
                     .getValue("status")
                     .jsonPrimitive.content shouldBe "ready"
                 port.section.state.mode shouldBe SectionMode.Off
+            }
+        }
+
+        "a contour is set, normalised and read back".config(timeout = 60.seconds) {
+            val port = portWithModel()
+            withRig(port) { rig ->
+                val set =
+                    rig
+                        .call(SET, """{"mode":"contour","axis":"y","points":[[10,10],[90,10],[50,90],[10,10]]}""")
+                        .body
+                set.getValue("changed").jsonPrimitive.boolean shouldBe true
+                set.getValue("status").jsonPrimitive.content shouldBe "computing"
+                val section = set.getValue("section").jsonObject
+                section.getValue("mode").jsonPrimitive.content shouldBe "contour"
+                section.getValue("keep").jsonPrimitive.content shouldBe "outside"
+                section.getValue("positionPercent").jsonPrimitive.double shouldBe 50.0
+                section.containsKey("worldCoordinate") shouldBe false
+                val contour = section.getValue("contour").jsonObject
+                contour.getValue("axis").jsonPrimitive.content shouldBe "y"
+                contour.getValue("plane").jsonArray.map { it.jsonPrimitive.content } shouldBe listOf("x", "z")
+
+                fun pairs(key: String) =
+                    contour.getValue(key).jsonArray.map { p -> p.jsonArray.map { it.jsonPrimitive.double } }
+                pairs("pointsPercent") shouldBe
+                    listOf(listOf(10.0, 10.0), listOf(90.0, 10.0), listOf(50.0, 90.0))
+                // the frame is 10 x 20 x 40
+                pairs("pointsWorld") shouldBe listOf(listOf(1.0, 4.0), listOf(9.0, 4.0), listOf(5.0, 36.0))
+                contour.getValue("areaPercent").jsonPrimitive.double shouldBe 32.0
+                // keep alone keeps the contour; leaving and coming back keeps it too
+                rig.call(SET, """{"mode":"contour","keep":"inside"}""")
+                port.section.state.contourKeep shouldBe ContourKeep.Inside
+                rig.call(SET, """{"mode":"off"}""")
+                rig
+                    .call(SET, """{"mode":"contour"}""")
+                    .body
+                    .getValue("changed")
+                    .jsonPrimitive.boolean shouldBe true
+                port.section.state.contourPointCount shouldBe 3
+            }
+        }
+
+        "every rule of a contour has its fixed reason and changes nothing".config(timeout = 60.seconds) {
+            val port = portWithModel()
+            withRig(port) { rig ->
+                fun contour(rest: String) = rig.reason(SET, """{"mode":"contour",$rest}""")
+                rig.reason(SET, """{"mode":"contour"}""") shouldBe ContourRules.NEEDED
+                val many = List(65) { "[${it % 10},${it / 10}]" }.joinToString(",")
+                contour(""""points":[$many]""") shouldBe ContourRules.BAD_COUNT
+                contour(""""points":[]""") shouldBe ContourRules.BAD_COUNT
+                contour(""""points":[[1,1],[9,1],["5",9]]""") shouldBe ContourRules.BAD_VALUE
+                contour(""""points":[[1,1],[9,1],[5,101]]""") shouldBe ContourRules.BAD_VALUE
+                contour(""""points":[[1,1],[9,1],[5,9,1]]""") shouldBe ContourRules.BAD_VALUE
+                contour(""""points":"all"""") shouldBe ContourRules.BAD_VALUE
+                contour(""""keep":"below"""") shouldBe ContourRules.BAD_KEEP
+                contour(""""positionPercent":5""") shouldBe "positionPercent is only for mode x, y or z"
+                contour(""""box":{"minPercent":[0,0,0],"maxPercent":[100,100,100]}""") shouldBe
+                    "box is only for mode box"
+                rig.reason(SET, """{"mode":"x","keep":"inside"}""") shouldBe ContourRules.BAD_KEEP
+                rig.reason(SET, """{"mode":"off","keep":"outside"}""") shouldBe ContourRules.BAD_KEEP
+                val only = "axis and points are only for mode contour"
+                rig.reason(SET, """{"mode":"x","axis":"z"}""") shouldBe only
+                rig.reason(SET, """{"mode":"box","points":[[1,1],[9,1],[5,9]]}""") shouldBe only
+                port.sectionSets shouldBe 0
+                port.section.state shouldBe SectionState.OFF
+            }
+        }
+
+        "the window and the tool say the same about the same points".config(timeout = 60.seconds) {
+            val port = portWithModel()
+            withRig(port) { rig ->
+                listOf(
+                    listOf(1, 1, 9, 9, 9, 1, 1, 9),
+                    listOf(0, 0, 9, 0, 9, 9, 0, 9),
+                    listOf(10, 10, 10, 10, 90, 10, 50, 90),
+                    listOf(10, 10, 90, 10),
+                ).forEach { values ->
+                    val json = values.chunked(2).joinToString(",") { "[${it[0]},${it[1]}]" }
+                    val window = ContourRules.validate(DoubleArray(values.size) { values[it].toDouble() })
+                    rig.reason(SET, """{"mode":"contour","points":[$json]}""") shouldBe
+                        (window as ContourCheck.Bad).reason
+                }
+            }
+        }
+
+        "a flat face cannot take a contour".config(timeout = 60.seconds) {
+            val port = portWithModel()
+            val flat = SectionFrame(doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(10.0, 20.0, 0.0))
+            port.section = McpSectionStatus(SectionState.OFF, flat, false, emptyList())
+            withRig(port) { rig ->
+                rig.reason(SET, """{"mode":"contour","axis":"x","points":[[1,1],[9,1],[5,9]]}""") shouldBe
+                    ContourRules.FLAT_FACE
+                port.sectionSets shouldBe 0
             }
         }
 

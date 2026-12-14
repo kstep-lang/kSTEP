@@ -2,6 +2,7 @@ package dev.kstep.desktop.status
 
 import dev.kstep.desktop.pick.SectionMode
 import dev.kstep.desktop.pick.SectionState
+import dev.kstep.desktop.pick.sectionSummary
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -15,6 +16,12 @@ class SectionStatusTest :
             sectionStatusText(SectionState(SectionMode.Box), true) shouldBe "Computing section…"
             sectionStatusText(SectionState(SectionMode.X), false, true) shouldBe "Section could not be computed"
             sectionWarningText(null) shouldBe ""
+            val empty = SectionState(SectionMode.Contour)
+            sectionStatusText(empty, false) shouldBe "No contour yet"
+            val triangle = empty.copy(contourPoints = doubleArrayOf(0.0, 0.0, 50.0, 0.0, 0.0, 50.0, 9.0, 9.0, 1.0, 9.0))
+            sectionStatusText(triangle, false) shouldBe "Section contour Z, 5 points"
+            sectionStatusText(triangle, false, true) shouldBe "Contour could not be computed"
+            sectionSummary(triangle) shouldBe "Contour Z"
         }
 
         "at most ten names" {

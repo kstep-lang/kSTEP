@@ -54,6 +54,20 @@ internal object KstepSectionIcons {
                         close()
                     },
                 )
+            // a bent outline inside the body
+            MenuIconId.SECTION_CONTOUR ->
+                listOf(
+                    { body() },
+                    {
+                        moveTo(5.5f, 5.5f)
+                        horizontalLineTo(10.5f)
+                        verticalLineTo(8.5f)
+                        horizontalLineTo(8.5f)
+                        verticalLineTo(10.5f)
+                        horizontalLineTo(5.5f)
+                        close()
+                    },
+                )
             // a cutting line with an arrow to either side
             MenuIconId.SECTION_FLIP ->
                 listOf(

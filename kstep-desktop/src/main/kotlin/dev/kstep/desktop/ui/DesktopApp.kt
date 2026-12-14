@@ -38,6 +38,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -150,6 +151,7 @@ import dev.kstep.desktop.okf.PathCheck
 import dev.kstep.desktop.okf.WorkspaceEntry
 import dev.kstep.desktop.okf.WorkspaceState
 import dev.kstep.desktop.pick.AssemblyTree
+import dev.kstep.desktop.pick.ContourRules
 import dev.kstep.desktop.pick.CopyNames
 import dev.kstep.desktop.pick.EXPLODE_PERCENT_PER_STEP
 import dev.kstep.desktop.pick.GroupInspection
@@ -450,6 +452,11 @@ fun FrameWindowScope.DesktopApp(
     // model space and before the explosion; hidden parts are left out of the cut.
     val sectionHolder = rememberSectionState(openCount)
     var sectionState by sectionHolder
+    var contourEditorOpen by remember(openCount) { mutableStateOf(false) }
+    // choosing the contour mode without a contour opens its editor
+    LaunchedEffect(sectionState.mode) {
+        if (sectionState.mode == SectionMode.Contour && sectionState.contourPointCount == 0) contourEditorOpen = true
+    }
     val sectionFrame = remember(display?.mesh, parts) { display?.mesh?.let { SectionFrame.of(it.mesh, parts) } }
     val sectionReason = sectionDisabledReason(display?.mesh != null, sectionFrame)
     val effectiveSection = if (sectionReason == null) sectionState else SectionState.OFF
@@ -1402,7 +1409,7 @@ fun FrameWindowScope.DesktopApp(
             ViewAction.ISOLATE -> applyVisibility(target, VisibilityMachine::isolate)
             ViewAction.SHOW_ALL -> visibilityState = VisibilityMachine.showAll(visibilityState)
             ViewAction.SECTION_OFF, ViewAction.SECTION_X, ViewAction.SECTION_Y, ViewAction.SECTION_Z,
-            ViewAction.SECTION_BOX, ViewAction.SECTION_FLIP,
+            ViewAction.SECTION_BOX, ViewAction.SECTION_CONTOUR, ViewAction.SECTION_FLIP,
             -> {
                 // judged again here, like Run Unsaved
                 if (stateOf(it, menuContext).enabled) {
@@ -1412,6 +1419,7 @@ fun FrameWindowScope.DesktopApp(
                             ViewAction.SECTION_Y -> SectionMachine.apply(sectionState, SectionMode.Y)
                             ViewAction.SECTION_Z -> SectionMachine.apply(sectionState, SectionMode.Z)
                             ViewAction.SECTION_BOX -> SectionMachine.apply(sectionState, SectionMode.Box)
+                            ViewAction.SECTION_CONTOUR -> SectionMachine.apply(sectionState, SectionMode.Contour)
                             ViewAction.SECTION_FLIP -> SectionMachine.flipped(sectionState)
                             else -> SectionMachine.apply(sectionState, SectionMode.Off)
                         }
@@ -1699,8 +1707,38 @@ fun FrameWindowScope.DesktopApp(
                         },
                         onSectionBoxSize = { sectionState = SectionMachine.withBoxSize(sectionState, it) },
                         onSectionFlip = { sectionState = SectionMachine.flipped(sectionState) },
+                        onContourAxis = {
+                            sectionState = SectionMachine.applyContour(sectionState, axis = it, allowEmpty = true)
+                        },
+                        onEditContour = { contourEditorOpen = true },
+                        contourFaceReason = { axis ->
+                            ContourRules.FLAT_FACE.takeIf { sectionFrame?.contourFaceUsable(axis) == false }
+                        },
                         onAi = toggleAiPanel,
                     )
+                    if (contourEditorOpen && effectiveSection.mode == SectionMode.Contour && sectionFrame != null) {
+                        key(openCount) {
+                            ContourEditorPanel(
+                                effectiveSection,
+                                parts,
+                                sectionFrame,
+                                hiddenMask,
+                                onApply = { points ->
+                                    sectionState =
+                                        if (points.isEmpty()) {
+                                            SectionMachine.cleared(sectionState)
+                                        } else {
+                                            SectionMachine.applyContour(sectionState, points = points)
+                                        }
+                                },
+                                onKeep = {
+                                    sectionState =
+                                        SectionMachine.applyContour(sectionState, keep = it, allowEmpty = true)
+                                },
+                                onClose = { contourEditorOpen = false },
+                            )
+                        }
+                    }
 
                     val totalPx = with(LocalDensity.current) { windowWidth.toPx() }
                     val minFraction = (MIN_PANE_DP.dp / windowWidth).coerceIn(0.1f, 0.5f)
@@ -2092,6 +2130,9 @@ private fun Toolbar(
     onSectionPosition: (Double) -> Unit,
     onSectionBoxSize: (Double) -> Unit,
     onSectionFlip: () -> Unit,
+    onContourAxis: (Int) -> Unit,
+    onEditContour: () -> Unit,
+    contourFaceReason: (Int) -> String?,
     onAi: () -> Unit,
 ) {
     Row(
@@ -2124,6 +2165,9 @@ private fun Toolbar(
                     onSectionPosition,
                     onSectionBoxSize,
                     onSectionFlip,
+                    onContourAxis,
+                    onEditContour,
+                    contourFaceReason,
                 )
             }
         }

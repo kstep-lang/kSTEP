@@ -53,6 +53,7 @@ enum class MenuIconId {
     SECTION_Y,
     SECTION_Z,
     SECTION_BOX,
+    SECTION_CONTOUR,
     SECTION_FLIP,
 }
 
@@ -109,6 +110,7 @@ fun iconOf(action: ViewAction): MenuIconId =
         ViewAction.SECTION_Y -> MenuIconId.SECTION_Y
         ViewAction.SECTION_Z -> MenuIconId.SECTION_Z
         ViewAction.SECTION_BOX -> MenuIconId.SECTION_BOX
+        ViewAction.SECTION_CONTOUR -> MenuIconId.SECTION_CONTOUR
         ViewAction.SECTION_FLIP -> MenuIconId.SECTION_FLIP
         ViewAction.AI_PANEL -> MenuIconId.AI_PANEL
         ViewAction.MCP_SERVER -> MenuIconId.MCP_SERVER
