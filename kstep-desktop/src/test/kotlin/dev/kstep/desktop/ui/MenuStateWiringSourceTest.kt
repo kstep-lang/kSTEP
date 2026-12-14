@@ -34,6 +34,17 @@ class MenuStateWiringSourceTest :
             Regex("""aiVisible = """).findAll(app).count() shouldBe 1
         }
 
+        "the prompt history state reaches the menu and the provider dialog is the window's".config(
+            timeout = 60.seconds,
+        ) {
+            app shouldContain "val promptHistory by ai.history.collectAsState()"
+            app shouldContain "hasPromptHistory = promptHistory.isNotEmpty(),"
+            app shouldContain "AiProviderDialog("
+            val panel = Files.readString(root.resolve("AiPanel.kt"))
+            panel shouldNotContain "AiProviderDialog("
+            panel shouldContain "onProviderSetup"
+        }
+
         "H asks for the Home state and shows the reason".config(timeout = 60.seconds) {
             val start = app.indexOf("event.key == Key.H -> {")
             val block = app.substring(start, app.indexOf("visibilityAction(", start))

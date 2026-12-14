@@ -1066,14 +1066,16 @@ visible with a yellow badge and the time of that result; the error bar below sho
 [cols="1,3",options="header"]
 |===
 | Key | Action
+| Ctrl/Cmd+N | New: write a new script to a file and open it
 | Ctrl/Cmd+O | Open a script
 | Ctrl/Cmd+S | Save the script (the preview shows the saved file)
+| Shift+Ctrl/Cmd+S | Save As: write the script to another file and go on with that file
 | Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z, Ctrl+Y | Undo, redo (the editor's own history)
 | Enter, Tab | New line with the indentation of the line (one level deeper after `{`); four spaces
 | Ctrl/Cmd+R | Run again now (the saved file)
 | Shift+Ctrl/Cmd+R | Run Unsaved: preview the editor text as it is now, once (ADR-0086)
 | Shift+Ctrl/Cmd+B | Banner Actions: move the keyboard focus to the buttons of the banner (Tab or arrows, Enter or Space, Escape)
-| Ctrl/Cmd+K | View > AI Panel: show or hide it (the window must be at least 900 pixels wide)
+| Ctrl/Cmd+K | AI > AI Panel: show or hide it (the window must be at least 900 pixels wide)
 | H | Reset camera and fit scale to the current shape (`H` does not hide a part; hiding is `V`). Without a script or without geometry the status line says why nothing happens
 | T | Toggle the selected part or sub-assembly transparent
 | V | Toggle it hidden
@@ -1234,7 +1236,7 @@ sign; a group that does not exist disables Replace. A selection copied into the 
 
 === Feature list (Desktop)
 
-File > Open Feature History... opens a stored feature history (a `.json` file written by `FeatureHistoryFormat.encode`,
+Tools > Open Feature History... opens a stored feature history (a `.json` file written by `FeatureHistoryFormat.encode`,
 ADR-0117) in the Features panel beside the assembly tree. The panel is a list of the features with their kind and main
 parameters (`box  40 x 30 x 20`, `fillet  r 2 . 3 edges <- #1`), a detail area with the full parameters of the selected
 row, and a footer such as `3 features . not rebuilt`.
@@ -1247,6 +1249,23 @@ Limits of this version: the panel shows a saved file, not the model on screen (t
 highlight); Rebuild needs the native OCCT bridge and is disabled without it; a history with sketch or other external
 features cannot be shown (the file reports it as such); there is no editing, reordering or roll-back.
 
+=== Menus (Desktop)
+
+The menu bar has File, Edit, View, AI, Tools and Help (ADR-0153).
+
+* *File*: New…, Open…, Open Folder…, Open Recent, Close Workspace, Save, Save As…, Export… and, not on macOS, Quit.
+* *Edit* and *View*: editing, running and viewing.
+* *AI*: AI Provider Settings…, AI Panel and Clear Prompt History (disabled while there is no history).
+* *Tools*: Convert…, Open Feature History… and MCP Server….
+
+*File > New…* asks about unsaved changes, then for a file, writes a small script that evaluates without geometry and opens it.
+The suffix `.kstep.kts` is added. An existing file is replaced only after you confirm.
+
+*File > Save As…* writes the editor text to another file and goes on with that file; the old file stays as it is on disk, the
+undo history stays. Camera, visibility and exploded view are reset as after opening a file. It is disabled without a script
+("Open a script first"), in a knowledge workspace ("Not available in a knowledge workspace yet (planned)") and while a draft
+offer waits for Restore or Discard ("Resolve the draft offer first").
+
 === The Help menu (Desktop)
 
 The Help menu has Documentation…, Keyboard Shortcuts and, below a separator, About kSTEP Desktop, on every system.
@@ -1254,7 +1273,7 @@ Documentation… opens https://github.com/kstep-lang/kSTEP/blob/master/docs/usag
 the current development state, not of the installed version). If no browser can be opened, the status bar shows the address
 and the app copies it to the clipboard. On macOS the
 application menu has a second About entry; both open the same dialog. The Keyboard Shortcuts list is built from the menu, so
-it shows every key of the File, Edit and View menus and the editor keys. Entries without a key (Soft Wrap, Preview Unsaved
+it shows every key of the File, Edit, View and AI menus and the editor keys. Entries without a key (Soft Wrap, Preview Unsaved
 Changes) are not in the list. The list has a visible scroll bar; its height follows the window (at most 480 dp, at least
 160 dp), so Close stays in view when the window is small. Two keys for one command (Redo) are written with a slash.
 
@@ -1268,7 +1287,7 @@ discards the key.
 === MCP server for agents (Desktop)
 
 kSTEP Desktop can run a small MCP server that lets an agent (for example Claude Code) see what the window shows. It is off
-until you switch it on: View > MCP Server... opens a dialog with the switch, the port (7391 by default) and the buttons that
+until you switch it on: Tools > MCP Server... opens a dialog with the switch, the port (7391 by default) and the buttons that
 copy the connect command. The server listens on 127.0.0.1 only, and every request needs the token, which is created when you
 switch the server on for the first time and kept in the config folder (`mcp-token`, readable by you only). A port that you type is
 stored when you press Enter, leave the field or close the dialog; an invalid value keeps the stored port. The dialog never shows

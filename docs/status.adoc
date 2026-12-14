@@ -875,7 +875,7 @@ scan before either lands.
   `DesktopMcpHttpServer` (JDK `HttpServer`, 127.0.0.1, `POST /mcp`, stateless, fixed check order with the token before the body,
   4 daemon workers and a queue of 16), `McpProtocol`/`McpToolRegistry` (two tools), `McpTokenStore` and `McpPreferencesStore`
   (strict loading, 0600), `DesktopMcpServerManager` (off by default, port fallback up to +9, never rewrites the stored port),
-  `McpUiBridge` (built and tested, unused by the tools), `McpSnapshotMapper`. UI: View > MCP Server..., `McpServerDialog`, the
+  `McpUiBridge` (built and tested, unused by the tools), `McpSnapshotMapper`. UI: View > MCP Server... (in Tools since ADR-0153), `McpServerDialog`, the
   "MCP" status segment with a 600 ms light. `jdk.httpserver` added to the jlink modules. Tests: HTTP server (about 25 cases:
   checks in order, body never opened before the token, limits, hostile JSON, leaks, log, regenerate, overload, thread cleanup,
   slow body), tools, stores, manager with real ports, dialog model, menu, status, architecture rules. Not done: a hand test with a

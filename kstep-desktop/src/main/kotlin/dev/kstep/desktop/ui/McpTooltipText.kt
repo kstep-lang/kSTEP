@@ -51,7 +51,7 @@ internal object McpTooltipText {
                     }
                 add("$time  ${call.label}  $result")
             }
-            add("Click for View › MCP Server…")
+            add("Click for Tools › MCP Server…")
         }.joinToString("\n")
 
     fun description(

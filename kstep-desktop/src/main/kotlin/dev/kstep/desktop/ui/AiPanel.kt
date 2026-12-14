@@ -98,6 +98,7 @@ internal fun AiPanel(
     onApply: (String) -> Unit,
     onApplyIf: (expected: String, text: String) -> Boolean,
     onEscapeToEditor: () -> Unit,
+    onProviderSetup: () -> Unit,
     draft: AiPromptDraft,
     modifier: Modifier = Modifier,
 ) {
@@ -106,7 +107,6 @@ internal fun AiPanel(
     val historyEntries by controller.history.collectAsState()
     var includeScript by remember { mutableStateOf(false) }
     var consentAsk by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-    var providerDialog by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(focusNonce) { if (focusNonce > 0) runCatching { focus.requestFocus() } }
     LaunchedEffect(Unit) { controller.refresh() }
@@ -163,7 +163,7 @@ internal fun AiPanel(
     ) {
         if (ui.keyStatus != KeyStatus.PRESENT && !ui.hasConsent && repair == RepairState.Idle) {
             Text("No AI provider set up. The editor and preview work without it.", fontSize = 13.sp, color = DIM)
-            Button(onClick = { providerDialog = true }) { Text("Set up provider…") }
+            Button(onClick = onProviderSetup) { Text("Set up provider…") }
             // "Done" in the provider dialog saves and closes; a failing key store must still be visible here.
             ui.notice?.let { Text(it, fontSize = 12.sp, color = WARN) }
         } else {
@@ -266,7 +266,7 @@ internal fun AiPanel(
                         modifier = Modifier.weight(1f),
                     ) { Text("Generate") }
                 }
-                TextButton(onClick = { providerDialog = true }) { Text("Provider…") }
+                TextButton(onClick = onProviderSetup) { Text("Provider…") }
             }
             if (!running && blockReason != null && prompt.isNotBlank()) Text(blockReason, fontSize = 11.sp, color = DIM)
             ui.notice?.let { Text(it, fontSize = 12.sp, color = WARN) }
@@ -297,17 +297,6 @@ internal fun AiPanel(
                 controller.generate(p, editorText, withScript)
             },
             onCancel = { consentAsk = null },
-        )
-    }
-    if (providerDialog) {
-        AiProviderDialog(
-            ui,
-            onModel = controller::setModel,
-            onSource = controller::setKeySource,
-            onSaveKey = { k, s -> controller.saveKey(k, s) },
-            onRemoveKey = controller::removeKey,
-            onRevokeConsent = controller::revokeConsent,
-            onClose = { providerDialog = false },
         )
     }
 }

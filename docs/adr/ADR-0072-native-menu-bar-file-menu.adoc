@@ -5,6 +5,8 @@
 
 Accepted (Welle M1 of the menu bar plan). Scope: the frame of the menu bar and the File menu only. The model (`dev.kstep.desktop.menu`), the shortcut routing and the quit path are covered by unit tests; the window itself was not driven by hand. See "Open / not verified".
 
+Amended by ADR-0153: the menu structure changed (AI and Tools menus, New and Save As, moved entries).
+
 == Context
 
 The desktop had a toolbar and four window-wide shortcuts (Open, Open Folder, Save, Export) handled in one key handler. There was no menu bar, so on macOS there was also no Cmd+Q path that asked about unsaved changes. M1 adds a native File menu without adding a second place that decides what a shortcut does.

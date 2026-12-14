@@ -94,10 +94,19 @@ class ShortcutRoutingTest :
             for (os in MenuOs.entries) {
                 ShortcutRouting.route(l('O'), false, false, false, os, script) shouldBe Route.NotMenuOwned
                 ShortcutRouting.route(l('O'), true, false, true, os, script) shouldBe Route.NotMenuOwned
-                ShortcutRouting.route(l('S'), true, true, false, os, script) shouldBe Route.NotMenuOwned
+                ShortcutRouting.route(l('E'), true, true, false, os, script) shouldBe Route.NotMenuOwned
                 for (k in listOf('T', 'V', 'I', 'G')) {
                     ShortcutRouting.route(l(k), true, false, false, os, script) shouldBe Route.NotMenuOwned
                 }
+            }
+        }
+
+        "New and Save As are menu-owned on every system, Save As shows its reason without a script" {
+            for (os in MenuOs.entries) {
+                ShortcutRouting.route(l('N'), true, false, false, os, noScript) shouldBe Route.PassToMenu
+                ShortcutRouting.route(l('S'), true, true, false, os, script) shouldBe Route.PassToMenu
+                ShortcutRouting.route(l('S'), true, true, false, os, noScript) shouldBe
+                    Route.ShowReason(MenuReasons.OPEN_SCRIPT_FIRST)
             }
         }
 

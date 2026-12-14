@@ -95,6 +95,97 @@ internal object KstepMenuIcons {
                     },
                 )
 
+            // A page with a plus.
+            MenuIconId.NEW ->
+                listOf(
+                    {
+                        moveTo(3.5f, 1.5f)
+                        horizontalLineTo(9.5f)
+                        lineTo(12.5f, 4.5f)
+                        verticalLineTo(14.5f)
+                        horizontalLineTo(3.5f)
+                        close()
+                    },
+                    {
+                        moveTo(5.5f, 9.5f)
+                        horizontalLineTo(10.5f)
+                        moveTo(8.5f, 6.5f)
+                        verticalLineTo(12.5f)
+                    },
+                )
+            // A disk with a pencil.
+            MenuIconId.SAVE_AS ->
+                listOf(
+                    {
+                        moveTo(6.5f, 13.5f)
+                        horizontalLineTo(1.5f)
+                        verticalLineTo(1.5f)
+                        horizontalLineTo(10.5f)
+                        lineTo(13.5f, 4.5f)
+                        verticalLineTo(6.5f)
+                    },
+                    {
+                        moveTo(4.5f, 1.5f)
+                        verticalLineTo(4.5f)
+                        horizontalLineTo(9.5f)
+                        verticalLineTo(1.5f)
+                    },
+                    {
+                        moveTo(8.5f, 14.5f)
+                        lineTo(9.5f, 11.5f)
+                        lineTo(12.5f, 8.5f)
+                        lineTo(14.5f, 10.5f)
+                        lineTo(11.5f, 13.5f)
+                        close()
+                    },
+                )
+            // A gear: a small circle with eight teeth.
+            MenuIconId.PROVIDER_SETTINGS ->
+                listOf(
+                    {
+                        moveTo(5.5f, 8.5f)
+                        arcTo(3f, 3f, 0f, false, true, 11.5f, 8.5f)
+                        arcTo(3f, 3f, 0f, false, true, 5.5f, 8.5f)
+                        close()
+                    },
+                    {
+                        moveTo(8.5f, 2.5f)
+                        verticalLineTo(5.5f)
+                        moveTo(8.5f, 11.5f)
+                        verticalLineTo(14.5f)
+                        moveTo(2.5f, 8.5f)
+                        horizontalLineTo(5.5f)
+                        moveTo(11.5f, 8.5f)
+                        horizontalLineTo(14.5f)
+                        moveTo(4.5f, 4.5f)
+                        lineTo(6.5f, 6.5f)
+                        moveTo(12.5f, 4.5f)
+                        lineTo(10.5f, 6.5f)
+                        moveTo(4.5f, 12.5f)
+                        lineTo(6.5f, 10.5f)
+                        moveTo(12.5f, 12.5f)
+                        lineTo(10.5f, 10.5f)
+                    },
+                )
+            // A clock struck through.
+            MenuIconId.CLEAR_HISTORY ->
+                listOf(
+                    {
+                        moveTo(1.5f, 7.5f)
+                        arcTo(6f, 6f, 0f, false, true, 13.5f, 7.5f)
+                        arcTo(6f, 6f, 0f, false, true, 1.5f, 7.5f)
+                        close()
+                    },
+                    {
+                        moveTo(7.5f, 4.5f)
+                        verticalLineTo(7.5f)
+                        horizontalLineTo(9.5f)
+                    },
+                    {
+                        moveTo(2.5f, 14.5f)
+                        lineTo(14.5f, 2.5f)
+                    },
+                )
             // A page with a folded corner.
             MenuIconId.OPEN ->
                 listOf(

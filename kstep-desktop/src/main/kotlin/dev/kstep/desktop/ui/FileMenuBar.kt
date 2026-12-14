@@ -7,6 +7,7 @@ import androidx.compose.ui.input.key.KeyShortcut
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.MenuScope
+import dev.kstep.desktop.menu.AiAction
 import dev.kstep.desktop.menu.EditAction
 import dev.kstep.desktop.menu.FileAction
 import dev.kstep.desktop.menu.HelpAction
@@ -34,6 +35,7 @@ internal fun keyFor(key: ShortcutKey): Key =
         ShortcutKey.Down -> Key.DirectionDown
         is ShortcutKey.Letter ->
             when (key.c) {
+                'N' -> Key.N
                 'O' -> Key.O
                 'S' -> Key.S
                 'E' -> Key.E
@@ -71,7 +73,7 @@ private const val SUBMENU_ICON_ATTEMPTS = 10
 private const val SUBMENU_ICON_RETRY_MS = 100L
 
 /**
- * The native menu bar with the File, Edit, View and Help menus (ADR-0072, ADR-0076). The menu's items are all always present; a disabled one shows
+ * The native menu bar with the File, Edit, View, AI, Tools and Help menus (ADR-0072, ADR-0076, ADR-0153). The menu's items are all always present; a disabled one shows
  * greyed. The key handling lives here only: [onAction] merely routes to the lambdas the toolbar uses as well.
  */
 @Composable
@@ -84,6 +86,7 @@ fun FrameWindowScope.FileMenuBar(
     onClearRecent: () -> Unit,
     onEdit: (EditAction) -> Unit,
     onView: (ViewAction) -> Unit,
+    onAi: (AiAction) -> Unit,
     onHelp: (HelpAction) -> Unit,
 ) {
     // The Compose Menu has no icon parameter: the icon of the submenu is set on the Swing menu (ADR-0073).
@@ -101,7 +104,7 @@ fun FrameWindowScope.FileMenuBar(
                 when (entry) {
                     is MenuEntry.Separator -> Separator()
                     is MenuEntry.Action -> actionItem(entry.action, os, ctx, onAction)
-                    is MenuEntry.EditItem, is MenuEntry.ViewItem -> Unit
+                    is MenuEntry.EditItem, is MenuEntry.ViewItem, is MenuEntry.AiItem -> Unit
                     is MenuEntry.Recent ->
                         Menu(MenuTitles.OPEN_RECENT) {
                             val sub = entry.submenu
@@ -124,12 +127,14 @@ fun FrameWindowScope.FileMenuBar(
         }
         Menu(MenuTitles.EDIT, mnemonic = mnemonicOf(MenuTitles.EDIT)) { editMenuItems(os, ctx, onEdit) }
         Menu(MenuTitles.VIEW, mnemonic = mnemonicOf(MenuTitles.VIEW)) { viewMenuItems(os, ctx, onView) }
+        Menu(MenuTitles.AI, mnemonic = mnemonicOf(MenuTitles.AI)) { aiMenuItems(os, ctx, onView, onAi) }
+        Menu(MenuTitles.TOOLS, mnemonic = mnemonicOf(MenuTitles.TOOLS)) { toolsMenuItems(os, ctx, onAction, onView) }
         Menu(MenuTitles.HELP, mnemonic = mnemonicOf(MenuTitles.HELP)) { helpMenuItems(os, onHelp) }
     }
 }
 
 @Composable
-private fun MenuScope.actionItem(
+internal fun MenuScope.actionItem(
     action: FileAction,
     os: MenuOs,
     ctx: MenuContext,

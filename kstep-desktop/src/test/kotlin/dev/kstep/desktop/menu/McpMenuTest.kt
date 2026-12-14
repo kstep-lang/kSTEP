@@ -3,17 +3,16 @@ package dev.kstep.desktop.menu
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 
-/** The "MCP Server…" entry of the View menu (ADR-0095). */
+/** The "MCP Server…" entry, in the Tools menu (ADR-0095, ADR-0153). */
 class McpMenuTest :
     StringSpec({
         val base = MenuContext(scriptOpen = false, knowledgeOpen = false, exportEnabled = false)
 
-        "it comes directly after AI Panel, in the same group" {
-            val entries = viewMenu()
-            val ai = entries.indexOf(MenuEntry.ViewItem(ViewAction.AI_PANEL))
-            entries[ai + 1] shouldBe MenuEntry.ViewItem(ViewAction.MCP_SERVER)
-            entries[ai + 2] shouldBe MenuEntry.Separator
-            entries[ai - 1] shouldBe MenuEntry.Separator
+        "it stands in the Tools menu after its own separator and no longer in the View menu" {
+            val entries = toolsMenu()
+            entries.last() shouldBe MenuEntry.ViewItem(ViewAction.MCP_SERVER)
+            entries[entries.lastIndex - 1] shouldBe MenuEntry.Separator
+            viewMenu().contains(MenuEntry.ViewItem(ViewAction.MCP_SERVER)) shouldBe false
         }
 
         "it is available in every state, also without a file and in a knowledge workspace" {

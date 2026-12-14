@@ -42,10 +42,10 @@ class HelpMenuTest :
             }
         }
 
-        "groups come in the order File, Edit, View, Editor with the labels of the menu" {
+        "groups come in the order File, Edit, View, AI, Editor with the labels of the menu" {
             for (os in MenuOs.entries) {
                 val groups = shortcutOverview(os)
-                groups.map { it.title } shouldContainExactly listOf("File", "Edit", "View", "Editor")
+                groups.map { it.title } shouldContainExactly listOf("File", "Edit", "View", "AI", "Editor")
                 groups[0].rows.map { it.label } shouldContainExactly
                     FileAction.entries.filter { it.shortcut != null }.map { it.label }
                 groups[1].rows.map { it.label } shouldContainExactly EditAction.entries.map { it.label }
@@ -55,15 +55,17 @@ class HelpMenuTest :
                         .filter {
                             it != ViewAction.SOFT_WRAP &&
                                 it != ViewAction.PREVIEW_UNSAVED &&
-                                it != ViewAction.MCP_SERVER
+                                it != ViewAction.MCP_SERVER &&
+                                it != ViewAction.AI_PANEL
                         }.map { it.label }
-                groups[3].rows.map { it.label } shouldContainExactly
+                groups[3].rows.map { it.label } shouldContainExactly listOf(ViewAction.AI_PANEL.label)
+                groups[4].rows.map { it.label } shouldContainExactly
                     listOf(EditorShortcut.FIND_NEXT.label, EditorShortcut.FIND_PREVIOUS.label)
                 groups[1]
                     .rows
                     .single { it.label == EditAction.REDO.label }
                     .keys.size shouldBe 2
-                groups.map { it.footnote != null } shouldContainExactly listOf(false, false, true, false)
+                groups.map { it.footnote != null } shouldContainExactly listOf(false, false, true, false, false)
             }
         }
 
@@ -76,12 +78,12 @@ class HelpMenuTest :
             }
         }
 
-        "the View group lists Toggle Hidden, Isolate, Show All, AI Panel and Banner Actions with their keys" {
+        "the View group lists Toggle Hidden, Isolate, Show All and Banner Actions, the AI group the panel" {
             fun viewRow(
                 os: MenuOs,
                 label: String,
             ) = shortcutOverview(os)
-                .single { it.title == "View" }
+                .single { it.title == if (label == ViewAction.AI_PANEL.label) "AI" else "View" }
                 .rows
                 .single { it.label == label }
                 .keys
@@ -153,12 +155,19 @@ class HelpMenuTest :
             info.url shouldBe "https://kstep.dev"
         }
 
-        "the menu mnemonics are F, E, V, H and all different" {
+        "the menu mnemonics are F, E, V, A, T, H and all different" {
             MenuTitles.MNEMONICS shouldBe
-                mapOf(MenuTitles.FILE to 'F', MenuTitles.EDIT to 'E', MenuTitles.VIEW to 'V', MenuTitles.HELP to 'H')
+                mapOf(
+                    MenuTitles.FILE to 'F',
+                    MenuTitles.EDIT to 'E',
+                    MenuTitles.VIEW to 'V',
+                    MenuTitles.AI to 'A',
+                    MenuTitles.TOOLS to 'T',
+                    MenuTitles.HELP to 'H',
+                )
             MenuTitles.MNEMONICS.values
                 .toSet()
-                .size shouldBe 4
+                .size shouldBe 6
             MenuTitles.HELP shouldBe "Help"
         }
 

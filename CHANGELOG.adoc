@@ -9,7 +9,13 @@ minor versions may contain breaking changes.
 
 === Added
 
+* kSTEP Desktop: *File > New…* (Ctrl/Cmd+N) writes a new script and opens it; *File > Save As…* (Shift+Ctrl/Cmd+S) saves the script under another name (ADR-0153).
+* kSTEP Desktop: the menus *AI* (AI Provider Settings…, AI Panel, Clear Prompt History) and *Tools* (Convert…, Open Feature History…, MCP Server…).
 * kSTEP Desktop: exploded view (Welle M12, ADR-0152). A toolbar slider (0 % to 100 % in 5 % steps) pulls the parts of an assembly away from its centre. It is a view setting only: the script, the inspector, the tree, MCP answers and export keep the original model. Picking and `H` (fit) work on the shown positions, and the status bar says "Exploded view N %". Without a part list, with a single part or with all parts around one centre the slider is disabled and its tooltip says why. New `ColoredMesh.withCoordinates` in `kstep-geometry`.
+
+=== Changed
+
+* kSTEP Desktop: *Convert…* and *Open Feature History…* moved from File to Tools, *MCP Server…* from View to Tools, *AI Panel* from View to AI.
 
 === Fixed
 
@@ -22,7 +28,7 @@ minor versions may contain breaking changes.
 * kSTEP Desktop: the single keys H, T, V, Shift+V and I no longer act while you type in a text field (search, replace, go to line, AI prompt, dialog fields).
 * kSTEP Desktop: the content of the Export, Convert and AI provider dialogs scrolls in a low window, and the button rows of the Export dialog wrap.
 * kSTEP Desktop: File > Open Recent always has at least three items, so it opens with an empty or a short list.
-* kSTEP Desktop: *View > AI Panel* is a check item and Ctrl/Cmd+K now shows and hides the panel. In a window narrower than 900 pixels the menu entry and the toolbar button are disabled and say why, instead of looking on while no panel is drawn.
+* kSTEP Desktop: *AI Panel* (now in the AI menu) is a check item and Ctrl/Cmd+K now shows and hides the panel. In a window narrower than 900 pixels the menu entry and the toolbar button are disabled and say why, instead of looking on while no panel is drawn.
 * kSTEP Desktop: while an export is running, *Export...* is disabled with the reason "An export is running"; before, it did nothing without a word.
 * kSTEP Desktop: Shift+Ctrl/Cmd+B (Banner Actions) without a banner shows the reason in the status line.
 * kSTEP Desktop: Home (menu, toolbar, `H`) is disabled without a script or without geometry. Home, Toggle Transparent, Toggle Hidden, Isolate and Show All name the real reason ("No geometry to show", "No part list for this preview") instead of "Open a script first".

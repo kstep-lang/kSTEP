@@ -5,6 +5,8 @@
 
 Accepted (Welle M2 of the menu bar plan). Scope: the Edit and View menus of the native menu bar of kSTEP Desktop, their states, shortcuts and icons. Cut, Copy, Paste, Select All and the Script menu follow in M3. The model, the routing and the icon data are covered by unit tests; the menus were not looked at or tried by hand. See "Open / not verified".
 
+Amended by ADR-0153: the menu structure changed (AI and Tools menus, New and Save As, moved entries).
+
 == Context
 
 ADR-0072 added the File menu and the rule that the menu owns its shortcuts: the window's key handler never runs a menu action, it passes the key on or shows why the entry is disabled. Find, Replace, Go to Line, Undo and Redo lived as key branches in the editor, Run, the AI panel, the block jump, Home and the visibility keys as branches in the window handler. They had no menu entry and no visible state.

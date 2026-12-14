@@ -83,12 +83,15 @@ import dev.kstep.desktop.drop.DropPaths
 import dev.kstep.desktop.drop.PendingNote
 import dev.kstep.desktop.drop.PendingResolution
 import dev.kstep.desktop.drop.StartRequest
+import dev.kstep.desktop.edit.AtomicSaver
 import dev.kstep.desktop.edit.BannerActions
 import dev.kstep.desktop.edit.CaretMapper
 import dev.kstep.desktop.edit.EditorSession
 import dev.kstep.desktop.edit.EditorState
+import dev.kstep.desktop.edit.NewScriptFlow
 import dev.kstep.desktop.edit.PartSourceResolution
 import dev.kstep.desktop.edit.PartSourceResolver
+import dev.kstep.desktop.edit.SaveAsFlow
 import dev.kstep.desktop.export.ExportAvailability
 import dev.kstep.desktop.export.ExportController
 import dev.kstep.desktop.export.ExportFormat
@@ -117,6 +120,7 @@ import dev.kstep.desktop.mcp.McpSnapshotPublisher
 import dev.kstep.desktop.mcp.McpViewInput
 import dev.kstep.desktop.mcp.SnapshotHost
 import dev.kstep.desktop.menu.AboutInfo
+import dev.kstep.desktop.menu.AiAction
 import dev.kstep.desktop.menu.EditAction
 import dev.kstep.desktop.menu.FileAction
 import dev.kstep.desktop.menu.FocusTarget
@@ -174,6 +178,7 @@ import dev.kstep.desktop.pick.explodeDisabledReason
 import dev.kstep.desktop.pick.explodeFactor
 import dev.kstep.desktop.pick.explodeVectors
 import dev.kstep.desktop.pick.explodedScene
+import dev.kstep.desktop.recent.HistoryNav
 import dev.kstep.desktop.recent.RecentCheck
 import dev.kstep.desktop.recent.RecentEntry
 import dev.kstep.desktop.recent.RecentFilesStore
@@ -330,6 +335,9 @@ fun FrameWindowScope.DesktopApp(
     var aiWindowWideEnough by remember { mutableStateOf(true) }
     // The MCP server (ADR-0095): its dialog and the indicator in the status bar (ADR-0099).
     var mcpDialogVisible by remember { mutableStateOf(false) }
+    // The AI provider dialog belongs to the window: the AI menu and the panel open the same one (ADR-0153).
+    var providerDialog by remember { mutableStateOf(false) }
+    val promptHistory by ai.history.collectAsState()
     val mcpStatus by mcp.status.collectAsState()
     val mcpAllowActions by mcp.allowActions.collectAsState()
     val mcpAllowFiles by mcp.allowFiles.collectAsState()
@@ -676,12 +684,16 @@ fun FrameWindowScope.DesktopApp(
             if (answer == 0) knowledge.trustFolder()
         }
     }
+    // Replaces what is open with [path]; the caller has already dealt with unsaved changes.
+    val replaceWith: (Path) -> Unit = { path ->
+        // a script replaces the workspace: the editor and the run belong to one mode at a time
+        if (workspace !is WorkspaceState.None) knowledge.closeWorkspace()
+        session.open(path)
+        controller.open(path)
+    }
     val openPath: (Path) -> Boolean = { path ->
         if (confirmUnsaved(window, session)) {
-            // a script replaces the workspace: the editor and the run belong to one mode at a time
-            if (workspace !is WorkspaceState.None) knowledge.closeWorkspace()
-            session.open(path)
-            controller.open(path)
+            replaceWith(path)
             true
         } else {
             false
@@ -1166,6 +1178,7 @@ fun FrameWindowScope.DesktopApp(
             aiWindowWideEnough = aiWindowWideEnough,
             exportRunning = exportRunning,
             geometryShown = display?.mesh != null,
+            hasPromptHistory = promptHistory.isNotEmpty(),
         )
     // Menu, shortcut and toolbar; hiding by a narrow window never resets aiVisible.
     val toggleAiPanel: () -> Unit = {
@@ -1343,12 +1356,65 @@ fun FrameWindowScope.DesktopApp(
             ViewAction.FOCUS_BANNER -> bannerFocusSignal++
         }
     }
+    val openScriptPath: () -> Path? = { (session.view.value.state as? EditorState.Editing)?.path }
+    val reportFileProblem: (String) -> Unit = {
+        transientNotice = it
+        noticeNonce++
+    }
+    val newScript: () -> Unit = {
+        val startDir =
+            openScriptPath()?.parent
+                ?: openRoot
+                ?: Path.of(System.getProperty("user.home"))
+        val saver = AtomicSaver()
+        val created =
+            NewScriptFlow(
+                confirmDiscard = { confirmUnsaved(window, session) },
+                bufferText = { session.view.value.text },
+                chooseTarget = { dir, name -> chooseScriptTarget(window, "New kSTEP script", dir, name) },
+                confirmOverwrite = { askOverwrite(window, it.fileName.toString()) },
+                write = { path, bytes, overwrite -> saver.save(path, bytes, null, overwrite) },
+                openWithoutAsking = replaceWith,
+                report = reportFileProblem,
+            ).run(startDir)
+        if (created) actionError = null
+    }
+    val saveScriptAs: () -> Unit = {
+        // judged again here: the menu state may be a moment old when the key arrives
+        if (stateOf(FileAction.SAVE_AS, menuContext).enabled) {
+            val saved =
+                SaveAsFlow(
+                    currentPath = openScriptPath,
+                    chooseTarget = { dir, name -> chooseScriptTarget(window, "Save As", dir, name) },
+                    confirmOverwrite = { askOverwrite(window, it.fileName.toString()) },
+                    save = { session.save() },
+                    saveAs = { path, overwrite -> session.saveAs(path, overwrite) },
+                    retarget = { controller.open(it) },
+                    report = reportFileProblem,
+                ).run()
+            if (saved) actionError = null
+        }
+    }
+    val onAiAction: (AiAction) -> Unit = {
+        when (it) {
+            AiAction.PROVIDER_SETTINGS -> {
+                ai.refresh()
+                providerDialog = true
+            }
+            AiAction.CLEAR_HISTORY -> {
+                ai.clearHistory()
+                aiDraft.nav = HistoryNav()
+            }
+        }
+    }
     val onFileAction: (FileAction) -> Unit = {
         when (it) {
+            FileAction.NEW -> newScript()
             FileAction.OPEN -> openFile()
             FileAction.OPEN_FOLDER -> chooseFolder()
             FileAction.CLOSE_WORKSPACE -> closeWorkspace()
             FileAction.SAVE -> session.save()
+            FileAction.SAVE_AS -> saveScriptAs()
             FileAction.EXPORT -> openExport()
             FileAction.CONVERT -> convertHost.open(convertHost.prefill(state.file, openRoot))
             FileAction.QUIT -> onQuit()
@@ -1364,6 +1430,7 @@ fun FrameWindowScope.DesktopApp(
         onClearRecent = { updateRecent { it.clear() } },
         onEdit = onEditAction,
         onView = onViewAction,
+        onAi = onAiAction,
         onHelp = { action ->
             if (action == HelpAction.DOCUMENTATION) {
                 scope.launch {
@@ -1460,6 +1527,17 @@ fun FrameWindowScope.DesktopApp(
             }
             convertHost.ConvertDialogHost()
             if (mcpDialogVisible) McpServerDialog(mcp) { mcpDialogVisible = false }
+            if (providerDialog) {
+                AiProviderDialog(
+                    aiUi,
+                    onModel = ai::setModel,
+                    onSource = ai::setKeySource,
+                    onSaveKey = { k, s -> ai.saveKey(k, s) },
+                    onRemoveKey = ai::removeKey,
+                    onRevokeConsent = ai::revokeConsent,
+                    onClose = { providerDialog = false },
+                )
+            }
             mcpConfirm?.let { request ->
                 McpConfirmDialog(request, mcpActions.confirmations.timeoutMs, System::currentTimeMillis) { decision ->
                     mcpActions.confirmations.resolve(request.id, decision)
@@ -1804,6 +1882,7 @@ fun FrameWindowScope.DesktopApp(
                                 onApply = session::applyProposal,
                                 onApplyIf = session::applyProposalIf,
                                 onEscapeToEditor = {},
+                                onProviderSetup = { providerDialog = true },
                                 draft = aiDraft,
                                 modifier =
                                     Modifier
@@ -2205,6 +2284,21 @@ private fun showInFolder(dir: Path) {
     } catch (_: Exception) {
         // a missing file manager is not an error of the export
     }
+}
+
+/** A native save dialog for a new script or Save As; `null` if cancelled. */
+private fun chooseScriptTarget(
+    parent: Frame,
+    title: String,
+    startDir: Path,
+    suggestedName: String,
+): Path? {
+    val dialog = FileDialog(parent, title, FileDialog.SAVE)
+    dialog.directory = startDir.toString()
+    dialog.file = suggestedName
+    dialog.isVisible = true
+    val name = dialog.file ?: return null
+    return Path.of(dialog.directory ?: "", name)
 }
 
 /** A native save dialog for an export; `null` if cancelled. The suggested name is only a suggestion. */

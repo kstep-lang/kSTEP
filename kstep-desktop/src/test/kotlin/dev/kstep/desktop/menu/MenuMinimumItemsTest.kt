@@ -22,6 +22,8 @@ class MenuMinimumItemsTest :
                         MenuTitles.FILE to fileMenu(os, RecentList.empty(false)).count { it != MenuEntry.Separator },
                         MenuTitles.EDIT to editMenu().count { it != MenuEntry.Separator },
                         MenuTitles.VIEW to viewMenu().count { it != MenuEntry.Separator },
+                        MenuTitles.AI to aiMenu().count { it != MenuEntry.Separator },
+                        MenuTitles.TOOLS to toolsMenu().count { it != MenuEntry.Separator },
                         MenuTitles.HELP to helpMenuEntries(os).size,
                     )
                 counts.keys shouldBe MenuTitles.MNEMONICS.keys
@@ -37,11 +39,16 @@ class MenuMinimumItemsTest :
             }
         }
 
-        "the menu bar builds exactly five menus, so a new submenu is noticed here" {
+        "the menu bar builds exactly seven menus, so a new submenu is noticed here" {
             val source =
                 generateSequence(Path.of(System.getProperty("kstep.desktop.fixtures")).toAbsolutePath()) { it.parent }
                     .map { it.resolve("src/main/kotlin/dev/kstep/desktop/ui/FileMenuBar.kt") }
                     .first { Files.isRegularFile(it) }
-            Regex("""\bMenu\(""").findAll(Files.readString(source)).count() shouldBe 5
+            val text = Files.readString(source)
+            Regex("""\bMenu\(""").findAll(text).count() shouldBe 7
+            // the top menus stand in the order of the mnemonic table: File, Edit, View, AI, Tools, Help
+            val order =
+                Regex("""\bMenu\(MenuTitles\.(\w+), mnemonic""").findAll(text).map { it.groupValues[1] }.toList()
+            order shouldBe listOf("FILE", "EDIT", "VIEW", "AI", "TOOLS", "HELP")
         }
     })

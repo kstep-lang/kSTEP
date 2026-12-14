@@ -53,7 +53,7 @@ object McpToolCodes {
             INVALID_ARGUMENTS to "The arguments do not match the input schema of the tool.",
             INVALID_PATTERN to "The search pattern is not valid.",
             SEARCH_TIMEOUT to "The search took too long.",
-            ACTIONS_DISABLED to "Agents may not make changes. The user can allow it in View > MCP Server.",
+            ACTIONS_DISABLED to "Agents may not make changes. The user can allow it in Tools > MCP Server.",
             STALE_REVISION to "The editor text changed since it was read. Read it again.",
             NOT_A_SCRIPT to "The editor shows a knowledge note, not a kSTEP script.",
             DRAFT_OFFER_OPEN to "A recovered draft waits for the user's decision.",
@@ -66,7 +66,7 @@ object McpToolCodes {
             SANDBOX_UNAVAILABLE to
                 "No sandbox is available on this system, so agents may not start runs or edit while Preview Unsaved Changes is on.",
             FILES_DISABLED to
-                "Agents may not save, export or open files. The user can allow it in View > MCP Server.",
+                "Agents may not save, export or open files. The user can allow it in Tools > MCP Server.",
             CONFIRMATION_PENDING to "Another request waits for the user's decision. Try again later.",
             DENIED to "The user denied the request. Do not retry at once; ask the user.",
             CONFIRMATION_TIMEOUT to "The user did not answer in time. Do not retry at once; ask the user.",
@@ -244,7 +244,7 @@ internal class McpToolRegistry(
         if (tool.files && !ctx.allowFiles()) {
             throw McpToolException(
                 McpToolCodes.FILES_DISABLED,
-                "turn on 'Allow agents to save and export files' in View > MCP Server",
+                "turn on 'Allow agents to save and export files' in Tools > MCP Server",
             )
         }
         val parsed = tool.args.parse(args ?: JsonObject(emptyMap()))

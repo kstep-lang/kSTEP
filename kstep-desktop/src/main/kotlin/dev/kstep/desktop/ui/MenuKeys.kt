@@ -9,6 +9,7 @@ import dev.kstep.desktop.menu.ShortcutKey
  */
 internal val MENU_KEYS: Map<Key, ShortcutKey> =
     buildMap {
+        put(Key.N, ShortcutKey.Letter('N'))
         put(Key.O, ShortcutKey.Letter('O'))
         put(Key.S, ShortcutKey.Letter('S'))
         put(Key.E, ShortcutKey.Letter('E'))

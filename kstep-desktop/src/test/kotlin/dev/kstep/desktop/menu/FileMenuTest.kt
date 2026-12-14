@@ -13,13 +13,14 @@ class FileMenuTest :
                     is MenuEntry.Action -> it.action.label
                     is MenuEntry.Recent -> "<recent>"
                     MenuEntry.Separator -> "-"
-                    is MenuEntry.EditItem, is MenuEntry.ViewItem -> "<other>"
+                    is MenuEntry.EditItem, is MenuEntry.ViewItem, is MenuEntry.AiItem -> "<other>"
                 }
             }
 
         "macOS has no Quit entry" {
             shape(MenuOs.MAC) shouldBe
                 listOf(
+                    "New…",
                     "Open…",
                     "Open Folder…",
                     "<recent>",
@@ -27,15 +28,16 @@ class FileMenuTest :
                     "Close Workspace",
                     "-",
                     "Save",
+                    "Save As…",
+                    "-",
                     "Export…",
-                    "Convert…",
-                    "Open Feature History…",
                 )
         }
 
         "Windows and Linux end with a separator and Quit" {
             val expected =
                 listOf(
+                    "New…",
                     "Open…",
                     "Open Folder…",
                     "<recent>",
@@ -43,9 +45,9 @@ class FileMenuTest :
                     "Close Workspace",
                     "-",
                     "Save",
+                    "Save As…",
+                    "-",
                     "Export…",
-                    "Convert…",
-                    "Open Feature History…",
                     "-",
                     "Quit",
                 )
@@ -55,7 +57,15 @@ class FileMenuTest :
 
         "the ellipsis is the real character exactly where the menu opens a dialog" {
             FileAction.entries.filter { '…' in it.label }.map { it.label } shouldBe
-                listOf("Open…", "Open Folder…", "Export…", "Convert…", "Open Feature History…")
+                listOf(
+                    "New…",
+                    "Open…",
+                    "Open Folder…",
+                    "Save As…",
+                    "Export…",
+                    "Convert…",
+                    "Open Feature History…",
+                )
             FileAction.entries.none { "..." in it.label } shouldBe true
         }
 

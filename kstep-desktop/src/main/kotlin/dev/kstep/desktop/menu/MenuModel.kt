@@ -67,14 +67,24 @@ enum class FileAction(
     val label: String,
     val shortcut: Shortcut?,
 ) {
+    NEW("New…", Shortcut(letter('N'))),
     OPEN("Open…", Shortcut(letter('O'))),
     OPEN_FOLDER("Open Folder…", Shortcut(letter('O'), shift = true)),
     CLOSE_WORKSPACE("Close Workspace", null),
     SAVE("Save", Shortcut(letter('S'))),
+    SAVE_AS("Save As…", Shortcut(letter('S'), shift = true)),
     EXPORT("Export…", Shortcut(letter('E'))),
     CONVERT("Convert…", null),
     QUIT("Quit", null),
     OPEN_FEATURE_HISTORY("Open Feature History…", null),
+}
+
+/** The entries of the AI menu that are not a View entry (ADR-0153). */
+enum class AiAction(
+    val label: String,
+) {
+    PROVIDER_SETTINGS("AI Provider Settings…"),
+    CLEAR_HISTORY("Clear Prompt History"),
 }
 
 /** The entries of the Edit menu (ADR-0074, ADR-0075). */
@@ -264,6 +274,8 @@ data class MenuContext(
     val exportRunning: Boolean = false,
     /** The viewer shows geometry, so Home has something to fit. */
     val geometryShown: Boolean = false,
+    /** The AI prompt history holds at least one entry. */
+    val hasPromptHistory: Boolean = false,
 )
 
 object MenuReasons {
@@ -294,6 +306,7 @@ object MenuReasons {
     const val AI_NEEDS_WIDTH = "Widen the window to at least $AI_MIN_WINDOW_DP pixels"
     const val EXPORT_RUNNING = "An export is running"
     const val NO_GEOMETRY = "No geometry to show"
+    const val NO_PROMPT_HISTORY = "No prompt history yet"
 }
 
 private val ENABLED = ActionState(true, null)
@@ -332,7 +345,15 @@ fun stateOf(
     ctx: MenuContext,
 ): ActionState =
     when (action) {
-        FileAction.OPEN, FileAction.OPEN_FOLDER, FileAction.QUIT, FileAction.OPEN_FEATURE_HISTORY -> ENABLED
+        FileAction.NEW, FileAction.OPEN, FileAction.OPEN_FOLDER, FileAction.QUIT, FileAction.OPEN_FEATURE_HISTORY ->
+            ENABLED
+        FileAction.SAVE_AS ->
+            when {
+                !ctx.scriptOpen -> disabled(MenuReasons.OPEN_SCRIPT_FIRST)
+                ctx.knowledgeOpen -> disabled(MenuReasons.KNOWLEDGE_UNAVAILABLE)
+                ctx.draftOfferOpen -> disabled(MenuReasons.RESOLVE_DRAFT_OFFER_FIRST)
+                else -> ENABLED
+            }
         FileAction.CLOSE_WORKSPACE -> if (ctx.knowledgeOpen) ENABLED else disabled(MenuReasons.NO_FOLDER_OPEN)
         FileAction.SAVE -> if (ctx.scriptOpen) ENABLED else disabled(MenuReasons.OPEN_SCRIPT_FIRST)
         FileAction.EXPORT ->
@@ -343,6 +364,15 @@ fun stateOf(
                 ctx.exportDialogVisible -> disabled(MenuReasons.CLOSE_EXPORT_FIRST)
                 else -> ENABLED
             }
+    }
+
+fun stateOf(
+    action: AiAction,
+    ctx: MenuContext,
+): ActionState =
+    when (action) {
+        AiAction.PROVIDER_SETTINGS -> ENABLED
+        AiAction.CLEAR_HISTORY -> if (ctx.hasPromptHistory) ENABLED else disabled(MenuReasons.NO_PROMPT_HISTORY)
     }
 
 /** The Edit entries that act on the focused editor: without the editor as focus target they are disabled. */
@@ -514,6 +544,10 @@ sealed interface MenuEntry {
         val action: ViewAction,
     ) : MenuEntry
 
+    data class AiItem(
+        val action: AiAction,
+    ) : MenuEntry
+
     data object Separator : MenuEntry
 }
 
@@ -546,13 +580,28 @@ fun viewMenu(): List<MenuEntry> =
         MenuEntry.ViewItem(ViewAction.ISOLATE),
         MenuEntry.ViewItem(ViewAction.SHOW_ALL),
         MenuEntry.Separator,
-        MenuEntry.ViewItem(ViewAction.AI_PANEL),
-        MenuEntry.ViewItem(ViewAction.MCP_SERVER),
-        MenuEntry.Separator,
         MenuEntry.ViewItem(ViewAction.SOFT_WRAP),
         MenuEntry.ViewItem(ViewAction.PREVIEW_UNSAVED),
         MenuEntry.Separator,
         MenuEntry.ViewItem(ViewAction.FOCUS_BANNER),
+    )
+
+/** The AI menu (ADR-0153). */
+fun aiMenu(): List<MenuEntry> =
+    listOf(
+        MenuEntry.AiItem(AiAction.PROVIDER_SETTINGS),
+        MenuEntry.Separator,
+        MenuEntry.ViewItem(ViewAction.AI_PANEL),
+        MenuEntry.AiItem(AiAction.CLEAR_HISTORY),
+    )
+
+/** The Tools menu (ADR-0153). */
+fun toolsMenu(): List<MenuEntry> =
+    listOf(
+        MenuEntry.Action(FileAction.CONVERT),
+        MenuEntry.Action(FileAction.OPEN_FEATURE_HISTORY),
+        MenuEntry.Separator,
+        MenuEntry.ViewItem(ViewAction.MCP_SERVER),
     )
 
 fun fileMenu(
@@ -560,6 +609,7 @@ fun fileMenu(
     recent: RecentList,
 ): List<MenuEntry> =
     buildList {
+        add(MenuEntry.Action(FileAction.NEW))
         add(MenuEntry.Action(FileAction.OPEN))
         add(MenuEntry.Action(FileAction.OPEN_FOLDER))
         add(MenuEntry.Recent(RecentSubmenuModel.of(recent)))
@@ -567,9 +617,9 @@ fun fileMenu(
         add(MenuEntry.Action(FileAction.CLOSE_WORKSPACE))
         add(MenuEntry.Separator)
         add(MenuEntry.Action(FileAction.SAVE))
+        add(MenuEntry.Action(FileAction.SAVE_AS))
+        add(MenuEntry.Separator)
         add(MenuEntry.Action(FileAction.EXPORT))
-        add(MenuEntry.Action(FileAction.CONVERT))
-        add(MenuEntry.Action(FileAction.OPEN_FEATURE_HISTORY))
         // On macOS Quit lives in the application menu (Cmd+Q, handled by the quit handler).
         if (os != MenuOs.MAC) {
             add(MenuEntry.Separator)

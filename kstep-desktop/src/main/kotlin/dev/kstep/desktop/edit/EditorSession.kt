@@ -59,6 +59,21 @@ class EditorView(
 /** What [EditorSession.applyAgentEdit] did (ADR-0097). */
 enum class AgentEditOutcome { APPLIED, UNCHANGED, STALE, NOT_EDITING, DRAFT_OFFER_OPEN }
 
+/** What [EditorSession.saveAs] did (ADR-0153). */
+sealed interface SaveAsResult {
+    data object Saved : SaveAsResult
+
+    class Failed(
+        val reason: SaveFailure,
+    ) : SaveAsResult
+
+    /** The target exists and overwriting it was not asked for. */
+    data object TargetExists : SaveAsResult
+
+    /** No editable buffer, an unanswered draft offer, or the session is closed. */
+    data object Unavailable : SaveAsResult
+}
+
 /** Runs [task] after [delayMs]; closing the result cancels it. Injectable so the tests need no real time. */
 fun interface DraftTimer {
     fun schedule(
@@ -103,6 +118,7 @@ class EditorSession(
     private var noticeShown = false
     private var draftCreated: Long? = null
     private var finalized = false
+    private var targetEpoch = 0 // raised by saveAs: a write queued for the old file must not run afterwards
     private val debounce = DraftDebounce()
     private var draftTask: AutoCloseable? = null
     private var agentStep: AgentStep? = null
@@ -407,6 +423,110 @@ class EditorSession(
         }
 
     fun reload() = synchronized(lock) { apply(EditorEvent.ReloadChosen) }
+
+    /**
+     * Writes the buffer to [target] and makes [target] the open file (ADR-0153). Runs on the IO thread, so behind any
+     * running save, and waits for it (at most [timeoutMs]); must not be called on the IO thread. The undo history, the
+     * caret and the revision stay. On any result but [SaveAsResult.Saved] the session stays on the old file; after a
+     * timeout the task never switches later.
+     */
+    fun saveAs(
+        target: Path,
+        overwrite: Boolean,
+        timeoutMs: Long = 15_000,
+    ): SaveAsResult {
+        val normalized = target.toAbsolutePath().normalize()
+        val done = CompletableFuture<SaveAsResult>()
+        var abandoned = false // guarded by lock
+        try {
+            io.submit {
+                try {
+                    saveAsTask(normalized, overwrite, done) { abandoned }
+                } catch (e: Exception) {
+                    logger.warn { "save as failed (${e::class.simpleName})" }
+                    done.complete(SaveAsResult.Failed(SaveFailure.IO))
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            return SaveAsResult.Unavailable
+        }
+        return try {
+            done.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            synchronized(lock) {
+                if (done.isDone) {
+                    done.getNow(SaveAsResult.Failed(SaveFailure.IO))
+                } else {
+                    abandoned = true
+                    SaveAsResult.Failed(SaveFailure.IO)
+                }
+            }
+        }
+    }
+
+    /** The body of [saveAs] on the IO thread; [abandoned] is read under the lock. */
+    private fun saveAsTask(
+        target: Path,
+        overwrite: Boolean,
+        done: CompletableFuture<SaveAsResult>,
+        abandoned: () -> Boolean,
+    ) {
+        val snapshot =
+            synchronized(lock) {
+                if (abandoned()) return
+                (state as? EditorState.Editing)?.takeIf { offer == null }
+            }
+        if (snapshot == null) {
+            done.complete(SaveAsResult.Unavailable)
+            return
+        }
+        val bytes = EditorText.encodeForSave(snapshot.text, snapshot.lineEnding, snapshot.bom)
+        val written =
+            when (val result = saver(target, bytes, null, overwrite)) {
+                is AtomicSaver.Result.Saved -> result
+                is AtomicSaver.Result.Conflict -> {
+                    done.complete(SaveAsResult.TargetExists)
+                    return
+                }
+                is AtomicSaver.Result.Failed -> {
+                    done.complete(SaveAsResult.Failed(result.reason))
+                    return
+                }
+            }
+        val switched =
+            synchronized(lock) {
+                if (abandoned()) return
+                val current = state as? EditorState.Editing
+                if (current == null || current.path != snapshot.path || offer != null) {
+                    done.complete(SaveAsResult.Unavailable)
+                    false
+                } else {
+                    targetEpoch++
+                    state =
+                        EditorState.Editing(
+                            target,
+                            snapshot.text,
+                            written.newHash,
+                            current.text,
+                            snapshot.lineEnding,
+                            snapshot.bom,
+                            mixedEndings = false,
+                        )
+                    agentStep = null
+                    draftTask?.close()
+                    draftTask = null
+                    debounce.reset()
+                    draftCreated = null
+                    scheduleDraft()
+                    publish()
+                    true
+                }
+            }
+        if (!switched) return
+        // on the IO thread, so no draft write of the old file can be running
+        drafts?.delete(DraftKey.normalize(snapshot.path))
+        done.complete(SaveAsResult.Saved)
+    }
 
     fun keepMine() = synchronized(lock) { apply(EditorEvent.KeepMineChosen) }
 
@@ -741,7 +861,10 @@ class EditorSession(
 
     private fun submitWrite(effect: EditorEffect.WriteFile) {
         val path = state.path ?: return
+        val epoch = targetEpoch
         submit {
+            // Save As moved the buffer to another file meanwhile: neither write nor report to the new one
+            if (synchronized(lock) { targetEpoch != epoch }) return@submit
             val outcome: SaveOutcome =
                 try {
                     val bytes = EditorText.encodeForSave(effect.text, effect.lineEnding, effect.bom)

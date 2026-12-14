@@ -43,19 +43,32 @@ enum class MenuIconId {
     TREE,
     OPEN_FEATURE_HISTORY,
     EXPLODE,
+    NEW,
+    SAVE_AS,
+    PROVIDER_SETTINGS,
+    CLEAR_HISTORY,
 }
 
 /** The icon of a File action. Exhaustive: a new [FileAction] does not compile without an icon. */
 fun iconOf(action: FileAction): MenuIconId =
     when (action) {
+        FileAction.NEW -> MenuIconId.NEW
         FileAction.OPEN -> MenuIconId.OPEN
         FileAction.OPEN_FOLDER -> MenuIconId.OPEN_FOLDER
         FileAction.CLOSE_WORKSPACE -> MenuIconId.CLOSE_WORKSPACE
         FileAction.SAVE -> MenuIconId.SAVE
+        FileAction.SAVE_AS -> MenuIconId.SAVE_AS
         FileAction.EXPORT -> MenuIconId.EXPORT
         FileAction.CONVERT -> MenuIconId.CONVERT
         FileAction.QUIT -> MenuIconId.QUIT
         FileAction.OPEN_FEATURE_HISTORY -> MenuIconId.OPEN_FEATURE_HISTORY
+    }
+
+/** The icon of an AI action. Exhaustive. */
+fun iconOf(action: AiAction): MenuIconId =
+    when (action) {
+        AiAction.PROVIDER_SETTINGS -> MenuIconId.PROVIDER_SETTINGS
+        AiAction.CLEAR_HISTORY -> MenuIconId.CLEAR_HISTORY
     }
 
 /** The icon of an Edit action. Exhaustive. */
@@ -117,9 +130,12 @@ object MenuTitles {
     const val FILE = "File"
     const val EDIT = "Edit"
     const val VIEW = "View"
+    const val AI = "AI"
+    const val TOOLS = "Tools"
     const val HELP = "Help"
 
     /** The mnemonic (Alt+letter on Windows and Linux) of every menu; all different. */
-    val MNEMONICS: Map<String, Char> = mapOf(FILE to 'F', EDIT to 'E', VIEW to 'V', HELP to 'H')
+    val MNEMONICS: Map<String, Char> =
+        mapOf(FILE to 'F', EDIT to 'E', VIEW to 'V', AI to 'A', TOOLS to 'T', HELP to 'H')
     const val OPEN_RECENT = "Open Recent"
 }

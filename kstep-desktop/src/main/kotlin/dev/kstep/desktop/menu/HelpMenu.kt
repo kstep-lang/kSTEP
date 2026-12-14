@@ -133,11 +133,18 @@ fun shortcutOverview(os: MenuOs): List<ShortcutGroup> {
                 ShortcutRow("Edit", a.label, keys)
             }
         }
+    // The AI Panel entry lives in the AI menu (ADR-0153), so its row does too.
     val view =
-        ViewAction.entries.mapNotNull { a ->
+        ViewAction.entries.filter { it != ViewAction.AI_PANEL }.mapNotNull { a ->
             val key = shortcutOf(a, os)?.display(os) ?: a.keyHint?.hintText(os)
             key?.let { ShortcutRow("View", a.label, listOf(it)) }
         }
+    val ai =
+        listOfNotNull(
+            shortcutOf(ViewAction.AI_PANEL, os)?.let {
+                ShortcutRow("AI", ViewAction.AI_PANEL.label, listOf(it.display(os)))
+            },
+        )
     val editor =
         listOf(EditorShortcut.FIND_NEXT, EditorShortcut.FIND_PREVIOUS).map {
             ShortcutRow("Editor", it.label, listOf(shortcutOf(it, os).display(os)))
@@ -146,6 +153,7 @@ fun shortcutOverview(os: MenuOs): List<ShortcutGroup> {
         ShortcutGroup("File", file, null),
         ShortcutGroup("Edit", edit, null),
         ShortcutGroup("View", view, SINGLE_KEY_NOTE),
+        ShortcutGroup("AI", ai, null),
         ShortcutGroup("Editor", editor, null),
     )
 }

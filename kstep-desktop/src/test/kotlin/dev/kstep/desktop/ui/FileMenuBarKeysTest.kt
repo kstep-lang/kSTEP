@@ -79,6 +79,10 @@ class FileMenuBarKeysTest :
                 "openFile()",
                 "chooseFolder()",
                 "session.save()",
+                "newScript()",
+                "saveScriptAs()",
+                "onFileAction(",
+                "onAiAction(",
                 "openExport()",
                 "session.undo()",
                 "controller.forceRun()",
@@ -86,7 +90,7 @@ class FileMenuBarKeysTest :
             )) {
                 block.contains(call) shouldBe false
             }
-            for (key in listOf("Key.O", "Key.S", "Key.E")) {
+            for (key in listOf("Key.N", "Key.O", "Key.S", "Key.E")) {
                 // only the letter-to-char mapping for the routing may name them, and that is outside this block
                 block.contains(key) shouldBe false
             }
@@ -122,6 +126,7 @@ class FileMenuBarKeysTest :
                 }
             }
             menuKey(Key.B) shouldBe ShortcutKey.Letter('B')
+            menuKey(Key.N) shouldBe ShortcutKey.Letter('N')
             menuKey(Key.Q) shouldBe null
         }
 

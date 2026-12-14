@@ -26,6 +26,7 @@ class MenuIconsTest :
             val ids =
                 FileAction.entries.map { iconOf(it) } + EditAction.entries.map { iconOf(it) } +
                     ViewAction.entries.map { iconOf(it) } + HelpAction.entries.map { iconOf(it) } +
+                    AiAction.entries.map { iconOf(it) } +
                     MenuIcons.OPEN_RECENT_SUBMENU + MenuIcons.CLEAR_RECENT_ITEM
             ids.toSet().size shouldBe ids.size
         }
@@ -40,6 +41,7 @@ class MenuIconsTest :
             val used =
                 FileAction.entries.map { iconOf(it) } + EditAction.entries.map { iconOf(it) } +
                     ViewAction.entries.map { iconOf(it) } + HelpAction.entries.map { iconOf(it) } +
+                    AiAction.entries.map { iconOf(it) } +
                     MenuIcons.OPEN_RECENT_SUBMENU + MenuIcons.CLEAR_RECENT_ITEM +
                     ToolbarButtonId.entries.map { it.icon } + MenuIcons.EXPLODE_CONTROL
             used.toSet() shouldBe MenuIconId.entries.toSet()
@@ -67,6 +69,8 @@ class MenuIconsTest :
             text.contains("Menu(MenuTitles.FILE") shouldBe true
             text.contains("Menu(MenuTitles.EDIT") shouldBe true
             text.contains("Menu(MenuTitles.VIEW") shouldBe true
+            text.contains("Menu(MenuTitles.AI") shouldBe true
+            text.contains("Menu(MenuTitles.TOOLS") shouldBe true
             text.contains("Menu(MenuTitles.HELP") shouldBe true
             text.contains("\"Open Recent\"") shouldBe false
             MenuTitles.OPEN_RECENT shouldBe "Open Recent"

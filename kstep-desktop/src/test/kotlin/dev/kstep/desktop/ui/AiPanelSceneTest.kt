@@ -114,6 +114,7 @@ class AiPanelSceneTest :
                         onApply = {},
                         onApplyIf = { _, _ -> true },
                         onEscapeToEditor = {},
+                        onProviderSetup = {},
                         draft = AiPromptDraft(),
                         modifier = Modifier.width(420.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
                     )
@@ -236,6 +237,7 @@ class AiPanelSceneTest :
                             onApply = {},
                             onApplyIf = { _, _ -> true },
                             onEscapeToEditor = {},
+                            onProviderSetup = {},
                             draft = draft,
                             modifier = Modifier.width(420.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
                         )

@@ -1,0 +1,48 @@
+= ADR-0153: Menu structure aligned with kUML Desktop
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP Desktop wave 5, unreleased). Amends ADR-0072 (File menu) and ADR-0074 (View menu) and the place
+of the MCP entry of ADR-0095. Covered by headless tests; no window was driven by hand.
+
+== Context
+
+kUML Desktop has File, Edit, View, AI, Tools and Help. kSTEP Desktop had no New and no Save As, no AI and no Tools menu, and
+the AI provider dialog could only be reached from inside the AI panel.
+
+== Decision
+
+. *D1: six menus* in the order File, Edit, View, AI, Tools, Help with the mnemonics F, E, V, A, T, H. Every menu has at least
+  three items (macOS with JDK 21 and 25 does not open a shorter one).
+. *D2: entries move, actions do not.* Convert and Open Feature History stay `FileAction`, AI Panel and MCP Server stay
+  `ViewAction`; only the layout changed, so routing, check marks and the toolbar are unchanged. AI Provider Settings and Clear
+  Prompt History are new (`AiAction`). The provider dialog now belongs to the window; the panel asks for it.
+. *D3: Help stays last* and is unchanged. Whether kUML follows is a follow-up there.
+. *D4: New has no untitled buffer.* It asks about unsaved changes, asks for a file, writes a template and opens it. A cancel
+  or a failure changes nothing. The template is a small model without geometry, because a script without a model is an error.
+  The unsaved question is repeated only if the buffer changed while a dialog was open (an MCP agent can edit then).
+. *D5: Save As retargets the session* on the IO thread, behind running saves. Undo history, caret and field stay; the crash
+  draft of the old file is deleted. A save that was queued for the old file is dropped (counter `targetEpoch`), so it cannot
+  write the old file afterwards or change the state of the new one. After a timeout the session never switches. Saving to the
+  open file itself (also through a link or another spelling on a case-insensitive file system) is a plain save. The preview
+  follows through `open`, so camera, visibility and exploded view are reset.
+. *D6: overwriting is always confirmed in the app*, default "Cancel". A file that appears between the check and the write is
+  not overwritten.
+
+== Consequences
+
+* Save As has nothing to copy besides the text: kSTEP has no per-script notes store. The remembered export settings stay with
+  the old name.
+* Save As is disabled for Markdown notes of a knowledge workspace and while a draft offer is open (it would drop the draft or
+  the question).
+* As with Save, a symbolic link is followed: writing to a link writes its target.
+* A crash draft that exists for an overwritten Save As target is not offered; it is removed by the next save or close of that
+  file.
+* kUML entries that were not taken over have no counterpart in kSTEP Desktop.
+
+== Open / not verified
+
+* The native save dialog of macOS probably asks about overwriting too, which would give two questions. Not verified: no
+  window was opened.
+* The look of the new menus and icons on screen; Windows and Linux.
