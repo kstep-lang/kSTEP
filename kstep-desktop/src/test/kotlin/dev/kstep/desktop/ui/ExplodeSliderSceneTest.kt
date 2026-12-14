@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -158,11 +159,15 @@ class ExplodeSliderSceneTest :
                 val clock = SceneClock(scene)
                 clock.frame()
                 write(8)
+                // state written outside composition: deliver it before the frame, not whenever the dispatcher runs
+                Snapshot.sendApplyNotifications()
                 clock.frame()
                 unrelated++
+                Snapshot.sendApplyNotifications()
                 clock.frame()
                 seen shouldBe 8
                 openCount = 2
+                Snapshot.sendApplyNotifications()
                 clock.frame()
                 seen shouldBe 0
             } finally {
