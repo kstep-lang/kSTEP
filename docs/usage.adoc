@@ -1152,7 +1152,7 @@ click) and `Show all`, `Isolate`, `Hide` in the toolbar. The slider sets the opa
 not drawn and not picked; a click picks the nearest opaque part, and a transparent one only if no opaque part is hit. A hidden part
 that was selected stays selected, so its panel and tree row remain. The setting survives a re-run of the same file (parts that vanished
 are dropped), is reset when you open another file, and is not saved. It is a view setting only: the script and an export do not change.
-When the window is too narrow the status bar at the bottom leaves out the least important parts (duration, triangle count first); its tooltip then shows the full text.
+When the window is too narrow the status bar at the bottom gives way in this order: the file name (within its own share of the bar), the export line (its tooltip shows the whole line and the target folder), then the least important parts of the run status (duration and triangle count first); the tooltip of the run status then shows the full text. "Show in Folder", the sandbox notice, "Edited by agent" and the preview label are not shortened.
 The status line and the tree header count the hidden and transparent parts. Known limit: translucent triangles are
 blended in the order of the depth of their middle (ADR-0105), so intersecting translucent parts can blend in the wrong order; and only the
 front side of a transparent hull is drawn.
@@ -1329,7 +1329,9 @@ waits and answers `finished`, `failed` or `timeout`. At most one run per second.
 |===
 
 A typical round: `get_script` (note `revision`), `replace_in_script` with that `expectedRevision`, `run` with `waitMs` 5000, then `get_errors`.
-An agent edit is one step in the undo history of its own: press Undo (Cmd/Ctrl+Z) to take it back. The edit is never saved; the file on disk
+An agent edit is one step in the undo history of its own: press Undo (Cmd/Ctrl+Z) to take it back. The status bar shows "Edited by agent"
+with an *Undo* link for 8 seconds; the link takes back exactly that edit. It disappears once you type, undo or redo, when new content is
+loaded from disk, and when another file is opened or the file is closed; saving keeps it. The edit is never saved; the file on disk
 changes only when you save. If "Preview Unsaved Changes" is on, an agent edit starts the automatic preview run just like typing does. Like every
 edit it also schedules a crash draft. Agent text may not contain control or bidirectional characters and is limited to 1 MiB.
 

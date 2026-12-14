@@ -28,6 +28,10 @@ class EditHistory(
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
 
+    /** Changes with every record, undo, redo and clear and is never reset: equal versions mean no step in between. */
+    var version: Long = 0
+        private set
+
     /** Records an edit of [textBefore] (caret [caretBefore]); [caretAfter] is where the caret is after the edit. */
     fun record(
         textBefore: String,
@@ -36,6 +40,7 @@ class EditHistory(
         caretAfter: Int,
         insertedNewline: Boolean = false,
     ) {
+        version++
         val now = clock()
         val coalesce =
             kind == EditKind.TYPING &&
@@ -61,6 +66,7 @@ class EditHistory(
         caret: Int,
     ): Entry? {
         val entry = undoStack.removeLastOrNull() ?: return null
+        version++
         chars -= entry.text.length
         redoStack.addLast(Entry(current, caret))
         chars += current.length
@@ -74,6 +80,7 @@ class EditHistory(
         caret: Int,
     ): Entry? {
         val entry = redoStack.removeLastOrNull() ?: return null
+        version++
         chars -= entry.text.length
         undoStack.addLast(Entry(current, caret))
         chars += current.length
@@ -83,6 +90,7 @@ class EditHistory(
     }
 
     fun clear() {
+        version++
         undoStack.clear()
         redoStack.clear()
         chars = 0

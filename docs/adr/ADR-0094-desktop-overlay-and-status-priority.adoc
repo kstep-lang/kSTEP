@@ -48,3 +48,13 @@ All texts were already made safe (`DisplayName.escaped`) before they reach the s
   (whole segments, no ellipsis inside a segment) is unchanged.
 * *Known limit.* A viewer lower than about 400 dp with an inspection panel taller than 240 dp can still touch the badge in the
   fallback. Not solved, documented.
+
+== Update (desktop fix wave 4)
+
+* *Who gives way.* The export line and the run status both had a weight, so an essential run status could be cut while the export line
+  still had room. The export line is now the only weighted child of the right group and is shortened first; its tooltip shows the line
+  and the target folder. The run status is unweighted and holds back the width of the preview label, which is measured after it.
+* *Order.* File name (its own share, 64 to 220 dp; an unused part is not handed to the right group), export line, low, medium and high
+  run segments, essential segments. "Show in Folder", the sandbox notice, the agent edit and the preview label are never cut.
+* *Known limit.* The export line can shrink to nothing in an extremely narrow bar; then its tooltip cannot be reached, "Show in Folder"
+  stays.

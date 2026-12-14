@@ -7,13 +7,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.kstep.desktop.run.SandboxNotice
 import dev.kstep.desktop.status.FittedStatus
 import dev.kstep.desktop.status.PreviewOriginLabel
+import dev.kstep.desktop.status.StatusLineText
 import dev.kstep.desktop.status.StatusSegment
 import dev.kstep.desktop.status.StatusSegments
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.floats.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.shouldBe
@@ -173,5 +179,165 @@ class StatusLineSceneTest :
                 )
             bounds.getValue("status.origin").width shouldBe wide.getValue("status.origin").width
             fitted.last().shown shouldContain "unsaved changes"
+        }
+
+        "a narrow line cuts the export text before the essential run status".config(timeout = 60.seconds) {
+            val long = "Exported " + "a".repeat(100) + ".step (12.4 KB)"
+            val status =
+                StatusSegments.build(null, "● Error", 12L, 4312, null, null, "Saved the file", null, 0, 0, true)
+            val essential = listOf("● Error", "unsaved changes")
+            // the right group is 2/3 of what the separator leaves: width = 1.5 * group + separator
+            var separatorWidth = 0
+            var shownText = ""
+            var overflow = false
+            var exportWidth = 0f
+            var sandboxWidth = 0f
+            var linkWidth = 0
+
+            fun shot(widthDp: Int) {
+                val bounds = HashMap<String, Rect>()
+                val fitted = mutableListOf<FittedStatus>()
+                val scene = ImageComposeScene(width = widthDp, height = 40, density = Density(1f))
+                try {
+                    scene.setContent {
+                        Row(Modifier.width(widthDp.dp).height(40.dp)) {
+                            StatusLine(
+                                fileName = longName,
+                                exportText = long,
+                                onShowInFolder = {},
+                                sandboxNotice = sandbox,
+                                statusSegments = status,
+                                fitProbe = { fitted += it },
+                                probe = { tag, rect -> bounds[tag] = rect },
+                            )
+                        }
+                    }
+                    val clock = SceneClock(scene)
+                    clock.advance(400)
+                    val nodes = clock.nodes()
+                    separatorWidth =
+                        nodes
+                            .first { n ->
+                                n.config.getOrNull(SemanticsProperties.Text)?.any {
+                                    it.text == StatusLineText.SEPARATOR
+                                } == true
+                            }.size.width
+                    val run =
+                        nodes.single {
+                            it.config
+                                .getOrNull(SemanticsProperties.ContentDescription)
+                                ?.contains(fitted.last().full) == true
+                        }
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    checkNotNull(run.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action).invoke(layouts)
+                    shownText = fitted.last().shown
+                    overflow = layouts.single().hasVisualOverflow
+                    exportWidth = bounds.getValue(TAG_STATUS_EXPORT).width
+                    sandboxWidth = bounds.getValue(TAG_STATUS_SANDBOX).width
+                    linkWidth = checkNotNull(clock.nodeWithText("Show in Folder")).size.width
+                } finally {
+                    scene.close()
+                }
+            }
+
+            shot(2000)
+            val naturalSandbox = sandboxWidth
+            val naturalLink = linkWidth
+            // wide enough for the sandbox notice besides the 360 dp the other parts share
+            shot(540 + separatorWidth + naturalSandbox.toInt() * 3 / 2)
+            sandboxWidth shouldBe naturalSandbox
+            linkWidth shouldBe naturalLink
+            essential.forEach { shownText shouldContain it }
+            withClue("the essential run status is cut while the export line is $exportWidth dp wide") {
+                overflow shouldBe false
+            }
+        }
+
+        class Shot(
+            val bounds: Map<String, Rect>,
+            val separators: List<Float>,
+        )
+
+        fun shoot(
+            widthDp: Int,
+            export: String?,
+            sandboxNotice: SandboxNotice?,
+            agent: AgentEditPart?,
+            status: List<StatusSegment>,
+            previewLabel: PreviewOriginLabel?,
+        ): Shot {
+            val bounds = HashMap<String, Rect>()
+            val scene = ImageComposeScene(width = widthDp, height = 40, density = Density(1f))
+            try {
+                scene.setContent {
+                    Row(Modifier.width(widthDp.dp).height(40.dp)) {
+                        StatusLine(
+                            fileName = "a.kstep.kts",
+                            exportText = export,
+                            onShowInFolder = {},
+                            sandboxNotice = sandboxNotice,
+                            statusSegments = status,
+                            probe = { tag, rect -> bounds[tag] = rect },
+                            previewLabel = previewLabel,
+                            agentEdit = agent,
+                        )
+                    }
+                }
+                val clock = SceneClock(scene)
+                clock.advance(400)
+                val separators =
+                    clock
+                        .nodes()
+                        .filter { n ->
+                            n.config.getOrNull(SemanticsProperties.Text)?.any {
+                                it.text == StatusLineText.SEPARATOR
+                            } == true
+                        }.map { it.boundsInRoot.left }
+                return Shot(bounds, separators)
+            } finally {
+                scene.close()
+            }
+        }
+
+        val agentPart = AgentEditPart("Edited by agent") {}
+
+        "separators stand exactly between the shown parts, in all 32 combinations".config(timeout = 60.seconds) {
+            for (mask in 0 until 32) {
+                fun on(bit: Int) = mask and (1 shl bit) != 0
+                val shot =
+                    shoot(
+                        1600,
+                        exportText.takeIf { on(0) },
+                        sandbox.takeIf { on(1) },
+                        agentPart.takeIf { on(2) },
+                        if (on(3)) statusText else emptyList(),
+                        PreviewOriginLabel.UNSAVED_OLDER.takeIf { on(4) },
+                    )
+                val parts = shot.bounds.values.map { it.left to "part" }
+                val sorted = (parts + shot.separators.map { it to "sep" }).sortedBy { it.first }.map { it.second }
+                withClue("combination $mask: $sorted") {
+                    parts.size shouldBe 1 + Integer.bitCount(mask)
+                    sorted shouldBe List(2 * parts.size - 1) { if (it % 2 == 0) "part" else "sep" }
+                }
+            }
+        }
+
+        "with an export line and a preview label the label keeps its natural width".config(timeout = 60.seconds) {
+            val long = "Exported " + "a".repeat(100) + ".step (12.4 KB)"
+            val label = PreviewOriginLabel.UNSAVED_OLDER
+            val wide = shoot(2000, long, null, null, statusText, label)
+            val narrow = shoot(600, long, null, null, statusText, label)
+            val natural = wide.bounds.getValue(TAG_STATUS_ORIGIN).width
+            narrow.bounds.getValue(TAG_STATUS_ORIGIN).width shouldBe natural
+            (natural > 0f) shouldBe true
+        }
+
+        "wide, the export line and the run status are whole".config(timeout = 60.seconds) {
+            val long = "Exported " + "a".repeat(100) + ".step (12.4 KB)"
+            val wide = shoot(3000, long, sandbox, agentPart, statusText, PreviewOriginLabel.SAVED)
+            val wider = shoot(4000, long, sandbox, agentPart, statusText, PreviewOriginLabel.SAVED)
+            for (tag in listOf(TAG_STATUS_EXPORT, TAG_STATUS_RUN, TAG_STATUS_SANDBOX, TAG_STATUS_AGENT)) {
+                withClue(tag) { wide.bounds.getValue(tag).width shouldBe wider.bounds.getValue(tag).width }
+            }
         }
     })

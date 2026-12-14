@@ -299,10 +299,19 @@ fun FrameWindowScope.DesktopApp(
     var noticeNonce by remember { mutableStateOf(0) }
     LaunchedEffect(transientNotice, noticeNonce) {
         if (transientNotice != null) {
-            val agent = transientNotice == AgentNotice.EDITED || transientNotice == AgentNotice.RUN
+            val agent = transientNotice == AgentNotice.RUN
             delay(if (agent) AgentNotice.DURATION_MS else NOTICE_MS)
             transientNotice = null
         }
+    }
+    // "Edited by agent" has its own state and timer, so that the run notice right after it does not replace the link
+    var editNotice by remember { mutableStateOf<AgentEditNotice?>(null) }
+    var editNonce by remember { mutableStateOf(0) }
+    LaunchedEffect(editNonce) {
+        val shown = editNotice ?: return@LaunchedEffect
+        // fixed at the start: the timer does not restart when the link disappears while typing
+        delay(if (shown.token != null) AgentNotice.UNDO_DURATION_MS else AgentNotice.DURATION_MS)
+        editNotice = null
     }
     var dragHint by remember { mutableStateOf<DropHint?>(null) }
     var pendingNote by remember { mutableStateOf<Path?>(null) }
@@ -1236,8 +1245,13 @@ fun FrameWindowScope.DesktopApp(
                 sandboxed = { resolveUserSandbox() is UserSandboxState.Active },
                 autoPreview = { previewUnsavedNow.value },
                 notice = { kind ->
-                    transientNotice = if (kind == AgentNoticeKind.EDITED) AgentNotice.EDITED else AgentNotice.RUN
-                    noticeNonce++
+                    if (kind == AgentNoticeKind.EDITED) {
+                        editNotice = AgentEditNotice(session.view.value.agentUndo)
+                        editNonce++
+                    } else {
+                        transientNotice = AgentNotice.RUN
+                        noticeNonce++
+                    }
                 },
             )
         onDispose { mcpActions.port = null }
@@ -1823,6 +1837,18 @@ fun FrameWindowScope.DesktopApp(
                         fileName = state.file?.fileName?.toString(),
                         exportText = exportNotice?.text?.takeIf { !knowledgeOpen },
                         onShowInFolder = { exportNotice?.let { showInFolder(it.dir) } },
+                        exportTip =
+                            exportNotice?.takeIf { !knowledgeOpen }?.let {
+                                it.text + "\n" + DisplayName.escaped(it.dir.toString(), Int.MAX_VALUE)
+                            },
+                        agentEdit =
+                            editNotice?.let { shown ->
+                                val token = shown.token?.takeIf { it == editorView.agentUndo }
+                                AgentEditPart(
+                                    AgentNotice.EDITED,
+                                    token?.let { { if (session.undoAgentEdit(it)) editNotice = null } },
+                                )
+                            },
                         sandboxNotice = sandboxNotice,
                         statusSegments =
                             statusSegmentsFor(
@@ -1854,6 +1880,11 @@ fun FrameWindowScope.DesktopApp(
         }
     }
 }
+
+/** The notice of the last agent edit; [token] is null when there is nothing to undo. */
+private class AgentEditNotice(
+    val token: Long?,
+)
 
 /** The Material theme of the window; the text fields below it (dialogs included) report to [textInputFocus]. */
 @Composable

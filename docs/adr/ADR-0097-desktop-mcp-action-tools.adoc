@@ -93,7 +93,10 @@ D11. Honest side effects.
 * With "Preview Unsaved Changes" on (ADR-0087), a `set_script` or `replace_in_script` starts an automatic run exactly like typing does
   (see D12 for the sandbox).
 * A change by an agent schedules a crash draft (ADR-0084) like every edit. That is not saving the script file.
-* The notice "Edited by agent -- Undo to revert" (4 s) and "Run started by agent" use a nonce so a repeated text restarts the timer.
+* The notices "Edited by agent" and "Run started by agent" use a nonce so a repeated text restarts the timer. The edit notice is its own
+  part of the status bar, never cut, with its own state, so the run notice that often follows does not replace it. While Undo would take
+  back exactly the agent edit (same history version, file and text, no draft offer) it has an "Undo" link and stays 8 s; otherwise, and
+  after the link disappeared, it is text only (4 s if there was never anything to undo).
 
 D12. Code execution. A script is code. `run` (and an automatic preview started by an agent edit) executes the script an agent
 wrote, with the rights of the user, in the user flow sandbox (ADR-0062). Inside the sandbox the script can still read any file, and a

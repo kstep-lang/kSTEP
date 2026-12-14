@@ -52,8 +52,8 @@ private const val COPIED_MS = 1500L
 
 /**
  * The dialog of the built-in MCP server (ADR-0095). Closing it (Esc or Close) stores a valid port that was typed and
- * leaves the server as it is. The focus starts on "Close". The token is never shown; the command preview contains the literal `<token>`. Copying is always a click, and the clipboard is
- * never cleared by the application.
+ * leaves the server as it is. The focus starts on "Close". The token is never shown; the command preview contains the
+ * literal `<token>`. Copying is always a click, and the clipboard is never cleared by the application.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -86,7 +86,8 @@ internal fun McpServerDialog(
             portInvalid = true
         } else {
             portInvalid = false
-            if (parsed != manager.settingsState.value.port) manager.setPort(parsed)
+            // the same value again retries a save that failed
+            if (parsed != manager.settingsState.value.port || manager.lastSaveFailed.value) manager.setPort(parsed)
         }
     }
     // Closing takes over a typed port; an invalid text is dropped (the stored port stays) and never blocks closing.

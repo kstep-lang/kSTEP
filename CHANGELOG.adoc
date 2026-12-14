@@ -26,6 +26,10 @@ minor versions may contain breaking changes.
 * kSTEP Desktop: while an export is running, *Export...* is disabled with the reason "An export is running"; before, it did nothing without a word.
 * kSTEP Desktop: Shift+Ctrl/Cmd+B (Banner Actions) without a banner shows the reason in the status line.
 * kSTEP Desktop: Home (menu, toolbar, `H`) is disabled without a script or without geometry. Home, Toggle Transparent, Toggle Hidden, Isolate and Show All name the real reason ("No geometry to show", "No part list for this preview") instead of "Open a script first".
+* kSTEP Desktop, status bar: a separator now also stands between the export line and the preview label when nothing else is shown.
+* kSTEP Desktop, status bar: in a narrow window the export line is shortened before the run status; its tooltip shows the whole line and the target folder.
+* kSTEP Desktop: the notice after an agent edit is now "Edited by agent" with an *Undo* link that takes back exactly this edit, shown for 8 seconds. Before, the text mentioned Undo but offered nothing to click, and a following run notice replaced it.
+* kSTEP Desktop, MCP server dialog: entering the same port again retries after the settings could not be saved.
 
 == 0.9.1 — 2026-12-13 (pre-release)
 

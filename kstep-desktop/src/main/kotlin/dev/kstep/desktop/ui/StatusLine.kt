@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,11 +24,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.kstep.desktop.run.SandboxNotice
@@ -42,9 +48,16 @@ internal const val TAG_STATUS_EXPORT = "status.export"
 internal const val TAG_STATUS_SANDBOX = "status.sandbox"
 internal const val TAG_STATUS_RUN = "status.run"
 internal const val TAG_STATUS_ORIGIN = "status.origin"
+internal const val TAG_STATUS_AGENT = "status.agent"
 private const val FILE_MIN_DP = 64
 private const val FILE_MAX_DP = 220
 private const val GROUP_WEIGHT = 2f
+
+/** "Edited by agent" with an optional Undo link; [onUndo] null = text only. */
+internal data class AgentEditPart(
+    val text: String,
+    val onUndo: (() -> Unit)?,
+)
 
 internal fun Modifier.tagged(
     tag: String,
@@ -55,9 +68,15 @@ internal fun Modifier.tagged(
     }
 
 /**
- * The left part of the bottom status bar (ADR-0099, formerly the right part of the toolbar, ADR-0064): file name, then the export line, the sandbox notice and the run status.
- * Separators only stand between things that are shown. When the room is short the file name gives way first (never
- * below 64 dp), then the run status, then the export line; "Show in Folder" and the sandbox notice are never cut.
+ * The left part of the bottom status bar (ADR-0099, formerly the right part of the toolbar, ADR-0064): file name, then
+ * the export line, the sandbox notice, the agent edit, the run status and the preview label. Separators only stand
+ * between things that are shown.
+ *
+ * When the room is short, things give way in this order: the file name (it has its own share, one third of the row
+ * besides the right group's two thirds, between 64 and 220 dp; an unused part of that share is not handed over), then
+ * the export line, then the low, medium and high run segments, the essential run segments last (they stay as segments
+ * and end in an ellipsis only once the export line has nothing left to give). "Show in Folder", the sandbox notice, the
+ * agent edit and the preview label are never cut.
  * [probe] reports the bounds of the tagged parts (tests only).
  */
 @Composable
@@ -73,8 +92,17 @@ internal fun RowScope.StatusLine(
     /** What the picture came from (ADR-0086); drawn in the accent colour when it is an unsaved buffer. */
     previewLabel: PreviewOriginLabel? = null,
     accent: Color = ACCENT_LIGHT,
+    /** The last edit of an agent (ADR-0097), its own part that is never cut. */
+    agentEdit: AgentEditPart? = null,
+    /** Tooltip of the export line, which is the first thing to be cut on the right side. */
+    exportTip: String? = null,
 ) {
-    val hasRight = exportText != null || sandboxNotice != null || statusSegments.isNotEmpty() || previewLabel != null
+    val hasRight =
+        exportText != null ||
+            sandboxNotice != null ||
+            agentEdit != null ||
+            statusSegments.isNotEmpty() ||
+            previewLabel != null
     Text(
         StatusLineText.fileLabel(fileName),
         fontSize = 12.sp,
@@ -89,24 +117,29 @@ internal fun RowScope.StatusLine(
                 .tagged(TAG_STATUS_FILE, probe),
     )
     if (!hasRight) return
-    Text(StatusLineText.SEPARATOR, fontSize = 12.sp, color = DIM, maxLines = 1, softWrap = false)
+    StatusSeparator()
     Row(
         Modifier.weight(GROUP_WEIGHT),
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (exportText != null) {
-            Text(
-                exportText,
-                fontSize = 12.sp,
-                color = DIM,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false).tagged(TAG_STATUS_EXPORT, probe),
-            )
+            // the only weighted child: it gets what the others leave, so it is cut before the run status
+            Box(Modifier.weight(1f, fill = false)) {
+                WithTip(exportTip) {
+                    Text(
+                        exportText,
+                        fontSize = 12.sp,
+                        color = DIM,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.tagged(TAG_STATUS_EXPORT, probe),
+                    )
+                }
+            }
             StatusBarLink("Show in Folder", onShowInFolder)
-            if (sandboxNotice != null || statusSegments.isNotEmpty()) {
-                Text(StatusLineText.SEPARATOR, fontSize = 12.sp, color = DIM, maxLines = 1, softWrap = false)
+            if (sandboxNotice != null || agentEdit != null || statusSegments.isNotEmpty() || previewLabel != null) {
+                StatusSeparator()
             }
         }
         if (sandboxNotice != null) {
@@ -115,21 +148,29 @@ internal fun RowScope.StatusLine(
                 warningTextColor(isSystemInDarkTheme()),
                 Modifier.tagged(TAG_STATUS_SANDBOX, probe),
             )
-            if (statusSegments.isNotEmpty() || previewLabel != null) {
-                Text(StatusLineText.SEPARATOR, fontSize = 12.sp, color = DIM, maxLines = 1, softWrap = false)
-            }
+            if (agentEdit != null || statusSegments.isNotEmpty() || previewLabel != null) StatusSeparator()
+        }
+        if (agentEdit != null) {
+            AgentEdit(agentEdit, Modifier.tagged(TAG_STATUS_AGENT, probe))
+            if (statusSegments.isNotEmpty() || previewLabel != null) StatusSeparator()
         }
         if (statusSegments.isNotEmpty()) {
+            // Unweighted: measured before the export line. Compose measures unweighted children in order, so the room
+            // of the preview label (declared after it) is held back.
+            val reserve =
+                if (previewLabel == null) {
+                    0.dp
+                } else {
+                    statusTextWidth(StatusLineText.SEPARATOR) + statusTextWidth(previewLabel.text)
+                }
             RunStatusText(
                 statusSegments,
                 fitProbe,
-                Modifier.weight(1f, fill = false).tagged(TAG_STATUS_RUN, probe),
+                Modifier.reservingTrailing(reserve).tagged(TAG_STATUS_RUN, probe),
             )
         }
         if (previewLabel != null) {
-            if (statusSegments.isNotEmpty()) {
-                Text(StatusLineText.SEPARATOR, fontSize = 12.sp, color = DIM, maxLines = 1, softWrap = false)
-            }
+            if (statusSegments.isNotEmpty()) StatusSeparator()
             Text(
                 previewLabel.text,
                 fontSize = 12.sp,
@@ -137,12 +178,53 @@ internal fun RowScope.StatusLine(
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
-                // Unweighted (ADR-0094 D3d-2): it takes its natural width, the run status gets the rest.
+                // Unweighted (ADR-0094 D3d-2): it takes its natural width, the run status leaves room for it.
                 modifier = Modifier.tagged(TAG_STATUS_ORIGIN, probe),
             )
         }
     }
 }
+
+@Composable
+private fun StatusSeparator() {
+    Text(StatusLineText.SEPARATOR, fontSize = 12.sp, color = DIM, maxLines = 1, softWrap = false)
+}
+
+@Composable
+private fun AgentEdit(
+    part: AgentEditPart,
+    modifier: Modifier,
+) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(part.text, fontSize = 12.sp, color = DIM, maxLines = 1, softWrap = false)
+        part.onUndo?.let { undo ->
+            StatusBarLink("Undo", undo, Modifier.semantics { contentDescription = "Undo agent edit" })
+        }
+    }
+}
+
+/** The width of [text] as one unwrapped line of the status bar (12 sp with the letter spacing of the theme). */
+@Composable
+private fun statusTextWidth(text: String): Dp {
+    val measurer = rememberTextMeasurer()
+    val style = LocalTextStyle.current.merge(TextStyle(fontSize = 12.sp))
+    val width = measurer.measure(text, style, softWrap = false, maxLines = 1).size.width
+    return with(LocalDensity.current) { width.toDp() }
+}
+
+/** Measures with [reserve] of the incoming width held back for what follows. */
+private fun Modifier.reservingTrailing(reserve: Dp): Modifier =
+    layout { measurable, constraints ->
+        val max =
+            if (constraints.hasBoundedWidth) {
+                (constraints.maxWidth - reserve.roundToPx()).coerceAtLeast(0)
+            } else {
+                constraints.maxWidth
+            }
+        val placeable =
+            measurable.measure(constraints.copy(minWidth = constraints.minWidth.coerceAtMost(max), maxWidth = max))
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
 
 /**
  * The run status (ADR-0094): whole segments, the least important ones left out when the room is short. The full text is

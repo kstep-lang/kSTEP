@@ -2,6 +2,7 @@ package dev.kstep.desktop.edit
 
 import dev.kstep.desktop.TestSupport
 import dev.kstep.desktop.run.DesktopError
+import dev.kstep.desktop.watch.WatchSignal
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import java.nio.file.Files
@@ -143,5 +144,109 @@ class EditorSessionAgentEditTest :
                 .anchors
                 .single()
                 .start shouldBe 2 + "NEW LINE\n".length
+        }
+
+        fun token(s: EditorSession) = checkNotNull(s.view.value.agentUndo) { "no agent undo" }
+
+        "the agent edit can be taken back by its token, exactly to the text before".config(timeout = 60.seconds) {
+            val (session, _) = opened("one two")
+            try {
+                session.view.value.agentUndo shouldBe null
+                session.onTextChanged("one two!", 8)
+                session.applyAgentEdit("one two!", "ONE two!")
+                session.undoAgentEdit(token(session)) shouldBe true
+                text(session) shouldBe "one two!"
+                session.view.value.agentUndo shouldBe null
+            } finally {
+                session.close()
+            }
+        }
+
+        "a key stroke ends the offer and the old token changes nothing".config(timeout = 60.seconds) {
+            val (session, _) = opened("one two")
+            try {
+                session.applyAgentEdit("one two", "one 2")
+                val old = token(session)
+                session.onTextChanged("one 2x", 6)
+                session.view.value.agentUndo shouldBe null
+                session.undoAgentEdit(old) shouldBe false
+                text(session) shouldBe "one 2x"
+            } finally {
+                session.close()
+            }
+        }
+
+        "another file and closing the file end the offer".config(timeout = 60.seconds) {
+            val (session, _) = opened("one two")
+            try {
+                session.applyAgentEdit("one two", "one 2")
+                val old = token(session)
+                session.open(TestSupport.script(TestSupport.newDir(), "other", "one 2"))
+                session.awaitIdle()
+                session.view.value.agentUndo shouldBe null
+                session.undoAgentEdit(old) shouldBe false
+                session.applyAgentEdit("one 2", "one 3")
+                val next = token(session)
+                session.clear()
+                session.view.value.agentUndo shouldBe null
+                session.undoAgentEdit(next) shouldBe false
+            } finally {
+                session.close()
+            }
+        }
+
+        "undo and redo by key do not bring the offer back".config(timeout = 60.seconds) {
+            val (session, _) = opened("one two")
+            try {
+                session.applyAgentEdit("one two", "one 2")
+                val old = token(session)
+                session.undo()
+                session.view.value.agentUndo shouldBe null
+                session.redo()
+                session.view.value.agentUndo shouldBe null
+                session.undoAgentEdit(old) shouldBe false
+                text(session) shouldBe "one 2"
+            } finally {
+                session.close()
+            }
+        }
+
+        "a second agent edit replaces the token; unchanged and stale edits make none".config(timeout = 60.seconds) {
+            val (session, _) = opened("one two")
+            try {
+                session.applyAgentEdit("one two", "one two") shouldBe AgentEditOutcome.UNCHANGED
+                session.applyAgentEdit("other", "x") shouldBe AgentEditOutcome.STALE
+                session.view.value.agentUndo shouldBe null
+                session.applyAgentEdit("one two", "one 2")
+                val first = token(session)
+                session.applyAgentEdit("one 2", "1 2")
+                (token(session) != first) shouldBe true
+                session.undoAgentEdit(first) shouldBe false
+                text(session) shouldBe "1 2"
+                val second = token(session)
+                session.applyAgentEdit("other", "x")
+                token(session) shouldBe second
+            } finally {
+                session.close()
+            }
+        }
+
+        "saving keeps the offer, a reload of new content from disk ends it".config(timeout = 60.seconds) {
+            val (session, file) = opened("one two")
+            try {
+                session.applyAgentEdit("one two", "one 2")
+                val old = token(session)
+                session.saveAndWait() shouldBe true
+                Files.readString(file) shouldBe "one 2"
+                token(session) shouldBe old
+                Files.writeString(file, "from disk")
+                session.onDiskSignal(WatchSignal.CHANGED)
+                TestSupport.await(30_000) { text(session) == "from disk" } shouldBe true
+                session.view.value.agentUndo shouldBe null
+                session.undoAgentEdit(old) shouldBe false
+                text(session) shouldBe "from disk"
+            } finally {
+                session.close()
+            }
         }
     })

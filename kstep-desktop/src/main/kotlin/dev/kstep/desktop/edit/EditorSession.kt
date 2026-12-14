@@ -49,6 +49,8 @@ class EditorView(
     val draftNotice: String? = null,
     /** Start of the selection that ends at [caret] (ADR-0091); equal to [caret] when nothing is selected. */
     val selectionStart: Int = caret,
+    /** The token for [EditorSession.undoAgentEdit] while Undo would take back exactly the last agent edit. */
+    val agentUndo: Long? = null,
 ) {
     val text: String get() = (state as? EditorState.Editing)?.text ?: ""
     val dirty: Boolean get() = (state as? EditorState.Editing)?.dirty == true
@@ -103,6 +105,7 @@ class EditorSession(
     private var finalized = false
     private val debounce = DraftDebounce()
     private var draftTask: AutoCloseable? = null
+    private var agentStep: AgentStep? = null
     private var ownTimer: ScheduledThreadPoolExecutor? = null
     private val timer: DraftTimer =
         draftTimer
@@ -134,8 +137,42 @@ class EditorSession(
                 elsewhere,
                 notice,
                 if (selectionRevision == revision) selectionStart else caret,
+                agentUndoLocked(),
             )
     }
+
+    /** What the last agent edit left behind; [version] is that of the history right after it. */
+    private class AgentStep(
+        val version: Long,
+        val path: Path,
+        val text: String,
+    )
+
+    /**
+     * The token of the last agent edit, or null once Undo would do anything else. Version and text are both needed: a
+     * clean buffer can change on disk and come back without a history step, and the same text can come from another
+     * history.
+     */
+    private fun agentUndoLocked(): Long? {
+        val step = agentStep ?: return null
+        val editing = state as? EditorState.Editing ?: return null
+        val valid =
+            offer == null &&
+                history.canUndo &&
+                history.version == step.version &&
+                editing.path == step.path &&
+                editing.text == step.text
+        return if (valid) step.version else null
+    }
+
+    /** Takes back the agent edit of [token] as one undo step, atomically; false (and nothing changed) if stale. */
+    fun undoAgentEdit(token: Long): Boolean =
+        synchronized(lock) {
+            if (agentUndoLocked() != token) return false
+            agentStep = null
+            stepHistory(redo = false)
+            true
+        }
 
     /** Loads [path] into the editor (replaces any current buffer; the caller has already handled unsaved changes). */
     fun open(path: Path) {
@@ -308,6 +345,9 @@ class EditorSession(
                     else -> change.newEnd
                 }.coerceIn(0, newText.length)
             replaceText(newText, mapped)
+            agentStep = AgentStep(history.version, editing.path, newText)
+            // the publish inside replaceText ran before the step was known
+            publish()
             return AgentEditOutcome.APPLIED
         }
     }

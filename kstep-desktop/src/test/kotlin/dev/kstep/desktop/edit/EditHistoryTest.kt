@@ -84,4 +84,20 @@ class EditHistoryTest :
             h.record("old", 0, EditKind.RELOAD, 0)
             h.undo("new", 0) shouldBe EditHistory.Entry("old", 0)
         }
+
+        "the version grows with record, coalesced too, undo, redo and clear, not on an empty stack" {
+            val h = history()
+            h.undo("", 0)
+            h.redo("", 0)
+            h.version shouldBe 0L
+            h.record("", 0, EditKind.TYPING, 1)
+            h.record("a", 1, EditKind.TYPING, 2)
+            h.version shouldBe 2L
+            h.undo("ab", 2)
+            h.version shouldBe 3L
+            h.redo("", 0)
+            h.version shouldBe 4L
+            h.clear()
+            h.version shouldBe 5L
+        }
     })

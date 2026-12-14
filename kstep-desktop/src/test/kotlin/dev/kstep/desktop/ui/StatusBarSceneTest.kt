@@ -1,15 +1,24 @@
 package dev.kstep.desktop.ui
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import dev.kstep.desktop.TestSupport
+import dev.kstep.desktop.edit.EditorSession
+import dev.kstep.desktop.edit.EditorState
 import dev.kstep.desktop.mcp.McpActivity
 import dev.kstep.desktop.mcp.McpPhase
 import dev.kstep.desktop.run.SandboxNotice
+import dev.kstep.desktop.status.AgentNotice
 import dev.kstep.desktop.status.PreviewOriginLabel
 import dev.kstep.desktop.status.StatusSegments
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import kotlin.time.Duration.Companion.seconds
 
 /** The status bar composed headlessly (ADR-0099): the MCP indicator at the right edge, nothing overlaps. */
@@ -74,5 +83,61 @@ class StatusBarSceneTest :
 
         "without a running server there is no indicator".config(timeout = 60.seconds) {
             measure(900, withMcp = false).containsKey(TAG_MCP_INDICATOR) shouldBe false
+        }
+
+        "Undo takes back the agent edit, typing removes the link and keeps the text".config(timeout = 60.seconds) {
+            val file = TestSupport.script(TestSupport.newDir(), "agent", "one two")
+            val session = EditorSession()
+            val scene = ImageComposeScene(width = 640, height = 24, density = Density(1f))
+            val bounds = HashMap<String, Rect>()
+            try {
+                session.open(file)
+                TestSupport.await(30_000) { session.view.value.state is EditorState.Editing } shouldBe true
+                session.applyAgentEdit("one two", "one 2")
+                val offered = checkNotNull(session.view.value.agentUndo)
+                scene.setContent {
+                    val view by session.view.collectAsState()
+                    val undo = offered.takeIf { it == view.agentUndo }
+                    StatusBar(
+                        fileName = "agent.kstep.kts",
+                        exportText = "Exported bracket.step (12.4 KB)",
+                        onShowInFolder = {},
+                        sandboxNotice = null,
+                        statusSegments =
+                            StatusSegments.build(null, "● Ok", 12L, 4312, null, null, null, null, 0, 0, true),
+                        previewLabel = null,
+                        accent = ACCENT_LIGHT,
+                        mcp = McpIndicatorModel(4711, true, false, McpActivity(McpPhase.Ready)),
+                        onMcpClick = {},
+                        probe = { tag, rect -> bounds[tag] = rect },
+                        agentEdit =
+                            AgentEditPart(
+                                AgentNotice.EDITED,
+                                undo?.let { token -> { session.undoAgentEdit(token) } },
+                            ),
+                    )
+                }
+                val clock = SceneClock(scene)
+                clock.advance(400)
+                val mcp = bounds.getValue(TAG_MCP_INDICATOR)
+                bounds.filterKeys { it != TAG_MCP_INDICATOR }.values.forEach {
+                    (it.right <= mcp.left + 0.5f) shouldBe true
+                }
+                clock.nodes().any {
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Undo agent edit") == true
+                } shouldBe true
+                clock.click("Undo")
+                session.view.value.text shouldBe "one two"
+                clock.nodeWithText("Undo") shouldBe null
+
+                session.applyAgentEdit("one two", "one 2")
+                session.onTextChanged("one 2!", 6)
+                clock.advance(300)
+                clock.nodeWithText("Undo") shouldBe null
+                clock.nodeWithText(AgentNotice.EDITED) shouldNotBe null
+            } finally {
+                scene.close()
+                session.close()
+            }
         }
     })

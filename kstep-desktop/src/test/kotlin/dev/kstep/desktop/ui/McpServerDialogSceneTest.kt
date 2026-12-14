@@ -60,6 +60,7 @@ class McpServerDialogSceneTest :
             val clock: SceneClock,
             val manager: DesktopMcpServerManager,
             val port: Int,
+            val dir: Path,
         ) {
             var closed = 0
             val back = BackInput()
@@ -78,7 +79,7 @@ class McpServerDialogSceneTest :
             manager.awaitIdle()
             val scene = ImageComposeScene(width = 640, height = 800)
             val clock = SceneClock(scene)
-            val dialog = Dialog(clock, manager, port)
+            val dialog = Dialog(clock, manager, port, dir)
             var shown by mutableStateOf(true)
             try {
                 scene.setContent {
@@ -161,6 +162,23 @@ class McpServerDialogSceneTest :
                 d.closed shouldBe 1
                 d.manager.status.value shouldBe before
                 d.manager.settingsState.value.enabled shouldBe false
+            }
+        }
+
+        "the same port typed again retries a save that failed".config(timeout = 60.seconds) {
+            withDialog { d ->
+                val target = d.dir.resolve("mcp.json")
+                Files.delete(target)
+                val blocker = Files.createFile(Files.createDirectory(target).resolve("blocker"))
+                val port = other(d.port)
+                d.enterPort(port.toString())
+                d.clock.pressKey(Key.Enter)
+                d.manager.lastSaveFailed.value shouldBe true
+                Files.delete(blocker)
+                Files.delete(target)
+                d.clock.pressKey(Key.Enter)
+                d.manager.lastSaveFailed.value shouldBe false
+                McpPreferencesStore(d.dir).load().port shouldBe port
             }
         }
     })

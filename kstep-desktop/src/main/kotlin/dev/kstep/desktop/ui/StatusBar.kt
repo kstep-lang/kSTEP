@@ -94,6 +94,8 @@ internal fun StatusBar(
     onMcpClick: () -> Unit,
     fitProbe: ((FittedStatus) -> Unit)? = null,
     probe: ((String, Rect) -> Unit)? = null,
+    agentEdit: AgentEditPart? = null,
+    exportTip: String? = null,
 ) {
     Row(
         Modifier
@@ -115,6 +117,8 @@ internal fun StatusBar(
                 probe = probe,
                 previewLabel = previewLabel,
                 accent = accent,
+                agentEdit = agentEdit,
+                exportTip = exportTip,
             )
         }
         if (mcp != null) {

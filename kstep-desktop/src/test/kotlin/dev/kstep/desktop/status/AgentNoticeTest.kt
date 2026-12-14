@@ -5,10 +5,11 @@ import io.kotest.matchers.shouldBe
 
 class AgentNoticeTest :
     StringSpec({
-        "the texts and the duration are fixed" {
-            AgentNotice.EDITED shouldBe "Edited by agent — Undo to revert"
+        "the texts and the durations are fixed" {
+            AgentNotice.EDITED shouldBe "Edited by agent"
             AgentNotice.RUN shouldBe "Run started by agent"
             AgentNotice.DURATION_MS shouldBe 4000L
+            AgentNotice.UNDO_DURATION_MS shouldBe 8000L
         }
 
         "the same text again gets a new nonce, so the timer restarts and nothing stacks" {
