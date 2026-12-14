@@ -315,6 +315,8 @@ fun FrameWindowScope.DesktopApp(
     val aiUi by ai.ui.collectAsState()
     val aiRepair by ai.repair.collectAsState()
     var aiVisible by remember { mutableStateOf(false) }
+    // Outside the panel: the unsent prompt survives hiding it (memory only, not tied to the open file).
+    val aiDraft = remember { AiPromptDraft() }
     // Only the yes/no of the width is kept, so a resize does not recompose the whole window at every step.
     var aiWindowWideEnough by remember { mutableStateOf(true) }
     // The MCP server (ADR-0095): its dialog and the indicator in the status bar (ADR-0099).
@@ -1788,6 +1790,7 @@ fun FrameWindowScope.DesktopApp(
                                 onApply = session::applyProposal,
                                 onApplyIf = session::applyProposalIf,
                                 onEscapeToEditor = {},
+                                draft = aiDraft,
                                 modifier =
                                     Modifier
                                         .width(

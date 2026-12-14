@@ -37,6 +37,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
@@ -189,15 +190,16 @@ internal fun ConvertHost.ConvertDialogHost() {
     ConvertDialog(this, s)
 }
 
+/**
+ * Enter activates the focused button; the default action runs only when no button has focus (a focused control consumes
+ * Enter before the dialog sees it). Escape works wherever the focus is.
+ */
 @Composable
 private fun ConvertDialog(
     host: ConvertHost,
     state: ConvertState,
 ) {
     val cancelFocus = remember { FocusRequester() }
-    if (state is ConvertState.Conflict) {
-        LaunchedEffect(state.generation) { cancelFocus.requestFocus() }
-    }
     val enter: () -> Boolean =
         {
             when (state) {
@@ -227,17 +229,17 @@ private fun ConvertDialog(
             }
         },
         modifier =
-            Modifier.width(DIALOG_WIDTH_DP.dp).onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) {
-                    false
-                } else {
-                    when (event.key) {
-                        Key.Enter, Key.NumPadEnter -> enter()
-                        Key.Escape -> escape()
-                        else -> false
-                    }
+            Modifier
+                .width(DIALOG_WIDTH_DP.dp)
+                // Escape first, so that a focused text field cannot swallow it.
+                .onPreviewKeyEvent { event ->
+                    event.type == KeyEventType.KeyDown && event.key == Key.Escape && escape()
                 }
-            },
+                // Enter last: only what no child has consumed reaches the default action.
+                .onKeyEvent { event ->
+                    val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                    event.type == KeyEventType.KeyDown && isEnter && enter()
+                },
         title = { Text(ConvertText.title(state)) },
         text = {
             // The content scrolls, so nothing is cut off in a small window; the buttons stay outside.
@@ -271,6 +273,10 @@ private fun ConvertDialog(
             }
         },
         confirmButton = {
+            // inside the dialog: from outside, the button is not attached yet when the effect runs
+            if (state is ConvertState.Conflict) {
+                LaunchedEffect(state.generation) { runCatching { cancelFocus.requestFocus() } }
+            }
             when (state) {
                 is ConvertState.Editing ->
                     Button(onClick = { host.start() }, enabled = state.request.source != null) {
@@ -296,6 +302,9 @@ private fun EditingBody(
 ) {
     val request = state.request
     val source = request.source
+    // The focus starts on the chosen direction, never on "Convert": Enter right after opening starts nothing.
+    val directionFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { directionFocus.requestFocus() } }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             source?.let { DisplayName.escaped(it.toString()) } ?: ConvertText.SOURCE_PLACEHOLDER,
@@ -314,6 +323,8 @@ private fun EditingBody(
             RadioButton(
                 selected = request.target == target,
                 onClick = { host.change(request.copy(target = target)) },
+                modifier =
+                    if (request.target == target) Modifier.focusRequester(directionFocus) else Modifier,
             )
             Column {
                 Text(ConvertText.directionLabel(target), fontSize = 13.sp)

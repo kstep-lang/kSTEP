@@ -13,6 +13,11 @@ minor versions may contain breaking changes.
 
 === Fixed
 
+* kSTEP Desktop: the unsent AI prompt is kept when the AI panel is hidden (Ctrl/Cmd+K, the knowledge view, a narrow window). It stays in memory only.
+* kSTEP Desktop, Convert dialog: Enter activates the focused button. Before, Enter on "Cancel" or "Choose file…" started the conversion, and Enter on "Back" closed the dialog.
+* kSTEP Desktop, dialogs: Convert, Export, AI provider, MCP server, AI consent, Keyboard Shortcuts and About put the focus on a harmless control when they open, so Enter right after opening starts no conversion or export and sends nothing.
+* kSTEP Desktop, MCP server dialog: a typed port is stored when the dialog is closed (Close, Escape or a click outside). An invalid value keeps the stored port.
+* kSTEP Desktop, AI provider dialog: "Done" and Enter save a typed API key; Escape or a click outside with an unsaved key asks once before discarding it. A key store error is also shown in the AI panel while no provider is set up.
 * kSTEP Desktop: the Help menu opens on macOS. A menu with fewer than three items did not open there (JDK 21 and 25); Help now has Documentation…, Keyboard Shortcuts and About. Without a browser the status bar shows the documentation address and it is copied to the clipboard.
 * kSTEP Desktop: the single keys H, T, V, Shift+V and I no longer act while you type in a text field (search, replace, go to line, AI prompt, dialog fields).
 * kSTEP Desktop: the content of the Export, Convert and AI provider dialogs scrolls in a low window, and the button rows of the Export dialog wrap.

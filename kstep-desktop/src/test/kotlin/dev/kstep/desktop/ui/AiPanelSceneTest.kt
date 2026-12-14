@@ -4,8 +4,17 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dev.kstep.desktop.TestSupport
 import dev.kstep.desktop.ai.keys.KeyLookup
@@ -29,11 +38,15 @@ import dev.kstep.desktop.aiwire.AiController
 import dev.kstep.desktop.aiwire.AiUiState
 import dev.kstep.desktop.aiwire.KeyStatus
 import dev.kstep.desktop.aiwire.SandboxStatus
+import dev.kstep.desktop.recent.PromptHistory
 import dev.kstep.desktop.recent.PromptHistoryStore
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -101,6 +114,7 @@ class AiPanelSceneTest :
                         onApply = {},
                         onApplyIf = { _, _ -> true },
                         onEscapeToEditor = {},
+                        draft = AiPromptDraft(),
                         modifier = Modifier.width(420.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
                     )
                 }
@@ -183,5 +197,117 @@ class AiPanelSceneTest :
             val p = RepairState.Proposal("a", "b", Verdict.COMPILES, emptyList(), 1)
             aiStatusText(RepairState.CheckingSelection(p, setOf(0, 1), 3, "x", "b", 0), 0) shouldBe
                 "AI: checking 2 of 3 changes"
+        }
+
+        fun panel(
+            past: List<String> = emptyList(),
+            focusNonce: Int = 1,
+            body: (SceneClock, AiPromptDraft, AiController, (Boolean) -> Unit) -> Unit,
+        ) {
+            val historyStore = PromptHistoryStore(TestSupport.newDir())
+            historyStore.save(PromptHistory.of(past))
+            val controller =
+                AiController(
+                    SettingsStore(TestSupport.newDir()),
+                    noKeychain,
+                    SessionKeyStore(),
+                    env = { null },
+                    compiler = CandidateCompiler { _, _ -> CompileOutcome.Ok },
+                    historyStore = historyStore,
+                )
+            runBlocking { withTimeout(30.seconds) { controller.history.first { it.size == past.size } } }
+            val p = AiProvider.ANTHROPIC
+            val ui =
+                AiUiState(AiSettings(), p, ProviderCatalog.modelById(p, null), null, KeyStatus.PRESENT, true)
+            val draft = AiPromptDraft()
+            var shown by mutableStateOf(true)
+            val scene = ImageComposeScene(width = 420, height = 700)
+            val clock = SceneClock(scene)
+            try {
+                scene.setContent {
+                    if (shown) {
+                        AiPanel(
+                            controller = controller,
+                            ui = ui,
+                            repair = RepairState.Idle,
+                            editorText = "val a = 1\n",
+                            hasFile = true,
+                            focusNonce = focusNonce,
+                            onApply = {},
+                            onApplyIf = { _, _ -> true },
+                            onEscapeToEditor = {},
+                            draft = draft,
+                            modifier = Modifier.width(420.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                        )
+                    }
+                }
+                clock.advance(500)
+                body(clock, draft, controller) {
+                    shown = it
+                    clock.advance(300)
+                }
+            } finally {
+                scene.close()
+                controller.close()
+            }
+        }
+
+        "the prompt, caret and selection survive hiding the panel, and showing it sends nothing"
+            .config(timeout = 60.seconds) {
+                panel(focusNonce = 0) { clock, draft, controller, show ->
+                    // set directly: typing through semantics would focus the field, and a focused field is covered below
+                    draft.field = TextFieldValue("make a box", TextRange(2, 6))
+                    clock.advance(100)
+                    val before = draft.field
+                    before.selection shouldBe TextRange(2, 6)
+                    show(false)
+                    clock.textFields() shouldBe emptyList()
+                    show(true)
+                    val field = clock.textFields().single().config
+                    field.getOrNull(SemanticsProperties.EditableText)?.text shouldBe "make a box"
+                    field.getOrNull(SemanticsProperties.TextSelectionRange) shouldBe TextRange(2, 6)
+                    draft.field shouldBe before
+                    controller.repair.value shouldBe RepairState.Idle
+                }
+            }
+
+        // Compose collapses a selection when a text field loses the focus, so a focused field keeps the text and caret.
+        "a focused prompt keeps its text and caret when the panel is hidden".config(timeout = 60.seconds) {
+            panel { clock, draft, _, show ->
+                clock.textFields().single().type("make a box")
+                clock.advance(100)
+                show(false)
+                show(true)
+                draft.field.text shouldBe "make a box"
+                draft.field.selection shouldBe TextRange(10)
+            }
+        }
+
+        "the place in the history survives hiding the panel".config(timeout = 60.seconds) {
+            panel(past = listOf("older prompt")) { clock, draft, _, show ->
+                clock.textFields().single().type("new draft")
+                clock.advance(100)
+                clock.pressKey(Key.DirectionUp)
+                draft.field.text shouldBe "older prompt"
+                show(false)
+                show(true)
+                val request =
+                    clock
+                        .textFields()
+                        .single()
+                        .config
+                        .getOrNull(SemanticsActions.RequestFocus)
+                checkNotNull(request?.action).invoke()
+                clock.advance(100)
+                clock.pressKey(Key.DirectionDown)
+                draft.field.text shouldBe "new draft"
+            }
+        }
+
+        "the text of the draft is not in its toString" {
+            val draft = AiPromptDraft()
+            draft.field = TextFieldValue("secret prompt")
+            draft.toString() shouldNotContain "secret"
+            draft.toString() shouldBe "AiPromptDraft(length=13)"
         }
     })

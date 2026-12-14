@@ -42,6 +42,10 @@ compose-material3 = { module = "org.jetbrains.compose.material3:material3", vers
 # accessor, which is itself deprecated ("specify dependency directly") as of this Compose version.
 compose-ui-test-junit4 = { module = "org.jetbrains.compose.ui:ui-test-junit4", version.ref = "compose-multiplatform" }
 
+# Test only: the desktop's scene tests feed Escape to dialogs through the dispatcher that the window owns in the app.
+# Same version as compose-multiplatform already puts on the runtime class path.
+androidx-navigationevent = { module = "androidx.navigationevent:navigationevent", version = "1.0.1" }
+
 koog-prompt-executor-anthropic-client = { module = "ai.koog:prompt-executor-anthropic-client-jvm", version.ref = "koog" }
 
 [plugins]

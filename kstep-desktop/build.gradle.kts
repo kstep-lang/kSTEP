@@ -39,6 +39,7 @@ dependencies {
     testImplementation(project(":kstep-script"))
     testImplementation(libs.kotest.runner.junit5)
     testImplementation(libs.kotest.assertions.core)
+    testImplementation(libs.androidx.navigationevent)
     testRuntimeOnly(libs.slf4j.simple)
 }
 

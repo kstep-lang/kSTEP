@@ -911,6 +911,9 @@ stepFile(fileName = "two-boxes.step") {
 ADR-0061, ADR-0071) moves between `*.kstep.kts` scripts and Markdown notes with a fenced `kstep` block, as used by the Desktop knowledge
 workspace. It only handles text; a script is never run.
 
+In the Desktop convert dialog, Enter activates the button that has the focus; in a text field it starts the conversion. The focus
+starts on the chosen direction, so Enter right after opening starts nothing. Escape closes the dialog.
+
 * `--to okf` wraps `part.kstep.kts` as `part.md`: front matter with `title` and `tags: [kstep]`, a heading and one `kstep` block.
   The script may be at most 256 KiB and must not be empty.
 * `--to kts` writes every non-empty `kstep` block of `part.md` as `part.kstep.kts` (one block) or `part-1.kstep.kts`,
@@ -1255,12 +1258,20 @@ it shows every key of the File, Edit and View menus and the editor keys. Entries
 Changes) are not in the list. The list has a visible scroll bar; its height follows the window (at most 480 dp, at least
 160 dp), so Close stays in view when the window is small. Two keys for one command (Redo) are written with a slash.
 
+=== AI panel input (Desktop)
+
+A prompt that you have typed but not sent stays in the AI panel when you hide the panel (Ctrl/Cmd+K, the knowledge view, a narrow
+window) and show it again. It is held in memory only and is gone when the app closes. In the AI provider dialog, Enter in the key
+field and "Done" save a typed API key. Escape or a click outside with an unsaved key first shows a warning; a second Escape
+discards the key.
+
 === MCP server for agents (Desktop)
 
 kSTEP Desktop can run a small MCP server that lets an agent (for example Claude Code) see what the window shows. It is off
 until you switch it on: View > MCP Server... opens a dialog with the switch, the port (7391 by default) and the buttons that
 copy the connect command. The server listens on 127.0.0.1 only, and every request needs the token, which is created when you
-switch the server on for the first time and kept in the config folder (`mcp-token`, readable by you only). The dialog never shows
+switch the server on for the first time and kept in the config folder (`mcp-token`, readable by you only). A port that you type is
+stored when you press Enter, leave the field or close the dialog; an invalid value keeps the stored port. The dialog never shows
 the token; "Copy Command" puts the whole command on the clipboard:
 
 [source,shell]

@@ -27,6 +27,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -49,8 +51,8 @@ private const val MCP_DIALOG_WIDTH_DP = 520
 private const val COPIED_MS = 1500L
 
 /**
- * The dialog of the built-in MCP server (ADR-0095). Closing it (Esc or Close) leaves the server as it is. The token is
- * never shown; the command preview contains the literal `<token>`. Copying is always a click, and the clipboard is
+ * The dialog of the built-in MCP server (ADR-0095). Closing it (Esc or Close) stores a valid port that was typed and
+ * leaves the server as it is. The focus starts on "Close". The token is never shown; the command preview contains the literal `<token>`. Copying is always a click, and the clipboard is
  * never cleared by the application.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -84,11 +86,17 @@ internal fun McpServerDialog(
             portInvalid = true
         } else {
             portInvalid = false
-            manager.setPort(parsed)
+            if (parsed != manager.settingsState.value.port) manager.setPort(parsed)
         }
     }
+    // Closing takes over a typed port; an invalid text is dropped (the stored port stays) and never blocks closing.
+    val closeWithCommit = {
+        if (state.portEditable) commitPort()
+        onClose()
+    }
+    val closeFocus = remember { FocusRequester() }
     AlertDialog(
-        onDismissRequest = onClose,
+        onDismissRequest = closeWithCommit,
         modifier = Modifier.width(MCP_DIALOG_WIDTH_DP.dp),
         title = { Text(McpDialogText.TITLE) },
         text = {
@@ -146,7 +154,10 @@ internal fun McpServerDialog(
                 }
                 OutlinedTextField(
                     value = portText,
-                    onValueChange = { portText = it },
+                    onValueChange = {
+                        portText = it
+                        portInvalid = parsePortInput(it) == null
+                    },
                     label = { Text("Port") },
                     singleLine = true,
                     enabled = state.portEditable,
@@ -211,7 +222,11 @@ internal fun McpServerDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+        confirmButton = {
+            // inside the dialog: from outside, the button is not attached yet when the effect runs
+            LaunchedEffect(Unit) { runCatching { closeFocus.requestFocus() } }
+            TextButton(onClick = closeWithCommit, modifier = Modifier.focusRequester(closeFocus)) { Text("Close") }
+        },
     )
     if (confirmRegenerate) {
         AlertDialog(

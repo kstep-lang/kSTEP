@@ -2,20 +2,30 @@
 
 package dev.kstep.desktop.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import dev.kstep.desktop.mcp.DesktopMcpServerManager
 import dev.kstep.desktop.mcp.FakeHost
 import dev.kstep.desktop.mcp.McpActivityTracker
+import dev.kstep.desktop.mcp.McpDialogText
 import dev.kstep.desktop.mcp.McpPreferencesStore
 import dev.kstep.desktop.mcp.McpSettings
 import dev.kstep.desktop.mcp.McpTokenStore
 import dev.kstep.desktop.mcp.snap
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The MCP dialog composed headlessly: it renders, and a picture is written to build/mcp-dialog.png for a look by a
@@ -43,6 +53,114 @@ class McpServerDialogSceneTest :
             } finally {
                 manager.setEnabled(false)
                 scene.close()
+            }
+        }
+
+        class Dialog(
+            val clock: SceneClock,
+            val manager: DesktopMcpServerManager,
+            val port: Int,
+        ) {
+            var closed = 0
+            val back = BackInput()
+        }
+
+        fun withDialog(
+            running: Boolean = false,
+            body: (Dialog) -> Unit,
+        ) {
+            val dir = Files.createTempDirectory("mcp-dialog-keys")
+            val port = ServerSocket(0).use { it.localPort }
+            val prefs = McpPreferencesStore(dir)
+            prefs.save(McpSettings(running, port))
+            val manager = DesktopMcpServerManager(prefs, McpTokenStore(dir), FakeHost(snap()), McpActivityTracker())
+            manager.startFromSettings() // loads the settings; starts the server only when they say on
+            manager.awaitIdle()
+            val scene = ImageComposeScene(width = 640, height = 800)
+            val clock = SceneClock(scene)
+            val dialog = Dialog(clock, manager, port)
+            var shown by mutableStateOf(true)
+            try {
+                scene.setContent {
+                    dialog.back.Provide {
+                        if (shown) {
+                            McpServerDialog(manager, onClose = {
+                                dialog.closed++
+                                shown = false
+                            })
+                        }
+                    }
+                }
+                clock.advance(800)
+                body(dialog)
+                // the stored value is the one in the file, not only the one in memory
+                McpPreferencesStore(dir).load().port shouldBe manager.settingsState.value.port
+            } finally {
+                manager.setEnabled(false)
+                scene.close()
+            }
+        }
+
+        fun Dialog.enterPort(text: String) {
+            val field = clock.textFields().single()
+            checkNotNull(field.config.getOrNull(SemanticsActions.RequestFocus)?.action).invoke()
+            clock.advance(100)
+            clock.textFields().single().replaceText(text)
+            clock.advance(100)
+        }
+
+        fun other(port: Int): Int = if (port == 45_000) 45_001 else 45_000
+
+        "Close stores a typed port".config(timeout = 60.seconds) {
+            withDialog { d ->
+                d.enterPort(other(d.port).toString())
+                d.clock.click("Close")
+                d.closed shouldBe 1
+                d.manager.settingsState.value.port shouldBe other(d.port)
+            }
+        }
+
+        "Escape stores a typed port".config(timeout = 60.seconds) {
+            withDialog { d ->
+                d.enterPort(other(d.port).toString())
+                d.clock.pressKey(Key.Escape, d.back)
+                d.closed shouldBe 1
+                d.manager.settingsState.value.port shouldBe other(d.port)
+            }
+        }
+
+        "an invalid port is shown, dropped and does not block closing".config(timeout = 60.seconds) {
+            for (bad in listOf("70000", "abc")) {
+                withDialog { d ->
+                    d.enterPort(bad)
+                    d.clock.nodeWithText(McpDialogText.PORT_RANGE) shouldNotBe null
+                    d.clock.click("Close")
+                    d.closed shouldBe 1
+                    d.manager.settingsState.value.port shouldBe d.port
+                }
+            }
+        }
+
+        "with a running server the port is off and Close changes nothing".config(timeout = 60.seconds) {
+            withDialog(running = true) { d ->
+                val before = d.manager.status.value
+                val field =
+                    d.clock.nodes().single { it.config.getOrNull(SemanticsProperties.EditableText) != null }
+                field.config.getOrNull(SemanticsProperties.Disabled) shouldNotBe null
+                d.clock.click("Close")
+                d.manager.status.value shouldBe before
+                d.manager.settingsState.value.port shouldBe d.port
+            }
+        }
+
+        "Enter right after opening only closes".config(timeout = 60.seconds) {
+            withDialog { d ->
+                val before = d.manager.status.value
+                d.clock.focusIsOn("Close") shouldBe true
+                d.clock.pressKey(Key.Enter)
+                d.closed shouldBe 1
+                d.manager.status.value shouldBe before
+                d.manager.settingsState.value.enabled shouldBe false
             }
         }
     })

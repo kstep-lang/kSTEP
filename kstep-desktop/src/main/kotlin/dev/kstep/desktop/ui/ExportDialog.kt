@@ -22,8 +22,12 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -165,6 +169,11 @@ private fun ConfiguringBody(
     onScriptTarget: (Int) -> Unit,
     onValidateModel: (Boolean) -> Unit,
 ) {
+    // The focus starts on the chosen format (if it can be chosen); there is no Enter default that would export.
+    val formatFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (formatReason(state.format, context) == null) runCatching { formatFocus.requestFocus() }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         ScriptTargetsRow(state, onScriptTarget)
         Text("Format", fontSize = 12.sp, color = DIM)
@@ -175,7 +184,12 @@ private fun ConfiguringBody(
             val reason = formatReason(format, context)
             val enabled = reason == null
             Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = state.format == format, onClick = { onFormat(format) }, enabled = enabled)
+                RadioButton(
+                    selected = state.format == format,
+                    onClick = { onFormat(format) },
+                    enabled = enabled,
+                    modifier = if (state.format == format) Modifier.focusRequester(formatFocus) else Modifier,
+                )
                 Column(Modifier.padding(start = 4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(

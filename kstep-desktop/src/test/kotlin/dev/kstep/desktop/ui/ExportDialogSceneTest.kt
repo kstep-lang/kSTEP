@@ -4,8 +4,12 @@ package dev.kstep.desktop.ui
 
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import dev.kstep.desktop.export.ExportFormat
+import dev.kstep.desktop.export.ExportPhase
 import dev.kstep.desktop.export.ExportState
 import dev.kstep.desktop.export.Overwrite
 import dev.kstep.desktop.export.ScriptExportTarget
@@ -61,5 +65,85 @@ class ExportDialogSceneTest :
             } finally {
                 scene.close()
             }
+        }
+
+        val configuring =
+            ExportState.Configuring(
+                format = ExportFormat.DEFAULT,
+                target = Path.of("/tmp/out.step"),
+                overwrite = Overwrite.None,
+                notice = null,
+                error = null,
+                generation = 1,
+                scriptTargets = emptyList(),
+            )
+
+        fun keys(
+            state: ExportState,
+            body: (SceneClock, BackInput) -> Unit,
+        ): List<String> {
+            val calls = mutableListOf<String>()
+            val scene = ImageComposeScene(width = 640, height = 800, density = Density(1f))
+            val clock = SceneClock(scene)
+            val back = BackInput()
+            try {
+                scene.setContent {
+                    back.Provide {
+                        ExportDialog(
+                            state = state,
+                            context =
+                                ExportDialogContext(
+                                    scriptName = "a.kstep.kts",
+                                    dirty = false,
+                                    nativeUnavailable = false,
+                                    saveError = null,
+                                    tick = 0,
+                                    elapsedSince = { 0 },
+                                ),
+                            onFormat = { calls += "format ${it == ExportFormat.DEFAULT}" },
+                            onChoose = { calls += "choose" },
+                            onExport = { calls += "export" },
+                            onStop = { calls += "stop" },
+                            onClose = { calls += "close" },
+                        )
+                    }
+                }
+                clock.advance(800)
+                body(clock, back)
+            } finally {
+                scene.close()
+            }
+            return calls
+        }
+
+        "the focus starts on the chosen format, and Enter or Space do not export".config(timeout = 60.seconds) {
+            val calls =
+                keys(configuring) { clock, _ ->
+                    clock.nodes().count {
+                        it.config.getOrNull(SemanticsProperties.Focused) == true &&
+                            it.config.getOrNull(SemanticsProperties.Selected) == true
+                    } shouldBe 1
+                    clock.pressKey(Key.Enter)
+                    clock.pressKey(Key.Spacebar)
+                }
+            // Enter and Space only choose the format that is already chosen.
+            calls.distinct() shouldBe listOf("format true")
+        }
+
+        "Escape closes while configuring".config(timeout = 60.seconds) {
+            keys(configuring) { clock, back -> clock.pressKey(Key.Escape, back) } shouldBe listOf("close")
+        }
+
+        "Escape stops a running export instead of closing".config(timeout = 60.seconds) {
+            val running =
+                ExportState.Running(
+                    format = ExportFormat.DEFAULT,
+                    target = Path.of("/tmp/out.step"),
+                    phase = ExportPhase.entries.first(),
+                    startedAtMs = 0,
+                    replaceConfirmed = false,
+                    generation = 1,
+                )
+            keys(running) { clock, back -> clock.pressKey(Key.Escape, back) } shouldBe listOf("stop")
         }
     })

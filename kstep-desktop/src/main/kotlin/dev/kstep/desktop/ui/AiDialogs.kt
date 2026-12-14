@@ -24,6 +24,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,7 +51,6 @@ internal fun AiConsentDialog(
     onCancel: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     val preview = DisplayText.sanitize(prompt).lines()
     AlertDialog(
         onDismissRequest = onCancel,
@@ -73,7 +77,11 @@ internal fun AiConsentDialog(
             }
         },
         confirmButton = { TextButton(onClick = onSend) { Text("Send to ${ui.provider.displayName}") } },
-        dismissButton = { Button(onClick = onCancel, modifier = Modifier.focusRequester(focus)) { Text("Cancel") } },
+        dismissButton = {
+            // inside the dialog: from outside, the button is not attached yet when the effect runs
+            LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+            Button(onClick = onCancel, modifier = Modifier.focusRequester(focus)) { Text("Cancel") }
+        },
     )
 }
 
@@ -92,7 +100,10 @@ internal fun consentSandboxText(status: SandboxStatus): String =
                     "whether this system has one."
         }
 
-/** Provider, model and key source; the key is typed into a masked field and never shown again. */
+/**
+ * Provider, model and key source; the key is typed into a masked field and never shown again. "Done" and Enter in the
+ * field save a typed key. Escape or a click outside with an unsaved key asks once before discarding it.
+ */
 @Composable
 internal fun AiProviderDialog(
     ui: AiUiState,
@@ -104,9 +115,38 @@ internal fun AiProviderDialog(
     onClose: () -> Unit,
 ) {
     var typed by remember { mutableStateOf("") }
+    var discardArmed by remember { mutableStateOf(false) }
     val source = ui.settings.keySource
+    val keyFocus = remember { FocusRequester() }
+    val doneFocus = remember { FocusRequester() }
+    // The field is gone for the environment source: an invisible key must not be saved later.
+    LaunchedEffect(source) {
+        if (source == KeySource.ENVIRONMENT) {
+            typed = ""
+            discardArmed = false
+        }
+    }
+    val saveTyped = {
+        onSaveKey(typed.toCharArray(), source)
+        typed = ""
+        discardArmed = false
+    }
+    val done = {
+        if (source != KeySource.ENVIRONMENT && typed.isNotBlank()) saveTyped()
+        typed = ""
+        onClose()
+    }
+    val dismiss = {
+        if (typed.isNotBlank() && source != KeySource.ENVIRONMENT && !discardArmed) {
+            discardArmed = true
+        } else {
+            typed = ""
+            discardArmed = false
+            onClose()
+        }
+    }
     AlertDialog(
-        onDismissRequest = onClose,
+        onDismissRequest = dismiss,
         title = { Text("AI provider") },
         text = {
             // The content scrolls, so nothing is cut off in a small window; the buttons stay outside.
@@ -147,20 +187,37 @@ internal fun AiProviderDialog(
                 if (source != KeySource.ENVIRONMENT) {
                     OutlinedTextField(
                         value = typed,
-                        onValueChange = { typed = it },
+                        onValueChange = {
+                            typed = it
+                            discardArmed = false
+                        },
                         label = { Text("API key") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth().reportsTextInputFocus(),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .focusRequester(keyFocus)
+                                .reportsTextInputFocus()
+                                .onPreviewKeyEvent { e ->
+                                    val isEnter = e.key == Key.Enter || e.key == Key.NumPadEnter
+                                    if (isEnter && e.type == KeyEventType.KeyDown && typed.isNotBlank()) {
+                                        saveTyped()
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                },
                     )
+                    if (discardArmed) {
+                        Text(
+                            "API key not saved. Press Escape again to discard it, or Done to save it.",
+                            fontSize = 12.sp,
+                            color = WARN,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            enabled = typed.isNotBlank(),
-                            onClick = {
-                                onSaveKey(typed.toCharArray(), source)
-                                typed = ""
-                            },
-                        ) { Text("Save key") }
+                        Button(enabled = typed.isNotBlank(), onClick = saveTyped) { Text("Save key") }
                         TextButton(onClick = onRemoveKey) { Text("Remove key") }
                     }
                 }
@@ -184,7 +241,14 @@ internal fun AiProviderDialog(
                 if (ui.hasConsent) TextButton(onClick = onRevokeConsent) { Text("Revoke consent") }
             }
         },
-        confirmButton = { TextButton(onClick = onClose) { Text("Done") } },
+        confirmButton = {
+            // inside the dialog: from outside, the nodes are not attached yet when the effect runs
+            LaunchedEffect(Unit) {
+                val needsKey = source != KeySource.ENVIRONMENT && ui.keyStatus != KeyStatus.PRESENT
+                runCatching { (if (needsKey) keyFocus else doneFocus).requestFocus() }
+            }
+            TextButton(onClick = done, modifier = Modifier.focusRequester(doneFocus)) { Text("Done") }
+        },
     )
 }
 

@@ -65,7 +65,6 @@ internal fun ShortcutsDialog(
     onClose: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     val groups = remember(os) { shortcutOverview(os) }
     AlertDialog(
         onDismissRequest = onClose,
@@ -114,7 +113,11 @@ internal fun ShortcutsDialog(
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onClose, modifier = Modifier.focusRequester(focus)) { Text("Close") } },
+        confirmButton = {
+            // inside the dialog: from outside, the button is not attached yet when the effect runs
+            LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+            TextButton(onClick = onClose, modifier = Modifier.focusRequester(focus)) { Text("Close") }
+        },
     )
 }
 
@@ -125,7 +128,6 @@ internal fun AboutDialog(
     onClose: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     var browserFailed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     AlertDialog(
@@ -154,7 +156,11 @@ internal fun AboutDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onClose, modifier = Modifier.focusRequester(focus)) { Text("Close") } },
+        confirmButton = {
+            // inside the dialog: from outside, the button is not attached yet when the effect runs
+            LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+            TextButton(onClick = onClose, modifier = Modifier.focusRequester(focus)) { Text("Close") }
+        },
     )
 }
 

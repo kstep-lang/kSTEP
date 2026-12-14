@@ -98,11 +98,10 @@ internal fun AiPanel(
     onApply: (String) -> Unit,
     onApplyIf: (expected: String, text: String) -> Boolean,
     onEscapeToEditor: () -> Unit,
+    draft: AiPromptDraft,
     modifier: Modifier = Modifier,
 ) {
-    var promptField by remember { mutableStateOf(TextFieldValue("")) }
-    val prompt = promptField.text
-    var nav by remember { mutableStateOf(HistoryNav()) }
+    val prompt = draft.field.text
     var historyMenu by remember { mutableStateOf(false) }
     val historyEntries by controller.history.collectAsState()
     var includeScript by remember { mutableStateOf(false) }
@@ -165,13 +164,15 @@ internal fun AiPanel(
         if (ui.keyStatus != KeyStatus.PRESENT && !ui.hasConsent && repair == RepairState.Idle) {
             Text("No AI provider set up. The editor and preview work without it.", fontSize = 13.sp, color = DIM)
             Button(onClick = { providerDialog = true }) { Text("Set up provider…") }
+            // "Done" in the provider dialog saves and closes; a failing key store must still be visible here.
+            ui.notice?.let { Text(it, fontSize = 12.sp, color = WARN) }
         } else {
             OutlinedTextField(
-                value = promptField,
+                value = draft.field,
                 onValueChange = {
                     val text = it.text.take(limits.maxPromptChars + 1)
-                    if (it.text != prompt) nav = HistoryNav() // typing starts a new draft; caret moves keep the place
-                    promptField =
+                    if (it.text != prompt) draft.nav = HistoryNav() // typing starts a new draft, caret moves do not
+                    draft.field =
                         if (text.length == it.text.length) {
                             it
                         } else {
@@ -194,8 +195,9 @@ internal fun AiPanel(
                                             text = { Text(historyLabel(entry), fontSize = 12.sp) },
                                             onClick = {
                                                 historyMenu = false
-                                                promptField = TextFieldValue(entry, TextRange(entry.length))
-                                                nav = HistoryNav()
+                                                draft.field =
+                                                    TextFieldValue(entry, TextRange(entry.length))
+                                                draft.nav = HistoryNav()
                                             },
                                         )
                                     }
@@ -213,23 +215,23 @@ internal fun AiPanel(
                     },
                 modifier =
                     Modifier.fillMaxWidth().focusRequester(focus).reportsTextInputFocus().onPreviewKeyEvent { e ->
-                        if (e.type != KeyEventType.KeyDown || !promptField.selection.collapsed) {
+                        if (e.type != KeyEventType.KeyDown || !draft.field.selection.collapsed) {
                             return@onPreviewKeyEvent false
                         }
-                        val caret = promptField.selection.end
+                        val caret = draft.field.selection.end
                         val step =
                             when {
                                 e.key == Key.DirectionUp && PromptHistoryCursor.isFirstLine(prompt, caret) ->
-                                    PromptHistoryCursor.up(nav, historyEntries, prompt)
+                                    PromptHistoryCursor.up(draft.nav, historyEntries, prompt)
                                 e.key == Key.DirectionDown && PromptHistoryCursor.isLastLine(prompt, caret) ->
-                                    PromptHistoryCursor.down(nav, historyEntries)
+                                    PromptHistoryCursor.down(draft.nav, historyEntries)
                                 else -> null
                             }
                         if (step == null) {
                             false
                         } else {
-                            promptField = TextFieldValue(step.second, TextRange(step.second.length))
-                            nav = step.first
+                            draft.field = TextFieldValue(step.second, TextRange(step.second.length))
+                            draft.nav = step.first
                             true
                         }
                     },
