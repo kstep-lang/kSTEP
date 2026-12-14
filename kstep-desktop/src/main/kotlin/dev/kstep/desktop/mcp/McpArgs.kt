@@ -15,6 +15,9 @@ internal sealed class McpArg(
     val description: String,
     val required: Boolean,
 ) {
+    /** A fixed text said when the value does not fit (ADR-0155); it names the field, never the value. */
+    open val invalidReason: String? = null
+
     /** The JSON schema of this property. */
     abstract fun schema(): JsonObject
 
@@ -137,6 +140,8 @@ internal sealed class McpArg(
         val min: Int,
         val max: Int,
         val default: Int?,
+        val multipleOf: Int? = null,
+        override val invalidReason: String? = null,
     ) : McpArg(name, description, required) {
         override fun schema(): JsonObject =
             buildJsonObject {
@@ -144,6 +149,7 @@ internal sealed class McpArg(
                 put("description", description)
                 put("minimum", min)
                 put("maximum", max)
+                if (multipleOf != null) put("multipleOf", multipleOf)
                 if (default != null) put("default", default)
             }
 
@@ -152,7 +158,7 @@ internal sealed class McpArg(
             if (p.isString || !isPlainInteger(p.content)) return null
             return p.content
                 .toLongOrNull()
-                ?.takeIf { it in min..max }
+                ?.takeIf { it in min..max && (multipleOf == null || it % multipleOf == 0L) }
                 ?.toInt()
         }
 
@@ -168,6 +174,90 @@ internal sealed class McpArg(
         private companion object {
             const val MAX_DIGITS = 10
         }
+    }
+}
+
+/** A finite number in a closed range (ADR-0155): a JSON number, never a string or a boolean. */
+internal class NumberArg(
+    name: String,
+    description: String,
+    required: Boolean,
+    val min: Double,
+    val max: Double,
+    override val invalidReason: String,
+) : McpArg(name, description, required) {
+    override fun schema(): JsonObject =
+        buildJsonObject {
+            put("type", "number")
+            put("description", description)
+            put("minimum", min)
+            put("maximum", max)
+        }
+
+    override fun read(v: JsonElement): Any? = number(v, min, max)
+
+    companion object {
+        private const val MAX_LENGTH = 64
+        private const val NUMBER_CHARS = "0123456789.eE+-"
+
+        fun number(
+            v: JsonElement,
+            min: Double,
+            max: Double,
+        ): Double? {
+            val p = v as? JsonPrimitive ?: return null
+            // no hex, "NaN", "Infinity" or type suffix: only the characters of a JSON number
+            if (p.isString || p.content.length > MAX_LENGTH || p.content.any { it !in NUMBER_CHARS }) return null
+            return p.content.toDoubleOrNull()?.takeIf { it.isFinite() && it >= min && it <= max }
+        }
+    }
+}
+
+/** `{"minPercent":[x,y,z],"maxPercent":[x,y,z]}` with numbers 0..100 and nothing else (ADR-0155). */
+internal class PercentBoxArg(
+    name: String,
+    description: String,
+    override val invalidReason: String,
+) : McpArg(name, description, false) {
+    override fun schema(): JsonObject =
+        buildJsonObject {
+            val triple =
+                buildJsonObject {
+                    put("type", "array")
+                    put(
+                        "items",
+                        buildJsonObject {
+                            put("type", "number")
+                            put("minimum", 0)
+                            put("maximum", 100)
+                        },
+                    )
+                    put("minItems", AXES)
+                    put("maxItems", AXES)
+                }
+            put("type", "object")
+            put("description", description)
+            put("properties", buildJsonObject { KEYS.forEach { put(it, triple) } })
+            put("required", buildJsonArray { KEYS.forEach { add(JsonPrimitive(it)) } })
+            put("additionalProperties", false)
+        }
+
+    override fun read(v: JsonElement): Any? {
+        val obj = v as? JsonObject ?: return null
+        if (obj.keys != KEYS.toSet()) return null
+        val (min, max) =
+            KEYS.map { key ->
+                val array = obj[key] as? JsonArray ?: return null
+                if (array.size != AXES) return null
+                DoubleArray(AXES) { NumberArg.number(array[it], 0.0, PERCENT) ?: return null }
+            }
+        return min to max
+    }
+
+    private companion object {
+        const val AXES = 3
+        const val PERCENT = 100.0
+        val KEYS = listOf("minPercent", "maxPercent")
     }
 }
 
@@ -202,7 +292,8 @@ internal class McpArgSpec(
         val values = HashMap<String, Any>()
         for ((key, value) in json) {
             val spec = byName[key] ?: throw invalid()
-            values[key] = spec.read(value) ?: throw invalid()
+            values[key] = spec.read(value)
+                ?: throw McpToolException(McpToolCodes.INVALID_ARGUMENTS, spec.invalidReason)
         }
         for (spec in args) {
             if (spec.name in values) continue
@@ -230,6 +321,11 @@ internal class McpParsedArgs(
     fun bool(name: String): Boolean = values[name] as Boolean? ?: false
 
     fun int(name: String): Int? = values[name] as Int?
+
+    fun double(name: String): Double? = values[name] as Double?
+
+    @Suppress("UNCHECKED_CAST")
+    fun box(name: String): Pair<DoubleArray, DoubleArray>? = values[name] as Pair<DoubleArray, DoubleArray>?
 
     @Suppress("UNCHECKED_CAST")
     fun strings(name: String): List<String>? = values[name] as List<String>?

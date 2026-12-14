@@ -38,6 +38,7 @@ class DesktopStateSnapshot(
     val selection: SelectionState? = null,
     val visibility: VisibilityState = VisibilityState(),
     val viewSettings: McpViewSettings = McpViewSettings(),
+    val section: McpSectionView = McpSectionView.EMPTY,
 ) {
     override fun toString(): String = "DesktopStateSnapshot(kind=$editorKind, run=$run, dirty=$dirty)"
 

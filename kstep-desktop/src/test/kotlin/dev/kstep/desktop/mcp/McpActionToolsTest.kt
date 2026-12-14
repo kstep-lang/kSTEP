@@ -21,6 +21,7 @@ private val ACTING_CALLS =
         "kstep_desktop_select" to """{"mode":"clear"}""",
         "kstep_desktop_set_visibility" to """{"action":"show_all"}""",
         "kstep_desktop_show_in_script" to """{"part":"a"}""",
+        "kstep_desktop_set_section" to """{"mode":"off"}""",
     )
 
 class McpActionToolsTest :

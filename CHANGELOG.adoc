@@ -9,6 +9,8 @@ minor versions may contain breaking changes.
 
 === Added
 
+* kSTEP Desktop: section view (ADR-0155). Cut across x, y or z, or with a section box, from the toolbar or the View menu. For display only: script and export are unchanged. Caps are darkened, hatched and outlined. Open or non-manifold meshes get no cap; the status bar says so.
+* kSTEP Desktop MCP: new tool `kstep_desktop_set_section`; `set_visibility` has the actions `transparent` and `opaque` and `opacityPercent`; `get_view` reports the section. New `ColoredMesh.derived` in `kstep-geometry`, and `RasterPattern` in `kstep-render`.
 * The macOS (Apple Silicon) dmg now includes OpenCascade and PlaneGCS: geometry preview, STEP/glTF export and STEP import work without Homebrew. The third-party licences and a written source offer are in the app under *About > Licenses*, and a new About row *Native geometry* says where the libraries come from. A bundled library can be replaced (ADR-0154). Verified on macOS arm64 with ad-hoc signatures; not yet verified: the CI run, and Developer ID signing and notarisation with the embedded libraries. Not covered: Intel Macs, Linux, Windows.
 * kSTEP Desktop: *File > New…* (Ctrl/Cmd+N) writes a new script and opens it; *File > Save As…* (Shift+Ctrl/Cmd+S) saves the script under another name (ADR-0153).
 * kSTEP Desktop: the menus *AI* (AI Provider Settings…, AI Panel, Clear Prompt History) and *Tools* (Convert…, Open Feature History…, MCP Server…).
@@ -19,6 +21,7 @@ minor versions may contain breaking changes.
 
 * Windows start scripts: `kstep-desktop.bat` (built from source) starts now, and `kstep-cli.bat` also starts from a deeply nested folder. Their class path line could be too long for cmd.exe.
 * kSTEP Desktop on Windows, once after the update: crash drafts written by an earlier build have inherited rights, so they are deleted instead of offered for recovery, and the existing MCP token is replaced by a new one the next time the server is switched on; MCP clients need the new token.
+* kSTEP Desktop: highlight and visibility work on the part table of the drawn mesh.
 * The macOS dmg needs a newer macOS than before: the minimum is that of the bundled libraries (macOS 15 for builds on the `macos-15` release runner). It is about 40 MB larger.
 * kSTEP Desktop: if bundled libraries cannot be loaded, the window names the cause and asks to reinstall from the dmg.
 * kSTEP Desktop: *Convert…* and *Open Feature History…* moved from File to Tools, *MCP Server…* from View to Tools, *AI Panel* from View to AI.

@@ -1,0 +1,55 @@
+= ADR-0155: Section view in kSTEP Desktop and MCP control of transparency
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave M13, unreleased). Related: ADR-0152 (exploded view), ADR-0055 (visibility),
+ADR-0105 (depth buffer), ADR-0096 and ADR-0097 (MCP).
+
+== Context
+
+To see inside an assembly it has to be cut open without changing the model. The window draws a derived copy of one
+merged mesh with a part list, as for the exploded view. Agents could toggle transparency but not set it explicitly, and
+could not read or change a section.
+
+== Decision
+
+. *D1: display state only.* The section (off, a plane across x, y or z with the side that stays, or a box) changes a
+  derived copy of the mesh and of the part table. Model, script, inspector, tree, MCP model data and export keep the
+  original. Nothing is stored; another file starts without a section.
+. *D2: cut in model space, then explode.* The order is original, section, explode. Explode directions still come from
+  the original table. The cut shows the same cross section of the design at every explode step, and the explode slider
+  does not recompute it.
+. *D3: percent of the whole assembly.* Positions are percent of the box of the uncut, unexploded assembly, hidden parts
+  included. The picture stays centred on the uncut model (`CanvasSection.centerOn`), so cutting does not move it. Home
+  fits to the uncut model while a cut is shown.
+. *D4: a minimal box.* The window sets a symmetric box with one slider (10 to 100 %). A box set over MCP may be
+  asymmetric and then reads "Custom box"; moving the slider makes it symmetric again.
+. *D5: algorithm and caps.* Each part is welded (tolerance 1e-7 of the frame diagonal) and clipped plane by plane; a
+  crossing point is computed once per welded edge. The outline left in a plane is closed with ear clipping (holes by
+  even-odd nesting, bridged after D. Eberly). A part whose outline is not closed (open mesh), branches (non-manifold),
+  crosses itself, has more than 20000 points or whose coordinates are not finite gets *no cap*; a surface is never
+  invented. The status bar says how many parts have none, the tooltip names at most ten of them. Hidden parts are not
+  computed. The code is own work; there is no new dependency.
+. *D6: marking without colour.* Caps are darkened (x0.7), hatched diagonally (period 6 dp, stripe 2 dp) and outlined
+  (1 dp, black, or white on a dark fill, at least 3:1 against every fill), so a cap is recognisable without colour
+  (WCAG 2.2, 1.4.1 and 1.4.11). The raster default draws nothing and is byte identical to before.
+. *D7: off the UI thread, newest wins.* A newer setting cancels the older computation; a half computed result is never
+  shown. While a new setting of the same model is computed the previous cut stays; a new model is shown uncut with
+  "Computing section…".
+. *D8: MCP.* New acting tool `kstep_desktop_set_section`. `kstep_desktop_set_visibility` gets the explicit actions
+  `transparent` and `opaque` and `opacityPercent` (5 to 60 in steps of 5, global: there is no opacity per part), applied
+  in one step. `kstep_desktop_get_view` has a `section` object. Which part is transparent is reported by `get_parts`.
+. *D9: fixed error texts.* This changes ADR-0096 D4: an invalid argument may now carry a fixed reason that names its
+  own field and rule (never the value or other caller text). `opacityPercent` without any transparent part is refused
+  ("no transparent parts") and nothing is changed.
+. *D10: not included.* No free cutting plane, no keyboard shortcut; the View menu has one check entry per mode and
+  "Flip Section Side".
+
+== Consequences
+
+* A setting costs O(triangles) off the UI thread plus the cap work (a test cuts 24000 triangles with a box in well
+  under a second on the development machine). One derived copy is held; there is no per part cache.
+* Highlight and visibility now use the part table of the drawn mesh, since a section changes the triangle numbers.
+* Meshes that are open or non-manifold are shown clipped without cap.
+* Not verified on a screen: the look of hatch and outline at 100 % and 200 %, the focus ring of the slider.

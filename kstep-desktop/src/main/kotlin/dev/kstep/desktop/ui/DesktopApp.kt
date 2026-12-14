@@ -115,6 +115,8 @@ import dev.kstep.desktop.mcp.McpActivityTracker
 import dev.kstep.desktop.mcp.McpDisplayText
 import dev.kstep.desktop.mcp.McpRunMode
 import dev.kstep.desktop.mcp.McpRunOutcome
+import dev.kstep.desktop.mcp.McpSectionStatus
+import dev.kstep.desktop.mcp.McpSectionView
 import dev.kstep.desktop.mcp.McpServerStatus
 import dev.kstep.desktop.mcp.McpSnapshotPublisher
 import dev.kstep.desktop.mcp.McpViewInput
@@ -160,6 +162,10 @@ import dev.kstep.desktop.pick.MultiInspection
 import dev.kstep.desktop.pick.PartContextMenu
 import dev.kstep.desktop.pick.PartMode
 import dev.kstep.desktop.pick.PickIndex
+import dev.kstep.desktop.pick.SectionFrame
+import dev.kstep.desktop.pick.SectionMachine
+import dev.kstep.desktop.pick.SectionMode
+import dev.kstep.desktop.pick.SectionState
 import dev.kstep.desktop.pick.SelectionEvent
 import dev.kstep.desktop.pick.SelectionMachine
 import dev.kstep.desktop.pick.SelectionNotices
@@ -169,6 +175,7 @@ import dev.kstep.desktop.pick.ShowInScriptMessage
 import dev.kstep.desktop.pick.ShowInScriptMessages
 import dev.kstep.desktop.pick.TreeViewLogic
 import dev.kstep.desktop.pick.TreeViewState
+import dev.kstep.desktop.pick.Visibility
 import dev.kstep.desktop.pick.VisibilityArrays
 import dev.kstep.desktop.pick.VisibilityCounts
 import dev.kstep.desktop.pick.VisibilityMachine
@@ -178,6 +185,7 @@ import dev.kstep.desktop.pick.explodeDisabledReason
 import dev.kstep.desktop.pick.explodeFactor
 import dev.kstep.desktop.pick.explodeVectors
 import dev.kstep.desktop.pick.explodedScene
+import dev.kstep.desktop.pick.sectionDisabledReason
 import dev.kstep.desktop.recent.HistoryNav
 import dev.kstep.desktop.recent.RecentCheck
 import dev.kstep.desktop.recent.RecentEntry
@@ -202,6 +210,9 @@ import dev.kstep.desktop.status.PreviewOriginLabel
 import dev.kstep.desktop.status.StatusSegment
 import dev.kstep.desktop.status.StatusSegments
 import dev.kstep.desktop.status.previewOriginLabel
+import dev.kstep.desktop.status.sectionStatusText
+import dev.kstep.desktop.status.sectionWarningText
+import dev.kstep.desktop.status.uncappedDetail
 import dev.kstep.geometry.ColoredMesh
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
@@ -211,6 +222,7 @@ import dev.kstep.render.raster.RasterAlpha
 import dev.kstep.viewer.camera.ViewerCameraState
 import dev.kstep.viewer.ui.CanvasHighlight
 import dev.kstep.viewer.ui.CanvasPicking
+import dev.kstep.viewer.ui.CanvasSection
 import dev.kstep.viewer.ui.CanvasVisibility
 import dev.kstep.viewer.ui.OcctInstallHint
 import dev.kstep.viewer.ui.ShapeCanvas
@@ -429,17 +441,56 @@ fun FrameWindowScope.DesktopApp(
     LaunchedEffect(display?.mesh, explodeReason) {
         if (display?.mesh != null && explodeReason != null) explodeStep = 0
     }
+    // Visibility (ADR-0055): lives here, per session. A re-run of the same file keeps it (vanished parts are dropped),
+    // another file starts clean. Derived arrays are built once per change, never per frame or per hover.
+    val visibilityHolder = remember { mutableStateOf(VisibilityState()) }
+    var visibilityState by visibilityHolder
+    val visibilityScene = remember(parts, display?.tree) { parts?.let { VisibilityScene.of(it, display?.tree) } }
+    // Section view (ADR-0155): a view setting only, like the exploded view. The model is cut off the UI thread, in
+    // model space and before the explosion; hidden parts are left out of the cut.
+    val sectionHolder = rememberSectionState(openCount)
+    var sectionState by sectionHolder
+    val sectionFrame = remember(display?.mesh, parts) { display?.mesh?.let { SectionFrame.of(it.mesh, parts) } }
+    val sectionReason = sectionDisabledReason(display?.mesh != null, sectionFrame)
+    val effectiveSection = if (sectionReason == null) sectionState else SectionState.OFF
+    val hiddenMask =
+        remember(visibilityScene, visibilityState) {
+            visibilityScene?.let { scene ->
+                BooleanArray(scene.size) {
+                    VisibilityMachine.effective(visibilityState, scene, it) == Visibility.Hidden
+                }
+            }
+        }
+    val sectionRun = rememberSectionResult(display?.mesh, parts, sectionFrame, effectiveSection, hiddenMask)
+    val cut = sectionRun.result?.takeIf { sectionRun.forMesh === display?.mesh }
+    val baseMesh = cut?.mesh ?: display?.mesh
+    val baseParts = cut?.pickParts ?: parts
     val exploded =
-        remember(display?.mesh, parts, effectiveStep) {
-            val mesh = display?.mesh
-            if (mesh != null && parts != null && explodeVectors != null) {
-                explodedScene(mesh, parts, explodeVectors, explodeFactor(effectiveStep))
+        remember(baseMesh, baseParts, effectiveStep) {
+            if (baseMesh != null && baseParts != null && explodeVectors != null) {
+                explodedScene(baseMesh, baseParts, explodeVectors, explodeFactor(effectiveStep))
             } else {
                 null
             }
         }
-    val shownMesh = exploded?.mesh ?: display?.mesh
-    val pickParts = exploded?.pickParts ?: parts
+    val shownMesh = exploded?.mesh ?: baseMesh
+    val pickParts = exploded?.pickParts ?: baseParts
+    // the picture stays centred on the uncut model, so cutting does not move it
+    val sectionCentre =
+        remember(display?.mesh, parts, effectiveStep, cut != null) {
+            val mesh = display?.mesh
+            if (cut == null || mesh == null) {
+                null
+            } else if (parts != null && explodeVectors != null) {
+                explodedScene(mesh, parts, explodeVectors, explodeFactor(effectiveStep)).mesh.mesh
+            } else {
+                mesh.mesh
+            }
+        }
+    val canvasSection: State<CanvasSection?> =
+        rememberUpdatedState(remember(cut, sectionCentre) { cut?.let { CanvasSection(it.capFlags, sectionCentre) } })
+    val sectionUncapped =
+        remember(cut, parts) { cut?.uncapped?.map { parts?.parts?.getOrNull(it)?.name ?: "model" }.orEmpty() }
     val selection = remember { mutableStateOf(SelectionState()) }
     // Context menu (ADR-0092): one request at a time, from the canvas or from the tree.
     val menuRequest = remember { mutableStateOf<MenuRequest?>(null) }
@@ -522,16 +573,11 @@ fun FrameWindowScope.DesktopApp(
             }
         }
     }
-    // Visibility (ADR-0055): lives here, per session. A re-run of the same file keeps it (vanished parts are dropped),
-    // another file starts clean. Derived arrays are built once per change, never per frame or per hover.
-    val visibilityHolder = remember { mutableStateOf(VisibilityState()) }
-    var visibilityState by visibilityHolder
-    val visibilityScene = remember(parts, tree) { parts?.let { VisibilityScene.of(it, tree) } }
     val visibilityView: State<VisibilityView?> =
-        remember(visibilityScene, tree, parts) {
+        remember(visibilityScene, tree, pickParts) {
             derivedStateOf {
                 visibilityScene?.let { sc ->
-                    parts?.let { VisibilityView.of(visibilityState, sc, tree, it) }
+                    pickParts?.let { VisibilityView.of(visibilityState, sc, tree, it) }
                 }
             }
         }
@@ -596,9 +642,9 @@ fun FrameWindowScope.DesktopApp(
             derivedStateOf<BooleanArray?> { parts?.let { maskMemo.of(selection.value, it) } }
         }
     val highlight =
-        remember(parts, tree, dark) {
+        remember(pickParts, tree, dark) {
             derivedStateOf<CanvasHighlight?> {
-                parts?.let {
+                pickParts?.let {
                     val chosen = SelectionMachine.highlightRange(selection.value, tree, it)
                     val over =
                         selection.value.treeHover
@@ -1145,7 +1191,7 @@ fun FrameWindowScope.DesktopApp(
     val home: () -> Unit = {
         camera.value = ViewerCameraState.HOME
         // fits what is shown: at step 0 that is the model itself
-        fitReference = shownMesh?.mesh
+        fitReference = shownMesh?.mesh.takeIf { sectionCentre == null } ?: sectionCentre
     }
 
     val menuOs = remember { MenuOs.current() }
@@ -1178,6 +1224,8 @@ fun FrameWindowScope.DesktopApp(
             aiWindowWideEnough = aiWindowWideEnough,
             exportRunning = exportRunning,
             geometryShown = display?.mesh != null,
+            sectionMode = effectiveSection.mode,
+            sectionAvailable = sectionReason == null,
             hasPromptHistory = promptHistory.isNotEmpty(),
         )
     // Menu, shortcut and toolbar; hiding by a narrow window never resets aiVisible.
@@ -1196,9 +1244,20 @@ fun FrameWindowScope.DesktopApp(
     // a pointer move changes nothing that is compared, so it neither publishes nor recomposes.
     val softWrapNow = rememberUpdatedState(softWrap)
     val previewUnsavedNow = rememberUpdatedState(previewUnsaved)
+    val sectionStatusNow =
+        rememberUpdatedState(
+            McpSectionStatus(effectiveSection, sectionFrame, sectionRun.computing, sectionUncapped),
+        )
+    val sectionHolderNow = rememberUpdatedState(sectionHolder)
     LaunchedEffect(mcpPublisher) {
         snapshotFlow {
-            McpViewInput.of(selection.value, visibilityState, softWrapNow.value, previewUnsavedNow.value)
+            McpViewInput.of(
+                selection.value,
+                visibilityState,
+                softWrapNow.value,
+                previewUnsavedNow.value,
+                McpSectionView.of(sectionStatusNow.value),
+            )
         }.distinctUntilChanged().collect { mcpPublisher.onView(it) }
     }
     // The action tools of the MCP server reach the window through this port (ADR-0097); it is set while the window lives.
@@ -1244,6 +1303,8 @@ fun FrameWindowScope.DesktopApp(
                 selectionSet = { selection.value = it },
                 visibilityGet = { visibilityHolder.value },
                 visibilitySet = { visibilityHolder.value = it },
+                sectionGet = { sectionStatusNow.value },
+                sectionSet = { sectionHolderNow.value.value = it },
                 sceneNow = {
                     val p = partsNowState.value
                     val vs = sceneNowState.value
@@ -1340,6 +1401,22 @@ fun FrameWindowScope.DesktopApp(
             ViewAction.HIDE -> applyVisibility(target, VisibilityMachine::toggleHidden)
             ViewAction.ISOLATE -> applyVisibility(target, VisibilityMachine::isolate)
             ViewAction.SHOW_ALL -> visibilityState = VisibilityMachine.showAll(visibilityState)
+            ViewAction.SECTION_OFF, ViewAction.SECTION_X, ViewAction.SECTION_Y, ViewAction.SECTION_Z,
+            ViewAction.SECTION_BOX, ViewAction.SECTION_FLIP,
+            -> {
+                // judged again here, like Run Unsaved
+                if (stateOf(it, menuContext).enabled) {
+                    sectionState =
+                        when (it) {
+                            ViewAction.SECTION_X -> SectionMachine.apply(sectionState, SectionMode.X)
+                            ViewAction.SECTION_Y -> SectionMachine.apply(sectionState, SectionMode.Y)
+                            ViewAction.SECTION_Z -> SectionMachine.apply(sectionState, SectionMode.Z)
+                            ViewAction.SECTION_BOX -> SectionMachine.apply(sectionState, SectionMode.Box)
+                            ViewAction.SECTION_FLIP -> SectionMachine.flipped(sectionState)
+                            else -> SectionMachine.apply(sectionState, SectionMode.Off)
+                        }
+                }
+            }
             ViewAction.AI_PANEL -> toggleAiPanel()
             ViewAction.MCP_SERVER -> mcpDialogVisible = true
             ViewAction.SOFT_WRAP -> {
@@ -1614,6 +1691,14 @@ fun FrameWindowScope.DesktopApp(
                         explodeStep = effectiveStep,
                         explodeDisabledReason = explodeReason,
                         onExplodeStep = { explodeStep = it },
+                        section = effectiveSection,
+                        sectionDisabledReason = sectionReason,
+                        onSectionMode = { sectionState = SectionMachine.apply(sectionState, it) },
+                        onSectionPosition = {
+                            sectionState = SectionMachine.apply(sectionState, sectionState.mode, position = it)
+                        },
+                        onSectionBoxSize = { sectionState = SectionMachine.withBoxSize(sectionState, it) },
+                        onSectionFlip = { sectionState = SectionMachine.flipped(sectionState) },
                         onAi = toggleAiPanel,
                     )
 
@@ -1810,6 +1895,7 @@ fun FrameWindowScope.DesktopApp(
                                         picking,
                                         canvasVisibility,
                                         canvasFocus,
+                                        canvasSection,
                                         if (workspace is WorkspaceState.None) recent.entries else emptyList(),
                                         openFromRecent,
                                     )
@@ -1940,6 +2026,9 @@ fun FrameWindowScope.DesktopApp(
                                 barCounts,
                                 editorView.dirty,
                                 effectiveStep * EXPLODE_PERCENT_PER_STEP,
+                                sectionStatusText(effectiveSection, sectionRun.computing, sectionRun.failed),
+                                sectionWarningText(cut),
+                                uncappedDetail(sectionUncapped),
                             ),
                         previewLabel =
                             previewOriginLabel(
@@ -1997,6 +2086,12 @@ private fun Toolbar(
     explodeStep: Int,
     explodeDisabledReason: String?,
     onExplodeStep: (Int) -> Unit,
+    section: SectionState,
+    sectionDisabledReason: String?,
+    onSectionMode: (SectionMode) -> Unit,
+    onSectionPosition: (Double) -> Unit,
+    onSectionBoxSize: (Double) -> Unit,
+    onSectionFlip: () -> Unit,
     onAi: () -> Unit,
 ) {
     Row(
@@ -2022,6 +2117,14 @@ private fun Toolbar(
             if (explodeShown) {
                 ToolbarDivider()
                 ExplodeControls(explodeStep, explodeDisabledReason, onExplodeStep)
+                SectionControls(
+                    section,
+                    sectionDisabledReason,
+                    onSectionMode,
+                    onSectionPosition,
+                    onSectionBoxSize,
+                    onSectionFlip,
+                )
             }
         }
     }
@@ -2047,6 +2150,9 @@ private fun statusSegmentsFor(
     counts: VisibilityCounts,
     dirty: Boolean,
     explodedPercent: Int,
+    section: String,
+    sectionWarning: String,
+    sectionDetail: String,
 ): List<StatusSegment> {
     val ok = state as? DesktopState.Ok
     val runState =
@@ -2071,6 +2177,9 @@ private fun statusSegmentsFor(
         transparent = counts.transparent,
         dirty = dirty,
         explodedPercent = explodedPercent,
+        section = section,
+        sectionWarning = sectionWarning,
+        sectionDetail = sectionDetail,
     )
 }
 
@@ -2086,6 +2195,7 @@ private fun Canvas(
     picking: CanvasPicking?,
     visibility: State<CanvasVisibility?>,
     canvasFocus: FocusRequester,
+    section: State<CanvasSection?>,
     recent: List<RecentEntry>,
     onRecent: (RecentEntry) -> Unit,
 ) {
@@ -2165,6 +2275,7 @@ private fun Canvas(
                 picking,
                 visibility,
                 canvasFocus,
+                section,
             )
     }
 }

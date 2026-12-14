@@ -245,6 +245,17 @@ class CanvasVisibility(
     }
 }
 
+/**
+ * What [ShapeCanvas] needs to draw a section view (ADR-0155). [capFlags] has one entry per SOURCE mesh triangle: bit 0
+ * marks a cap (darkened and hatched), bits 1 to 3 mark its edges a-b, b-c and c-a as a cap boundary (drawn as a line).
+ * [centerOn] is the mesh the picture stays centred on, so cutting does not move it; `null` centres on the drawn mesh.
+ * Treated as read-only after construction; an entry missing for a triangle means "no marking".
+ */
+class CanvasSection(
+    val capFlags: ByteArray,
+    val centerOn: TriangleMesh? = null,
+)
+
 /** The modifier keys held when a click was pressed (ADR-0092); the host decides what they mean. */
 data class PickModifiers(
     val meta: Boolean = false,
@@ -338,6 +349,34 @@ fun ShapeCanvas(
     focusRequester,
 )
 
+/**
+ * [ShapeCanvas] with a section view on top (ADR-0155). [section] is read in the draw phase only, like [visibility];
+ * while its value is `null` the picture is drawn exactly as by the overload without it.
+ */
+@Composable
+fun ShapeCanvas(
+    coloredMesh: ColoredMesh,
+    modifier: Modifier,
+    state: MutableState<ViewerCameraState>,
+    fitReference: TriangleMesh?,
+    highlight: State<CanvasHighlight?>,
+    picking: CanvasPicking?,
+    visibility: State<CanvasVisibility?>?,
+    focusRequester: FocusRequester?,
+    section: State<CanvasSection?>?,
+) = ShapeCanvasInternal(
+    coloredMesh.mesh,
+    coloredMesh,
+    modifier,
+    state,
+    fitReference,
+    highlight,
+    picking,
+    visibility,
+    focusRequester,
+    section,
+)
+
 private fun androidx.compose.ui.input.pointer.PointerButtons.anyPressed(): Boolean =
     isPrimaryPressed || isSecondaryPressed || isTertiaryPressed
 
@@ -386,6 +425,7 @@ private class FrameHolder {
         highlight: CanvasHighlight?,
         selectFactor: Double,
         visibility: CanvasVisibility?,
+        capFlags: ByteArray?,
     ) {
         val now = System.nanoTime()
         val changed = lastCamera != null && lastCamera != camera
@@ -403,7 +443,18 @@ private class FrameHolder {
                 .coerceAtLeast(1)
         val factor = RenderQualityPolicy.scale(interactive, halfResolution, width, height)
         val started = System.nanoTime()
-        image.render(scope, triangles, width, height, factor, samples, highlight, selectFactor, visibility)
+        image.render(
+            scope,
+            triangles,
+            width,
+            height,
+            factor,
+            samples,
+            highlight,
+            selectFactor,
+            visibility,
+            capFlags,
+        )
         if (interactive) {
             val nanos = System.nanoTime() - started
             halfResolution = RenderQualityPolicy.nextHalfResolution(halfResolution, nanos)
@@ -464,6 +515,7 @@ private fun ShapeCanvasInternal(
     picking: CanvasPicking?,
     visibility: State<CanvasVisibility?>?,
     externalFocus: FocusRequester? = null,
+    section: State<CanvasSection?>? = null,
 ) {
     val frameHolder = remember { FrameHolder() }
     DisposableEffect(frameHolder) { onDispose { frameHolder.close() } }
@@ -682,6 +734,7 @@ private fun ShapeCanvasInternal(
             // the auto-fit scale into this frame's actual scale.
             val panXPixels = cameraState.panX * size.width.toDouble() * cameraState.zoom
             val panYPixels = cameraState.panY * size.height.toDouble() * cameraState.zoom
+            val sectionNow = section?.value
             val framed =
                 if (coloredMesh != null) {
                     MeshProjection.projectFramed(
@@ -692,6 +745,7 @@ private fun ShapeCanvasInternal(
                         scale = fitScale * cameraState.zoom,
                         panX = panXPixels,
                         panY = panYPixels,
+                        centerOn = sectionNow?.centerOn,
                     )
                 } else {
                     MeshProjection.projectFramed(
@@ -728,7 +782,15 @@ private fun ShapeCanvasInternal(
             // Visibility is decided per pixel by the depth-buffer rasterizer (ADR-0105); the result is blitted as one
             // image. Reading settleTick here (draw phase only) makes the settle timer redraw at rest quality.
             settleTick.intValue
-            frameHolder.draw(this, triangles, cameraState, highlightNow, selectFactor, visibilityNow)
+            frameHolder.draw(
+                this,
+                triangles,
+                cameraState,
+                highlightNow,
+                selectFactor,
+                visibilityNow,
+                sectionNow?.capFlags,
+            )
             if (outline is OutlineResult.Segments && highlightNow != null) {
                 val lines = outline.points.copyOf(outline.count * 4)
                 val halo = highlightNow.haloRgb

@@ -13,11 +13,13 @@ import dev.kstep.desktop.mcp.McpEditorCapture
 import dev.kstep.desktop.mcp.McpRunGate
 import dev.kstep.desktop.mcp.McpRunMode
 import dev.kstep.desktop.mcp.McpRunOutcome
+import dev.kstep.desktop.mcp.McpSectionStatus
 import dev.kstep.desktop.mcp.McpShowTarget
 import dev.kstep.desktop.menu.MenuContext
 import dev.kstep.desktop.menu.ViewAction
 import dev.kstep.desktop.menu.stateOf
 import dev.kstep.desktop.model.PartTable
+import dev.kstep.desktop.pick.SectionState
 import dev.kstep.desktop.pick.SelectionState
 import dev.kstep.desktop.pick.ShowInScriptInput
 import dev.kstep.desktop.pick.VisibilityState
@@ -46,6 +48,10 @@ internal class DesktopMcpActionPort(
     private val notice: (AgentNoticeKind) -> Unit,
     private val sandboxed: () -> Boolean = { true },
     private val autoPreview: () -> Boolean = { false },
+    private val sectionGet: () -> McpSectionStatus = {
+        McpSectionStatus(SectionState.OFF, null, false, emptyList())
+    },
+    private val sectionSet: (SectionState) -> Unit = {},
 ) : McpActionPort {
     private fun isScript(): Boolean = menuContext().editorIsScript && !knowledgeOpen()
 
@@ -111,6 +117,10 @@ internal class DesktopMcpActionPort(
     override fun visibility(): VisibilityState = visibilityGet()
 
     override fun setVisibility(next: VisibilityState) = visibilitySet(next)
+
+    override fun section(): McpSectionStatus = sectionGet()
+
+    override fun setSection(next: SectionState) = sectionSet(next)
 
     override fun showInScriptTarget(part: String): McpShowTarget {
         val view = session.view.value

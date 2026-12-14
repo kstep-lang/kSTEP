@@ -150,7 +150,9 @@ class PickIndex(
         seeThrough =
             BooleanArray(parts.size) { i ->
                 val p = parts[i]
-                (p.firstTriangle until p.firstTriangle + p.triangleCount).all { mesh.colorAt(it).a < 1.0 }
+                // a part without triangles (cut away, ADR-0155) is not see-through
+                p.triangleCount > 0 &&
+                    (p.firstTriangle until p.firstTriangle + p.triangleCount).all { mesh.colorAt(it).a < 1.0 }
             }
         anySeeThrough = seeThrough.any { it }
     }

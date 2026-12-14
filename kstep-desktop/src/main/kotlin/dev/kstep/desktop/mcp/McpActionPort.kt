@@ -2,6 +2,7 @@ package dev.kstep.desktop.mcp
 
 import dev.kstep.desktop.model.PartTable
 import dev.kstep.desktop.pick.AssemblyTree
+import dev.kstep.desktop.pick.SectionState
 import dev.kstep.desktop.pick.SelectionState
 import dev.kstep.desktop.pick.VisibilityScene
 import dev.kstep.desktop.pick.VisibilityState
@@ -66,7 +67,8 @@ sealed interface McpShowTarget {
 /**
  * What the MCP action tools may ask of the application (ADR-0097). Every method except [awaitRun] runs on the UI thread.
  * There is deliberately nothing to write a file, to leave the app or to touch the system clipboard: an agent can only
- * change the editor text of the open buffer, start a run the user could start, and change selection and visibility.
+ * change the editor text of the open buffer, start a run the user could start, and change selection, visibility and the
+ * section view.
  * A test checks the method names.
  */
 interface McpActionPort {
@@ -106,6 +108,11 @@ interface McpActionPort {
     fun visibility(): VisibilityState
 
     fun setVisibility(next: VisibilityState)
+
+    fun section(): McpSectionStatus
+
+    /** Changes the section view only; model, script and export are untouched (ADR-0155). */
+    fun setSection(next: SectionState)
 
     fun showInScriptTarget(part: String): McpShowTarget
 

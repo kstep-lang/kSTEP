@@ -33,8 +33,8 @@ class MenuIconsTest :
 
         "every Edit and View action has its own icon" {
             val ids = EditAction.entries.map { iconOf(it) } + ViewAction.entries.map { iconOf(it) }
-            ids.size shouldBe 23
-            ids.toSet().size shouldBe 23
+            ids.size shouldBe 29
+            ids.toSet().size shouldBe 29
         }
 
         "no icon is orphaned: actions, the two extra entries and the toolbar cover all icons" {
@@ -43,7 +43,8 @@ class MenuIconsTest :
                     ViewAction.entries.map { iconOf(it) } + HelpAction.entries.map { iconOf(it) } +
                     AiAction.entries.map { iconOf(it) } +
                     MenuIcons.OPEN_RECENT_SUBMENU + MenuIcons.CLEAR_RECENT_ITEM +
-                    ToolbarButtonId.entries.map { it.icon } + MenuIcons.EXPLODE_CONTROL
+                    ToolbarButtonId.entries.map { it.icon } + MenuIcons.EXPLODE_CONTROL +
+                    MenuIcons.SECTION_CONTROL
             used.toSet() shouldBe MenuIconId.entries.toSet()
         }
 

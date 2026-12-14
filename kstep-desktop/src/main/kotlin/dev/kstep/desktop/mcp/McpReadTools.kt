@@ -145,7 +145,8 @@ internal object McpReadTools {
                 description =
                     "Reads how the preview is set: how many parts are hidden or transparent, the opacity of " +
                         "transparent parts, and the settings soft wrap and run unsaved. Isolate is not a state of " +
-                        "its own: it makes the other parts transparent. Read only.",
+                        "its own: it makes the other parts transparent. section is the section view (display only, " +
+                        "percent of the box of the whole model). Read only.",
                 args = McpArgSpec(),
             ) { _, s, _ -> view(s) },
             McpToolDef(
@@ -503,6 +504,7 @@ internal object McpReadTools {
             put("hiddenCount", hidden)
             put("transparentCount", transparent)
             put("opacityPercent", s.visibility.alphaStep * OPACITY_STEP_PERCENT)
+            put("section", s.section.json())
             put("previewOrigin", originName(s.previewOrigin))
             put(
                 "settings",

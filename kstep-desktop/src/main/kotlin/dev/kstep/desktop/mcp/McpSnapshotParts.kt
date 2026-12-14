@@ -43,6 +43,7 @@ data class McpViewInput(
     val selection: SelectionState?,
     val visibility: VisibilityState,
     val settings: McpViewSettings,
+    val section: McpSectionView = McpSectionView.EMPTY,
 ) {
     companion object {
         val EMPTY = McpViewInput(null, VisibilityState(), McpViewSettings())
@@ -53,6 +54,7 @@ data class McpViewInput(
             visibility: VisibilityState,
             softWrap: Boolean,
             previewUnsaved: Boolean,
+            section: McpSectionView = McpSectionView.EMPTY,
         ): McpViewInput =
             McpViewInput(
                 selection =
@@ -63,6 +65,7 @@ data class McpViewInput(
                     },
                 visibility = visibility,
                 settings = McpViewSettings(softWrap, previewUnsaved),
+                section = section,
             )
     }
 }

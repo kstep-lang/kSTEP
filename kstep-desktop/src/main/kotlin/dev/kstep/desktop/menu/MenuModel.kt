@@ -1,5 +1,6 @@
 package dev.kstep.desktop.menu
 
+import dev.kstep.desktop.pick.SectionMode
 import dev.kstep.desktop.recent.RecentEntry
 import dev.kstep.desktop.recent.RecentList
 import dev.kstep.desktop.recent.RecentMessages
@@ -132,6 +133,16 @@ enum class ViewAction(
     ISOLATE("Isolate", KeyHint('I', false)),
     SHOW_ALL("Show All", KeyHint('V', true)),
 
+    /** The section view (ADR-0155): one check item per mode, no key. */
+    SECTION_OFF("Section Off", null),
+    SECTION_X("Cut X", null),
+    SECTION_Y("Cut Y", null),
+    SECTION_Z("Cut Z", null),
+    SECTION_BOX("Section Box", null),
+
+    /** Keeps the other side of the cutting plane. */
+    SECTION_FLIP("Flip Section Side", null),
+
     /** A check item: the panel on the right. It needs a window of at least [AI_MIN_WINDOW_DP]. */
     AI_PANEL("AI Panel", null),
 
@@ -199,6 +210,12 @@ fun shortcutOf(
         ViewAction.HIDE,
         ViewAction.ISOLATE,
         ViewAction.SHOW_ALL,
+        ViewAction.SECTION_OFF,
+        ViewAction.SECTION_X,
+        ViewAction.SECTION_Y,
+        ViewAction.SECTION_Z,
+        ViewAction.SECTION_BOX,
+        ViewAction.SECTION_FLIP,
         ViewAction.SOFT_WRAP,
         ViewAction.PREVIEW_UNSAVED,
         -> null
@@ -276,6 +293,10 @@ data class MenuContext(
     val geometryShown: Boolean = false,
     /** The AI prompt history holds at least one entry. */
     val hasPromptHistory: Boolean = false,
+    /** The mode of the section view (ADR-0155). */
+    val sectionMode: SectionMode = SectionMode.Off,
+    /** There is geometry with a finite size, so it can be cut. */
+    val sectionAvailable: Boolean = false,
 )
 
 object MenuReasons {
@@ -303,6 +324,9 @@ object MenuReasons {
     const val NO_PART_LIST = "No part list for this preview"
     const val SINGLE_PART = "Needs an assembly with at least two parts"
     const val NO_SPREAD = "All parts share one centre"
+    const val NO_GEOMETRY_SHOWN = "No geometry shown"
+    const val SECTION_OFF_FIRST = "Choose a cutting plane first"
+    const val SECTION_BOX_HAS_NO_SIDE = "A section box keeps its inside"
     const val AI_NEEDS_WIDTH = "Widen the window to at least $AI_MIN_WINDOW_DP pixels"
     const val EXPORT_RUNNING = "An export is running"
     const val NO_GEOMETRY = "No geometry to show"
@@ -337,6 +361,11 @@ fun checkedOf(
         ViewAction.AI_PANEL -> ctx.aiPanelShown
         ViewAction.SOFT_WRAP -> ctx.softWrap
         ViewAction.PREVIEW_UNSAVED -> ctx.previewUnsaved
+        ViewAction.SECTION_OFF -> ctx.sectionMode == SectionMode.Off
+        ViewAction.SECTION_X -> ctx.sectionMode == SectionMode.X
+        ViewAction.SECTION_Y -> ctx.sectionMode == SectionMode.Y
+        ViewAction.SECTION_Z -> ctx.sectionMode == SectionMode.Z
+        ViewAction.SECTION_BOX -> ctx.sectionMode == SectionMode.Box
         else -> null
     }
 
@@ -425,6 +454,16 @@ fun stateOf(
         ViewAction.SHOW_ALL ->
             visibilityBlocker(ctx)
                 ?: if (ctx.nothingChanged) disabled(MenuReasons.NOTHING_CHANGED) else ENABLED
+        ViewAction.SECTION_OFF, ViewAction.SECTION_X, ViewAction.SECTION_Y, ViewAction.SECTION_Z,
+        ViewAction.SECTION_BOX,
+        -> if (ctx.sectionAvailable) ENABLED else disabled(MenuReasons.NO_GEOMETRY_SHOWN)
+        ViewAction.SECTION_FLIP ->
+            when {
+                !ctx.sectionAvailable -> disabled(MenuReasons.NO_GEOMETRY_SHOWN)
+                ctx.sectionMode == SectionMode.Off -> disabled(MenuReasons.SECTION_OFF_FIRST)
+                ctx.sectionMode == SectionMode.Box -> disabled(MenuReasons.SECTION_BOX_HAS_NO_SIDE)
+                else -> ENABLED
+            }
         ViewAction.AI_PANEL ->
             when {
                 ctx.knowledgeOpen -> disabled(MenuReasons.KNOWLEDGE_UNAVAILABLE)
@@ -579,6 +618,13 @@ fun viewMenu(): List<MenuEntry> =
         MenuEntry.ViewItem(ViewAction.HIDE),
         MenuEntry.ViewItem(ViewAction.ISOLATE),
         MenuEntry.ViewItem(ViewAction.SHOW_ALL),
+        MenuEntry.Separator,
+        MenuEntry.ViewItem(ViewAction.SECTION_OFF),
+        MenuEntry.ViewItem(ViewAction.SECTION_X),
+        MenuEntry.ViewItem(ViewAction.SECTION_Y),
+        MenuEntry.ViewItem(ViewAction.SECTION_Z),
+        MenuEntry.ViewItem(ViewAction.SECTION_BOX),
+        MenuEntry.ViewItem(ViewAction.SECTION_FLIP),
         MenuEntry.Separator,
         MenuEntry.ViewItem(ViewAction.SOFT_WRAP),
         MenuEntry.ViewItem(ViewAction.PREVIEW_UNSAVED),

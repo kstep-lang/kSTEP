@@ -1,5 +1,6 @@
 package dev.kstep.desktop.menu
 
+import dev.kstep.desktop.pick.SectionMode
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 
@@ -45,6 +46,13 @@ class EditViewMenuTest :
                     MenuEntry.ViewItem(ViewAction.HIDE),
                     MenuEntry.ViewItem(ViewAction.ISOLATE),
                     MenuEntry.ViewItem(ViewAction.SHOW_ALL),
+                    MenuEntry.Separator,
+                    MenuEntry.ViewItem(ViewAction.SECTION_OFF),
+                    MenuEntry.ViewItem(ViewAction.SECTION_X),
+                    MenuEntry.ViewItem(ViewAction.SECTION_Y),
+                    MenuEntry.ViewItem(ViewAction.SECTION_Z),
+                    MenuEntry.ViewItem(ViewAction.SECTION_BOX),
+                    MenuEntry.ViewItem(ViewAction.SECTION_FLIP),
                     MenuEntry.Separator,
                     MenuEntry.ViewItem(ViewAction.SOFT_WRAP),
                     MenuEntry.ViewItem(ViewAction.PREVIEW_UNSAVED),
@@ -96,16 +104,42 @@ class EditViewMenuTest :
             }
         }
 
-        "the check mark belongs to AI Panel, Soft Wrap and Preview Unsaved Changes only" {
+        "the check mark belongs to AI Panel, Soft Wrap, Preview Unsaved Changes and the section modes only" {
+            val modes =
+                listOf(
+                    ViewAction.SECTION_OFF,
+                    ViewAction.SECTION_X,
+                    ViewAction.SECTION_Y,
+                    ViewAction.SECTION_Z,
+                    ViewAction.SECTION_BOX,
+                )
             for (a in ViewAction.entries) {
                 val checkable =
                     a == ViewAction.AI_PANEL || a == ViewAction.SOFT_WRAP || a == ViewAction.PREVIEW_UNSAVED
-                checkedOf(a, open) shouldBe (if (checkable) false else null)
+                if (a !in modes) checkedOf(a, open) shouldBe (if (checkable) false else null)
+            }
+            // exactly the chosen mode is checked
+            for (mode in SectionMode.entries) {
+                modes.map { checkedOf(it, open.copy(sectionMode = mode)) } shouldBe
+                    SectionMode.entries.map { it == mode }
             }
             checkedOf(ViewAction.AI_PANEL, open.copy(aiPanelShown = true)) shouldBe true
             checkedOf(ViewAction.SOFT_WRAP, open.copy(softWrap = true)) shouldBe true
             checkedOf(ViewAction.PREVIEW_UNSAVED, open.copy(previewUnsaved = true)) shouldBe true
             ViewAction.AI_PANEL.menuText(MenuOs.MAC) shouldBe "AI Panel"
+        }
+
+        "the section entries need geometry, Flip also a cutting plane" {
+            for (a in ViewAction.entries.filter { it.name.startsWith("SECTION_") }) {
+                stateOf(a, open) shouldBe ActionState(false, "No geometry shown")
+            }
+            val shown = open.copy(sectionAvailable = true)
+            stateOf(ViewAction.SECTION_X, shown) shouldBe ActionState(true, null)
+            stateOf(ViewAction.SECTION_FLIP, shown) shouldBe
+                ActionState(false, MenuReasons.SECTION_OFF_FIRST)
+            stateOf(ViewAction.SECTION_FLIP, shown.copy(sectionMode = SectionMode.Box)) shouldBe
+                ActionState(false, MenuReasons.SECTION_BOX_HAS_NO_SIDE)
+            stateOf(ViewAction.SECTION_FLIP, shown.copy(sectionMode = SectionMode.Y)) shouldBe ActionState(true, null)
         }
 
         "the AI panel needs a window of at least 900 dp" {

@@ -205,4 +205,29 @@ class ColoredMesh internal constructor(
         }
         return ColoredMesh(TriangleMesh(coordinates, mesh.vertexNormals), palette, triangleColorIndex)
     }
+
+    /**
+     * A new triangle set that keeps the colours of this mesh: triangle `i` of the result takes the colour of triangle
+     * [sourceTriangle]`[i]` of this mesh. The palette is unchanged and this mesh is not touched. Meant for derived
+     * pictures whose triangle count differs, such as the desktop's section view (ADR-0155).
+     *
+     * @throws IllegalArgumentException if [coordinates] does not have nine values per entry of [sourceTriangle], if
+     *   [vertexNormals] is given with a different size, or if an entry is not a triangle of this mesh.
+     */
+    fun derived(
+        coordinates: DoubleArray,
+        vertexNormals: DoubleArray?,
+        sourceTriangle: IntArray,
+    ): ColoredMesh {
+        require(coordinates.size.toLong() == sourceTriangle.size * 9L) {
+            "coordinates.size must be ${sourceTriangle.size * 9L}, got ${coordinates.size}"
+        }
+        val colours =
+            IntArray(sourceTriangle.size) { i ->
+                val source = sourceTriangle[i]
+                require(source in 0 until mesh.triangleCount) { "sourceTriangle[$i] is out of range: $source" }
+                triangleColorIndex[source]
+            }
+        return ColoredMesh(TriangleMesh(coordinates, vertexNormals), palette, colours)
+    }
 }

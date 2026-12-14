@@ -28,6 +28,12 @@ class RasterBatch(
     /** Source index per triangle (diagnostics and the picking consistency test), `-1` if unknown. */
     internal var id = IntArray(capacity)
 
+    /** Marking bits per triangle (see [add]); 0 draws the triangle without any marking. */
+    internal var pattern = ByteArray(capacity)
+
+    /** Colour of the edge lines of a marked triangle (opaque RGB, the alpha byte is ignored). */
+    internal var lineArgb = IntArray(capacity)
+
     fun clear() {
         count = 0
     }
@@ -35,6 +41,10 @@ class RasterBatch(
     /**
      * Appends one triangle. `rawA/B/C` are eye depths (`ProjectedTriangle.az/bz/cz`). Triangles with a non-finite
      * coordinate or depth are silently skipped: nothing may throw in a draw phase.
+     *
+     * [pattern] marks a triangle without relying on colour (the section caps, ADR-0155): [PATTERN_HATCH] draws diagonal
+     * stripes, [PATTERN_EDGE_AB], [PATTERN_EDGE_BC] and [PATTERN_EDGE_CA] draw a line in [lineArgb] along that edge.
+     * The sizes come from [DepthRasterizer.render]; 0 (the default) changes nothing.
      */
     fun add(
         ax: Float,
@@ -51,6 +61,8 @@ class RasterBatch(
         argbC: Int,
         translucent: Boolean,
         id: Int = -1,
+        pattern: Int = 0,
+        lineArgb: Int = 0,
     ) {
         if (!(ax.isFinite() && ay.isFinite() && bx.isFinite())) return
         if (!(by.isFinite() && cx.isFinite() && cy.isFinite())) return
@@ -72,6 +84,8 @@ class RasterBatch(
         argb[q + 2] = argbC
         this.translucent[count] = translucent
         this.id[count] = id
+        this.pattern[count] = pattern.toByte()
+        this.lineArgb[count] = lineArgb
         count++
     }
 
@@ -96,10 +110,24 @@ class RasterBatch(
         argb = argb.copyOf(capacity * 3)
         translucent = translucent.copyOf(capacity)
         id = id.copyOf(capacity)
+        pattern = pattern.copyOf(capacity)
+        lineArgb = lineArgb.copyOf(capacity)
     }
 
-    private companion object {
-        const val DEFAULT_CAPACITY = 1024
-        const val FLAT_DEPTH = 0.5f
+    companion object {
+        /** Diagonal stripes over the triangle. */
+        const val PATTERN_HATCH = 1
+
+        /** A line along the edge from corner a to corner b. */
+        const val PATTERN_EDGE_AB = 2
+
+        /** A line along the edge from corner b to corner c. */
+        const val PATTERN_EDGE_BC = 4
+
+        /** A line along the edge from corner c to corner a. */
+        const val PATTERN_EDGE_CA = 8
+
+        private const val DEFAULT_CAPACITY = 1024
+        private const val FLAT_DEPTH = 0.5f
     }
 }

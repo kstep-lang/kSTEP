@@ -167,6 +167,23 @@ object VisibilityMachine {
         )
     }
 
+    /** All of [parts] Transparent, hidden ones included; indices outside the scene are skipped (ADR-0155). */
+    fun setTransparentParts(
+        s: VisibilityState,
+        scene: VisibilityScene,
+        parts: IntArray,
+    ): VisibilityState = setEach(s, scene, parts.size, { parts[it] }, Visibility.Transparent)
+
+    /** The Transparent ones of [parts] become Visible; hidden parts stay hidden (ADR-0155). */
+    fun makeOpaqueParts(
+        s: VisibilityState,
+        scene: VisibilityScene,
+        parts: IntArray,
+    ): VisibilityState {
+        val transparent = parts.filter { it in 0 until scene.size && effective(s, scene, it) == Visibility.Transparent }
+        return setEach(s, scene, transparent.size, { transparent[it] }, Visibility.Visible)
+    }
+
     /** Whether any part of [scene] is hidden or transparent, i.e. whether "Show All" would change anything. */
     fun anyNotVisible(
         s: VisibilityState,
@@ -231,7 +248,16 @@ object VisibilityMachine {
                 VisibilityState.MIN_STEP,
                 VisibilityState.MAX_STEP,
             )
-        return if (step == s.alphaStep) s else s.copy(alphaStep = step)
+        return withAlphaStep(s, step)
+    }
+
+    /** [withAlpha] in whole steps of 5 %, clamped to the range of the slider. */
+    fun withAlphaStep(
+        s: VisibilityState,
+        step: Int,
+    ): VisibilityState {
+        val clamped = step.coerceIn(VisibilityState.MIN_STEP, VisibilityState.MAX_STEP)
+        return if (clamped == s.alphaStep) s else s.copy(alphaStep = clamped)
     }
 
     /**

@@ -248,6 +248,36 @@ object MeshProjection {
         ).coerceIn(0.0, 1.0)
     }
 
+    /** The middle of the front-facing silhouette of [mesh], the same rule as in [projectInternal]; `null` when empty. */
+    private fun silhouetteCentre(
+        mesh: TriangleMesh,
+        basis: ScreenBasis,
+    ): Pair<Double, Double>? {
+        var minX = Double.POSITIVE_INFINITY
+        var maxX = Double.NEGATIVE_INFINITY
+        var minY = Double.POSITIVE_INFINITY
+        var maxY = Double.NEGATIVE_INFINITY
+        val c = mesh.coordinates
+        var i = 0
+        while (i < c.size) {
+            val v0 = Vec3(c[i], c[i + 1], c[i + 2])
+            val v1 = Vec3(c[i + 3], c[i + 4], c[i + 5])
+            val v2 = Vec3(c[i + 6], c[i + 7], c[i + 8])
+            i += 9
+            val normal = (v1 - v0) cross (v2 - v0)
+            if (normal.length() <= DEGENERATE_LENGTH || (normal dot basis.view) >= 0.0) continue
+            for (v in arrayOf(v0, v1, v2)) {
+                val x = v dot basis.right
+                val y = -(v dot basis.trueUp)
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+            }
+        }
+        return if (minX <= maxX && minY <= maxY) (minX + maxX) / 2.0 to (minY + maxY) / 2.0 else null
+    }
+
     private fun projectInternal(
         mesh: TriangleMesh,
         canvasWidth: Double,
@@ -256,6 +286,7 @@ object MeshProjection {
         requestedScale: Double?,
         panX: Double,
         panY: Double,
+        centerOn: TriangleMesh? = null,
         colorAt: (Int) -> MeshColor,
     ): ProjectionResult {
         require(canvasWidth > 0.0 && canvasHeight > 0.0) {
@@ -390,8 +421,9 @@ object MeshProjection {
         // regardless of whether the caller passed an explicit scale or left it to auto-fit -- a
         // caller-supplied zoom scale changes how large the silhouette appears, not where its own
         // center sits on screen.
-        val centerX = (minX + maxX) / 2.0
-        val centerY = (minY + maxY) / 2.0
+        val reference = centerOn?.let { silhouetteCentre(it, basis) }
+        val centerX = reference?.first ?: ((minX + maxX) / 2.0)
+        val centerY = reference?.second ?: ((minY + maxY) / 2.0)
         val halfW = canvasWidth / 2.0
         val halfH = canvasHeight / 2.0
         // originX/originY fold panX/panY into the canvas-center origin BEFORE scaling is applied
@@ -533,7 +565,7 @@ object MeshProjection {
             scale,
             panX,
             panY,
-            coloredMesh::colorAt,
+            colorAt = coloredMesh::colorAt,
         ).triangles
     }
 
@@ -559,7 +591,11 @@ object MeshProjection {
         return FramedProjection(r.triangles, r.frame)
     }
 
-    /** [ColoredMesh] overload of [projectFramed]. */
+    /**
+     * [ColoredMesh] overload of [projectFramed]. With [centerOn] the picture is centred on the silhouette of that mesh
+     * instead of the drawn one, so that drawing a part of a model (the section view, ADR-0155) does not move it; `null`
+     * keeps the centring on [coloredMesh] exactly as before.
+     */
     fun projectFramed(
         coloredMesh: ColoredMesh,
         canvasWidth: Double,
@@ -568,6 +604,7 @@ object MeshProjection {
         scale: Double? = null,
         panX: Double = 0.0,
         panY: Double = 0.0,
+        centerOn: TriangleMesh? = null,
     ): FramedProjection {
         require(scale == null || (scale.isFinite() && scale > 0.0)) {
             "scale must be null (auto-fit) or a finite, positive value, got $scale"
@@ -582,6 +619,7 @@ object MeshProjection {
                 scale,
                 panX,
                 panY,
+                centerOn,
                 coloredMesh::colorAt,
             )
         return FramedProjection(r.triangles, r.frame)

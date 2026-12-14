@@ -26,7 +26,7 @@ class McpActionToolsHttpTest :
             extra = listOf(V),
         )
 
-        "tools/list shows the six action tools with a prefix text, and the read tools without it" {
+        "tools/list shows the seven action tools with a prefix text, and the read tools without it" {
             withDir { dir ->
                 val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "http-ui").apply { isDaemon = true } }
                 val host = FakeHost(snap())
@@ -53,7 +53,7 @@ class McpActionToolsHttpTest :
                             .getValue("tools")
                             .jsonArray
                             .map { it.jsonObject }
-                    tools.size shouldBe 18
+                    tools.size shouldBe 19
                     for (t in tools) {
                         val name = t.getValue("name").jsonPrimitive.content
                         val schema = t.getValue("inputSchema").jsonObject
@@ -68,6 +68,7 @@ class McpActionToolsHttpTest :
                                     "kstep_desktop_run",
                                     "kstep_desktop_select",
                                     "kstep_desktop_set_visibility",
+                                    "kstep_desktop_set_section",
                                     "kstep_desktop_show_in_script",
                                     "kstep_desktop_save",
                                     "kstep_desktop_list_recent",

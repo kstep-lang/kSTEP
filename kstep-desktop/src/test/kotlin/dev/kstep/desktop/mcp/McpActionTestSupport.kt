@@ -1,5 +1,6 @@
 package dev.kstep.desktop.mcp
 
+import dev.kstep.desktop.pick.SectionState
 import dev.kstep.desktop.pick.SelectionState
 import dev.kstep.desktop.pick.VisibilityScene
 import dev.kstep.desktop.pick.VisibilityState
@@ -99,6 +100,16 @@ class FakePort(
     override fun setVisibility(next: VisibilityState) {
         log += "setVisibility"
         visibilityState = next
+    }
+
+    var section: McpSectionStatus = McpSectionStatus(SectionState.OFF, null, false, emptyList())
+    var sectionSets = 0
+
+    override fun section(): McpSectionStatus = section
+
+    override fun setSection(next: SectionState) {
+        sectionSets++
+        section = McpSectionStatus(next, section.frame, section.computing, section.uncapped)
     }
 
     override fun showInScriptTarget(part: String): McpShowTarget {

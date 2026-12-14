@@ -241,6 +241,7 @@ private fun RunStatusText(
         val fitted = StatusSegments.fit(segments, StatusSegments.maxChars(maxWidth.value))
         fitProbe?.invoke(fitted)
         var cut by remember { mutableStateOf(false) }
+        val long = if (fitted.detail.isEmpty()) fitted.full else fitted.full + "\n" + fitted.detail
         val text: @Composable () -> Unit = {
             Text(
                 fitted.shown,
@@ -249,15 +250,15 @@ private fun RunStatusText(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 onTextLayout = { cut = it.hasVisualOverflow },
-                modifier = Modifier.semantics { contentDescription = fitted.full },
+                modifier = Modifier.semantics { contentDescription = long },
             )
         }
-        if (fitted.droppedCount > 0 || cut) {
+        if (fitted.droppedCount > 0 || cut || fitted.detail.isNotEmpty()) {
             TooltipArea(
                 tooltip = {
                     Box(Modifier.background(Color.Black.copy(alpha = 0.8f)).padding(6.dp)) {
                         Text(
-                            fitted.full,
+                            long,
                             color = Color.White,
                             fontSize = 12.sp,
                         )

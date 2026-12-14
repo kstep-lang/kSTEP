@@ -10,6 +10,8 @@ data class StatusSegment(
     val text: String,
     val priority: SegmentPriority,
     val dropRank: Int = 0,
+    /** More than the line shows, for the tooltip and assistive technology; empty when there is nothing more. */
+    val detail: String = "",
 )
 
 /** [shown] is what fits, [full] is everything (tooltip and accessibility text), [droppedCount] the segments left out. */
@@ -17,12 +19,13 @@ data class FittedStatus(
     val shown: String,
     val full: String,
     val droppedCount: Int,
+    val detail: String = "",
 )
 
 /**
  * The pure rules of the run status (ADR-0094). The line is made of whole segments; when it is too narrow the least
- * important segments are left out, never cut in the middle. The state, "hidden", "Exploded view" and "unsaved changes"
- * are essential and never left out. No Compose here.
+ * important segments are left out, never cut in the middle. The state, "hidden", "Exploded view", the section and
+ * "unsaved changes" are essential and never left out. No Compose here.
  */
 object StatusSegments {
     /** A conservative width of one character at 12 sp: better one segment too early than a cut one. */
@@ -42,6 +45,9 @@ object StatusSegments {
         transparent: Int,
         dirty: Boolean,
         explodedPercent: Int = 0,
+        section: String = "",
+        sectionWarning: String = "",
+        sectionDetail: String = "",
     ): List<StatusSegment> {
         val all =
             listOf(
@@ -64,6 +70,9 @@ object StatusSegments {
                     if (explodedPercent > 0) "Exploded view $explodedPercent %" else "",
                     SegmentPriority.ESSENTIAL,
                 ),
+                // essential: a cut picture must never look like the whole model (ADR-0155)
+                StatusSegment(section, SegmentPriority.ESSENTIAL),
+                StatusSegment(sectionWarning, SegmentPriority.HIGH, detail = sectionDetail),
                 StatusSegment(if (dirty) "unsaved changes" else "", SegmentPriority.ESSENTIAL),
             )
         return all.filter { it.text.isNotBlank() }
@@ -96,7 +105,8 @@ object StatusSegments {
             dropped++
             shown = segments.filterIndexed { i, _ -> kept[i] }.joinToString(StatusLineText.SEPARATOR) { it.text }
         }
-        return FittedStatus(shown, full, dropped)
+        val detail = segments.filter { it.detail.isNotEmpty() }.joinToString(StatusLineText.SEPARATOR) { it.detail }
+        return FittedStatus(shown, full, dropped, detail)
     }
 
     fun maxChars(widthDp: Float): Int = (widthDp / CHAR_DP).toInt()

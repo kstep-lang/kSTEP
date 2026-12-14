@@ -410,6 +410,8 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   `styleInstance(...)` (curve style); open: translucent wireframe colours, placing sketches in the 3D preview and in DXF/SVG.
   **(Welle M12, done, unreleased)** exploded view in kSTEP Desktop, flat, from the assembly centre -- see ADR-0152; open:
   hierarchical explosion, a direction per part, trace lines, a keyboard shortcut.
+  **(Welle M13, done, unreleased)** section view in kSTEP Desktop and MCP control of section and transparency -- see
+  ADR-0155; open: a free cutting plane, keyboard shortcuts, caps for open meshes, a check of the look on screen.
   Still open across the geometry layer: multi-platform distribution of the
   native bridges, viewer and CLI beyond Linux x86-64 and macOS arm64 (Windows
   and Intel Macs are not supported).

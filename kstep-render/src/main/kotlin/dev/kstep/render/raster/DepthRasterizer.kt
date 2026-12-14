@@ -11,6 +11,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 private val logger = KotlinLogging.logger {}
 
@@ -20,6 +21,21 @@ data class RasterStats(
     val bandRows: Int,
     val peakSamplesPerWorker: Int,
 )
+
+/**
+ * Sizes of the marking of [RasterBatch.pattern] in OUTPUT pixels (the sample count is applied by the rasterizer): a
+ * stripe of [stripe] every [period] pixels along the diagonal and lines of [line] pixels along marked edges. All 0
+ * (the default) draws no marking at all.
+ */
+data class RasterPattern(
+    val period: Float = 0f,
+    val stripe: Float = 0f,
+    val line: Float = 0f,
+) {
+    companion object {
+        val NONE = RasterPattern()
+    }
+}
 
 /**
  * Band buffers and bin lists of [DepthRasterizer], reusable across calls. Belongs to ONE caller at a time: two
@@ -77,6 +93,7 @@ object DepthRasterizer {
         threads: Int = min(Runtime.getRuntime().availableProcessors(), 8),
         maxSamples: Int = DEFAULT_MAX_SAMPLES,
         scratch: RasterScratch? = null,
+        pattern: RasterPattern = RasterPattern.NONE,
     ): RasterStats {
         require(width >= 1 && height >= 1) { "width/height must be positive, got ${width}x$height" }
         require(out.size.toLong() >= width.toLong() * height) { "out is too small: ${out.size}" }
@@ -104,7 +121,7 @@ object DepthRasterizer {
             while (band < bands && !abort.get()) {
                 val y0 = band * bandRows
                 val rows = min(bandRows, height - y0)
-                renderBand(batch, work, band, y0, rows, width, s, backgroundArgb, depth, colour, out)
+                renderBand(batch, work, band, y0, rows, width, s, backgroundArgb, depth, colour, out, pattern)
                 band = next.getAndIncrement()
             }
         }
@@ -218,6 +235,7 @@ object DepthRasterizer {
         depth: FloatArray,
         colour: IntArray,
         out: IntArray,
+        pattern: RasterPattern,
     ) {
         val sampleWidth = width * s
         val used = rows * s * sampleWidth
@@ -229,11 +247,15 @@ object DepthRasterizer {
         val bottom = (y0 + rows) * s
         for (i in to - 1 downTo from) {
             val t = work.bins[i]
-            if (!batch.translucent[t]) raster(batch, t, sampleWidth, top, bottom, s, depth, colour, Mode.OPAQUE)
+            if (!batch.translucent[t]) {
+                raster(batch, t, sampleWidth, top, bottom, s, depth, colour, Mode.OPAQUE, pattern)
+            }
         }
         for (i in from until to) {
             val t = work.bins[i]
-            if (batch.translucent[t]) raster(batch, t, sampleWidth, top, bottom, s, depth, colour, Mode.BLEND)
+            if (batch.translucent[t]) {
+                raster(batch, t, sampleWidth, top, bottom, s, depth, colour, Mode.BLEND, pattern)
+            }
         }
         resolve(colour, width, rows, y0, s, out)
     }
@@ -296,6 +318,9 @@ object DepthRasterizer {
         val topLeft = toY - fromY < 0.0 || (toY == fromY && toX > fromX)
         private var row = 0.0
 
+        /** Length of the edge, so that [at] divided by it is the distance from the edge. */
+        val length: Double get() = sqrt(dx * dx + dy * dy)
+
         fun startRow(py: Double) {
             row = dx * (py - y0)
         }
@@ -319,6 +344,7 @@ object DepthRasterizer {
         depth: FloatArray,
         target: IntArray,
         mode: Mode,
+        marking: RasterPattern = RasterPattern.NONE,
     ) {
         val p = t * 6
         val q = t * 3
@@ -334,7 +360,10 @@ object DepthRasterizer {
         var colourC = batch.argb[q + 2]
         var area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
         if (!(area != 0.0) || !area.isFinite()) return
+        var bits = if (mode == Mode.IDS) 0 else batch.pattern[t].toInt()
         if (area < 0.0) {
+            // b and c swap below, so the edges a-b and c-a swap as well
+            bits = swapOuterEdges(bits)
             bx = cx.also { cx = bx }
             by = cy.also { cy = by }
             zb = zc.also { zc = zb }
@@ -358,6 +387,18 @@ object DepthRasterizer {
         val id = batch.id[t]
         val opaqueFlat = colourA or OPAQUE_ALPHA
         val translucentFlat = premultiply(colourA)
+
+        val period = marking.period.toDouble() * s
+        val stripe = marking.stripe.toDouble() * s
+        val hatch = bits and RasterBatch.PATTERN_HATCH != 0 && period > 0.0 && stripe > 0.0
+        val lineWidth = marking.line.toDouble() * s
+        // a marked edge counts when the sample is closer to it than the line width (edge value = distance * length)
+        val abReach = if (bits and RasterBatch.PATTERN_EDGE_AB != 0) lineWidth * ab.length else 0.0
+        val bcReach = if (bits and RasterBatch.PATTERN_EDGE_BC != 0) lineWidth * bc.length else 0.0
+        val caReach = if (bits and RasterBatch.PATTERN_EDGE_CA != 0) lineWidth * ca.length else 0.0
+        val outlined = abReach > 0.0 || bcReach > 0.0 || caReach > 0.0
+        val marked = hatch || outlined
+        val lineColour = if (outlined) batch.lineArgb[t] else 0
 
         for (y in firstY.toInt()..lastY.toInt()) {
             val py = y + 0.5
@@ -395,6 +436,8 @@ object DepthRasterizer {
                 val k = rowBase + x
                 val z = ((wa * za + wb * zb + wc * zc) * inverseArea).toFloat()
                 if (!(z < depth[k])) continue
+                val onLine = outlined && (wa < bcReach || wb < caReach || wc < abReach)
+                val striped = marked && !onLine && hatch && (px + py) % period < stripe
                 when (mode) {
                     Mode.OPAQUE -> {
                         depth[k] = z
@@ -405,6 +448,11 @@ object DepthRasterizer {
                                 mix(colourA, colourB, colourC, wa * inverseArea, wb * inverseArea, wc * inverseArea) or
                                     OPAQUE_ALPHA
                             }
+                        if (onLine) {
+                            target[k] = lineColour or OPAQUE_ALPHA
+                        } else if (striped) {
+                            target[k] = darkened(target[k])
+                        }
                     }
                     Mode.BLEND -> {
                         val source =
@@ -422,7 +470,13 @@ object DepthRasterizer {
                                     ),
                                 )
                             }
-                        target[k] = over(source, target[k])
+                        val shaded =
+                            when {
+                                onLine -> premultiply((lineColour and RGB_MASK) or (colourA and OPAQUE_ALPHA))
+                                striped -> darkened(source)
+                                else -> source
+                            }
+                        target[k] = over(shaded, target[k])
                     }
                     Mode.IDS -> {
                         depth[k] = z
@@ -434,6 +488,24 @@ object DepthRasterizer {
     }
 
     private const val OPAQUE_ALPHA = 0xFF shl 24
+    private const val RGB_MASK = 0x00FFFFFF
+
+    /** Factor of a hatch stripe, as a fraction of 256. */
+    private const val STRIPE_FACTOR = 192
+
+    /** The colour channels times 0.75, the alpha byte unchanged (valid for premultiplied colours too). */
+    private fun darkened(argb: Int): Int =
+        (argb and OPAQUE_ALPHA) or
+            ((((argb ushr 16) and 0xFF) * STRIPE_FACTOR shr 8) shl 16) or
+            ((((argb ushr 8) and 0xFF) * STRIPE_FACTOR shr 8) shl 8) or
+            (((argb and 0xFF) * STRIPE_FACTOR) shr 8)
+
+    private fun swapOuterEdges(bits: Int): Int {
+        val kept = bits and (RasterBatch.PATTERN_EDGE_AB or RasterBatch.PATTERN_EDGE_CA).inv()
+        val ab = if (bits and RasterBatch.PATTERN_EDGE_AB != 0) RasterBatch.PATTERN_EDGE_CA else 0
+        val ca = if (bits and RasterBatch.PATTERN_EDGE_CA != 0) RasterBatch.PATTERN_EDGE_AB else 0
+        return kept or ab or ca
+    }
 
     private fun mix(
         a: Int,

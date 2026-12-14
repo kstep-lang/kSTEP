@@ -47,6 +47,7 @@ object McpSnapshotMapper {
             selection = view.selection,
             visibility = view.visibility,
             viewSettings = view.settings,
+            section = view.section,
         )
     }
 

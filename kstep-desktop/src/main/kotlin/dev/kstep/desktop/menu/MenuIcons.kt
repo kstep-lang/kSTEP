@@ -47,6 +47,13 @@ enum class MenuIconId {
     SAVE_AS,
     PROVIDER_SETTINGS,
     CLEAR_HISTORY,
+    SECTION,
+    SECTION_OFF,
+    SECTION_X,
+    SECTION_Y,
+    SECTION_Z,
+    SECTION_BOX,
+    SECTION_FLIP,
 }
 
 /** The icon of a File action. Exhaustive: a new [FileAction] does not compile without an icon. */
@@ -97,6 +104,12 @@ fun iconOf(action: ViewAction): MenuIconId =
         ViewAction.HIDE -> MenuIconId.HIDE
         ViewAction.ISOLATE -> MenuIconId.ISOLATE
         ViewAction.SHOW_ALL -> MenuIconId.SHOW_ALL
+        ViewAction.SECTION_OFF -> MenuIconId.SECTION_OFF
+        ViewAction.SECTION_X -> MenuIconId.SECTION_X
+        ViewAction.SECTION_Y -> MenuIconId.SECTION_Y
+        ViewAction.SECTION_Z -> MenuIconId.SECTION_Z
+        ViewAction.SECTION_BOX -> MenuIconId.SECTION_BOX
+        ViewAction.SECTION_FLIP -> MenuIconId.SECTION_FLIP
         ViewAction.AI_PANEL -> MenuIconId.AI_PANEL
         ViewAction.MCP_SERVER -> MenuIconId.MCP_SERVER
         ViewAction.SOFT_WRAP -> MenuIconId.SOFT_WRAP
@@ -119,6 +132,9 @@ object MenuIcons {
 
     /** The icon beside the exploded view slider of the toolbar; there is no menu entry for it (ADR-0152). */
     val EXPLODE_CONTROL: MenuIconId = MenuIconId.EXPLODE
+
+    /** The icon of the section control of the toolbar (ADR-0155). */
+    val SECTION_CONTROL: MenuIconId = MenuIconId.SECTION
 
     /** Dynamic recent entries and the "No Recent Items" placeholder deliberately have no icon (ADR-0073). */
     val RECENT_ITEM: MenuIconId? = null

@@ -4,6 +4,10 @@ import dev.kstep.desktop.edit.CaretMapper
 import dev.kstep.desktop.edit.PartSourceResolution
 import dev.kstep.desktop.edit.PartSourceResolver
 import dev.kstep.desktop.pick.PartRef
+import dev.kstep.desktop.pick.SectionKeep
+import dev.kstep.desktop.pick.SectionMachine
+import dev.kstep.desktop.pick.SectionMode
+import dev.kstep.desktop.pick.SectionState
 import dev.kstep.desktop.pick.SelectionEvent
 import dev.kstep.desktop.pick.SelectionMachine
 import dev.kstep.desktop.pick.SelectionNotice
@@ -16,7 +20,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * The six tools of ADR-0097 that change the application. Every one of them is behind the permission, is rate limited
+ * The tools of ADR-0097 and ADR-0155 that change the application. Every one of them is behind the permission, is rate limited
  * and works on the text revision the agent has read. They never write a file, never leave the app and never move the
  * camera. They can, however, make the app run a script the agent wrote: that script runs as the user (ADR-0097 D12),
  * therefore a run, and an edit that would start one on its own, is refused unless the user flow sandbox is active. All checks come first, the change comes last, so a failing call changes nothing.
@@ -30,6 +34,10 @@ internal object McpActionTools {
     private const val MAX_OCCURRENCE = 9999
     private const val REVISION_LENGTH = 71
     private const val MAX_MISSING = 20
+    private const val MIN_OPACITY = 5
+    private const val MAX_OPACITY = 60
+    private const val OPACITY_STEP = 5
+    private const val MAX_PERCENT = 100.0
 
     private val expectedRevision =
         McpArg.StringArg(
@@ -133,23 +141,73 @@ internal object McpActionTools {
                 name = "kstep_desktop_set_visibility",
                 description =
                     PREFIX + "Hides, shows, isolates or makes transparent parts of the preview (by name, or the " +
-                        "current selection when parts is left out), or shows all. hide and show are explicit, not " +
-                        "toggles. The camera does not move.",
+                        "current selection when parts is left out), or shows all. hide, show, transparent and " +
+                        "opaque are explicit, not toggles; opaque does not unhide. opacityPercent sets the one " +
+                        "opacity of all transparent parts (there is none per part). Give action, opacityPercent " +
+                        "or both. The camera does not move.",
                 args =
                     McpArgSpec(
                         listOf(
                             McpArg.EnumArg(
                                 "action",
                                 "What to do.",
-                                true,
-                                listOf("hide", "show", "isolate", "show_all", "toggle_transparent"),
+                                false,
+                                listOf(
+                                    "hide",
+                                    "show",
+                                    "isolate",
+                                    "show_all",
+                                    "toggle_transparent",
+                                    "transparent",
+                                    "opaque",
+                                ),
                             ),
                             McpArg.StringListArg("parts", "Part names.", false, 1, MAX_NAMES, 1, McpJson.NAME_MAX),
+                            McpArg.IntArg(
+                                "opacityPercent",
+                                "Opacity of all transparent parts, in steps of 5.",
+                                false,
+                                MIN_OPACITY,
+                                MAX_OPACITY,
+                                null,
+                                multipleOf = OPACITY_STEP,
+                                invalidReason = "opacityPercent must be 5..60 in steps of 5",
+                            ),
                         ),
-                        crossCheck = { a -> a.string("action") != "show_all" || !a.has("parts") },
+                        crossCheck = { a ->
+                            val action = a.string("action")
+                            (action != null || a.has("opacityPercent")) &&
+                                (!a.has("parts") || (action != null && action != "show_all"))
+                        },
                     ),
                 acting = true,
                 actingCall = ::setVisibility,
+            ),
+            McpToolDef(
+                name = "kstep_desktop_set_section",
+                description =
+                    PREFIX + "Cuts the preview for display only: a plane across x, y or z, or a section box; off " +
+                        "removes the cut. Model, script and export are unchanged. Percent values refer to the box " +
+                        "of the whole model (not cut, not exploded); the cut comes before the exploded view. Values " +
+                        "left out stay as they are. The camera does not move.",
+                args =
+                    McpArgSpec(
+                        listOf(
+                            McpArg.EnumArg("mode", "What to cut.", true, listOf("off", "x", "y", "z", "box")),
+                            NumberArg(
+                                "positionPercent",
+                                "Position of the plane, for mode x, y or z.",
+                                false,
+                                0.0,
+                                MAX_PERCENT,
+                                SectionMachine.BAD_POSITION,
+                            ),
+                            McpArg.EnumArg("keep", "Which side of the plane stays.", false, listOf("below", "above")),
+                            PercentBoxArg("box", "The section box, for mode box.", SectionMachine.BAD_BOX),
+                        ),
+                    ),
+                acting = true,
+                actingCall = ::setSection,
             ),
             McpToolDef(
                 name = "kstep_desktop_show_in_script",
@@ -522,7 +580,8 @@ internal object McpActionTools {
         a: McpParsedArgs,
         ctx: McpActionContext,
     ): JsonObject {
-        val action = a.string("action") ?: throw McpToolException(McpToolCodes.INVALID_ARGUMENTS)
+        val action = a.string("action")
+        val opacity = a.int("opacityPercent")
         val names = a.strings("parts")
         val port = portOf(ctx)
 
@@ -530,6 +589,7 @@ internal object McpActionTools {
             val changed: Boolean,
             val hidden: Int,
             val transparent: Int,
+            val opacityPercent: Int,
             val text: String?,
         )
         val done =
@@ -539,12 +599,14 @@ internal object McpActionTools {
                 val scene = port.scene()
                 val current = port.visibility()
                 if (scene == null) {
-                    if (action == "show_all") return@onUiMutating Done(false, 0, 0, editorText)
+                    if (action == "show_all" && opacity == null) {
+                        return@onUiMutating Done(false, 0, 0, current.alphaStep * OPACITY_STEP, editorText)
+                    }
                     throw noModel(names ?: emptyList())
                 }
                 val table = scene.parts
                 val indices: IntArray =
-                    if (action == "show_all") {
+                    if (action == "show_all" || action == null) {
                         IntArray(0)
                     } else if (names == null) {
                         SelectionMachine
@@ -570,26 +632,99 @@ internal object McpActionTools {
                         list.toIntArray()
                     }
                 val vs = scene.visibilityScene
-                val next =
+                val acted =
                     when (action) {
                         "hide" -> VisibilityMachine.hideParts(current, vs, indices)
                         "show" -> VisibilityMachine.showParts(current, vs, indices)
                         "isolate" -> VisibilityMachine.isolateParts(current, vs, indices)
                         "toggle_transparent" -> VisibilityMachine.toggleTransparentParts(current, vs, indices)
-                        else -> VisibilityMachine.showAll(current)
+                        "transparent" -> VisibilityMachine.setTransparentParts(current, vs, indices)
+                        "opaque" -> VisibilityMachine.makeOpaqueParts(current, vs, indices)
+                        "show_all" -> VisibilityMachine.showAll(current)
+                        else -> current
+                    }
+                val next =
+                    if (opacity == null) {
+                        acted
+                    } else {
+                        if (action != "transparent" && VisibilityMachine.counts(acted, vs).transparent == 0) {
+                            throw McpToolException(McpToolCodes.INVALID_ARGUMENTS, "no transparent parts")
+                        }
+                        VisibilityMachine.withAlphaStep(acted, opacity / OPACITY_STEP)
                     }
                 val changed = next !== current
                 if (changed) port.setVisibility(next)
                 val counts = VisibilityMachine.counts(next, vs)
-                Done(changed, counts.hidden, counts.transparent, editorText)
+                Done(changed, counts.hidden, counts.transparent, next.alphaStep * OPACITY_STEP, editorText)
             }
         return buildJsonObject {
             put("changed", done.changed)
             put("hidden", done.hidden)
             put("transparent", done.transparent)
+            put("opacityPercent", done.opacityPercent)
             put("revision", done.text?.let { JsonPrimitive(McpAgentText.revisionOf(it)) } ?: JsonNull)
         }
     }
+
+    // ---- set_section --------------------------------------------------------------------------------------------
+
+    private fun setSection(
+        a: McpParsedArgs,
+        ctx: McpActionContext,
+    ): JsonObject {
+        val mode =
+            when (a.string("mode")) {
+                "off" -> SectionMode.Off
+                "x" -> SectionMode.X
+                "y" -> SectionMode.Y
+                "z" -> SectionMode.Z
+                "box" -> SectionMode.Box
+                else -> throw McpToolException(McpToolCodes.INVALID_ARGUMENTS)
+            }
+        val position = a.double("positionPercent")
+        val keep = a.string("keep")?.let { if (it == "above") SectionKeep.Above else SectionKeep.Below }
+        val box = a.box("box")
+        val plane = mode == SectionMode.X || mode == SectionMode.Y || mode == SectionMode.Z
+        if (!plane && (position != null || keep != null)) {
+            throw invalid("positionPercent and keep are only for mode x, y or z")
+        }
+        if (mode != SectionMode.Box && box != null) throw invalid("box is only for mode box")
+        if (box != null && box.first.indices.any { box.second[it] - box.first[it] < SectionState.MIN_BOX_SPAN }) {
+            throw invalid(SectionMachine.BAD_SPAN)
+        }
+        val port = portOf(ctx)
+
+        class Done(
+            val changed: Boolean,
+            val view: McpSectionView,
+            val text: String?,
+        )
+        val done =
+            ctx.host.bridge.onUiMutating {
+                recheck(ctx)
+                val editorText = port.editor().text
+                val status = port.section()
+                if (status.frame == null) {
+                    if (mode != SectionMode.Off) throw noModel(emptyList())
+                    return@onUiMutating Done(false, McpSectionView.of(status), editorText)
+                }
+                val next = SectionMachine.apply(status.state, mode, position, keep, box?.first, box?.second)
+                val changed = next != status.state
+                if (changed) port.setSection(next)
+                // a change is computed after this block, so the old state of the computation does not count
+                val computing = if (changed) next.active else status.computing
+                val after = McpSectionStatus(next, status.frame, computing, emptyList())
+                Done(changed, McpSectionView.of(after), editorText)
+            }
+        return buildJsonObject {
+            put("changed", done.changed)
+            put("section", done.view.settings())
+            put("status", done.view.status)
+            put("revision", done.text?.let { JsonPrimitive(McpAgentText.revisionOf(it)) } ?: JsonNull)
+        }
+    }
+
+    private fun invalid(reason: String) = McpToolException(McpToolCodes.INVALID_ARGUMENTS, reason)
 
     // ---- show_in_script -----------------------------------------------------------------------------------------
 

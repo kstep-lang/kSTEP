@@ -905,6 +905,17 @@ stepFile(fileName = "two-boxes.step") {
 * Verified with OCCT's own reader, `kstep import` and FreeCAD (geometry; headless FreeCAD reads no colours):
   `scripts/interop/verify-export-instance-colours.sh`. See docs/adr/ADR-0044-instance-colours.adoc.
 
+== Section view (Desktop)
+
+The section control in the toolbar, right of the exploded view, or the View menu (*Section Off*, *Cut X*, *Cut Y*,
+*Cut Z*, *Section Box*, *Flip Section Side*) cuts the preview open. The slider moves the plane (0 to 100 %) or sets the
+size of the box (10 to 100 %); arrow keys move by 1 %, Page Up and Page Down by 10 %. Percent refers to the box of the
+whole model. The cut comes before the exploded view.
+
+It is a view setting only: the script, the inspector, the tree and export keep the whole model, and another file starts
+without a section. Cut faces are darkened, hatched and outlined. A part whose surface is not closed (or non-manifold)
+is clipped without a cap; the status bar says how many parts are affected.
+
 == Converting between scripts and notes
 
 `kstep convert <file|dir> --to okf|kts [--out <dir>] [--force] [--recursive] [--output json] [--title <text>] [--tag <tag>]...` (ADR-0060,
@@ -1312,7 +1323,7 @@ claude mcp add --transport http kstep-desktop http://127.0.0.1:7391/mcp --header
 
 If the port is busy the server takes the next free one (up to nine further) and the dialog says so; "Use ... from now on" stores
 that port. "Regenerate Token..." replaces the token at once; agents that use the old one lose access. While the server runs, the
-status bar at the bottom right shows an "MCP" indicator: a dot that pulses while an agent call runs, flashes when one ends and turns red when the last call failed (a denied or unanswered confirmation is not a failure); its tooltip lists the last five calls, a click opens this dialog. There are eighteen tools: eight only read (the next list), six change the app and four work with files (both described below):
+status bar at the bottom right shows an "MCP" indicator: a dot that pulses while an agent call runs, flashes when one ends and turns red when the last call failed (a denied or unanswered confirmation is not a failure); its tooltip lists the last five calls, a click opens this dialog. There are nineteen tools: eight only read (the next list), seven change the app and four work with files (both described below):
 
 * `kstep_desktop_get_status`: file, unsaved changes, state of the preview, size of the model.
 * `kstep_desktop_get_script`: the editor text including unsaved changes, with a revision hash; more than 1 MiB is cut and marked.
@@ -1320,7 +1331,7 @@ status bar at the bottom right shows an "MCP" indicator: a dot that pulses while
 * `kstep_desktop_get_parts`: the parts of the shown model (name, size, position, colour, script line, hidden, transparent, selected).
 * `kstep_desktop_get_assembly_tree`: the assembly hierarchy as a nested tree.
 * `kstep_desktop_get_selection`: the selected part, parts or group.
-* `kstep_desktop_get_view`: hidden and transparent counts, opacity, soft wrap, preview unsaved.
+* `kstep_desktop_get_view`: hidden and transparent counts, opacity, section view, soft wrap, preview unsaved.
 * `kstep_desktop_find_in_script`: finds text in the editor with the same safe search as the find bar.
 
 Every answer has `snapshotRevision`, a number that changes when what the window shows changes (a pointer move does not count; it
@@ -1332,7 +1343,7 @@ use them, so treat it like a password.
 
 Under the server switch, "Allow agents to make changes" is off by default. You can turn it on only while the server runs, and you can
 always turn it off. It is checked at every call, so switching it off acts at once and also stops a call that is already waiting. While it is on,
-the indicator reads "MCP edit". The six tools below do nothing without it (`ACTIONS_DISABLED`). None of them can save or export a file,
+the indicator reads "MCP edit". The seven tools below do nothing without it (`ACTIONS_DISABLED`). None of them can save or export a file,
 open a file or use the clipboard, and none moves the camera.
 
 [cols="2,5"]
@@ -1353,7 +1364,12 @@ waits and answers `finished`, `failed` or `timeout`. At most one run per second.
 |`replace`, `add`, `toggle` or `clear` the selection by part name; `occurrence` (0-based) picks one part of that name.
 
 |`kstep_desktop_set_visibility`
-|`hide`, `show`, `isolate`, `show_all` or `toggle_transparent` for named parts, or for the selection when `parts` is left out.
+|`hide`, `show`, `isolate`, `show_all`, `toggle_transparent`, `transparent` or `opaque` for named parts, or for the selection when
+`parts` is left out; `opacityPercent` (5 to 60 in steps of 5) sets the one opacity of all transparent parts. `opaque` does not unhide.
+
+|`kstep_desktop_set_section`
+|`mode` `off`, `x`, `y`, `z` or `box`; `positionPercent` and `keep` (`below`, `above`) for a plane, `box` with `minPercent` and
+`maxPercent` for a box. Display only. The answer says `computing` or `ready`.
 
 |`kstep_desktop_show_in_script`
 |Selects, in the editor, the place where a part is made (needs a script that was run unchanged). The editor does not take the focus.

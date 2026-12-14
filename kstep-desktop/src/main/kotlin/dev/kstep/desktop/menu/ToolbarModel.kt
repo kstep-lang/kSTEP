@@ -59,6 +59,17 @@ fun explodeTooltip(
         "Exploded view: ${step * ToolbarModel.PERCENT_PER_STEP} % (H fits the view)"
     }
 
+/** The tooltip of the section control: what is cut, or why nothing can be (ADR-0155). */
+fun sectionTooltip(
+    summary: String,
+    disabledReason: String?,
+): String =
+    if (disabledReason != null) {
+        "Section" + TOOLTIP_SEPARATOR + disabledReason
+    } else {
+        "Section: $summary"
+    }
+
 /** The state description of a toggle for assistive technology. */
 fun stateDescription(selected: Boolean): String = if (selected) "On" else "Off"
 

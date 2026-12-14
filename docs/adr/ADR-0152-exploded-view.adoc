@@ -3,7 +3,8 @@
 
 == Status
 
-Accepted, implemented (kSTEP wave M12, unreleased).
+Accepted, implemented (kSTEP wave M12, unreleased). Amended by ADR-0155 (section view): the exploded copy is made
+from the cut mesh, and highlight and visibility use the table of the drawn mesh.
 
 == Context
 

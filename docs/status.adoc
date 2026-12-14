@@ -1162,3 +1162,6 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   `FunctionEvaluationLimits.maxBinaryLength`; ARRAY size uses `maxAggregateSize` and is checked from the declaration. `HIBOUND`/`LOBOUND` of a
   LIST/BAG/SET now fail when evaluated instead of when built. No vendored rule uses it, so no verdict changes. Not covered: element assignment,
   LIST/BAG/SET bounds, BINARY indexing/concatenation, hexadecimal literals (the grammar has none), ARRAY/BINARY attributes in the V1 describers.
+* Welle M13 (ADR-0155): section view in `kstep-desktop` (planes and box, caps for closed parts, display only, computed
+  off the UI thread) and MCP tool `set_section`, explicit `transparent`/`opaque` and `opacityPercent` in
+  `set_visibility`. Tested headless only; not hand-tested on a screen.

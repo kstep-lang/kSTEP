@@ -336,6 +336,14 @@ internal object KstepMenuIcons {
                         lineTo(11.5f, 11.5f)
                     },
                 )
+            MenuIconId.SECTION,
+            MenuIconId.SECTION_OFF,
+            MenuIconId.SECTION_X,
+            MenuIconId.SECTION_Y,
+            MenuIconId.SECTION_Z,
+            MenuIconId.SECTION_BOX,
+            MenuIconId.SECTION_FLIP,
+            -> KstepSectionIcons.shapesOf(id)
             else -> KstepEditViewIcons.shapesOf(id)
         }
 }
