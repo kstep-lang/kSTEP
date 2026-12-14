@@ -1,6 +1,7 @@
 package dev.kstep.desktop.edit
 
 import dev.kstep.cli.okf.DisplayName
+import dev.kstep.desktop.TestPlatform
 import dev.kstep.desktop.TestSupport
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -80,7 +81,9 @@ class LinkTargetTest :
 
         "control and bidi characters are escaped, long names and paths are shortened" {
             val name = "a\u202Eb\nc" + "n".repeat(300)
-            val real = Path.of("/data/x\u202Ey\nz" + "p".repeat(400))
+            // Windows allows no line break in a file name
+            val lineBreak = if (TestPlatform.isWindows) "" else "\n"
+            val real = Path.of("/data/x\u202Ey" + lineBreak + "z" + "p".repeat(400))
             val message = overwriteMessage(name, LinkTarget.Resolved(real))
             message shouldContain DisplayName.escaped(name, 120)
             message shouldContain DisplayName.escaped(real.toString(), 240)
