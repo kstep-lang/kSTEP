@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 # Verify the macOS app image of the kSTEP desktop and smoke-test its worker (ADR-0082, ADR-0142).
-# Usage: verify-desktop-app.sh [MODE] [--] <kSTEP.app> [fixture]
+# Usage: verify-desktop-app.sh [MODE] [--natives] [--] <kSTEP.app> [fixture]
+# --natives (ADR-0154): the app bundles the OCCT and PlaneGCS bridges in Contents/Frameworks. Without it the app must be
+# JVM-only, as before (the default also holds for rebuilds of older tags with newer tooling).
 # MODE (default: none, the lenient check of the unsigned jpackage image, as before):
 #   --unsigned                  the signature must be ad hoc
 #   --adhoc-hardened            local test of sign-desktop-app.sh with KSTEP_SIGN_IDENTITY=-: Hardened Runtime everywhere
 #   --signed-no-notary <TEAM>   Developer ID signature of team <TEAM>, Hardened Runtime everywhere, no Gatekeeper check
 #   --signed <TEAM>             as above, plus Gatekeeper must accept the app as "Notarized Developer ID"
-# Checks the bundle layout, that the app carries no native bridge and no Compose in the worker, the code signature, and runs
+# Checks the bundle layout, that the app carries no native bridge (or, with --natives, exactly the bundled ones, checked by
+# scripts/release/check-app-linkage.sh and smoke-desktop-natives.sh) and no Compose in the worker, the code signature, and runs
 # one worker with the BUNDLED java and the packaged class path (under Hardened Runtime this proves the JIT entitlements).
 set -euo pipefail
 
 MODE=none
 TEAM=""
+NATIVES=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --natives) NATIVES=1; shift ;;
     --unsigned) MODE=unsigned; shift ;;
     --adhoc-hardened) MODE=adhoc-hardened; shift ;;
     --signed|--signed-no-notary)
@@ -27,7 +32,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-  echo "::error::usage: verify-desktop-app.sh [MODE] [--] <kSTEP.app> [fixture]" >&2
+  echo "::error::usage: verify-desktop-app.sh [MODE] [--natives] [--] <kSTEP.app> [fixture]" >&2
   exit 2
 fi
 APP="$1"
@@ -77,12 +82,23 @@ UI_JARS="$(ls "$WORKER" | grep -E '^(skiko|org\.jetbrains\.compose|desktop-jvm|k
 ls "$WORKER" | grep -q '^kstep-cli-' || fail "the worker folder has no kstep-cli jar"
 echo "worker jars: $COUNT"
 
-# 4. No native bridge anywhere in the bundle: not as a file, not inside a jar (the JVM-only line, -Pkstep.native.exclude=true).
-FILES="$(find "$APP" -name 'libkstep_*bridge*' -o -name 'libkstep_*.dylib' | head -5)"
-[ -z "$FILES" ] || fail "native bridge files in the bundle: $FILES"
+# 4. Native bridges. Default: none anywhere in the bundle (the JVM-only line, -Pkstep.native.exclude=true). With --natives:
+# both bridges in Contents/Frameworks and nowhere else. In both cases no bridge inside a jar.
+if [ "$NATIVES" -eq 1 ]; then
+  for b in libkstep_occt_bridge.dylib libkstep_planegcs_bridge.dylib; do
+    [ -f "$APP/Contents/Frameworks/$b" ] || fail "missing Contents/Frameworks/$b"
+  done
+  FILES="$(find "$APP" \( -name 'libkstep_*bridge*' -o -name 'libkstep_*.dylib' \) ! -path "$APP/Contents/Frameworks/*" | head -5)"
+  [ -z "$FILES" ] || fail "native bridge files outside Contents/Frameworks: $FILES"
+  grep -qF -- '-Dkstep.native.bundle.dir=$APPDIR/../Frameworks' "$CFG" || fail "kSTEP.cfg does not carry kstep.native.bundle.dir"
+else
+  FILES="$(find "$APP" -name 'libkstep_*bridge*' -o -name 'libkstep_*.dylib' | head -5)"
+  [ -z "$FILES" ] || fail "native bridge files in the bundle: $FILES"
+  if grep -qF -- '-Dkstep.native.bundle.dir' "$CFG"; then fail "kSTEP.cfg names a native bundle directory"; fi
+fi
 while IFS= read -r jar; do
   if unzip -Z1 "$jar" 2>/dev/null | grep -qE '^dev/kstep/[^/]+/native/'; then
-    fail "native bridge inside $(basename "$jar") (build with -Pkstep.native.exclude=true)"
+    fail "native bridge inside $(basename "$jar") (build with -Pkstep.native.exclude=true or -Pkstep.native.embedInJar=false)"
   fi
 done < <(find "$APP/Contents/app" "$WORKER" -name '*.jar')
 
@@ -138,13 +154,57 @@ if [ "$MODE" = signed ]; then
   grep -q 'source=Notarized Developer ID' <<<"$SP" || fail "the app is not notarised (spctl source)"
 fi
 
+# 5b. Bundled natives (ADR-0154): self-contained and licensed, and the geometry works from the app alone.
+if [ "$NATIVES" -eq 1 ]; then
+  bash "$HERE/../release/check-app-linkage.sh" "$APP" || fail "check-app-linkage failed"
+  bash "$HERE/../release/smoke-desktop-natives.sh" "$APP" || fail "smoke-desktop-natives failed"
+fi
+
 # 6. Smoke: one worker with the bundled java and the packaged class path. The JVM-only line must answer honestly
-# (occtAvailable=false), not crash with a missing class or a compiler error.
+# (occtAvailable=false), not crash with a missing class or a compiler error. With --natives the worker gets the bundle
+# directory as the desktop forwards it, and a box script must yield a GLB with geometry.
 CP="$(sed "s#^#$WORKER/#" "$MANIFEST" | paste -sd: -)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+WORKER_OPTS=(-Djava.awt.headless=true)
+if [ "$NATIVES" -eq 1 ]; then
+  WORKER_OPTS+=("-Dkstep.native.bundle.dir=$APP/Contents/Frameworks")
+  FIXTURE="$TMP/box.kstep.kts"
+  cat > "$FIXTURE" <<'KTS'
+val appCtx = applicationContext { application = "configuration control" }.getOrThrow()
+val prodCtx =
+    productContext {
+        name = "engineering"
+        frameOfReference = appCtx
+        disciplineType = "mechanical"
+    }.getOrThrow()
+val defCtx =
+    productDefinitionContext {
+        name = "engineering"
+        frameOfReference = appCtx
+        lifeCycleStage = "design"
+    }.getOrThrow()
+val part =
+    product("BOX-001") {
+        name = "Box"
+        frameOfReference = setOf(prodCtx)
+    }.getOrThrow()
+val prodFormation = productDefinitionFormation("BOX-001-F") { ofProduct = part }.getOrThrow()
+val definition =
+    productDefinition("BOX-001-D") {
+        formation = prodFormation
+        frameOfReference = defCtx
+    }.getOrThrow()
+val box = OcctKernel.makeBox(20.0, 30.0, 40.0)
+
+stepFile(fileName = "box.step") {
+    root(definition)
+    shape(definition, box)
+}
+KTS
+fi
 set +e
-OUT="$("$JAVA" -Djava.awt.headless=true -cp "$CP" dev.kstep.cli.DesktopRenderWorker "$FIXTURE" --format glb --out "$TMP/out.glb" --output json 2>"$TMP/err")"
+OUT="$("$JAVA" "${WORKER_OPTS[@]}" -cp "$CP" dev.kstep.cli.DesktopRenderWorker "$FIXTURE" --format glb --out "$TMP/out.glb" --output json 2>"$TMP/err")"
 CODE=$?
 set -e
 echo "worker exit: $CODE"
@@ -152,4 +212,8 @@ echo "$OUT" | tail -1
 [ "$CODE" -eq 0 ] || [ "$CODE" -eq 1 ] || fail "worker exited with $CODE: $(head -3 "$TMP/err")"
 echo "$OUT" | tail -1 | grep -q '"status":"success"' || fail "the worker did not report success"
 grep -qE 'ClassNotFound|NoClassDefFound|Could not find or load' "$TMP/err" && fail "worker error: $(head -3 "$TMP/err")" || true
+if [ "$NATIVES" -eq 1 ]; then
+  [ -s "$TMP/out.glb" ] || fail "the worker produced no GLB with the bundled natives"
+  echo "worker GLB with the bundled natives: $(wc -c < "$TMP/out.glb" | tr -d ' ') bytes"
+fi
 echo "verify-desktop-app: OK"

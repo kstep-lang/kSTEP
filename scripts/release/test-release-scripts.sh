@@ -1568,6 +1568,11 @@ if [ -f "$WF" ]; then
       [ -n "$gp" ] && [ -n "$sp" ] && [ "${gp%assert-no-build-daemons.sh}" = "${sp%signing-keychain.sh}" ] || { echo "desktop policy (k): the guard path '$gp' does not share the prefix of '$sp' in $(basename "$f")" >&2; bad=1; }
     done
     # (e) the release gates on the desktop job and carries the dmg through the allow list
+    # (q) ADR-0154: the build with bundled natives keeps the daemon rules; both dmg verifications hand --natives on
+    nb="$(grep -n 'gradlew clean :kstep-desktop:createNativeDistributable' "$nw" | head -1 | cut -d: -f1)"
+    { [ -n "$nb" ] && sed -n "${nb}p" "$nw" | grep -q -- '--no-daemon' && sed -n "${nb}p" "$nw" | grep -q 'strategy=in-process'; } \
+      || { echo "desktop policy (q): the native build lacks --no-daemon or the in-process compiler" >&2; bad=1; }
+    [ "$(grep -c 'verify-desktop-dmg\.sh.*EXTRA\[@\]' "$nw")" = "2" ] || { echo "desktop policy (q): --natives is not handed to both dmg verifications" >&2; bad=1; }
     grep -q 'needs: \[build, native, docker-build, deb, desktop-dmg\]' "$wf" || { echo "desktop policy (e): publish does not need desktop-dmg" >&2; bad=1; }
     [ "$(grep -o 'needs.desktop-dmg.result' "$nw" | wc -l)" -ge 2 ] || { echo "desktop policy (e): publish does not check the desktop result" >&2; bad=1; }
     grep -qF 'kSTEP-$VERSION\\.dmg(\\.sha256|\\.notarised)?' "$wf" || { echo "desktop policy (e): the allow list lacks the dmg" >&2; bad=1; }
@@ -1639,9 +1644,11 @@ PY
   desk_mutant "the tap downloads the dmg with a wildcard" release "Download the notarised desktop dmg" '-p "$D" -p "$D.sha256" -p "$D.notarised"' "-p 'kSTEP-*'"
   desk_mutant "publish no longer needs desktop-dmg" release "  publish:" "needs: [build, native, docker-build, deb, desktop-dmg]" "needs: [build, native, docker-build, deb]"
   desk_mutant "publish ignores the desktop result" release "  publish:" "needs.desktop-dmg.result" "needs.deb.result"
-  desk_mutant "the desktop build keeps the Gradle daemon (release)" release "Build the app image" "--no-daemon " ""
+  desk_mutant "the desktop build keeps the Gradle daemon (release)" release "Build the app image (JVM-only" "--no-daemon " ""
+  desk_mutant "the native desktop build keeps the Gradle daemon" release "Build the app image with bundled" "--no-daemon " ""
+  desk_mutant "an unsigned native dmg is verified without --natives" release "STATE='signed + notarised'" '--unsigned ${EXTRA[@]+"${EXTRA[@]}"}' "--unsigned"
   desk_mutant "the desktop build keeps the Gradle daemon (probe)" probe "Build the app image" "--no-daemon " ""
-  desk_mutant "the Kotlin compile daemon is allowed (release)" release "Build the app image" "-Pkotlin.compiler.execution.strategy=in-process " ""
+  desk_mutant "the Kotlin compile daemon is allowed (release)" release "Build the app image (JVM-only" "-Pkotlin.compiler.execution.strategy=in-process " ""
   desk_mutant "no build-process guard (release)" release "No build process survives the build" "assert-no-build-daemons.sh" "true"
   desk_mutant "the guard path is wrong (probe)" probe "No build process survives the build" "bash scripts/desktop/assert-no-build-daemons.sh" "bash tools/scripts/desktop/assert-no-build-daemons.sh"
   desk_mutant "the guard path is wrong (release)" release "No build process survives the build" "bash tools/scripts/desktop/assert-no-build-daemons.sh" "bash scripts/desktop/assert-no-build-daemons.sh"
@@ -1662,6 +1669,164 @@ PY
        END {exit bad}' "$PROBE"; check "the probe has no \${{ }} expression inside a run: block" $?
   ! grep -E '^ *-? *uses: ' "$PROBE" | grep -vqE '@[0-9a-f]{40}( |$)'; check "every action in the probe is pinned to a 40-character SHA" $?
   grep -q 'has_desktop' "$WF" && grep -q "grep -q 'skiko.library.path' src/kstep-desktop/build.gradle.kts" "$WF" && ! grep -q 'grep -q .register<DmgTask>' "$WF"; check "release.yml detects desktop support in the tagged source (old tags skip the job)" $?
+fi
+
+# ---- bundled natives (ADR-0154): bundle-desktop-natives.sh and check-app-linkage.sh with stub Mach-O tools, also on Linux ----
+# A fake Mach-O file is a text file: "MACHO-LIB", then lines "ID|DEP|RPATH <path>", "MINOS <v>", "ARCH <archs>", "SIGNED".
+if command -v python3 >/dev/null 2>&1; then
+  NB="$WORK/nb"; NS="$NB/bin"; mkdir -p "$NS"
+  cat > "$NS/uname" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) echo Darwin ;; esac
+STUB
+  cat > "$NS/otool" <<'STUB'
+#!/usr/bin/env bash
+awk '$1=="ID" {print "      cmd LC_ID_DYLIB"; print "     name " $2 " (offset 24)"}
+     $1=="DEP" {print "      cmd LC_LOAD_DYLIB"; print "     name " $2 " (offset 24)"}
+     $1=="RPATH" {print "      cmd LC_RPATH"; print "     path " $2 " (offset 12)"}
+     $1=="MINOS" {print "      cmd LC_BUILD_VERSION"; print "    minos " $2}' "${*: -1}"
+STUB
+  cat > "$NS/install_name_tool" <<'STUB'
+#!/usr/bin/env bash
+f="${*: -1}"
+while [ "$#" -gt 1 ]; do
+  case "$1" in
+    -id) awk -v n="$2" '$1=="ID" {$2=n} {print}' "$f" > "$f.new"; shift 2 ;;
+    -change) awk -v o="$2" -v n="$3" '$1=="DEP" && $2==o {$2=n} {print}' "$f" > "$f.new"; shift 3 ;;
+    -delete_rpath) awk -v o="$2" '!($1=="RPATH" && $2==o)' "$f" > "$f.new"; shift 2 ;;
+    *) exit 1 ;;
+  esac
+  mv "$f.new" "$f"
+done
+STUB
+  cat > "$NS/lipo" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = "-thin" ]; then awk '$1=="ARCH" {$2="arm64"; NF=2} {print}' "$3" > "$5"; exit 0; fi
+a="$(sed -n 's/^ARCH //p' "${*: -1}")"; echo "${a:-arm64}"
+STUB
+  cat > "$NS/codesign" <<'STUB'
+#!/usr/bin/env bash
+last="${*: -1}"
+case "$*" in
+  *--verify*) [ -d "$last" ] || grep -q '^SIGNED' "$last" ;;
+  *--sign*) [ -d "$last" ] || echo SIGNED >> "$last" ;;
+esac
+STUB
+  cat > "$NS/file" <<'STUB'
+#!/usr/bin/env bash
+case "$(head -c 9 "${*: -1}" 2>/dev/null)" in MACHO-LIB) echo "Mach-O 64-bit dynamically linked shared library arm64" ;; *) echo data ;; esac
+STUB
+  cat > "$NS/PlistBuddy" <<'STUB'
+#!/usr/bin/env bash
+cmd="$2"; f="$3"
+case "$cmd" in
+  Print*) sed -n 's/^LSMinimumSystemVersion=//p' "$f" | grep . ;;
+  Set*) echo "LSMinimumSystemVersion=${cmd##* }" > "$f" ;;
+  Add*) echo "LSMinimumSystemVersion=${cmd##* }" >> "$f" ;;
+esac
+STUB
+  chmod +x "$NS"/*
+  nbenv() { env PATH="$NS:$PATH" KSTEP_BREW_PREFIX="$NB/brew" "$@"; }
+
+  keg() { # <formula> <version> <licence>
+    local d="$NB/brew/Cellar/$1/$2"
+    mkdir -p "$d/lib" "$NB/brew/opt"
+    ln -sfn "../Cellar/$1/$2" "$NB/brew/opt/$1"
+    printf '{"packages":[{"name":"%s","SPDXID":"SPDXRef-Archive-%s-src","versionInfo":"%s","licenseConcluded":"%s","downloadLocation":"https://example.invalid/%s.tar.gz","checksums":[{"algorithm":"SHA256","checksumValue":"abc123-%s"}]}]}\n' \
+      "$1" "$1" "$2" "$3" "$1" "$1" > "$d/sbom.spdx.json"
+    printf '{"source":{"tap_git_head":"feedc0de"}}\n' > "$d/INSTALL_RECEIPT.json"
+  }
+  macho() { # <file> <line>...
+    local f="$1"; shift
+    { echo MACHO-LIB; printf '%s\n' "$@"; } > "$f"
+  }
+  nb_reset() {
+    rm -rf "$NB/brew" "$NB/build" "$NB/kSTEP.app"
+    mkdir -p "$NB/build" "$NB/kSTEP.app/Contents/MacOS"
+    echo "LSMinimumSystemVersion=11.0" > "$NB/kSTEP.app/Contents/Info.plist"
+    keg opencascade 7.9.3_1 LGPL-2.1-only; keg tbb 2023.2.0 Apache-2.0; keg freetype 2.15.0 FTL
+    keg libpng 1.6.59 libpng-2.0; keg brotli 1.2.1 MIT; keg eigen 5.0.1 MPL-2.0; keg boost 1.92.0 BSL-1.0
+    local O="$NB/brew/Cellar/opencascade/7.9.3_1/lib"
+    macho "$NB/build/libkstep_occt_bridge.dylib" "ID @rpath/libkstep_occt_bridge.dylib" "DEP @rpath/libTKMath.7.9.dylib" "DEP /usr/lib/libc++.1.dylib" "RPATH $NB/brew/opt/opencascade/lib" "MINOS 14.0"
+    macho "$NB/build/libkstep_planegcs_bridge.dylib" "ID @rpath/libkstep_planegcs_bridge.dylib" "DEP /usr/lib/libSystem.B.dylib" "MINOS 14.0"
+    macho "$O/libTKMath.7.9.3.dylib" "ID @rpath/libTKMath.7.9.dylib" "DEP @rpath/libTKernel.7.9.dylib" "DEP $NB/brew/opt/tbb/lib/libtbb.12.dylib" "RPATH @loader_path/../lib" "MINOS 15.0"
+    ln -s libTKMath.7.9.3.dylib "$O/libTKMath.7.9.dylib"
+    macho "$O/libTKernel.7.9.3.dylib" "ID @rpath/libTKernel.7.9.dylib" "MINOS 15.0" "ARCH x86_64 arm64"
+    ln -s libTKernel.7.9.3.dylib "$O/libTKernel.7.9.dylib"
+    macho "$NB/brew/Cellar/tbb/2023.2.0/lib/libtbb.12.dylib" "ID $NB/brew/opt/tbb/lib/libtbb.12.dylib" "MINOS 14.0"
+    cp "$HERE/../../kstep-desktop/packaging/macos/native-licenses.tsv" "$NB/manifest.tsv"
+  }
+  BN="$HERE/bundle-desktop-natives.sh"; LA="$HERE/check-app-linkage.sh"
+  bundle() { nbenv bash "$BN" "$NB/kSTEP.app" "$NB/build/libkstep_occt_bridge.dylib" "$NB/build/libkstep_planegcs_bridge.dylib" \
+    "$NB/manifest.tsv" "$HERE/../../kstep-desktop/packaging/macos/licenses" "$HERE/desktop-source-offer.txt" 0.9.1; }
+  FWN="$NB/kSTEP.app/Contents/Frameworks"; RESN="$NB/kSTEP.app/Contents/Resources/licenses"
+
+  nb_reset
+  expect_rc "bundle: success" 0 bundle
+  contains "$WORK/out" "minos_floor=15.0"; check "bundle: floor is the highest minos" $?
+  contains "$WORK/out" "bundled=5"; check "bundle: closure has the five libraries" $?
+  [ -f "$FWN/libTKMath.7.9.dylib" ] && [ ! -L "$FWN/libTKMath.7.9.dylib" ]; check "bundle: copied under the install name, as a real file" $?
+  grep -qx 'DEP @loader_path/libTKernel.7.9.dylib' "$FWN/libTKMath.7.9.dylib" && grep -qx 'DEP @loader_path/libtbb.12.dylib' "$FWN/libTKMath.7.9.dylib" && ! grep -q '^RPATH' "$FWN"/*; check "bundle: references rewritten, no rpath left" $?
+  grep -qx 'ARCH arm64' "$FWN/libTKernel.7.9.dylib"; check "bundle: fat library thinned" $?
+  contains "$RESN/SOURCE-OFFER.txt" "abc123-opencascade" && contains "$RESN/SOURCE-OFFER.txt" "feedc0de" && ! grep -q '@[A-Z0-9_]*@' "$RESN/SOURCE-OFFER.txt"; check "bundle: source offer filled from the keg metadata" $?
+  [ -s "$RESN/THIRD-PARTY-NOTICES.txt" ] && [ -s "$RESN/LGPL-2.1.txt" ] && [ -s "$RESN/OCCT_LGPL_EXCEPTION.txt" ]; check "bundle: licence material present" $?
+  expect_rc "linkage: the bundled app passes" 0 nbenv bash "$LA" "$NB/kSTEP.app"
+  expect_rc "bundle: a second run is refused" 1 bundle
+  contains "$WORK/err" "already exists"; check "bundle: says why" $?
+
+  nb_reset; grep -v '^tbb' "$NB/manifest.tsv" > "$NB/m2"; mv "$NB/m2" "$NB/manifest.tsv"
+  expect_rc "bundle: formula without a manifest row" 1 bundle
+  contains "$WORK/err" "no licence manifest entry for 'tbb'" && [ ! -e "$FWN" ]; check "bundle: nothing changed after the licence gate" $?
+  nb_reset; keg tbb 2023.2.0 GPL-2.0-only
+  awk -F'\t' -v OFS='\t' '$1=="tbb" {$3="GPL-2.0-only"} {print}' "$NB/manifest.tsv" > "$NB/m2"; mv "$NB/m2" "$NB/manifest.tsv"
+  grep -q 'GPL-2.0-only' "$NB/manifest.tsv"; check "bundle: GPL mutation applied" $?
+  expect_rc "bundle: GPL-only library" 1 bundle
+  contains "$WORK/err" "must not be bundled"; check "bundle: GPL-only reported" $?
+  nb_reset; keg tbb 2023.2.0 MIT
+  expect_rc "bundle: keg licence differs from the manifest" 1 bundle
+  contains "$WORK/err" "licence changed upstream"; check "bundle: licence change reported" $?
+  nb_reset; mkdir -p "$NB/brew/Cellar/tbb/2023.2.0/other"
+  macho "$NB/brew/Cellar/tbb/2023.2.0/other/libTKernel.7.9.dylib" "ID x" "MINOS 14.0"
+  echo "DEP $NB/brew/Cellar/tbb/2023.2.0/other/libTKernel.7.9.dylib" >> "$NB/brew/Cellar/tbb/2023.2.0/lib/libtbb.12.dylib"
+  expect_rc "bundle: two different files with one name" 1 bundle
+  contains "$WORK/err" "name collision"; check "bundle: collision reported" $?
+  nb_reset; echo "DEP @rpath/libnowhere.dylib" >> "$NB/build/libkstep_occt_bridge.dylib"
+  expect_rc "bundle: unresolvable @rpath reference" 1 bundle
+  nb_reset; macho "$NB/libfree.dylib" "ID x" "MINOS 14.0"; echo "DEP $NB/libfree.dylib" >> "$NB/build/libkstep_occt_bridge.dylib"
+  expect_rc "bundle: library outside the Cellar" 1 bundle
+  expect_rc "bundle: missing arguments" 2 nbenv bash "$BN" "$NB/kSTEP.app"
+
+  linkage_case() { # <name> <commands that break the bundled app>
+    nb_reset; bundle >/dev/null 2>&1; eval "$2"
+    expect_rc "linkage: $1" 1 nbenv bash "$LA" "$NB/kSTEP.app"
+  }
+  linkage_case "Homebrew reference" 'echo "DEP /opt/homebrew/opt/x/lib/libx.dylib" >> "$FWN/libtbb.12.dylib"'
+  linkage_case "@rpath dependency" 'echo "DEP @rpath/libTKernel.7.9.dylib" >> "$FWN/libtbb.12.dylib"'
+  linkage_case "LC_RPATH left" 'echo "RPATH @loader_path" >> "$FWN/libtbb.12.dylib"'
+  linkage_case "dependency not bundled" 'rm "$FWN/libTKernel.7.9.dylib"'
+  linkage_case "bridge outside Frameworks" 'cp "$FWN/libkstep_occt_bridge.dylib" "$NB/kSTEP.app/Contents/MacOS/"'
+  linkage_case "missing manifest entry" 'grep -v "^libtbb" "$RESN/native-licenses.tsv" > "$NB/t"; cp "$NB/t" "$RESN/native-licenses.tsv"'
+  linkage_case "GPL-only entry" 'sed "s/Apache-2.0/GPL-3.0-only/" "$RESN/native-licenses.tsv" > "$NB/t"; cp "$NB/t" "$RESN/native-licenses.tsv"'
+  linkage_case "licence text missing" 'rm "$RESN/LGPL-2.1.txt"'
+  linkage_case "unsigned library" 'grep -v "^SIGNED" "$FWN/libtbb.12.dylib" > "$NB/t"; cp "$NB/t" "$FWN/libtbb.12.dylib"'
+  linkage_case "minos above the Info.plist" 'echo "LSMinimumSystemVersion=14.0" > "$NB/kSTEP.app/Contents/Info.plist"'
+  linkage_case "x86_64 slice" 'echo "ARCH x86_64" >> "$FWN/libtbb.12.dylib"'
+  linkage_case "build path in a runtime binary" 'macho "$NB/kSTEP.app/Contents/MacOS/tool" "DEP /Users/someone/libx.dylib"'
+  linkage_case "symlink in Frameworks" 'ln -s libtbb.12.dylib "$FWN/libalias.dylib"'
+  expect_rc "linkage: missing argument" 2 nbenv bash "$LA"
+  for ok in MIT "Apache-2.0 AND LGPL-2.0-or-later" "FTL OR GPL-2.0-or-later" "GPL-2.0-only WITH Classpath-exception-2.0"; do
+    ! bash -c '. "$1"; licence_denied "$2"' _ "$HERE/licence-policy.sh" "$ok"; check "licence policy allows $ok" $?
+  done
+  for bad in GPL-2.0-only "MIT AND GPL-3.0-or-later" AGPL-3.0-only "MIT OR AGPL-3.0-only" SSPL-1.0 "(GPL-2.0-only OR GPL-3.0-only)"; do
+    bash -c '. "$1"; licence_denied "$2"' _ "$HERE/licence-policy.sh" "$bad"; check "licence policy denies $bad" $?
+  done
+
+  # -- verify-desktop-dmg --natives is a trailing option of both modes
+  expect_rc "verify-dmg --natives: still needs a mode" 2 bash "$HERE/verify-desktop-dmg.sh" x.dmg 1.0.0 --natives
+  expect_rc "verify-dmg --natives: unknown file is a usage error" 2 bash "$HERE/verify-desktop-dmg.sh" "$NB/kSTEP-1.0.0.dmg" 1.0.0 --unsigned --natives
+  contains "$WORK/err" "file not found"; check "verify-dmg --natives: the option was accepted" $?
+  expect_rc "verify-dmg --natives with --signed: team still parsed" 2 bash "$HERE/verify-desktop-dmg.sh" "$NB/kSTEP-1.0.0.dmg" 1.0.0 --signed ABCDE12345 --natives
+  contains "$WORK/err" "file not found"; check "verify-dmg --natives --signed: accepted" $?
 fi
 
 echo "PASS $PASSED/$TOTAL"

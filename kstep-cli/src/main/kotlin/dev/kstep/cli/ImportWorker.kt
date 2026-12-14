@@ -54,10 +54,16 @@ object ImportWorkerLaunch {
 
     /**
      * System properties forwarded to the worker when set in the supervisor: the two native-bridge overrides (trusted,
-     * set only by whoever starts the JVM, see OcctNativeLibrary/PlaneGcsNativeLibrary) and the AWT headless flag.
+     * set only by whoever starts the JVM, see OcctNativeLibrary/PlaneGcsNativeLibrary), the bundle directory of the
+     * packaged macOS app (ADR-0154, set by its launcher; the CLI never sets it) and the AWT headless flag.
      */
     val FORWARDED_PROPERTIES: List<String> =
-        listOf("kstep.occt.bridge.library", "kstep.planegcs.bridge.library", "java.awt.headless")
+        listOf(
+            "kstep.occt.bridge.library",
+            "kstep.planegcs.bridge.library",
+            "kstep.native.bundle.dir",
+            "java.awt.headless",
+        )
 
     /**
      * The worker's JVM options. `-XX:+SuppressFatalErrorMessage` keeps a native crash from printing the JVM's fatal-error

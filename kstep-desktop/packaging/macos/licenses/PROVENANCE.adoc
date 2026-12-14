@@ -1,0 +1,40 @@
+= Provenance of the vendored licence texts
+
+These texts travel into `kSTEP.app/Contents/Resources/licenses/` (ADR-0154). All of them were copied from files on the
+build machine (Homebrew kegs, the JDK, the Kotlin compiler distribution); nothing was retyped.
+
+[cols="1,3"]
+|===
+|File |Source
+
+|`LGPL-2.1.txt`
+|`kstep-constraints/src/main/cpp/third_party/planegcs/LICENSE` (PlaneGCS `1.2.0`). Same wording as
+`share/doc/opencascade/LICENSE_LGPL_21.txt` of the Homebrew keg `opencascade` 7.9.3_1; only line wrapping differs.
+
+|`OCCT_LGPL_EXCEPTION.txt`
+|`share/doc/opencascade/OCCT_LGPL_EXCEPTION.txt`, Homebrew keg `opencascade` 7.9.3_1
+(upstream https://github.com/Open-Cascade-SAS/OCCT, tag `V7_9_3`).
+
+|`Apache-2.0.txt`
+|The `LICENSE` file of kSTEP (the Apache License 2.0; also the licence of oneTBB).
+
+|`FTL.txt`
+|The "FreeType License" block of `legal/java.desktop/freetype.md` of Temurin JDK 21 (the FTL of 2006-Jan-27 as
+distributed by https://freetype.org, `docs/FTL.TXT`).
+
+|`libpng-LICENSE.txt`
+|`LICENSE` of the Homebrew keg `libpng` 1.6.59.
+
+|`brotli-LICENSE.txt`
+|`LICENSE` of the Homebrew keg `brotli` 1.2.1.
+
+|`MPL-2.0.txt`, `eigen-BSD.txt`
+|`COPYING.MPL2` and `COPYING.BSD` of the Homebrew keg `eigen` 5.0.1.
+
+|`BSL-1.0.txt`
+|`license/third_party/boost_LICENSE.txt` of the Kotlin compiler distribution (Boost Software License 1.0).
+|===
+
+The Eigen headers compiled into the PlaneGCS bridge (`Eigen/Core`, `Dense`, `QR`, `Sparse`, `OrderingMethods`) are
+MPL-2.0, except `BFloat16.h` (Apache-2.0) and the BSD notices in `Half.h` and `MKL_support.h`. No file of
+`unsupported/` and therefore no Minpack code is included.

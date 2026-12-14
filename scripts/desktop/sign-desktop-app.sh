@@ -14,7 +14,8 @@
 #     builds would also fail notarisation), arm64 ones are signed and written back. A SIGNED jar that would have to change
 #     is a hard error (its signature would break).
 #  2. Every loose Mach-O in the bundle is found by content (not by extension) and signed, deepest first. Executables get
-#     the entitlements, libraries do not.
+#     the entitlements, libraries do not. The dylibs of Contents/Frameworks (bundled natives, ADR-0154) are loose Mach-O
+#     files of this step: signed without entitlements, no Library Validation exception.
 #  3. Contents/runtime is signed as a nested bundle, then the app itself (never with --deep).
 #  4. The result is verified (codesign --verify --deep --strict, Hardened Runtime flag, team, JIT entitlement).
 # No secret is read or printed here: the identity is a name, the keychain is a path.

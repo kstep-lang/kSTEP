@@ -1,0 +1,63 @@
+kSTEP @VERSION@ for macOS (Apple Silicon): source offer and licence notice
+==========================================================================
+
+kSTEP.app redistributes the following third-party native libraries as separate, dynamically linked files in
+kSTEP.app/Contents/Frameworks. They are the unmodified binaries of Homebrew bottles, except that their install names
+and library search paths were rewritten to be relative to the app and that they were re-signed. Only the arm64 code is
+kept. The licence texts are in kSTEP.app/Contents/Resources/licenses/.
+
+  Open CASCADE Technology (OCCT) @OCCT_VERSION@ (Homebrew revision @OCCT_REVISION@)
+    Licence: GNU LGPL version 2.1 with the Open CASCADE exception 1.0
+    Source:  @OCCT_URL@
+    SHA-256: @OCCT_SHA256@
+
+  oneTBB @TBB_VERSION@
+    Licence: Apache License 2.0
+    Source:  @TBB_URL@
+    SHA-256: @TBB_SHA256@
+
+  FreeType @FREETYPE_VERSION@
+    Licence: FreeType License (FTL), chosen from "FTL or GPL 2 or later"
+    Source:  @FREETYPE_URL@
+    SHA-256: @FREETYPE_SHA256@
+
+  libpng @LIBPNG_VERSION@
+    Licence: PNG Reference Library License version 2
+    Source:  @LIBPNG_URL@
+    SHA-256: @LIBPNG_SHA256@
+
+  Brotli @BROTLI_VERSION@
+    Licence: MIT
+    Source:  @BROTLI_URL@
+    SHA-256: @BROTLI_SHA256@
+
+  PlaneGCS (vendored source, compiled into libkstep_planegcs_bridge.dylib)
+    Licence: GNU LGPL version 2 or later
+    Source:  part of the kSTEP source code at the git tag v@VERSION@, https://github.com/kstep-lang/kSTEP
+             (kstep-constraints/src/main/cpp/third_party/planegcs)
+
+  Eigen @EIGEN_VERSION@ and Boost @BOOST_VERSION@ (headers compiled into libkstep_planegcs_bridge.dylib)
+    Licence: MPL 2.0 with Apache 2.0 and BSD parts (Eigen), Boost Software License 1.0 (Boost)
+    Source:  @EIGEN_URL@
+             @BOOST_URL@
+
+The Homebrew build recipes of these binaries are in https://github.com/Homebrew/homebrew-core
+(commit of the OCCT formula: @OCCT_TAP_HEAD@).
+
+The kSTEP code itself (Apache License 2.0), including the two bridge libraries, is at
+https://github.com/kstep-lang/kSTEP (tag v@VERSION@).
+
+Written offer
+-------------
+For at least three years from the date you received this copy of kSTEP, we will provide anyone who asks with a
+complete machine-readable copy of the corresponding source code of the LGPL-licensed libraries listed above, for no
+more than the cost of physically performing the distribution. Ask by opening an issue at
+https://github.com/kstep-lang/kSTEP/issues.
+
+Replacing a bundled library
+---------------------------
+You may replace any library in kSTEP.app/Contents/Frameworks with your own compatible (for OCCT: ABI-compatible 7.9.x)
+arm64 build. See "Replacing a bundled library (LGPL)" in docs/building.adoc of the kSTEP source:
+https://github.com/kstep-lang/kSTEP/blob/v@VERSION@/docs/building.adoc
+
+This is a description, not a legal opinion.

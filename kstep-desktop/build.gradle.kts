@@ -27,6 +27,8 @@ dependencies {
     implementation(project(":kstep-cli"))
     implementation(project(":kstep-desktop-ai"))
     implementation(project(":kstep-geometry"))
+    // NativeSmoke and the "Native geometry" row of the About dialog (ADR-0154).
+    implementation(project(":kstep-constraints"))
     implementation(project(":kstep-render"))
     implementation(libs.kotlin.logging.jvm)
     implementation(libs.kotlinx.serialization.json)
@@ -208,6 +210,12 @@ abstract class AppImageTask : PackagingTask() {
     abstract val nativeExclude: Property<String>
 
     @get:Input
+    abstract val bundleNatives: Property<Boolean>
+
+    @get:Input
+    abstract val embedInJar: Property<String>
+
+    @get:Input
     abstract val appVersion: Property<String>
 
     @get:Input
@@ -231,11 +239,21 @@ abstract class AppImageTask : PackagingTask() {
     @TaskAction
     fun create() {
         requireMacos()
-        if (nativeExclude.get() != "true") {
+        val bundle = bundleNatives.get()
+        if (nativeExclude.get() != "true" && !(bundle && embedInJar.get() == "false")) {
             throw GradleException(
-                "desktop packaging is the JVM-only line: run with -Pkstep.native.exclude=true (ADR-0082)",
+                "desktop packaging never puts a native library into a jar: run with -Pkstep.native.exclude=true " +
+                    "(JVM-only, ADR-0082) or with -Pkstep.desktop.bundleNatives=true -Pkstep.native.embedInJar=false " +
+                    "(bundled geometry, ADR-0154)",
             )
         }
+        // $APPDIR is expanded by the launcher, not by a shell: it must arrive as a literal.
+        val nativeOptions =
+            if (bundle) {
+                listOf("--java-options", "-Dkstep.native.bundle.dir=\$APPDIR/../Frameworks")
+            } else {
+                emptyList()
+            }
         val dest = destDir.get().asFile
         fs.delete { delete(dest) }
         dest.parentFile.mkdirs()
@@ -275,7 +293,78 @@ abstract class AppImageTask : PackagingTask() {
             iconFile.get().asFile.absolutePath,
             "--vendor",
             "kSTEP",
+            *nativeOptions.toTypedArray(),
         )
+    }
+}
+
+/**
+ * Copies the native bridges and their dependencies into the built app and checks the result (ADR-0154). Changes the app
+ * image in place, so it is never up to date; createDistributable rebuilds the image because its output changed.
+ */
+abstract class BundleNativesTask : PackagingTask() {
+    @get:Internal
+    abstract val appDir: DirectoryProperty
+
+    @get:InputFile
+    abstract val occtBridge: RegularFileProperty
+
+    @get:InputFile
+    abstract val planeGcsBridge: RegularFileProperty
+
+    @get:InputFile
+    abstract val bundleScript: RegularFileProperty
+
+    @get:InputFile
+    abstract val linkageScript: RegularFileProperty
+
+    @get:InputFile
+    abstract val licenseManifest: RegularFileProperty
+
+    @get:InputDirectory
+    abstract val licenseDir: DirectoryProperty
+
+    @get:InputFile
+    abstract val sourceOfferTemplate: RegularFileProperty
+
+    @get:Input
+    abstract val version: Property<String>
+
+    @get:Input
+    abstract val brewPrefix: Property<String>
+
+    @TaskAction
+    fun bundle() {
+        requireMacos()
+        val app = File(appDir.get().asFile, "kSTEP.app").absolutePath
+        script(
+            bundleScript.get().asFile,
+            app,
+            occtBridge.get().asFile.absolutePath,
+            planeGcsBridge.get().asFile.absolutePath,
+            licenseManifest.get().asFile.absolutePath,
+            licenseDir.get().asFile.absolutePath,
+            sourceOfferTemplate.get().asFile.absolutePath,
+            version.get(),
+        )
+        script(linkageScript.get().asFile, app)
+    }
+
+    private fun script(
+        file: File,
+        vararg args: String,
+    ) {
+        val out = ByteArrayOutputStream()
+        val result =
+            execOps.exec {
+                environment("KSTEP_BREW_PREFIX", brewPrefix.get())
+                commandLine("bash", file.absolutePath, *args)
+                standardOutput = out
+                errorOutput = out
+                isIgnoreExitValue = true
+            }
+        logger.lifecycle(out.toString())
+        if (result.exitValue != 0) throw GradleException("${file.name} failed (exit ${result.exitValue})")
     }
 }
 
@@ -320,6 +409,9 @@ abstract class VerifyAppTask : PackagingTask() {
     @get:InputFile
     abstract val script: RegularFileProperty
 
+    @get:Input
+    abstract val natives: Property<Boolean>
+
     @TaskAction
     fun verify() {
         requireMacos()
@@ -328,7 +420,8 @@ abstract class VerifyAppTask : PackagingTask() {
         val result =
             execOps.exec {
                 environment("JAVA_HOME", jdkHome.get())
-                commandLine("bash", script.get().asFile.absolutePath, app.absolutePath)
+                val mode = if (natives.get()) listOf("--natives") else emptyList()
+                commandLine(listOf("bash", script.get().asFile.absolutePath) + mode + app.absolutePath)
                 standardOutput = out
                 errorOutput = out
                 isIgnoreExitValue = true
@@ -352,6 +445,15 @@ val packagingIsMacos: Boolean =
         .lowercase()
         .startsWith("mac")
 val packagingNativeExclude: String = providers.gradleProperty("kstep.native.exclude").getOrElse("false")
+// Bundled geometry (ADR-0154): -Pkstep.desktop.bundleNatives=true with -Pkstep.native.embedInJar=false.
+val packagingBundleNatives: Boolean = providers.gradleProperty("kstep.desktop.bundleNatives").orNull == "true"
+val packagingEmbedInJar: String = providers.gradleProperty("kstep.native.embedInJar").getOrElse("true")
+val packagingBrewPrefix: String =
+    providers
+        .gradleProperty("kstep.brew.prefix")
+        .orElse(providers.environmentVariable("HOMEBREW_PREFIX"))
+        .getOrElse("/opt/homebrew")
+val packagingArchIsArm64: Boolean = System.getProperty("os.arch") in setOf("aarch64", "arm64")
 val packagingVersion: String = macAppVersion(project.version.toString())
 val packagingDir = layout.buildDirectory.dir("packaging")
 val packagingJdk: Provider<String> =
@@ -441,10 +543,14 @@ val desktopRuntimeImage =
 val createDistributable =
     tasks.register<AppImageTask>("createDistributable") {
         group = "packaging"
-        description = "Builds build/packaging/app/kSTEP.app (macOS, JVM-only: needs -Pkstep.native.exclude=true)."
+        description =
+            "Builds build/packaging/app/kSTEP.app (macOS; JVM-only with -Pkstep.native.exclude=true, " +
+            "or with bundled geometry, see createNativeDistributable)."
         macos.set(packagingIsMacos)
         jdkHome.set(packagingJdk)
         nativeExclude.set(packagingNativeExclude)
+        bundleNatives.set(packagingBundleNatives)
+        embedInJar.set(packagingEmbedInJar)
         appVersion.set(packagingVersion)
         mainJar.set(tasks.named<Jar>("jar").flatMap { it.archiveFileName })
         inputDir.set(packagingDir.map { it.dir("input") })
@@ -453,6 +559,8 @@ val createDistributable =
         iconFile.set(layout.projectDirectory.file("packaging/kSTEP.icns"))
         destDir.set(packagingDir.map { it.dir("app") })
         dependsOn(desktopAppInput, desktopWorkerLib, desktopRuntimeImage)
+        // bundleDesktopNatives changes the image in place: a second run must start from a fresh image (ADR-0154).
+        if (packagingBundleNatives) outputs.upToDateWhen { false }
     }
 
 val verifyDesktopApp =
@@ -462,7 +570,74 @@ val verifyDesktopApp =
         jdkHome.set(packagingJdk)
         appDir.set(createDistributable.flatMap { it.destDir })
         script.set(rootProject.layout.projectDirectory.file("scripts/desktop/verify-desktop-app.sh"))
+        natives.set(packagingBundleNatives)
     }
+
+if (packagingBundleNatives) {
+    val bundleDesktopNatives =
+        tasks.register<BundleNativesTask>("bundleDesktopNatives") {
+            group = "packaging"
+            description = "Copies the native bridges and their libraries into kSTEP.app (ADR-0154)."
+            macos.set(packagingIsMacos && packagingArchIsArm64)
+            jdkHome.set(packagingJdk)
+            appDir.set(createDistributable.flatMap { it.destDir })
+            occtBridge.set(
+                project(
+                    ":kstep-geometry",
+                ).layout.buildDirectory.file("native/macos-aarch64/libkstep_occt_bridge.dylib"),
+            )
+            planeGcsBridge.set(
+                project(":kstep-constraints")
+                    .layout.buildDirectory
+                    .file("native/macos-aarch64/libkstep_planegcs_bridge.dylib"),
+            )
+            bundleScript.set(rootProject.layout.projectDirectory.file("scripts/release/bundle-desktop-natives.sh"))
+            linkageScript.set(rootProject.layout.projectDirectory.file("scripts/release/check-app-linkage.sh"))
+            licenseManifest.set(layout.projectDirectory.file("packaging/macos/native-licenses.tsv"))
+            licenseDir.set(layout.projectDirectory.dir("packaging/macos/licenses"))
+            sourceOfferTemplate.set(
+                rootProject.layout.projectDirectory.file("scripts/release/desktop-source-offer.txt"),
+            )
+            version.set(project.version.toString())
+            brewPrefix.set(packagingBrewPrefix)
+            outputs.upToDateWhen { false }
+            dependsOn(
+                createDistributable,
+                ":kstep-geometry:compileOcctBridge",
+                ":kstep-constraints:compilePlaneGcsBridge",
+            )
+        }
+    verifyDesktopApp.configure { dependsOn(bundleDesktopNatives) }
+}
+
+/** The one task for the macOS app with bundled geometry: fails with instructions instead of building something else. */
+abstract class NativeDistributableTask : DefaultTask() {
+    @get:Input
+    abstract val bundleNatives: Property<Boolean>
+
+    @get:Input
+    abstract val supportedHost: Property<Boolean>
+
+    @TaskAction
+    fun check() {
+        if (!bundleNatives.get() || !supportedHost.get()) {
+            throw GradleException(
+                "createNativeDistributable needs macOS on Apple Silicon and " +
+                    "-Pkstep.desktop.bundleNatives=true -Pkstep.native.embedInJar=false -Pkstep.occt.require=true " +
+                    "-Pkstep.planegcs.require=true (see docs/building.adoc)",
+            )
+        }
+    }
+}
+
+tasks.register<NativeDistributableTask>("createNativeDistributable") {
+    group = "packaging"
+    description = "Builds and verifies kSTEP.app with bundled OCCT and PlaneGCS (macOS arm64, ADR-0154)."
+    bundleNatives.set(packagingBundleNatives)
+    supportedHost.set(packagingIsMacos && packagingArchIsArm64)
+    // Without the flags the task must reach its own message, not run (and fail in) the image build.
+    if (packagingBundleNatives && packagingIsMacos && packagingArchIsArm64) dependsOn(verifyDesktopApp)
+}
 
 tasks.register<DmgTask>("packageDmg") {
     group = "packaging"

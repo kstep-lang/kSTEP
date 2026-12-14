@@ -487,7 +487,8 @@ jobs:
     name: build + sign + notarise desktop dmg
     needs: build
     if: needs.build.outputs.has_desktop == 'true'
-    runs-on: macos-latest
+    # Pinned (ADR-0154): the Homebrew libraries bundled into the app set its minimum macOS version.
+    runs-on: macos-15
     timeout-minutes: 90
     permissions:
       contents: read
@@ -564,7 +565,35 @@ jobs:
         with:
           cache-read-only: true
 
+      # Tags from before ADR-0154 have no bundling script: they are rebuilt JVM-only, as they were released.
+      - name: Detect native bundling support
+        id: natives
+        run: |
+          if [ -f src/scripts/release/bundle-desktop-natives.sh ]; then
+            echo "natives=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "natives=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install OCCT, Eigen and Boost
+        if: steps.natives.outputs.natives == 'true'
+        run: |
+          brew install opencascade eigen boost
+          grep -Eq ' 7\.9\.' <<<"$(brew list --versions opencascade)" \
+            || { echo "::error::Homebrew OCCT is not 7.9.x; the bundled app would not match its sources."; exit 1; }
+
+      - name: Build the app image with bundled OCCT and PlaneGCS (ADR-0154)
+        if: steps.natives.outputs.natives == 'true'
+        working-directory: src
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+        run: |
+          ./gradlew clean :kstep-desktop:createNativeDistributable --no-daemon -Pkotlin.compiler.execution.strategy=in-process \
+            -Pkstep.desktop.bundleNatives=true -Pkstep.native.embedInJar=false -Pkstep.occt.require=true -Pkstep.planegcs.require=true \
+            --no-build-cache --stacktrace
+
       - name: Build the app image (JVM-only, no OCCT, ADR-0082)
+        if: steps.natives.outputs.natives != 'true'
         working-directory: src
         run: |
           ./gradlew clean :kstep-desktop:createDistributable :kstep-desktop:verifyDesktopApp \
@@ -622,18 +651,36 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
           HAS_SIGN: ${{ steps.gate.outputs.has_sign }}
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          NATIVES: ${{ steps.natives.outputs.natives }}
           # The tooling checkout is sparse (scripts only); the fixture lives in the tagged source.
           KSTEP_DESKTOP_FIXTURE: ${{ github.workspace }}/src/kstep-tests/src/test/resources/hello-assembly.kstep.kts
         run: |
+          EXTRA=()
+          if [ "$NATIVES" = "true" ]; then EXTRA=(--natives); fi
           if [ "$HAS_SIGN" = "true" ]; then
-            bash tools/scripts/release/verify-desktop-dmg.sh "dmg-out/kSTEP-$VERSION.dmg" "$VERSION" --signed "$TEAM_ID"
+            bash tools/scripts/release/verify-desktop-dmg.sh "dmg-out/kSTEP-$VERSION.dmg" "$VERSION" --signed "$TEAM_ID" ${EXTRA[@]+"${EXTRA[@]}"}
             STATE='signed + notarised'
           else
-            bash tools/scripts/release/verify-desktop-dmg.sh "dmg-out/kSTEP-$VERSION.dmg" "$VERSION" --unsigned
+            bash tools/scripts/release/verify-desktop-dmg.sh "dmg-out/kSTEP-$VERSION.dmg" "$VERSION" --unsigned ${EXTRA[@]+"${EXTRA[@]}"}
             STATE='UNSIGNED (Apple secrets not set)'
           fi
           echo "### Desktop dmg: $STATE" >> "$GITHUB_STEP_SUMMARY"
           if [ "$HAS_SIGN" = "true" ]; then echo "Notarised marker written next to the dmg (ADR-0143)." >> "$GITHUB_STEP_SUMMARY"; fi
+
+      # LGPL: a bundled library can be replaced by the user (re-signed ad hoc), ADR-0154.
+      - name: Replace a bundled library in a copy of the app and run it
+        if: steps.natives.outputs.natives == 'true'
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          WORK="$(mktemp -d)"
+          mkdir "$WORK/mnt"
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$WORK/mnt" "dmg-out/kSTEP-$VERSION.dmg"
+          trap 'hdiutil detach "$WORK/mnt" || true' EXIT
+          ditto "$WORK/mnt/kSTEP.app" "$WORK/kSTEP.app"
+          bash tools/scripts/release/smoke-desktop-natives.sh "$WORK/kSTEP.app" --replacement-test
+          FLOOR="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$WORK/kSTEP.app/Contents/Info.plist")"
+          echo "Bundled geometry: minimum macOS $FLOOR (minos_floor, name it in the release notes)." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the dmg
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

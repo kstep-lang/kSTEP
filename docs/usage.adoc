@@ -1042,14 +1042,15 @@ Compose Desktop application of the repository, not part of the CLI zip or of the
 ./gradlew :kstep-desktop:run --args="/abs/path/to/part.kstep.kts"
 ----
 
-On macOS arm64 it can be packaged as an app and dmg (ADR-0082; unsigned, JVM-only, not a release artefact):
+On macOS arm64 it can be packaged as an app and dmg. The released dmg includes OpenCascade and PlaneGCS (ADR-0154), see
+xref:building.adoc[Building]. The local JVM-only variant (ADR-0082; unsigned, not a release artefact):
 
 ----
 ./gradlew clean :kstep-desktop:packageDmg -Pkstep.native.exclude=true
 ----
 
 The app is `kstep-desktop/build/packaging/app/kSTEP.app`, the dmg `kstep-desktop/build/packaging/dmg/kSTEP-<version>.dmg`.
-It has no native geometry bridge: scripts are compiled and checked, but geometry preview, export and import need a build from
+This JVM-only variant has no native geometry bridge: scripts are compiled and checked, but geometry preview, export and import need a build from
 source (the window says so). An app built on your own Mac starts directly; a downloaded unsigned dmg is blocked by Gatekeeper
 ("Open Anyway" in System Settings > Privacy & Security, or `xattr -dr com.apple.quarantine /Applications/kSTEP.app` at your own risk).
 

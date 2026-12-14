@@ -131,11 +131,48 @@ brew install opencascade eigen boost
 Defaults assume the Homebrew prefix `/opt/homebrew`; override it with `-Pkstep.brew.prefix=...` (or
 the `HOMEBREW_PREFIX` environment variable) or set the individual `-Pkstep.occt.includeDir`,
 `-Pkstep.occt.libDir`, `-Pkstep.eigen.includeDir` and `-Pkstep.boost.includeDir` properties. Limits:
-this is for development and self-builds only. Nothing native is bundled in a release artifact, the
-built dylib is unsigned, and Intel Macs and Windows are unsupported (the bridges then report
+this is for development and self-builds, and for the macOS app (below). Apart from that app, the native
+archive and the `-occt` image, release artifacts bundle nothing native; the built dylib is unsigned, and Intel Macs and Windows are unsupported (the bridges then report
 `Unavailable`). Do not run release builds on a Mac that has Homebrew OCCT installed (the dylibs would
 be embedded into the jars and rejected by `scripts/release/verify-dist.sh`). Details: ADR-0026. The macOS desktop app and dmg (`./gradlew clean :kstep-desktop:packageDmg -Pkstep.native.exclude=true`,
-unsigned, JVM-only, ADR-0082) is the opposite case: it must be built _without_ the bridges.
+unsigned, JVM-only, ADR-0082) is the opposite case: it must be built _without_ the bridges. The app with geometry is
+described next.
+
+== macOS app with native geometry (createNativeDistributable)
+
+On Apple Silicon, with the Homebrew packages above (ADR-0154):
+
+[source,bash]
+----
+MACOSX_DEPLOYMENT_TARGET=14.0 ./gradlew clean :kstep-desktop:createNativeDistributable \
+  -Pkstep.desktop.bundleNatives=true -Pkstep.native.embedInJar=false \
+  -Pkstep.occt.require=true -Pkstep.planegcs.require=true
+----
+
+The task builds `kstep-desktop/build/packaging/app/kSTEP.app`, copies both bridges and their Homebrew libraries into
+`Contents/Frameworks`, signs ad hoc and runs `verify-desktop-app.sh --natives` (linkage and licence checks, a headless
+geometry smoke test). For a dmg use `:kstep-desktop:packageDmg` with the same properties. The minimum macOS version of
+the app is that of your Homebrew libraries (`minos_floor` in the output). A build for a Homebrew formula that
+`kstep-desktop/packaging/macos/native-licenses.tsv` does not know stops with a message.
+
+== Third-party licences in the app
+
+`kSTEP.app/Contents/Resources/licenses` holds the licence texts, `THIRD-PARTY-NOTICES.txt`, `native-licenses.tsv` and
+`SOURCE-OFFER.txt`; *About kSTEP Desktop > Licenses* shows them.
+
+== Replacing a bundled library (LGPL)
+
+You may replace a library in `kSTEP.app/Contents/Frameworks` with your own build. It must be ABI compatible (OpenCascade:
+7.9.x), arm64, have the install id `@loader_path/<name>`, reference its siblings the same way and have no `LC_RPATH`.
+Then re-sign the copy:
+
+[source,bash]
+----
+xattr -cr kSTEP.app && codesign --force --deep --sign - kSTEP.app
+----
+
+The copy then has no Developer ID signature, no Hardened Runtime and no notarisation; macOS asks for confirmation on the
+first start (right-click, *Open*, or System Settings > Privacy & Security).
 
 == Building — headless preview rendering (`kstep render`)
 

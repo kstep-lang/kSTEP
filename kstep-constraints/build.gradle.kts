@@ -23,6 +23,8 @@ dependencies {
     // the same reasoning as kstep-geometry/build.gradle.kts's identical comment for OcctNativeLibrary.
     testImplementation(libs.kotest.runner.junit5)
     testImplementation(libs.kotest.assertions.core)
+    // The test classes load PlaneGcsNativeLibrary, whose file-level logger needs slf4j-api and a backend.
+    testRuntimeOnly(libs.slf4j.simple)
 }
 
 tasks.withType<Test>().configureEach {
@@ -242,6 +244,8 @@ val compilePlaneGcsBridge =
                         if (isMacos) {
                             arrayOf(
                                 "-Wl,-install_name,@rpath/libkstep_planegcs_bridge.dylib",
+                                // Room for install_name_tool in the app bundle (bundle-desktop-natives.sh, ADR-0154).
+                                "-Wl,-headerpad_max_install_names",
                             )
                         } else {
                             emptyArray()

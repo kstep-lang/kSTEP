@@ -2130,7 +2130,12 @@ private fun Canvas(
                 state.reason,
                 modifier,
                 heading = "kSTEP Desktop cannot show geometry: the native OCCT bridge is unavailable.",
-                installHint = if (PackagedHint.active()) PackagedHint.lines() else OcctInstallHint.forCurrentOs(),
+                installHint =
+                    if (PackagedHint.active()) {
+                        PackagedHint.lines(cause = state.reason)
+                    } else {
+                        OcctInstallHint.forCurrentOs()
+                    },
             )
         display == null ->
             Box(modifier, contentAlignment = Alignment.Center) {

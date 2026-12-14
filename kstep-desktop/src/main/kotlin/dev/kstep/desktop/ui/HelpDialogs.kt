@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -45,9 +46,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.kstep.desktop.about.BUNDLE_DIR_PROPERTY
+import dev.kstep.desktop.about.ThirdPartyLicense
+import dev.kstep.desktop.about.currentNativeGeometryStatus
 import dev.kstep.desktop.about.loadLicenseTexts
+import dev.kstep.desktop.about.loadThirdPartyLicenses
 import dev.kstep.desktop.menu.AboutInfo
 import dev.kstep.desktop.menu.AboutLink
+import dev.kstep.desktop.menu.AboutRow
 import dev.kstep.desktop.menu.MenuOs
 import dev.kstep.desktop.menu.keysText
 import dev.kstep.desktop.menu.shortcutOverview
@@ -62,6 +68,7 @@ import java.awt.datatransfer.StringSelection
 import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
+import java.nio.file.Path
 
 private val logger = KotlinLogging.logger {}
 
@@ -70,7 +77,7 @@ private val SHORTCUTS_MAX_WIDTH = 420.dp
 private val SCROLLBAR_GAP = 8.dp
 private val ABOUT_MIN_WIDTH = 320.dp
 private val ABOUT_MAX_WIDTH = 420.dp
-private val ABOUT_LABEL_WIDTH = 96.dp
+private val ABOUT_LABEL_WIDTH = 120.dp
 private const val COPIED_LABEL_MS = 2_000L
 private const val LICENSES_UNAVAILABLE =
     "License texts are not available. See https://www.apache.org/licenses/LICENSE-2.0"
@@ -149,8 +156,14 @@ internal fun AboutDialog(
     onClose: () -> Unit,
     clipboard: (String) -> Unit = ::writeSystemClipboard,
     licenseTexts: () -> String? = ::loadLicenseTexts,
+    thirdPartyLicenses: () -> List<ThirdPartyLicense> = ::bundledThirdPartyLicenses,
+    nativeGeometry: () -> String = ::currentNativeGeometryStatus,
 ) {
     var view by remember { mutableStateOf(AboutView.ABOUT) }
+    var selected by remember { mutableStateOf<ThirdPartyLicense?>(null) }
+    // the first call loads the native bridges: not on the UI thread
+    val geometry by produceState<String?>(null) { value = withContext(Dispatchers.IO) { nativeGeometry() } }
+    val shown = geometry?.let { info.copy(rows = info.rows + AboutRow("Native geometry", it)) } ?: info
     val closeFocus = remember { FocusRequester() }
     val backFocus = remember { FocusRequester() }
 
@@ -164,7 +177,7 @@ internal fun AboutDialog(
                 true
             }
             AboutKeyResult.BACK -> {
-                view = AboutView.ABOUT
+                view = if (view == AboutView.LICENSE_DETAIL) AboutView.LICENSES else AboutView.ABOUT
                 true
             }
             AboutKeyResult.NONE -> false
@@ -176,11 +189,25 @@ internal fun AboutDialog(
             Modifier
                 .onPreviewKeyEvent { it.key == Key.Escape && handle(it.key, it.type) }
                 .onKeyEvent { (it.key == Key.Enter || it.key == Key.NumPadEnter) && handle(it.key, it.type) },
-        title = { Text(if (view == AboutView.ABOUT) info.name else "Licenses") },
+        title = {
+            Text(
+                when (view) {
+                    AboutView.ABOUT -> info.name
+                    AboutView.LICENSES -> "Licenses"
+                    AboutView.LICENSE_DETAIL -> selected?.component.orEmpty()
+                },
+            )
+        },
         text = {
             when (view) {
-                AboutView.ABOUT -> AboutContent(info, clipboard)
-                AboutView.LICENSES -> LicenseContent(licenseTexts)
+                AboutView.ABOUT -> AboutContent(shown, clipboard)
+                AboutView.LICENSES ->
+                    LicenseContent(licenseTexts, thirdPartyLicenses) {
+                        selected = it
+                        view = AboutView.LICENSE_DETAIL
+                    }
+                AboutView.LICENSE_DETAIL ->
+                    ScrollingText(selected?.let { "${it.spdx}\n\n${it.text}".trim() }.orEmpty())
             }
         },
         confirmButton = {
@@ -193,7 +220,9 @@ internal fun AboutDialog(
                 TextButton(onClick = onClose, modifier = Modifier.focusRequester(closeFocus)) { Text("Close") }
             } else {
                 TextButton(
-                    onClick = { view = AboutView.ABOUT },
+                    onClick = {
+                        view = if (view == AboutView.LICENSE_DETAIL) AboutView.LICENSES else AboutView.ABOUT
+                    },
                     modifier = Modifier.focusRequester(backFocus),
                 ) { Text("Back") }
             }
@@ -267,15 +296,37 @@ private fun AboutContent(
 }
 
 @Composable
-private fun LicenseContent(licenseTexts: () -> String?) {
+private fun LicenseContent(
+    licenseTexts: () -> String?,
+    thirdPartyLicenses: () -> List<ThirdPartyLicense>,
+    onOpen: (ThirdPartyLicense) -> Unit,
+) {
     // loaded only when this view opens
     val text = remember { licenseTexts() ?: LICENSES_UNAVAILABLE }
+    val thirdParty = remember { thirdPartyLicenses() }
+    ScrollingText(text) {
+        if (thirdParty.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text("Third-party (bundled native libraries)", fontSize = 13.sp)
+            for (license in thirdParty) {
+                TextButton(onClick = { onOpen(license) }) { Text(license.component, fontSize = 13.sp) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScrollingText(
+    text: String,
+    below: @Composable () -> Unit = {},
+) {
     val windowHeightPx = LocalWindowInfo.current.containerSize.height
     val maxHeight = shortcutsMaxHeightDp(windowHeightPx / LocalDensity.current.density).dp
     val scroll = rememberScrollState()
     Box(Modifier.widthIn(min = ABOUT_MIN_WIDTH).heightIn(max = maxHeight)) {
         Column(Modifier.verticalScroll(scroll).padding(end = SCROLLBAR_GAP + 8.dp)) {
             SelectionContainer { Text(text, fontSize = 12.sp, fontFamily = FontFamily.Monospace) }
+            below()
         }
         VerticalScrollbar(
             rememberScrollbarAdapter(scroll),
@@ -283,6 +334,9 @@ private fun LicenseContent(licenseTexts: () -> String?) {
         )
     }
 }
+
+private fun bundledThirdPartyLicenses(): List<ThirdPartyLicense> =
+    loadThirdPartyLicenses(System.getProperty(BUNDLE_DIR_PROPERTY)?.let(Path::of))
 
 private fun writeSystemClipboard(text: String) {
     Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)

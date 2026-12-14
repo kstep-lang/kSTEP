@@ -439,6 +439,22 @@ class ImportWorkerSupervisorTest :
             ImportWorkerLaunch.FORWARDED_PROPERTIES shouldNotContain "java.io.tmpdir"
         }
 
+        "the bundle directory of the packaged app reaches the worker JVM options (ADR-0154)" {
+            ImportWorkerLaunch.FORWARDED_PROPERTIES shouldContain "kstep.native.bundle.dir"
+            val before = System.getProperty("kstep.native.bundle.dir")
+            System.setProperty("kstep.native.bundle.dir", "/x/kSTEP.app/Contents/Frameworks")
+            try {
+                ImportWorkerLaunch.jvmOptions(1234) shouldContain
+                    "-Dkstep.native.bundle.dir=/x/kSTEP.app/Contents/Frameworks"
+            } finally {
+                if (before == null) {
+                    System.clearProperty("kstep.native.bundle.dir")
+                } else {
+                    System.setProperty("kstep.native.bundle.dir", before)
+                }
+            }
+        }
+
         "the worker arguments are rebuilt from the validated command" {
             val command = resolveImportCommand(listOf("--validate", "in.step", "--output", "json", "--render", "o.png"))
             val rebuilt = resolveImportCommand(importWorkerArgs(command as CliCommand.Import))

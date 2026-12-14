@@ -9,6 +9,7 @@ minor versions may contain breaking changes.
 
 === Added
 
+* The macOS (Apple Silicon) dmg now includes OpenCascade and PlaneGCS: geometry preview, STEP/glTF export and STEP import work without Homebrew. The third-party licences and a written source offer are in the app under *About > Licenses*, and a new About row *Native geometry* says where the libraries come from. A bundled library can be replaced (ADR-0154). Verified on macOS arm64 with ad-hoc signatures; not yet verified: the CI run, and Developer ID signing and notarisation with the embedded libraries. Not covered: Intel Macs, Linux, Windows.
 * kSTEP Desktop: *File > New…* (Ctrl/Cmd+N) writes a new script and opens it; *File > Save As…* (Shift+Ctrl/Cmd+S) saves the script under another name (ADR-0153).
 * kSTEP Desktop: the menus *AI* (AI Provider Settings…, AI Panel, Clear Prompt History) and *Tools* (Convert…, Open Feature History…, MCP Server…).
 * kSTEP Desktop: the About dialog is aligned with kUML Desktop: description, copyright, a link to the Apache License 2.0, a Java row, *Copy version info*, and a licence view (LICENSE and NOTICE) behind *Licenses*. Enter and Escape close it; in the licence view they go back (ADR-0076).
@@ -16,6 +17,8 @@ minor versions may contain breaking changes.
 
 === Changed
 
+* The macOS dmg needs a newer macOS than before: the minimum is that of the bundled libraries (macOS 15 for builds on the `macos-15` release runner). It is about 40 MB larger.
+* kSTEP Desktop: if bundled libraries cannot be loaded, the window names the cause and asks to reinstall from the dmg.
 * kSTEP Desktop: *Convert…* and *Open Feature History…* moved from File to Tools, *MCP Server…* from View to Tools, *AI Panel* from View to AI.
 
 === Fixed

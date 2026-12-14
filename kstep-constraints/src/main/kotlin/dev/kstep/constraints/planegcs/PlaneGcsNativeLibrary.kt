@@ -5,7 +5,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.IOException
 import java.nio.file.FileSystems
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 
 private val logger = KotlinLogging.logger {}
@@ -19,14 +21,15 @@ private val logger = KotlinLogging.logger {}
  * Deliberately does NOT use [System.loadLibrary] -- that consults `java.library.path`, which is
  * partially environment-controlled (e.g. a `-Djava.library.path=...` value the JVM launcher sets,
  * or a same-named library earlier on that path shadowing the intended one). Only [System.load]
- * with a fully resolved, canonicalized, absolute path is used, via exactly one of two resolution
- * strategies below -- no further fallback chain beyond these two:
+ * with a fully resolved, canonicalized, absolute path is used, via exactly one of three resolution
+ * strategies, in this order: [OVERRIDE_PROPERTY], then [BUNDLE_DIR_PROPERTY] (the packaged macOS app, ADR-0154,
+ * see [resolveBundledLibrary]), then the classpath resource -- no further fallback chain:
  *
  * 1. [OVERRIDE_PROPERTY] system property, if set: must already be an absolute path; resolved with
  *    [Path.toRealPath] (which both canonicalizes symlinks and throws if the target does not exist)
  *    and must name a regular file. Logged at INFO so any override is visible in build/CI logs -- an
  *    unexpected override should never silently take effect unnoticed.
- * 2. Otherwise: the bundled classpath resource at [resourcePath] (derived from a whitelisted platform id, never
+ * 2. Otherwise, without [BUNDLE_DIR_PROPERTY]: the bundled classpath resource at [resourcePath] (derived from a whitelisted platform id, never
  *    influenced by any runtime input) is extracted into a **freshly created**, owner-only-
  *    permission temp directory (never a predictable, shared path like a fixed name under `/tmp`),
  *    under a constant file name ([libraryFileName] -- again never derived from any input), and
@@ -47,6 +50,14 @@ internal object PlaneGcsNativeLibrary {
      * input, a config file parsed from untrusted data, or any per-request value.
      */
     const val OVERRIDE_PROPERTY: String = "kstep.planegcs.bridge.library"
+
+    /**
+     * System property naming the `Contents/Frameworks` directory of the packaged macOS app, which holds the bridge and
+     * its dependencies (ADR-0154). Set only by the launcher of the app (`$APPDIR/../Frameworks` in `kSTEP.cfg`) and
+     * forwarded to the worker subprocesses. Same name in both native modules. [OVERRIDE_PROPERTY] wins over it, and an
+     * unusable bundle directory is an error: there is no fallback to the classpath resource.
+     */
+    const val BUNDLE_DIR_PROPERTY: String = "kstep.native.bundle.dir"
 
     /** Platform ids this bridge can be built for; the ONLY values [detectPlatform] ever returns. */
     internal const val PLATFORM_LINUX_X86_64: String = "linux-x86-64"
@@ -94,13 +105,14 @@ internal object PlaneGcsNativeLibrary {
     private fun load(): PlaneGcsAvailability =
         try {
             val path = resolveLibraryPath()
+            val librarySourceKind = librarySourceKind()
             System.load(path.toString())
             val commit = PlaneGcsBridge.nativePlaneGcsSourceCommit()
             val source =
-                if (System.getProperty(OVERRIDE_PROPERTY) != null) {
-                    "override property ($OVERRIDE_PROPERTY=$path)"
-                } else {
-                    "bundled classpath resource ($path)"
+                when (librarySourceKind) {
+                    LibrarySource.Override -> "override property ($OVERRIDE_PROPERTY=$path)"
+                    LibrarySource.AppBundle -> "app bundle ($path)"
+                    LibrarySource.ClasspathResource -> "bundled classpath resource ($path)"
                 }
             logger.info { "PlaneGCS JNI bridge loaded from $source, source commit $commit" }
             PlaneGcsAvailability.Available(librarySource = source, planeGcsCommit = commit)
@@ -119,8 +131,11 @@ internal object PlaneGcsNativeLibrary {
     // visibility with `main` via the Kotlin Gradle plugin's default main/test associated
     // compilation) can exercise this validation directly, without ever touching [availability] --
     // see PlaneGcsNativeLibraryResolveLibraryPathTest.
-    internal fun resolveLibraryPath(): Path {
-        val override = System.getProperty(OVERRIDE_PROPERTY)
+    internal fun resolveLibraryPath(
+        property: (String) -> String? = System::getProperty,
+        isTrustedOwner: (Path) -> Boolean = ::defaultTrustedOwner,
+    ): Path {
+        val override = property(OVERRIDE_PROPERTY)
         if (override != null) {
             val overridePath = Path.of(override)
             require(overridePath.isAbsolute) {
@@ -132,7 +147,78 @@ internal object PlaneGcsNativeLibrary {
             }
             return real
         }
+        val bundleDir = property(BUNDLE_DIR_PROPERTY)
+        if (bundleDir != null) {
+            val osName = property("os.name")
+            val osArch = property("os.arch")
+            if (detectPlatform(osName, osArch) != PLATFORM_MACOS_AARCH64) {
+                throw IOException("$BUNDLE_DIR_PROPERTY: bundle only on macos-aarch64 (os=$osName arch=$osArch)")
+            }
+            return resolveBundledLibrary(bundleDir, libraryFileName(PLATFORM_MACOS_AARCH64), isTrustedOwner)
+        }
         return extractBundledLibrary()
+    }
+
+    private fun librarySourceKind(property: (String) -> String? = System::getProperty): LibrarySource =
+        when {
+            property(OVERRIDE_PROPERTY) != null -> LibrarySource.Override
+            property(BUNDLE_DIR_PROPERTY) != null -> LibrarySource.AppBundle
+            else -> LibrarySource.ClasspathResource
+        }
+
+    /**
+     * The bridge [fileName] inside the `Contents/Frameworks` directory [bundleDirText] of an app (ADR-0154). dyld loads
+     * the dependencies of the bridge from the same directory (`@loader_path`), so the whole directory is checked, not
+     * only the bridge: it must resolve to `<name>.app/Contents/Frameworks`, neither it nor any entry may be writable by
+     * group or others, no entry may be a symbolic link, and directory and bridge must belong to the current user or
+     * root. The owner check is skipped on a read-only file system (a mounted dmg that ignores ownership reports uid 99).
+     *
+     * @throws IOException on every violation; there is no fallback.
+     */
+    internal fun resolveBundledLibrary(
+        bundleDirText: String,
+        fileName: String,
+        isTrustedOwner: (Path) -> Boolean,
+    ): Path {
+        fun reject(why: String): Nothing = throw IOException("$BUNDLE_DIR_PROPERTY is not usable: $why")
+
+        val given = Path.of(bundleDirText)
+        if (!given.isAbsolute) reject("not an absolute path: $bundleDirText")
+        val dir = given.toRealPath()
+        val contents = dir.parent
+        val app = contents?.parent?.fileName?.toString()
+        if (!dir.endsWith(Path.of("Contents", "Frameworks")) || app == null || !app.endsWith(".app")) {
+            reject("not the Contents/Frameworks directory of an .app: $dir")
+        }
+        if (!Files.isDirectory(dir)) reject("not a directory: $dir")
+        val library = dir.resolve(fileName)
+        if (!Files.isRegularFile(library, LinkOption.NOFOLLOW_LINKS)) reject("no regular file $library")
+        if (library.toRealPath().parent != dir) reject("the library leaves the directory: $library")
+
+        fun requireNotWritableByOthers(path: Path) {
+            val permissions = Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS)
+            if (PosixFilePermission.GROUP_WRITE in permissions || PosixFilePermission.OTHERS_WRITE in permissions) {
+                reject("writable by group or others: $path")
+            }
+        }
+        requireNotWritableByOthers(dir)
+        Files.newDirectoryStream(dir).use { entries ->
+            for (entry in entries) {
+                if (Files.isSymbolicLink(entry)) reject("symbolic link in the directory: $entry")
+                requireNotWritableByOthers(entry)
+            }
+        }
+        if (!Files.getFileStore(dir).isReadOnly) {
+            for (path in listOf(dir, library)) {
+                if (!isTrustedOwner(path)) reject("not owned by the current user or root: $path")
+            }
+        }
+        return library
+    }
+
+    private fun defaultTrustedOwner(path: Path): Boolean {
+        val owner = Files.getOwner(path, LinkOption.NOFOLLOW_LINKS).name
+        return owner == "root" || owner == System.getProperty("user.name")
     }
 
     private fun extractBundledLibrary(): Path {
@@ -172,4 +258,13 @@ internal object PlaneGcsNativeLibrary {
             return target.toRealPath()
         }
     }
+}
+
+/** Which of the three resolution strategies of [PlaneGcsNativeLibrary] a library came from. */
+internal sealed interface LibrarySource {
+    data object Override : LibrarySource
+
+    data object AppBundle : LibrarySource
+
+    data object ClasspathResource : LibrarySource
 }

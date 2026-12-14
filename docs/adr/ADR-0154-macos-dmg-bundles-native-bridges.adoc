@@ -1,0 +1,48 @@
+= ADR-0154: The macOS dmg bundles the OCCT and PlaneGCS bridges
+:toc:
+
+== Status
+
+Accepted (approved 2026-11-28: the release may redistribute OpenCascade). Partly supersedes ADR-0082 and ADR-0142 ("JVM-only, no native geometry bridge"). Scope: `kstep-desktop`, the two native loaders, `scripts/release/*`, `scripts/desktop/verify-desktop-app.sh`, the release and CI workflows. macOS on Apple Silicon only. Intel Macs, Linux and Windows are out of scope.
+
+*Verified locally only* (ad-hoc signatures). Not run yet: the workflows on GitHub, and signing with a Developer ID plus notarisation of the embedded libraries.
+
+== Context
+
+ADR-0082 and ADR-0142 release the desktop app without geometry: a user had to build from source. The native bridges (ADR-0026) link about thirty Homebrew libraries (OpenCascade, oneTBB, FreeType, libpng, Brotli) by absolute or `@rpath` names, so a copied bridge does not run elsewhere. OpenCascade is LGPL-2.1-only with the OCCT exception, PlaneGCS LGPL-2.0-or-later.
+
+== Decision
+
+Layout:: Both bridges and every non-system library of their closure are real files in `kSTEP.app/Contents/Frameworks`. Each has the install id `@loader_path/<name>`, references its siblings as `@loader_path/<name>`, has no `LC_RPATH` and is arm64 only. `<name>` is the base name of the referenced install name. `scripts/release/bundle-desktop-natives.sh` does this; `check-app-linkage.sh` checks it.
+
+Loading:: jpackage passes `-Dkstep.native.bundle.dir=$APPDIR/../Frameworks`. The loaders accept it only if the resolved directory is a `Contents/Frameworks` below an `*.app`, contains the bridge as a regular file, is not writable by group or others, holds no link and belongs to the user or root (or lies on a read-only volume). There is no fallback to another source. An explicit `-Dkstep.*.bridge.library` still wins. Workers receive the property. The load path does not depend on the current directory.
+
+No loosening of library validation:: The Hardened Runtime entitlements are unchanged. A Developer ID build signs the libraries with the same team (`sign-desktop-app.sh` treats them as loose Mach-O files).
+
+LGPL:: The licence texts, a notice file and a written source offer (three years, with the upstream source URLs and checksums read from the Homebrew keg metadata) lie in `Contents/Resources/licenses` and are shown under *About > Licenses*. A library can be replaced and the app re-signed ad hoc (`docs/building.adoc`); the release workflow proves that on a copy.
+
+Licence gate:: `kstep-desktop/packaging/macos/native-licenses.tsv` is keyed by Homebrew formula. A library of an unknown formula, a licence that differs from the keg's SPDX data, or a GPL-only, AGPL or SSPL licence stops the build.
+
+macOS floor:: `LSMinimumSystemVersion` is raised to the highest `minos` of the bundled files. Homebrew bottles are built for the runner's system, so the release runner is pinned to `macos-15` (floor 15); the bridges themselves are built with `MACOSX_DEPLOYMENT_TARGET=14.0`.
+
+Further points::
+* D1: the bundling script re-signs ad hoc after `install_name_tool` (libraries, then the app with `--preserve-metadata`), because a changed Mach-O file does not run unsigned on Apple Silicon.
+* D2: `createNativeDistributable` fails, not skips, on another host or without the flags. It is not part of `check`.
+* D3: the smoke test proves the load paths with `lsof` on the running JVM, with an empty environment.
+* D4: the root `NOTICE` is unchanged; the third-party material is part of the app.
+* D5: the bundle option is set only when the build bundles natives.
+* D6: a new formula stops the build until the manifest has a row.
+
+Tags older than this ADR are rebuilt JVM-only (the workflow looks for the bundling script in the tagged source).
+
+== Rejected
+
+* `com.apple.security.cs.disable-library-validation` in the release entitlements.
+* A layout below `Contents/app` (the class path directory), a source tarball as a release asset, `jpackage.app-path`, `DYLD_PRINT_LIBRARIES` or `DYLD_*` variables.
+
+== Consequences
+
+* The app grows by about 40 MB.
+* The dmg needs a newer macOS than before (see above).
+* A user who replaces a library loses the Developer ID signature, the Hardened Runtime and the notarisation of that copy.
+* Notarisation with the embedded libraries under real certificates is still unproven: `desktop-signing-probe.yml` does not cover this, as it builds the JVM-only app; the first signed release build is the proof.

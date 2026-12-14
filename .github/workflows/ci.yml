@@ -578,6 +578,17 @@ jobs:
                     " test result file(s), no unexpectedly skipped testcase.")
           PY
 
+      # ADR-0154: the app with bundled geometry, its linkage and licence gates, and the smoke test with the Homebrew
+      # kegs hidden (the script does that only on GitHub Actions).
+      - name: Build and verify the desktop app with bundled natives
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+        run: |
+          ./gradlew clean :kstep-desktop:createNativeDistributable \
+            -Pkstep.desktop.bundleNatives=true -Pkstep.native.embedInJar=false \
+            -Pkstep.occt.require=true -Pkstep.planegcs.require=true \
+            --no-build-cache --stacktrace
+
       - name: Upload test and ktlint reports
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

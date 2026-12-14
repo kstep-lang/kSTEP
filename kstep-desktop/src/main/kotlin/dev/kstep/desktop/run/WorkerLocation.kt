@@ -1,6 +1,7 @@
 package dev.kstep.desktop.run
 
 import dev.kstep.cli.ImportWorkerLaunch
+import dev.kstep.desktop.about.BUNDLE_DIR_PROPERTY
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import java.nio.file.Files
@@ -151,14 +152,28 @@ object WorkerLocator {
             name.none { it.isISOControl() }
 }
 
-/** The note shown instead of the OCCT install hint when the desktop runs as the packaged JVM-only app (ADR-0082). */
+/**
+ * The note shown instead of the OCCT install hint when the desktop runs as the packaged app: the JVM-only build
+ * (ADR-0082), or the build with bundled geometry whose libraries did not load (ADR-0154).
+ */
 object PackagedHint {
-    fun lines(): List<String> =
-        listOf(
-            "This packaged app is the JVM-only build and contains no native geometry bridge (ADR-0082).",
-            "Scripts are compiled and checked; geometry preview, STEP/glTF export and STEP import need a build from source:",
-            "./gradlew clean :kstep-desktop:run -Pkstep.occt.require=true (see docs/building.adoc)",
-        )
+    fun lines(
+        bundleConfigured: Boolean = System.getProperty(BUNDLE_DIR_PROPERTY) != null,
+        cause: String? = null,
+    ): List<String> =
+        if (bundleConfigured) {
+            listOf(
+                "The bundled geometry libraries could not be loaded: ${cause ?: "unknown cause"}.",
+                "Reinstall kSTEP from the dmg. Developers can point -Dkstep.occt.bridge.library / " +
+                    "-Dkstep.planegcs.bridge.library at their own build (docs/building.adoc).",
+            )
+        } else {
+            listOf(
+                "This packaged app is the JVM-only build and contains no native geometry bridge (ADR-0082).",
+                "Scripts are compiled and checked; geometry preview, STEP/glTF export and STEP import need a build from source:",
+                "./gradlew clean :kstep-desktop:run -Pkstep.occt.require=true (see docs/building.adoc)",
+            )
+        }
 
     /** `true` if this process runs from the packaged app. */
     fun active(result: WorkerLocationResult = WorkerLocator.current): Boolean =

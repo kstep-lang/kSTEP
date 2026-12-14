@@ -35,7 +35,7 @@ The workflow has several jobs with separated rights:
   real bridges and verifies them (`verify-native-dist.sh`, `check-native-linkage.sh`). Both legs are mandatory. First run: v0.6.0.
 | `desktop-dmg`
 | `contents: read`
-| Gate before `publish` (ADR-0142). Builds the JVM-only `kSTEP.app` on a macOS arm64 runner, signs it (Developer ID, Hardened Runtime, `scripts/desktop/sign-desktop-app.sh`),
+| Gate before `publish` (ADR-0142, ADR-0154). Builds `kSTEP.app` with bundled OCCT and PlaneGCS on the pinned `macos-15` runner (JVM-only for tags without `bundle-desktop-natives.sh`), signs it (Developer ID, Hardened Runtime, `scripts/desktop/sign-desktop-app.sh`),
   wraps it with `hdiutil`, notarises and staples the dmg and uploads `kSTEP-<version>.dmg` (and, when signed and notarised, the marker `kSTEP-<version>.dmg.notarised`, ADR-0143). The only job that sees the Apple secrets; see <<desktop-dmg,Desktop dmg>>.
   Skipped for tags whose source has no `packageDmg`.
 | `deb`
@@ -353,6 +353,13 @@ The release dmg is named `kSTEP-<version>.dmg` (`kSTEP-0.8.0.dmg`) while the app
 `com.apple.security.cs.disable-library-validation`, recorded in ADR-0142.
 
 [[release-tokens]]
+=== Bundled geometry (ADR-0154)
+
+The job installs `opencascade` (7.9.x, checked), `eigen` and `boost` with Homebrew, builds with `createNativeDistributable`,
+passes `--natives` to `verify-desktop-dmg.sh` and replaces a library in a copy of the mounted app. A tag from before
+ADR-0154 is rebuilt JVM-only with the newer tooling. The job summary names the minimum macOS version (`minos_floor`):
+put it into the release notes, and keep the Homebrew cask's `depends_on macos:` in step.
+
 == Release tokens
 
 Two fine-grained personal access tokens let the release workflow start the channel repositories. Both are created in the browser by the

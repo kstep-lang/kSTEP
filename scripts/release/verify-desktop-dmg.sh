@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verify the release dmg of the kSTEP desktop (ADR-0142).
-# Usage: verify-desktop-dmg.sh <kSTEP-X.Y.Z.dmg> <X.Y.Z> (--signed <TEAMID> | --unsigned)
+# Usage: verify-desktop-dmg.sh <kSTEP-X.Y.Z.dmg> <X.Y.Z> (--signed <TEAMID> | --unsigned) [--natives]
+# --natives (ADR-0154) is handed to verify-desktop-app.sh: the app bundles OCCT and PlaneGCS.
 # Checks the name, the .sha256 next to it, the volume content (exactly kSTEP.app and the Applications link), the app itself
 # (scripts/desktop/verify-desktop-app.sh from the same checkout as this script) and, when signed, the dmg signature, the
 # stapled ticket and Gatekeeper. Exit codes: 0 ok, 1 a check failed, 2 wrong usage.
@@ -12,7 +13,9 @@ set -euo pipefail
 usage() { echo "::error::verify-desktop-dmg: $*" >&2; exit 2; }
 fail() { echo "::error::verify-desktop-dmg: $*" >&2; exit 1; }
 
-[ "$#" -ge 3 ] || usage "usage: verify-desktop-dmg.sh <dmg> <version> (--signed <TEAMID> | --unsigned)"
+NATIVES=()
+if [ "$#" -ge 4 ] && [ "${!#}" = "--natives" ]; then NATIVES=(--natives); set -- "${@:1:$(($# - 1))}"; fi
+[ "$#" -ge 3 ] || usage "usage: verify-desktop-dmg.sh <dmg> <version> (--signed <TEAMID> | --unsigned) [--natives]"
 DMG="$1"; VERSION="$2"; MODE="$3"; TEAM=""
 [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || usage "invalid version"
 case "$MODE" in
@@ -63,14 +66,14 @@ esac
 [ -d "$MNT/kSTEP.app" ] && [ ! -L "$MNT/kSTEP.app" ] || fail "kSTEP.app is not a real directory"
 
 if [ -n "$TEAM" ]; then
-  bash "$VERIFY_APP" --signed-no-notary "$TEAM" "$MNT/kSTEP.app" ${KSTEP_DESKTOP_FIXTURE:+"$KSTEP_DESKTOP_FIXTURE"} || fail "verify-desktop-app failed on the signed app"
+  bash "$VERIFY_APP" --signed-no-notary "$TEAM" ${NATIVES[@]+"${NATIVES[@]}"} "$MNT/kSTEP.app" ${KSTEP_DESKTOP_FIXTURE:+"$KSTEP_DESKTOP_FIXTURE"} || fail "verify-desktop-app failed on the signed app"
   codesign --verify --strict "$DIR/kSTEP-$VERSION.dmg" 2>/dev/null || fail "the dmg itself is not signed"
   xcrun stapler validate "$DIR/kSTEP-$VERSION.dmg" >/dev/null 2>&1 || fail "no valid stapled notarisation ticket on the dmg"
   SP="$(spctl -a -t open --context context:primary-signature -v "$DIR/kSTEP-$VERSION.dmg" 2>&1 || true)"
   grep -q 'accepted' <<<"$SP" || fail "Gatekeeper rejects the dmg: $SP"
   grep -q 'source=Notarized Developer ID' <<<"$SP" || fail "the dmg is not notarised (spctl: $SP)"
 else
-  bash "$VERIFY_APP" --unsigned "$MNT/kSTEP.app" ${KSTEP_DESKTOP_FIXTURE:+"$KSTEP_DESKTOP_FIXTURE"} || fail "verify-desktop-app failed on the unsigned app"
+  bash "$VERIFY_APP" --unsigned ${NATIVES[@]+"${NATIVES[@]}"} "$MNT/kSTEP.app" ${KSTEP_DESKTOP_FIXTURE:+"$KSTEP_DESKTOP_FIXTURE"} || fail "verify-desktop-app failed on the unsigned app"
 fi
 
 # The marker is the last step and only exists after every check above passed (ADR-0143).

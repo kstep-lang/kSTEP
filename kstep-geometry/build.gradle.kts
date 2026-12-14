@@ -298,6 +298,9 @@ val compileOcctBridge =
                             // absolute path, so install_name is informational, not load-critical).
                             arrayOf(
                                 "-Wl,-rpath,${occtLibDir.get()}",
+                                // Room for install_name_tool: the app bundle rewrites every @rpath/... reference to
+                                // the longer @loader_path/... (bundle-desktop-natives.sh, ADR-0154).
+                                "-Wl,-headerpad_max_install_names",
                                 "-Wl,-install_name,@rpath/libkstep_occt_bridge.dylib",
                             )
                         } else {

@@ -3,12 +3,14 @@
 package dev.kstep.desktop.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import dev.kstep.desktop.about.ThirdPartyLicense
 import dev.kstep.desktop.menu.AboutInfo
 import dev.kstep.desktop.menu.MenuOs
 import io.kotest.core.spec.style.StringSpec
@@ -55,6 +57,9 @@ class HelpDialogsKeySceneTest :
             }
         }
 
+        fun SceneClock.shows(text: String): Boolean =
+            nodes().any { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true }
+
         fun withAbout(
             clipboard: (String) -> Unit = {},
             block: (SceneClock, BackInput, () -> Int) -> Unit,
@@ -66,18 +71,30 @@ class HelpDialogsKeySceneTest :
             try {
                 scene.setContent {
                     back.Provide {
-                        AboutDialog(info(), { closed++ }, clipboard = clipboard, licenseTexts = { "licence text" })
+                        AboutDialog(
+                            info(),
+                            { closed++ },
+                            clipboard = clipboard,
+                            licenseTexts = { "licence text" },
+                            thirdPartyLicenses = { listOf(ThirdPartyLicense("Alpha", "MIT", "alpha text")) },
+                            nativeGeometry = { "bundled (test)" },
+                        )
                     }
                 }
                 clock.advance(800)
+                // the status row is computed off the UI thread
+                for (i in 1..500) {
+                    if (clock.shows("bundled (test)")) break
+                    Thread.sleep(10)
+                    Snapshot.sendApplyNotifications()
+                    clock.frame()
+                }
+                clock.shows("bundled (test)") shouldBe true
                 block(clock, back) { closed }
             } finally {
                 scene.close()
             }
         }
-
-        fun SceneClock.shows(text: String): Boolean =
-            nodes().any { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true }
 
         "Licenses puts the focus on Back; Escape and Enter go back without closing".config(timeout = 60.seconds) {
             withAbout { clock, back, closed ->
@@ -96,12 +113,33 @@ class HelpDialogsKeySceneTest :
             }
         }
 
+        "a bundled library licence opens with the keyboard; Back button, Enter and Escape return to the list"
+            .config(timeout = 60.seconds) {
+                withAbout { clock, back, closed ->
+                    clock.focus("Licenses")
+                    clock.pressKey(Key.Enter, back)
+                    for (key in listOf(Key.Escape, Key.Enter)) {
+                        clock.focus("Alpha")
+                        clock.pressKey(Key.Enter, back)
+                        clock.shows("MIT\n\nalpha text") shouldBe true
+                        clock.focusIsOn("Back") shouldBe true
+                        clock.pressKey(key, back)
+                        clock.shows("MIT\n\nalpha text") shouldBe false
+                        clock.shows("licence text") shouldBe true
+                        closed() shouldBe 0
+                    }
+                }
+            }
+
         "Copy version info copies the text and shows Copied for two seconds".config(timeout = 60.seconds) {
             val copied = mutableListOf<String>()
             withAbout({ copied += it }) { clock, back, closed ->
                 clock.focus("Copy version info")
                 clock.pressKey(Key.Enter, back)
-                copied shouldBe listOf("kSTEP Desktop\nVersion: 1.2.3\nJava: 21.0.5 (Eclipse Adoptium)")
+                copied shouldBe
+                    listOf(
+                        "kSTEP Desktop\nVersion: 1.2.3\nJava: 21.0.5 (Eclipse Adoptium)\nNative geometry: bundled (test)",
+                    )
                 clock.shows("Copied") shouldBe true
                 clock.advance(2_100)
                 clock.shows("Copy version info") shouldBe true
