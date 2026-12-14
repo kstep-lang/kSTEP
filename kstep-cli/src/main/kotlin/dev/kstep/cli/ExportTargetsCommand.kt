@@ -42,7 +42,7 @@ import kotlin.system.exitProcess
 // `kstep export --target/--all-targets` (ADR-0065): writes the targets a script declares in its
 // `export { }` block. Everything is checked and produced in memory first; only then is any file
 // written (each one atomically through ConvertFiles.writeAtomic, shared with `kstep convert`).
-// Plain println/System.err like the rest of the CLI's own result rendering (see Main.kt).
+// Plain outLine/errLine (CliOutput.kt) like the rest of the CLI's own result rendering (see Main.kt).
 
 internal enum class ExportTargetsErrorKind(
     val id: String,
@@ -501,7 +501,7 @@ private fun report(
     code: String? = null,
 ): Nothing {
     if (json) {
-        println(
+        outLine(
             buildJsonObject {
                 put("status", "error")
                 put("command", "export")
@@ -512,8 +512,8 @@ private fun report(
             }.toString(),
         )
     } else {
-        System.err.println("kstep export: $message")
-        if (written.isNotEmpty()) System.err.println("kstep export: already written: ${written.joinToString(", ")}")
+        errLine("kstep export: $message")
+        if (written.isNotEmpty()) errLine("kstep export: already written: ${written.joinToString(", ")}")
     }
     exitProcess(1)
 }
@@ -568,7 +568,7 @@ internal fun runExportSketch(command: CliCommand.ExportSketch) {
             )
         is ConvertFiles.WriteResult.Failed -> report(true, ExportTargetsErrorKind.WRITE_FAILED, r.message)
     }
-    println(
+    outLine(
         buildJsonObject {
             put("status", "success")
             put("outPath", out.toString())
@@ -693,14 +693,14 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
         }
         when (val mesh = produceMeshTarget(command, target, model.exportTargets)) {
             is MeshProduction.Ok -> {
-                mesh.warnings.forEach { System.err.println("kstep export: $it") }
+                mesh.warnings.forEach { errLine("kstep export: $it") }
                 produced += mesh.produced
             }
             is MeshProduction.Failed -> report(json, mesh.kind, mesh.message)
             is MeshProduction.ScriptFailed -> printExportError(json, mesh.outcome, "export")
         }
     }
-    stepProduction?.stderrNotes?.forEach { System.err.println(it) }
+    stepProduction?.stderrNotes?.forEach { errLine(it) }
 
     val written = ArrayList<WrittenTarget>()
     for (p in produced) {
@@ -726,7 +726,7 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
     }
 
     if (json) {
-        println(
+        outLine(
             exportTargetsReportJson(
                 outReal,
                 rootCount,
@@ -740,11 +740,11 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
     } else {
         for (w in written) {
             if (w.produced.target.format == ScriptExportFormat.STEP) {
-                println(stepSuccessText(rootCount, shapeCount, stepProduction?.geometry, w.path.toString()))
+                outLine(stepSuccessText(rootCount, shapeCount, stepProduction?.geometry, w.path.toString()))
             } else {
-                println("Wrote ${w.path}")
+                outLine("Wrote ${w.path}")
             }
         }
-        if (validation != null) println(validation.passedText())
+        if (validation != null) outLine(validation.passedText())
     }
 }

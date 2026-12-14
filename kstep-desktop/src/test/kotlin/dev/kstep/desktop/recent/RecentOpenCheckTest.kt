@@ -82,7 +82,10 @@ class RecentOpenCheckTest :
                     ),
                 ).also {
                     it.name shouldBe "b.kstep.kts"
-                    it.parent shouldBe "/a"
+                    it.parent shouldBe
+                        java.nio.file.Path
+                            .of("/a")
+                            .toString()
                 }
         }
 

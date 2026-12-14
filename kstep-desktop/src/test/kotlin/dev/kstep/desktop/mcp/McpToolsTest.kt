@@ -1,5 +1,6 @@
 package dev.kstep.desktop.mcp
 
+import dev.kstep.desktop.TestPlatform
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
@@ -137,14 +138,25 @@ class McpToolsTest :
             s.getValue("file") shouldBe JsonNull
         }
 
-        "a path with spaces, quotes and Unicode comes back unchanged" {
-            val odd = Path.of("/tmp/ein \"komisches\" Verzeichnis/Träger ✓.kstep.kts")
-            val s = registry(FakeHost(snap(path = odd))).get(STATUS).structured()
-            s
+        fun reportedPath(path: Path) =
+            registry(FakeHost(snap(path = path)))
+                .get(STATUS)
+                .structured()
                 .getValue("file")
                 .jsonObject
                 .getValue("path")
-                .jsonPrimitive.content shouldBe odd.toString()
+                .jsonPrimitive.content
+
+        "a path with spaces and Unicode comes back unchanged" {
+            val odd = Path.of("/tmp/ein komisches Verzeichnis/Träger ✓.kstep.kts")
+            reportedPath(odd) shouldBe odd.toString()
+        }
+
+        "a path with quotes comes back unchanged (skipped on Windows)".config(
+            enabled = !TestPlatform.isWindows,
+        ) {
+            val odd = Path.of("/tmp/ein \"komisches\" Verzeichnis/x.kstep.kts")
+            reportedPath(odd) shouldBe odd.toString()
         }
 
         "get_script without a buffer is NO_FILE" {

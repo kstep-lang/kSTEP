@@ -20,11 +20,11 @@ import kotlinx.serialization.json.putJsonArray
 import java.io.File
 import kotlin.system.exitProcess
 
-// Deliberately plain println, not kotlin-logging (kSTEP M2 Welle 2 scope decision): this is a
+// Deliberately plain outLine/errLine (CliOutput.kt), not kotlin-logging (kSTEP M2 Welle 2 scope decision): this is a
 // CLI's own stdout output -- the thing the user invoked the tool to see -- not diagnostic
 // logging. That reasoning now also covers `kstep export`'s own result rendering (M2 Welle 6):
 // both the human-readable text and the `--output json` document are the command's actual
-// output, not a log line, and stay plain println for the same reason USAGE_TEXT does. See
+// output, not a log line, and stay plain outLine for the same reason USAGE_TEXT does. See
 // kstep-mcp for this project's actual kotlin-logging usage, and kstep-script's KStepScriptHost
 // for the one place *this* wave does log diagnostically (an unexpected host-level failure).
 const val USAGE_TEXT: String =
@@ -664,7 +664,7 @@ fun main(args: Array<String>) {
                 command is CliCommand.Import
         )
     ) {
-        NativeDist.occtHintOrNull()?.let { System.err.println(it) }
+        NativeDist.occtHintOrNull()?.let { errLine(it) }
     }
     when (command) {
         is CliCommand.StartMcpServer ->
@@ -685,7 +685,7 @@ fun main(args: Array<String>) {
         }
         CliCommand.ShowVersion -> printVersion()
         is CliCommand.ShowUsage -> {
-            println(USAGE_TEXT)
+            outLine(USAGE_TEXT)
             if (command.exitCode != 0) exitProcess(command.exitCode)
         }
     }
@@ -763,13 +763,13 @@ private fun exportModel(
         }
     val text = produced.text
     val geometry = produced.geometry
-    produced.stderrNotes.forEach { System.err.println(it) }
+    produced.stderrNotes.forEach { errLine(it) }
     val outPath = command.outPath ?: deriveOutputPath(command.scriptPath)
     // The complete text exists before the file is opened, so a failure above never leaves a
     // partial or truncated output file behind.
     File(outPath).writeText(text)
     if (command.jsonOutput) {
-        println(
+        outLine(
             buildJsonObject {
                 put("status", "success")
                 put("outPath", outPath)
@@ -781,8 +781,8 @@ private fun exportModel(
             }.toString(),
         )
     } else {
-        println(stepSuccessText(model.roots.size, shapeCount, geometry, outPath))
-        if (validation != null) println(validation.passedText())
+        outLine(stepSuccessText(model.roots.size, shapeCount, geometry, outPath))
+        if (validation != null) outLine(validation.passedText())
     }
 }
 
@@ -812,7 +812,7 @@ internal fun printExportError(
 ): Nothing {
     if (jsonOutput) {
         val base = errorJson(outcome)
-        println(
+        outLine(
             buildJsonObject {
                 base.forEach { (key, value) -> put(key, value) }
                 put("command", command)
@@ -820,7 +820,7 @@ internal fun printExportError(
             }.toString(),
         )
     } else {
-        println(errorText(outcome))
+        outLine(errorText(outcome))
     }
     RenderExit.exit(1)
 }

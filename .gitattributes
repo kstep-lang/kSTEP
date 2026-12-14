@@ -1,0 +1,17 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.jar binary
+*.glb binary
+*.zip binary
+*.pdf binary
+*.so binary
+*.dylib binary
+*.dll binary
+# vendored third-party sources are kept byte-identical to upstream (CRLF in the index)
+kstep-constraints/src/main/cpp/third_party/** -text

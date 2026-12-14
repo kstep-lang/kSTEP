@@ -1,11 +1,13 @@
 package dev.kstep.desktop.run
 
+import dev.kstep.desktop.TestPlatform
 import dev.kstep.desktop.TestSupport
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import java.io.File
 import java.nio.file.Path
 
 /** The argv of the sandbox wrappers and the detection, with injected OS and probe (no process is started). */
@@ -13,7 +15,9 @@ class WorkerSandboxCommandTest :
     StringSpec({
         val java = "/jdk/bin/java"
 
-        "the macOS argv carries the paths only as -D values" {
+        "the macOS argv carries the paths only as -D values (skipped on Windows)".config(
+            enabled = !TestPlatform.isWindows,
+        ) {
             val s = WorkerSandbox.MacSandboxExec(WorkerSandbox.MAC_PROFILE, Path.of("/s"), Path.of("/t"))
             s.wrap(listOf(java, "-version")) shouldBe
                 listOf(
@@ -37,7 +41,10 @@ class WorkerSandboxCommandTest :
             WorkerSandbox.MAC_PROFILE shouldNotContain "kstep"
         }
 
-        "paths with quotes, parentheses and spaces stay one argv element and never enter the profile" {
+        (
+            "paths with quotes, parentheses and spaces stay one argv element and never enter the profile " +
+                "(skipped on Windows)"
+        ).config(enabled = !TestPlatform.isWindows) {
             val nasty = Path.of("/a \") (allow default) \"b")
             val s = WorkerSandbox.MacSandboxExec(WorkerSandbox.MAC_PROFILE, nasty, nasty)
             val argv = s.wrap(listOf(java))
@@ -48,7 +55,9 @@ class WorkerSandboxCommandTest :
             b.contains(nasty.toString()) shouldBe true
         }
 
-        "the bubblewrap argv: tmpfs before the bind, no network, dies with the parent" {
+        "the bubblewrap argv: tmpfs before the bind, no network, dies with the parent (skipped on Windows)".config(
+            enabled = !TestPlatform.isWindows,
+        ) {
             val b = WorkerSandbox.Bubblewrap(Path.of("/usr/bin/bwrap"), Path.of("/s"), Path.of("/t"))
             b.wrap(listOf(java, "x")) shouldBe
                 listOf(
@@ -102,9 +111,9 @@ class WorkerSandboxCommandTest :
                         calls.add(it)
                         probeResult
                     },
-                    pathEnv = "/nowhere:/opt/bin",
+                    pathEnv = listOf("/nowhere", "/opt/bin").joinToString(File.pathSeparator),
                     isExecutable = {
-                        it.toString() == "/usr/bin/sandbox-exec" ||
+                        it == Path.of("/usr/bin/sandbox-exec") ||
                             (bwrapPresent && it.fileName.toString() == "bwrap")
                     },
                 )
@@ -173,7 +182,9 @@ class WorkerSandboxCommandTest :
             open.contains("--unshare-pid") shouldBe true
         }
 
-        "the AI default argv is byte-identical to the one before ADR-0062" {
+        "the AI default argv is byte-identical to the one before ADR-0062 (skipped on Windows)".config(
+            enabled = !TestPlatform.isWindows,
+        ) {
             WorkerSandbox
                 .Bubblewrap(
                     Path.of("/usr/bin/bwrap"),

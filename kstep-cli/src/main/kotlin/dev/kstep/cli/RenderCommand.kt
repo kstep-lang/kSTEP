@@ -44,7 +44,7 @@ fun runRender(
     source: PreviewSource? = null,
 ) {
     if (source != null && command.outPath == null) {
-        System.err.println("kstep render: an unsaved buffer needs an explicit --out")
+        errLine("kstep render: an unsaved buffer needs an explicit --out")
         RenderExit.exit(2)
     }
     val request =
@@ -77,7 +77,7 @@ fun runRender(
         }
     when (outcome) {
         is PreviewOutcome.InvalidRequest -> {
-            println(outcome.message)
+            outLine(outcome.message)
             RenderExit.exit(1)
         }
         is PreviewOutcome.ScriptFailed ->
@@ -111,12 +111,12 @@ private fun handleRendered(
         // an operator watching logs sees that a geometry render was requested but not actually
         // produced, without having to parse the rendered file itself. See
         // docs/adr/ADR-0011-headless-preview-rendering.adoc's R8/R9 test cases.
-        outcome.warnings.forEach { System.err.println(it) }
-        System.err.println("kstep render: geometry preview unavailable, falling back to a text card.")
-        System.err.println("  reason: ${outcome.fallbackReason}")
-        outcome.noticeLines.forEach { line -> System.err.println(line) }
+        outcome.warnings.forEach { errLine(it) }
+        errLine("kstep render: geometry preview unavailable, falling back to a text card.")
+        errLine("  reason: ${outcome.fallbackReason}")
+        outcome.noticeLines.forEach { line -> errLine(line) }
     } else {
-        outcome.warnings.forEach { System.err.println(it) }
+        outcome.warnings.forEach { errLine(it) }
     }
 
     if (outcome.format.isMeshExport && outcome.meshExport == null) {
@@ -157,10 +157,10 @@ private fun reportSuccess(
     includeParts: Boolean,
 ) {
     if (command.jsonOutput) {
-        println(successJson(outPath, outcome, command.toleranceMm, includeParts).toString())
+        outLine(successJson(outPath, outcome, command.toleranceMm, includeParts).toString())
     } else {
-        println("Wrote $outPath")
-        outcome.validation?.let { println(it.passedText()) }
+        outLine("Wrote $outPath")
+        outcome.validation?.let { outLine(it.passedText()) }
     }
 }
 
@@ -170,7 +170,7 @@ private fun reportFailure(
     fallbackReason: String,
 ) {
     if (command.jsonOutput) {
-        println(
+        outLine(
             buildJsonObject {
                 put("status", "error")
                 put("errorKind", "geometry_unavailable")
@@ -183,7 +183,7 @@ private fun reportFailure(
         // The notice text itself already went to stderr (see handleRendered's unconditional
         // Notice print, which runs before this function is ever reached) -- this is just the
         // --require-geometry-specific verdict on top of it.
-        System.err.println("kstep render: --require-geometry set, geometry could not be rendered ($fallbackReason).")
+        errLine("kstep render: --require-geometry set, geometry could not be rendered ($fallbackReason).")
     }
     RenderExit.exit(1)
 }
@@ -193,7 +193,7 @@ private fun reportNotWatertight(
     export: MeshExportResult,
 ) {
     if (command.jsonOutput) {
-        println(
+        outLine(
             buildJsonObject {
                 put("status", "error")
                 put("errorKind", "mesh_not_watertight")
@@ -203,7 +203,7 @@ private fun reportNotWatertight(
             }.toString(),
         )
     } else {
-        System.err.println(
+        errLine(
             "kstep render: --require-watertight set, mesh is not watertight " +
                 "(${export.openEdgeCount} open edge(s), ${export.nonManifoldEdgeCount} non-manifold edge(s)); no file written.",
         )
@@ -216,7 +216,7 @@ private fun reportMeshInvalid(
     message: String,
 ) {
     if (command.jsonOutput) {
-        println(
+        outLine(
             buildJsonObject {
                 put("status", "error")
                 put("errorKind", "mesh_export_invalid")
@@ -225,7 +225,7 @@ private fun reportMeshInvalid(
             }.toString(),
         )
     } else {
-        println("Error: $message")
+        outLine("Error: $message")
     }
     RenderExit.exit(1)
 }
@@ -240,7 +240,7 @@ private fun reportIoFailure(
     message: String,
 ) {
     if (command.jsonOutput) {
-        println(
+        outLine(
             buildJsonObject {
                 put("status", "error")
                 put("errorKind", "io_error")
@@ -249,7 +249,7 @@ private fun reportIoFailure(
             }.toString(),
         )
     } else {
-        println("Error: $message")
+        outLine("Error: $message")
     }
     RenderExit.exit(1)
 }

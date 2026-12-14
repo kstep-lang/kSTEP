@@ -1,5 +1,6 @@
 package dev.kstep.desktop.menu
 
+import dev.kstep.desktop.TestPlatform
 import dev.kstep.desktop.recent.RecentEntry
 import dev.kstep.desktop.recent.RecentKind
 import dev.kstep.desktop.recent.RecentList
@@ -65,13 +66,18 @@ class RecentSubmenuTest :
         }
 
         "a folder carries the slash and the shortened parent" {
-            textOf(RecentEntry(Path.of("/w/notes"), RecentKind.FOLDER)) shouldBe "notes/  —  /w"
+            // The parent is shown in the platform's own form.
+            textOf(RecentEntry(Path.of("/w/notes"), RecentKind.FOLDER)) shouldBe "notes/  —  ${Path.of("/w")}"
+        }
+
+        "a file named like HTML never reaches Swing as HTML (skipped on Windows)".config(
+            enabled = !TestPlatform.isWindows,
+        ) {
+            val html = RecentEntry(Path.of("/w/<html><b>x"), RecentKind.SCRIPT)
+            textOf(html) shouldStartWith "‹html>"
         }
 
         "a leading angle bracket never reaches Swing as HTML" {
-            val html = RecentEntry(Path.of("/w/<html><b>x"), RecentKind.SCRIPT)
-            val text = textOf(html)
-            text shouldStartWith "‹html>"
             MenuText.safe("<html>hi") shouldBe "‹html>hi"
             MenuText.safe("  \t<html>hi") shouldBe "  \t‹html>hi"
             MenuText.safe("<<html>") shouldBe "‹‹html>"
@@ -79,7 +85,14 @@ class RecentSubmenuTest :
             MenuText.safe("") shouldBe ""
         }
 
-        "control and direction characters in names stay escaped" {
+        "direction characters in names stay escaped" {
+            val evil = RecentEntry(Path.of("/w/a‮b.kstep.kts"), RecentKind.SCRIPT)
+            textOf(evil) shouldNotContain "‮"
+        }
+
+        "control and direction characters in names stay escaped (skipped on Windows)".config(
+            enabled = !TestPlatform.isWindows,
+        ) {
             val evil = RecentEntry(Path.of("/w/a‮b\u0007.kstep.kts"), RecentKind.SCRIPT)
             val text = textOf(evil)
             text shouldNotContain "‮"

@@ -23,9 +23,9 @@ public fun kstepVersion(): String = cliVersion()
 
 /** Prints `kstep <version>`; in the native distribution additionally one line per native bridge. */
 internal fun printVersion() {
-    println("kstep ${cliVersion()}")
+    outLine("kstep ${cliVersion()}")
     if (NativeDist.isActive()) {
-        for (line in NativeDist.bridgeStatusLines()) println(line)
+        for (line in NativeDist.bridgeStatusLines()) outLine(line)
     }
 }
 

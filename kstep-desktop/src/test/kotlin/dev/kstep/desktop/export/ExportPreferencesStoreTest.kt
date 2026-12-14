@@ -1,8 +1,10 @@
 package dev.kstep.desktop.export
 
+import dev.kstep.desktop.TestPlatform
 import dev.kstep.desktop.TestSupport
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import kotlinx.serialization.json.JsonPrimitive
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -16,6 +18,16 @@ class ExportPreferencesStoreTest :
                 block(dir, Files.createDirectory(dir.resolve("config")))
             } finally {
                 dir.toFile().deleteRecursively()
+            }
+        }
+
+        // A Windows path has backslashes: it must be written as an escaped JSON string.
+        fun jsonText(value: Any): String = JsonPrimitive(value.toString()).toString()
+
+        "a saved folder round-trips with the platform's path form" {
+            withDir { dir, config ->
+                ExportPreferencesStore(config).save(ExportPreferences(ExportFormat.GLB, dir))
+                ExportPreferencesStore(config).load() shouldBe ExportPreferences(ExportFormat.GLB, dir)
             }
         }
 
@@ -53,7 +65,8 @@ class ExportPreferencesStoreTest :
 
         "a file over 64 KiB is ignored" {
             withDir { dir, config ->
-                val body = "{\"lastFormat\":\"glb\",\"lastDir\":\"$dir\",\"pad\":\"" + "x".repeat(70_000) + "\"}"
+                val body =
+                    "{\"lastFormat\":\"glb\",\"lastDir\":${jsonText(dir)},\"pad\":\"" + "x".repeat(70_000) + "\"}"
                 Files.writeString(config.resolve(ExportPreferencesStore.FILE_NAME), body)
                 ExportPreferencesStore(config).load() shouldBe ExportPreferences()
             }
@@ -64,25 +77,22 @@ class ExportPreferencesStoreTest :
                 val file = config.resolve(ExportPreferencesStore.FILE_NAME)
                 Files.writeString(file, "{\"lastFormat\":\"obj\",\"lastDir\":\"relative/dir\"}")
                 ExportPreferencesStore(config).load() shouldBe ExportPreferences()
-                Files.writeString(file, "{\"lastFormat\":\"stl\",\"lastDir\":\"${dir.resolve("gone")}\"}")
+                Files.writeString(file, "{\"lastFormat\":\"stl\",\"lastDir\":${jsonText(dir.resolve("gone"))}}")
                 ExportPreferencesStore(config).load() shouldBe ExportPreferences(ExportFormat.STL, null)
                 Files.writeString(file, "{\"lastFormat\":5,\"lastDir\":[\"x\"]}")
                 ExportPreferencesStore(config).load() shouldBe ExportPreferences()
             }
         }
 
-        "a folder reached through a symbolic link is dropped" {
+        "a folder reached through a symbolic link is dropped (skipped without symlink support)".config(
+            enabled = TestPlatform.symlinksSupported,
+        ) {
             withDir { dir, config ->
                 val real = Files.createDirectory(dir.resolve("real"))
-                val link =
-                    try {
-                        Files.createSymbolicLink(dir.resolve("link"), real)
-                    } catch (_: Exception) {
-                        return@withDir // no symlinks here (Windows without Developer Mode)
-                    }
+                val link = Files.createSymbolicLink(dir.resolve("link"), real)
                 Files.writeString(
                     config.resolve(ExportPreferencesStore.FILE_NAME),
-                    "{\"lastFormat\":\"glb\",\"lastDir\":\"${link.toString().replace("\\", "\\\\")}\"}",
+                    "{\"lastFormat\":\"glb\",\"lastDir\":${jsonText(link)}}",
                 )
                 ExportPreferencesStore(config).load() shouldBe ExportPreferences(ExportFormat.GLB, null)
             }
@@ -101,7 +111,9 @@ class ExportPreferencesStoreTest :
             withDir { dir, config ->
                 Files.writeString(
                     config.resolve(ExportPreferencesStore.FILE_NAME),
-                    "{\"lastFormat\":\"stl\",\"lastDir\":\"$dir\",\"scripts\":{\"${key(1)}\":{\"format\":\"glb\"}}}",
+                    "{\"lastFormat\":\"stl\",\"lastDir\":${jsonText(
+                        dir,
+                    )},\"scripts\":{\"${key(1)}\":{\"format\":\"glb\"}}}",
                 )
                 ExportPreferencesStore(config).load() shouldBe ExportPreferences(ExportFormat.STL, dir)
             }
@@ -111,7 +123,7 @@ class ExportPreferencesStoreTest :
             withDir { dir, config ->
                 Files.writeString(
                     config.resolve(ExportPreferencesStore.FILE_NAME),
-                    "{\"version\":3,\"lastFormat\":\"stl\",\"lastDir\":\"$dir\"}",
+                    "{\"version\":3,\"lastFormat\":\"stl\",\"lastDir\":${jsonText(dir)}}",
                 )
                 ExportPreferencesStore(config).load() shouldBe ExportPreferences()
             }
@@ -184,8 +196,8 @@ class ExportPreferencesStoreTest :
                     """
                     {"version":2,"scripts":{
                       "${key(1)}":{"format":"stl","dir":"relative","target":"a.stl","usedAt":-5},
-                      "${key(2)}":{"format":"stl","dir":"$real","target":"a/b.stl","usedAt":99999999999999},
-                      "${key(3)}":{"dir":"$real","target":"x.stl"},
+                      "${key(2)}":{"format":"stl","dir":${jsonText(real)},"target":"a/b.stl","usedAt":99999999999999},
+                      "${key(3)}":{"dir":${jsonText(real)},"target":"x.stl"},
                       "${key(4)}":{"format":"glb","dir":"${"d".repeat(1100)}"},
                       "${key(0xabcdef).uppercase()}":{"format":"stl"},
                       "short":{"format":"stl"},

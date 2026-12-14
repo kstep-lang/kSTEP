@@ -40,7 +40,7 @@ object DesktopExportWorker {
         KotlinLoggingConfiguration.logStartupMessage = false
         val command = parse(args.toList())
         if (command == null) {
-            System.err.println("kstep desktop export worker: invalid arguments")
+            errLine("kstep desktop export worker: invalid arguments")
             exitProcess(USAGE_EXIT_CODE)
         }
         ImportWatchdog(ORPHAN_ARM_MILLIS) { Runtime.getRuntime().halt(ImportWorkerLaunch.ORPHAN_EXIT_CODE) }.start()

@@ -22,10 +22,17 @@ import kotlin.time.Duration.Companion.seconds
 /** The controller's handling of the input files a run reports (ADR-0080), with a fake runner and fake watches. */
 class LiveRunDependenciesTest :
     StringSpec({
-        val file = Path.of("/tmp/never-read.kstep.kts")
-        val other = Path.of("/tmp/other.kstep.kts")
-        val a = Path.of("/tmp/a.txt")
-        val b = Path.of("/tmp/b.txt")
+        // Real absolute folders: "/tmp/x" is not an absolute path on Windows.
+        val root = TestSupport.newDir()
+        val elsewhere = TestSupport.newDir()
+        val file = root.resolve("never-read.kstep.kts")
+        val other = root.resolve("other.kstep.kts")
+        val a = root.resolve("a.txt")
+        val b = root.resolve("b.txt")
+        afterSpec {
+            root.toFile().deleteRecursively()
+            elsewhere.toFile().deleteRecursively()
+        }
 
         fun model(generation: Long) = DesktopModel(null, 0, generation, Instant.EPOCH, 1, emptyList())
 
@@ -109,7 +116,7 @@ class LiveRunDependenciesTest :
             val h =
                 Harness { gen ->
                     when (gen) {
-                        1L -> listOf(a, file, Path.of("/elsewhere/c.txt"))
+                        1L -> listOf(a, file, elsewhere.resolve("c.txt"))
                         2L -> null
                         else -> listOf(b)
                     }

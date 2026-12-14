@@ -27,28 +27,30 @@ class AsciidocPathsTest :
         }
 
         // C2
-        "resolveScriptPath rejects traversal outside the root and a symlink that escapes it" {
+        "resolveScriptPath rejects traversal outside the root and accepts a sibling" {
             val root = Files.createTempDirectory("kstep-paths-test-root")
             val adocDir = Files.createDirectories(root.resolve("docs"))
-            val outsideDir = Files.createTempDirectory("kstep-paths-test-outside")
-            val outsideFile = Files.writeString(outsideDir.resolve("secret.kstep.kts"), "secret")
 
             // Lexical traversal
             AsciidocPaths.resolveScriptPath(adocDir, root, "../../../etc/passwd") shouldBe null
-
-            // A symlink INSIDE the tree pointing OUTSIDE it
-            val linkPath = adocDir.resolve("escape-link.kstep.kts")
-            try {
-                Files.createSymbolicLink(linkPath, outsideFile)
-                AsciidocPaths.resolveScriptPath(adocDir, root, "escape-link.kstep.kts") shouldBe null
-            } catch (_: UnsupportedOperationException) {
-                // Symlinks unsupported on this filesystem -- nothing to assert.
-            }
 
             // A legitimate sibling path resolves fine
             Files.writeString(adocDir.resolve("sibling.kstep.kts"), "val x = 1")
             val resolved = AsciidocPaths.resolveScriptPath(adocDir, root, "sibling.kstep.kts")
             resolved shouldBe adocDir.resolve("sibling.kstep.kts").normalize()
+        }
+
+        "resolveScriptPath rejects a symlink that escapes the root (skipped without symlink support)".config(
+            enabled = TestPlatform.symlinksSupported,
+        ) {
+            val root = Files.createTempDirectory("kstep-paths-test-root")
+            val adocDir = Files.createDirectories(root.resolve("docs"))
+            val outsideDir = Files.createTempDirectory("kstep-paths-test-outside")
+            val outsideFile = Files.writeString(outsideDir.resolve("secret.kstep.kts"), "secret")
+
+            // A symlink INSIDE the tree pointing OUTSIDE it
+            Files.createSymbolicLink(adocDir.resolve("escape-link.kstep.kts"), outsideFile)
+            AsciidocPaths.resolveScriptPath(adocDir, root, "escape-link.kstep.kts") shouldBe null
         }
 
         // C3/C4/C5 used to exercise `AsciidocPaths.resolveImagesDir`/`relativeForwardSlash`,
@@ -58,7 +60,10 @@ class AsciidocPathsTest :
         // Security table.
 
         // C6
-        "realPathOfNearestExistingAncestor never throws when it climbs past an unreadable directory" {
+        (
+            "realPathOfNearestExistingAncestor never throws when it climbs past an unreadable directory " +
+                "(skipped without POSIX permissions)"
+        ).config(enabled = TestPlatform.posixPermissions) {
             val root = Files.createTempDirectory("kstep-paths-test-unreadable")
             val locked = root.resolve("locked").also { Files.createDirectories(it) }
             val candidate = locked.resolve("nested").resolve("leaf.svg")

@@ -27,19 +27,19 @@ fun runAsciidoc(command: CliCommand.Asciidoc) {
             is AsciidocMode.Tree -> processor.processTree(File(mode.inputDir), File(mode.outputDir))
         }
 
-    report.warnings.forEach { System.err.println(it) }
+    report.warnings.forEach { errLine(it) }
 
     val failure = report.failure
     if (failure != null) {
         val location = failure.line?.let { ":$it" } ?: ""
-        System.err.println("Error: ${failure.file}$location: ${failure.message}")
+        errLine("Error: ${failure.file}$location: ${failure.message}")
         exitProcess(1)
     }
 
     when (val mode = command.mode) {
-        is AsciidocMode.SingleFile -> println("Wrote ${mode.outputPath} (${report.renderedBlocks} block(s))")
+        is AsciidocMode.SingleFile -> outLine("Wrote ${mode.outputPath} (${report.renderedBlocks} block(s))")
         is AsciidocMode.Tree ->
-            println(
+            outLine(
                 "Rewrote ${report.processedAdocFiles} file(s), ${report.renderedBlocks} block(s); " +
                     "copied ${report.copiedFiles} file(s)",
             )

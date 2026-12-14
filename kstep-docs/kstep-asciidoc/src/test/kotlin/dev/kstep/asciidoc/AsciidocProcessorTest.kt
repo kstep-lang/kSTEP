@@ -27,15 +27,7 @@ private fun productScript(id: String): String =
  * visible in the test report and cannot be mistaken for a real pass. See
  * docs/adr/ADR-0019-kstep-asciidoc.adoc's Stolperfalle on this (Round 5 finding).
  */
-private val symlinksSupported: Boolean =
-    try {
-        val dir = Files.createTempDirectory("kstep-processor-test-symlink-probe")
-        val link = dir.resolve("link")
-        Files.createSymbolicLink(link, dir)
-        true
-    } catch (_: UnsupportedOperationException) {
-        false
-    }
+private val symlinksSupported: Boolean = TestPlatform.symlinksSupported
 
 class AsciidocProcessorTest :
     StringSpec({
@@ -453,7 +445,7 @@ class AsciidocProcessorTest :
         (
             "an unreadable subdirectory during the tree walk fails cleanly instead of an uncaught " +
                 "UncheckedIOException"
-        ).config(enabled = !isRunningAsRoot()) {
+        ).config(enabled = TestPlatform.posixPermissions && !isRunningAsRoot()) {
             val dir = freshDir("d22")
             val inputDir = File(dir, "in").apply { mkdirs() }
             val locked = File(inputDir, "locked").apply { mkdirs() }

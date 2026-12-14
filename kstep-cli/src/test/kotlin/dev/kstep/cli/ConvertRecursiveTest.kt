@@ -14,6 +14,7 @@ import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.stream.Collectors
+import kotlin.io.path.invariantSeparatorsPathString
 
 private const val NOTE = "```kstep\nval a = 1\n```\n"
 
@@ -74,20 +75,9 @@ class ConvertRecursiveTest :
             Files.walk(root).use { s ->
                 s
                     .filter { !Files.isDirectory(it) }
-                    .map { root.relativize(it).toString() }
+                    .map { root.relativize(it).invariantSeparatorsPathString }
                     .sorted()
                     .collect(Collectors.toList())
-            }
-
-        fun symlinkOrSkip(
-            link: Path,
-            target: Path,
-        ): Boolean =
-            try {
-                Files.createSymbolicLink(link, target)
-                true
-            } catch (_: Exception) {
-                false
             }
 
         "happy path mirrors the tree, sorted, relative paths" {
@@ -165,28 +155,28 @@ class ConvertRecursiveTest :
             run(d2, Files.createDirectory(tmp().resolve("o"))).err shouldNotContain "deeper"
         }
 
-        "links are skipped, files and folders" {
+        "links are skipped, files and folders (skipped without symlink support)".config(
+            enabled = TestPlatform.symlinksSupported,
+        ) {
             val d = tmp()
             val outside = tmp()
             put(outside, "ext.md")
             put(d, "real.md")
-            if (symlinkOrSkip(d.resolve("l.md"), d.resolve("real.md")) &&
-                symlinkOrSkip(d.resolve("ld"), outside) &&
-                symlinkOrSkip(d.resolve("lo.md"), outside.resolve("ext.md"))
-            ) {
-                val o = Files.createDirectory(tmp().resolve("o"))
-                val r = run(d, o, json = true)
-                r.code shouldBe 0
-                files(o) shouldBe listOf("real.kstep.kts")
-                val skipped =
-                    Json
-                        .parseToJsonElement(r.out)
-                        .jsonObject["skipped"]!!
-                        .jsonArray
-                        .map { it.jsonObject }
-                skipped.map { it["reason"]!!.jsonPrimitive.content }.toSet() shouldBe setOf("symbolic_link")
-                skipped.map { it["source"]!!.jsonPrimitive.content } shouldBe listOf("l.md", "ld", "lo.md")
-            }
+            Files.createSymbolicLink(d.resolve("l.md"), d.resolve("real.md"))
+            Files.createSymbolicLink(d.resolve("ld"), outside)
+            Files.createSymbolicLink(d.resolve("lo.md"), outside.resolve("ext.md"))
+            val o = Files.createDirectory(tmp().resolve("o"))
+            val r = run(d, o, json = true)
+            r.code shouldBe 0
+            files(o) shouldBe listOf("real.kstep.kts")
+            val skipped =
+                Json
+                    .parseToJsonElement(r.out)
+                    .jsonObject["skipped"]!!
+                    .jsonArray
+                    .map { it.jsonObject }
+            skipped.map { it["reason"]!!.jsonPrimitive.content }.toSet() shouldBe setOf("symbolic_link")
+            skipped.map { it["source"]!!.jsonPrimitive.content } shouldBe listOf("l.md", "ld", "lo.md")
         }
 
         "isContained uses path components, not string prefixes" {
@@ -197,32 +187,34 @@ class ConvertRecursiveTest :
             ConvertTreeScanner.isContained(root, root.resolve("..").resolve("x").normalize()) shouldBe false
         }
 
-        "a folder swapped for a link after the check is C-013 and nothing is written" {
-            val d = tmp()
-            val outside = tmp()
-            put(outside, "ext.md")
-            put(d, "sub/n.md")
-            val o = Files.createDirectory(tmp().resolve("o"))
-            var swapped = false
-            val r =
-                run(d, o, json = true, beforeDescend = { dir ->
-                    if (dir.fileName.toString() == "sub") {
-                        try {
-                            Files.walk(dir).use { s ->
-                                s.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) }
+        "a folder swapped for a link after the check is C-013, nothing written (skipped without symlink support)"
+            .config(
+                enabled = TestPlatform.symlinksSupported,
+            ) {
+                val d = tmp()
+                val outside = tmp()
+                put(outside, "ext.md")
+                put(d, "sub/n.md")
+                val o = Files.createDirectory(tmp().resolve("o"))
+                var swapped = false
+                val r =
+                    run(d, o, json = true, beforeDescend = { dir ->
+                        if (dir.fileName.toString() == "sub") {
+                            try {
+                                Files.walk(dir).use { s ->
+                                    s.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) }
+                                }
+                                Files.createSymbolicLink(dir, outside)
+                                swapped = true
+                            } catch (_: Exception) {
                             }
-                            Files.createSymbolicLink(dir, outside)
-                            swapped = true
-                        } catch (_: Exception) {
                         }
-                    }
-                })
-            if (swapped) {
+                    })
+                swapped shouldBe true
                 r.code shouldBe 1
                 r.out shouldContain "KSTEP-C-013"
                 files(o) shouldBe emptyList()
             }
-        }
 
         "hidden folders and the output folder are skipped" {
             val d = tmp()
@@ -292,10 +284,16 @@ class ConvertRecursiveTest :
             r.code shouldBe 1
             r.out shouldContain "KSTEP-C-009"
             Files.readString(o.resolve("sub")) shouldBe "in the way"
-            val o2 = Files.createDirectory(tmp().resolve("o"))
-            if (symlinkOrSkip(o2.resolve("sub"), tmp())) {
-                run(d, o2, json = true).out shouldContain "KSTEP-C-009"
-            }
+        }
+
+        "a link in the way of a target folder is C-009 (skipped without symlink support)".config(
+            enabled = TestPlatform.symlinksSupported,
+        ) {
+            val d = tmp()
+            put(d, "sub/n.md")
+            val o = Files.createDirectory(tmp().resolve("o"))
+            Files.createSymbolicLink(o.resolve("sub"), tmp())
+            run(d, o, json = true).out shouldContain "KSTEP-C-009"
         }
 
         "a name error anywhere aborts the whole run" {

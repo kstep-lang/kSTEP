@@ -149,27 +149,28 @@ class AiCandidateSandboxFailClosedTest :
             }
         }
 
-        "(e) an error line of the sandbox wrapper itself is KSTEP-D-030, not a compiler error".config(
-            timeout = 90.seconds,
-        ) {
-            if (System.getProperty("os.name").orEmpty().startsWith("Windows")) return@config
-            val dir = TestSupport.newDir()
-            try {
-                val runner =
-                    runnerWith(dir, available, AtomicInteger()) {
-                        ProcessBuilder(
-                            "sh",
-                            "-c",
-                            "echo 'sandbox-exec: sandbox_apply: Operation not permitted' >&2; exit 71",
-                        ).start()
-                    }
-                val file = TestSupport.script(dir, "c", "val a = 1")
-                val r = runner.run(file, 1) { }.shouldBeInstanceOf<RunResult.Failure>()
-                r.errors.first().code shouldBe AiErrorCodes.AI_SANDBOX_START_FAILED
-            } finally {
-                dir.toFile().deleteRecursively()
+        "(e) an error line of the sandbox wrapper itself is KSTEP-D-030, not a compiler error (skipped on Windows)"
+            .config(
+                enabled = !dev.kstep.desktop.TestPlatform.isWindows,
+                timeout = 90.seconds,
+            ) {
+                val dir = TestSupport.newDir()
+                try {
+                    val runner =
+                        runnerWith(dir, available, AtomicInteger()) {
+                            ProcessBuilder(
+                                "sh",
+                                "-c",
+                                "echo 'sandbox-exec: sandbox_apply: Operation not permitted' >&2; exit 71",
+                            ).start()
+                        }
+                    val file = TestSupport.script(dir, "c", "val a = 1")
+                    val r = runner.run(file, 1) { }.shouldBeInstanceOf<RunResult.Failure>()
+                    r.errors.first().code shouldBe AiErrorCodes.AI_SANDBOX_START_FAILED
+                } finally {
+                    dir.toFile().deleteRecursively()
+                }
             }
-        }
 
         "without a sandbox argument the worker command is not wrapped (regression)".config(timeout = 60.seconds) {
             val dir = TestSupport.newDir()
@@ -192,7 +193,10 @@ class AiCandidateSandboxFailClosedTest :
             }
         }
 
-        "(e) a candidate that swaps ai/ for a link: the next attempt writes nothing outside and is refused" {
+        (
+            "(e) a candidate that swaps ai/ for a link: the next attempt writes nothing outside and is refused " +
+                "(skipped without symlink support)"
+        ).config(enabled = dev.kstep.desktop.TestPlatform.symlinksSupported) {
             val dir = TestSupport.newDir()
             val outside = TestSupport.newDir()
             try {

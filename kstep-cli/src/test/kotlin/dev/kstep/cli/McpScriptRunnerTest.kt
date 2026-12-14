@@ -7,6 +7,7 @@ import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Path
+import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
 
 /** The child process behind `run_script` (ADR-0133): command line, timeout, output bound; stand-in processes, no real script. */
@@ -14,8 +15,8 @@ class McpScriptRunnerTest :
     StringSpec({
         val request = ScriptRunRequest(Path.of("/w/a.kstep.kts"), validateModel = false, out = Path.of("/t/out.step"))
 
-        fun shell(
-            script: String,
+        fun child(
+            vararg childArgs: String,
             seen: MutableList<List<String>> = mutableListOf(),
         ): (Long, Int) -> ImportWorkerSupervisor =
             { timeout, stdout ->
@@ -24,14 +25,33 @@ class McpScriptRunnerTest :
                     maxStdoutBytes = stdout,
                     start = { command ->
                         seen += command
-                        ProcessBuilder("sh", "-c", script).start()
+                        ProcessBuilder(
+                            listOf(
+                                ImportWorkerLaunch.javaExecutable(),
+                                "-Xmx64m",
+                                "-cp",
+                                System.getProperty("java.class.path"),
+                                FakeScriptChild::class.java.name,
+                            ) + childArgs,
+                        ).start()
                     },
                 )
             }
 
+        fun lines(
+            vararg text: String,
+            seen: MutableList<List<String>> = mutableListOf(),
+        ) = child(
+            "lines",
+            *text.map { Base64.getEncoder().encodeToString(it.toByteArray(Charsets.UTF_8)) }.toTypedArray(),
+            seen = seen,
+        )
+
+        val scriptArg = request.scriptPath.toString()
+
         "the last JSON line of the child is the result" {
             val response =
-                McpScriptRunner(30_000, supervisorFactory = shell("echo noise; echo '{\"status\":\"success\"}'"))
+                McpScriptRunner(30_000, supervisorFactory = lines("noise", """{"status":"success"}"""))
                     .run(request)
             response.timedOut shouldBe false
             response.json!!["status"]!!.jsonPrimitive.content shouldBe "success"
@@ -40,15 +60,15 @@ class McpScriptRunnerTest :
 
         "the child runs the export worker with the step format, and --validate only when asked" {
             val seen = mutableListOf<List<String>>()
-            McpScriptRunner(30_000, supervisorFactory = shell("echo '{}'", seen)).run(request)
+            McpScriptRunner(30_000, supervisorFactory = lines("{}", seen = seen)).run(request)
             McpScriptRunner(
                 30_000,
-                supervisorFactory = shell("echo '{}'", seen),
+                supervisorFactory = lines("{}", seen = seen),
             ).run(request.copy(validateModel = true))
             val plain = seen[0]
             plain shouldContain DesktopExportWorker.MAIN_CLASS
             plain.takeLast(7) shouldBe
-                listOf("/w/a.kstep.kts", "--format", "step", "--out", "/t/out.step", "--output", "json")
+                listOf(scriptArg, "--format", "step", "--out", request.out.toString(), "--output", "json")
             plain shouldNotContain "--validate"
             seen[1].last() shouldBe "--validate"
         }
@@ -56,17 +76,17 @@ class McpScriptRunnerTest :
         "the format of the request is passed on as the worker's --format (dxf, svg)" {
             val seen = mutableListOf<List<String>>()
             for (format in listOf("dxf", "svg")) {
-                McpScriptRunner(30_000, supervisorFactory = shell("echo '{}'", seen))
+                McpScriptRunner(30_000, supervisorFactory = lines("{}", seen = seen))
                     .run(request.copy(out = Path.of("/t/out.$format"), format = format))
             }
             seen[0].takeLast(7) shouldBe
-                listOf("/w/a.kstep.kts", "--format", "dxf", "--out", "/t/out.dxf", "--output", "json")
+                listOf(scriptArg, "--format", "dxf", "--out", Path.of("/t/out.dxf").toString(), "--output", "json")
             seen[1].takeLast(7) shouldBe
-                listOf("/w/a.kstep.kts", "--format", "svg", "--out", "/t/out.svg", "--output", "json")
+                listOf(scriptArg, "--format", "svg", "--out", Path.of("/t/out.svg").toString(), "--output", "json")
         }
 
         "a child that outlives the timeout is killed and reported as timed out".config(timeout = 60.seconds) {
-            val response = McpScriptRunner(400, supervisorFactory = shell("sleep 30")).run(request)
+            val response = McpScriptRunner(400, supervisorFactory = child("sleep")).run(request)
             response.timedOut shouldBe true
             response.json shouldBe null
         }
@@ -76,14 +96,14 @@ class McpScriptRunnerTest :
                 McpScriptRunner(
                     30_000,
                     maxStdoutBytes = 1024,
-                    supervisorFactory = shell("head -c 3000000 /dev/zero | tr '\\0' a"),
+                    supervisorFactory = child("flood", "3000000"),
                 ).run(request)
             response.json shouldBe null
             response.timedOut shouldBe false
         }
 
         "output that is not a JSON object gives no result" {
-            val response = McpScriptRunner(30_000, supervisorFactory = shell("echo 'not json'")).run(request)
+            val response = McpScriptRunner(30_000, supervisorFactory = lines("not json")).run(request)
             response.json shouldBe null
         }
     })

@@ -100,13 +100,25 @@ class ConvertCommandTest :
                 .size shouldBe 3
         }
 
-        "hostile note names never reach the output raw" {
+        // Windows does not allow control characters, angle brackets or quotes in a file name.
+        "a note name with a control character never reaches the output raw (skipped on Windows)".config(
+            enabled = !TestPlatform.isWindows,
+        ) {
             val d = tmp()
             val f = Files.writeString(d.resolve("a${RLO}b$BEL.md"), "no block here")
             val r = run(f, ConvertTarget.KTS)
             r.code shouldBe 1
             r.err shouldNotContain RLO.toString()
             r.err shouldNotContain "\u0007"
+            r.err shouldContain "U+202E"
+        }
+
+        "hostile note names never reach the output raw" {
+            val d = tmp()
+            val f = Files.writeString(d.resolve("a${RLO}b.md"), "no block here")
+            val r = run(f, ConvertTarget.KTS)
+            r.code shouldBe 1
+            r.err shouldNotContain RLO.toString()
             r.err shouldContain "U+202E"
             val g = Files.writeString(d.resolve("c${RLO}d.md"), "```kstep\nx\n```\n")
             val ok = run(g, ConvertTarget.KTS)
@@ -140,17 +152,6 @@ class ConvertCommandTest :
 
         fun dirNames(d: Path): List<String> =
             Files.list(d).use { s -> s.map { it.fileName.toString() }.sorted().toList() }
-
-        fun link(
-            link: Path,
-            to: Path,
-        ): Boolean =
-            try {
-                Files.createSymbolicLink(link, to)
-                true
-            } catch (_: Exception) {
-                false
-            }
 
         "json success for okf and kts is one parseable line with the documented fields" {
             val d = tmp()
@@ -210,10 +211,16 @@ class ConvertCommandTest :
             code(run(ok, ConvertTarget.OKF, d.resolve("nope"), json = true)) shouldBe "KSTEP-C-007"
             Files.writeString(d.resolve("ok.md"), "old")
             code(run(ok, ConvertTarget.OKF, json = true)) shouldBe "KSTEP-C-008"
-            Files.delete(d.resolve("ok.md"))
-            if (link(d.resolve("ok.md"), d.resolve("x.txt"))) {
-                code(run(ok, ConvertTarget.OKF, force = true, json = true)) shouldBe "KSTEP-C-009"
-            }
+        }
+
+        "json: a link in place of the target is refused (skipped without symlink support)".config(
+            enabled = TestPlatform.symlinksSupported,
+        ) {
+            val d = tmp()
+            val ok = Files.writeString(d.resolve("ok.kstep.kts"), "a\n")
+            val other = Files.writeString(d.resolve("x.txt"), "a")
+            Files.createSymbolicLink(d.resolve("ok.md"), other)
+            str(obj(run(ok, ConvertTarget.OKF, force = true, json = true)), "code") shouldBe "KSTEP-C-009"
         }
 
         "json: a file appearing meanwhile reports the files written before" {
@@ -408,19 +415,24 @@ class ConvertCommandTest :
             }
         }
 
-        "folder without matching files fails; a link to a folder is accepted as input" {
+        "folder without matching files fails" {
             val d = tmp()
             val e = Files.createDirectory(d.resolve("e"))
             Files.writeString(e.resolve("x.txt"), "a")
             str(obj(run(e, ConvertTarget.KTS, json = true)), "code") shouldBe "KSTEP-C-002"
+        }
+
+        "a link to a folder is accepted as input (skipped without symlink support)".config(
+            enabled = TestPlatform.symlinksSupported,
+        ) {
+            val d = tmp()
             val src = Files.createDirectory(d.resolve("src"))
             Files.writeString(src.resolve("a.kstep.kts"), "x\n")
             val l = d.resolve("lnk")
-            if (link(l, src)) {
-                val out = Files.createDirectory(d.resolve("out"))
-                run(l, ConvertTarget.OKF, out).code shouldBe 0
-                dirNames(out) shouldBe listOf("a.md")
-            }
+            Files.createSymbolicLink(l, src)
+            val out = Files.createDirectory(d.resolve("out"))
+            run(l, ConvertTarget.OKF, out).code shouldBe 0
+            dirNames(out) shouldBe listOf("a.md")
         }
 
         "text mode of a single file is unchanged: Wrote lines on stdout only" {

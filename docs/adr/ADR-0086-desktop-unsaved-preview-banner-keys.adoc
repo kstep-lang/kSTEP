@@ -36,6 +36,16 @@ D9. Export, save and notes. The export, Save and the input watch never see the b
 * The buffer in the session folder: see D3.
 * Running the buffer in place of the saved file on every change: that is D2c-3b.
 
+== Addendum: owner-only ACL on Windows (amends D3)
+
+On Windows, D3 was not met: without POSIX permissions the folder was only checked for link, directory and owner. `UnsavedBufferStore` now applies and checks an ACL there (`OwnerOnlyAcl`):
+
+* On creation the ACL of the folder is replaced by one ALLOW entry for the folder's owner, inherited by files and folders inside. The entries inherited from the temp folder (SYSTEM, Administrators, the user) are gone afterwards, checked with `icacls` on Windows 11 (NTFS).
+* Before every write the ACL must be non-empty and every entry an ALLOW for that owner; a new file must satisfy the same before the text goes into it. A deviation is not repaired and ends the run with `KSTEP-D-047`.
+* On a file system with neither POSIX permissions nor ACLs nothing is written.
+
+Limits: the principal is the owner of the folder, which for an elevated process can be the Administrators group. SYSTEM and administrators have no entry, but can still take ownership. The ACL is not marked as protected against inheritance; if a later change on the parent folder adds entries, the next write refuses.
+
 == Consequences
 
 * The status line and the export dialog now tell where the picture comes from; the old fixed text "preview shows saved file" is gone.
@@ -44,6 +54,6 @@ D9. Export, save and notes. The export, Save and the input watch never see the b
 == Not covered
 
 * D2c-3b: the check item *Preview Unsaved Changes* (off by default) with `previewUnsaved` in `layout.json` (strict boolean, version 1), a debounce of 800 ms and at most one run per 2 s, no automatic run while a draft offer is open, for a note, for text over 1 MiB (one `KSTEP-D-046`) or in an unfocused window, an error run that does not replace the good picture, and the tests for debounce, rate limit and replacement while typing. Update: covered by ADR-0087.
-* Windows: the folder is checked for link, directory and owner only; there is no ACL hardening (the draft store has none either), and Windows has no worker sandbox.
+* Windows: there is no worker sandbox. The draft store, the session folder, the MCP token file and the private configuration files still check POSIX permissions only and set no ACL (the unsaved folder does, see the addendum above).
 * After `kill -9` the folder `kstep-desktop-unsaved-*` stays until the system cleans its temp folder, as the session folder does today. Old folders of other processes are not cleaned up on start: deleting folders by name pattern in a shared folder would be riskier than leaving them.
 * Not checked by hand in a real window on any system; the OCCT-dependent desktop tests are unchanged.

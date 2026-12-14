@@ -204,27 +204,30 @@ internal fun runConvert(
             limits,
             beforeMove,
             beforeDescend,
-            onWritten = { w -> if (!json) out.println("Wrote ${w.target ?: w.name}") },
+            onWritten = { w -> if (!json) out.printLine("Wrote ${w.target ?: w.name}") },
             onPlanned = { skipped -> if (!json) printSkipHints(err, skipped, hintDirMode) },
         )
     if (json) {
-        out.println(
+        out.printLine(
             convertReportJson(command.target, dirMode, report, limits.maxReportedErrors, command.recursive).toString(),
         )
     } else {
-        for (w in report.warnings.take(limits.maxReportedErrors)) err.println("kstep convert: ${w.message}")
+        for (w in report.warnings.take(limits.maxReportedErrors)) err.printLine("kstep convert: ${w.message}")
         if (report.warnings.size > limits.maxReportedErrors) {
-            err.println("kstep convert: ... and ${report.warnings.size - limits.maxReportedErrors} more warnings")
+            err.printLine("kstep convert: ... and ${report.warnings.size - limits.maxReportedErrors} more warnings")
         }
     }
     if (!json && report is ConvertReport.Failed) {
         val max = limits.maxReportedErrors
-        for (f in report.failures.take(max)) err.println("kstep convert: ${f.message}")
-        if (report.failures.size > max) err.println("kstep convert: ... and ${report.failures.size - max} more errors")
+        for (f in report.failures.take(max)) err.printLine("kstep convert: ${f.message}")
+        val more = report.failures.size - max
+        if (more > 0) err.printLine("kstep convert: ... and $more more errors")
         if (report.written.isNotEmpty()) {
-            err.println("kstep convert: already written: ${report.written.joinToString(", ") { it.target ?: it.name }}")
+            err.printLine(
+                "kstep convert: already written: ${report.written.joinToString(", ") { it.target ?: it.name }}",
+            )
         } else if (report.failures.size > 1) {
-            err.println("kstep convert: nothing was written")
+            err.printLine("kstep convert: nothing was written")
         }
     }
     return if (report is ConvertReport.Success) 0 else 1
@@ -261,7 +264,7 @@ private fun printSkipHints(
                 SkipReason.HIDDEN_DIR -> "skipped ${s.source} (hidden folder)"
                 SkipReason.OUTPUT_DIR -> "skipped ${s.source} (output folder)"
             }
-        err.println("kstep convert: $text")
+        err.printLine("kstep convert: $text")
     }
 }
 

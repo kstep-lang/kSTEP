@@ -115,6 +115,10 @@ the link:docs/roadmap.adoc[Roadmap]. Both say what is and is not verified.
   checked with v0.6.0 by installing `kstep` from it in a clean Ubuntu 26.04 container (`occt: available`). The `.deb` is also attached to the release
   (`sudo apt install ./kstep_<version>_amd64.deb`). Not for Debian, other Ubuntu releases or arm64; no RPM exists.
 * Not supported: geometry on Windows (the JVM-only CLI through Scoop is untested on Windows) and Intel Macs.
+* Building from source on Windows: the JVM test suite was run locally on Windows 11 with JDK 21. Geometry, OCCT and PlaneGCS tests are
+  skipped there, as are tests of Unix-only features (`sandbox-exec`/`bubblewrap`, FIFOs, POSIX permissions, file names Windows does
+  not allow) and, without Developer Mode or administrator rights, of symbolic links. Guards against symbolic links are therefore not
+  tested on such a machine. CI does not run on Windows.
 
 == Quickstart
 

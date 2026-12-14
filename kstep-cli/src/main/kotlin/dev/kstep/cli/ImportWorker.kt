@@ -27,7 +27,7 @@ object ImportWorker {
         when (val command = resolveImportCommand(args.toList())) {
             is CliCommand.Import -> runImportInProcess(command)
             else -> {
-                System.err.println("kstep import worker: invalid arguments")
+                errLine("kstep import worker: invalid arguments")
                 exitProcess(USAGE_EXIT_CODE)
             }
         }

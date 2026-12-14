@@ -50,20 +50,24 @@ class McpTokenStoreTest :
             }
         }
 
-        "a symbolic link, a long file and a malformed file are ignored" {
+        "a symbolic link is ignored (skipped without symlink support)".config(
+            enabled = dev.kstep.desktop.TestPlatform.symlinksSupported,
+        ) {
             withDir { dir ->
                 val store = McpTokenStore(dir)
                 val file = dir.resolve(McpTokenStore.FILE_NAME)
                 val target = dir.resolve("real")
                 Files.writeString(target, "A".repeat(43))
                 if (posix(dir)) Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rw-------"))
-                try {
-                    Files.createSymbolicLink(file, target)
-                    store.current() shouldBe null
-                } catch (_: UnsupportedOperationException) {
-                    // no symbolic links here
-                }
-                Files.deleteIfExists(file)
+                Files.createSymbolicLink(file, target)
+                store.current() shouldBe null
+            }
+        }
+
+        "a long file and a malformed file are ignored" {
+            withDir { dir ->
+                val store = McpTokenStore(dir)
+                val file = dir.resolve(McpTokenStore.FILE_NAME)
                 Files.writeString(file, "A".repeat(500))
                 store.current() shouldBe null
                 Files.writeString(file, "short")
@@ -242,16 +246,14 @@ class McpPreferencesStoreTest :
             }
         }
 
-        "a symbolic link gives the defaults" {
+        "a symbolic link gives the defaults (skipped without symlink support)".config(
+            enabled = dev.kstep.desktop.TestPlatform.symlinksSupported,
+        ) {
             withDir { dir ->
                 val real = dir.resolve("real.json")
                 Files.writeString(real, """{"version":1,"enabled":true}""")
-                try {
-                    Files.createSymbolicLink(dir.resolve(McpPreferencesStore.FILE_NAME), real)
-                    McpPreferencesStore(dir).load() shouldBe default
-                } catch (_: UnsupportedOperationException) {
-                    // no symbolic links here
-                }
+                Files.createSymbolicLink(dir.resolve(McpPreferencesStore.FILE_NAME), real)
+                McpPreferencesStore(dir).load() shouldBe default
             }
         }
 

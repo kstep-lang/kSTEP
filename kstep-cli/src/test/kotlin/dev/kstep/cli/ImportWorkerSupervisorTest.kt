@@ -14,6 +14,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
@@ -36,6 +37,8 @@ class ImportWorkerSupervisorTest :
                 .contains("windows")
 
         fun newBase(): Path = Files.createTempDirectory("r2-base").toRealPath()
+
+        fun b64(text: String): String = Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
 
         fun fakeCommand(
             args: Array<out String>,
@@ -70,7 +73,7 @@ class ImportWorkerSupervisorTest :
                         seenPid = p.pid()
                         aliveWhenSeen = p.isAlive
                     },
-                ).runWith { dir -> fakeCommand(arrayOf("print-exit", "0", "x"), dir) }
+                ).runWith { dir -> fakeCommand(arrayOf("print-exit-b64", "0", b64("x")), dir) }
             val exited = outcome.shouldBeInstanceOf<WorkerOutcome.Exited>()
             seenPid shouldBe exited.pid
             aliveWhenSeen shouldBe true
@@ -143,7 +146,7 @@ class ImportWorkerSupervisorTest :
         val okJson = """{"status":"success","command":"import","file":"a.step"}""" + "\n"
 
         "a regular end is passed through byte for byte" {
-            val outcome = supervise("print-exit", "0", okJson)
+            val outcome = supervise("print-exit-b64", "0", b64(okJson))
             val verdict = judgeWorkerOutcome(true, 60_000, outcome).shouldBeInstanceOf<WorkerVerdict.PassThrough>()
             verdict.exitCode shouldBe 0
             String(verdict.stdout, Charsets.UTF_8) shouldBe okJson
@@ -151,32 +154,32 @@ class ImportWorkerSupervisorTest :
 
         "a regular error report with exit 1 is passed through" {
             val error = """{"status":"error","command":"import","errorKind":"not_step","code":"KSTEP-I-007"}""" + "\n"
-            judgeWorkerOutcome(true, 60_000, supervise("print-exit", "1", error))
+            judgeWorkerOutcome(true, 60_000, supervise("print-exit-b64", "1", b64(error)))
                 .shouldBeInstanceOf<WorkerVerdict.PassThrough>()
                 .exitCode shouldBe 1
         }
 
         "a crash after partial output (exit 132, SIGILL) becomes read_failed" {
-            val outcome = supervise("halt", "132", """{"status":"succ""")
+            val outcome = supervise("halt-b64", "132", b64("""{"status":"succ"""))
             val failure = failureOf(outcome)
             failure.kind shouldBe StepImportErrorKind.READ_FAILED
             failure.message shouldContain "signal 4 (SIGILL)"
         }
 
         "a segfault without output (exit 139) becomes read_failed, also in text mode" {
-            val failure = failureOf(supervise("halt", "139", ""), json = false)
+            val failure = failureOf(supervise("halt-b64", "139", b64("")), json = false)
             failure.kind shouldBe StepImportErrorKind.READ_FAILED
             failure.message shouldContain "SIGSEGV"
         }
 
         "exit 1 with a truncated JSON document is not a regular end" {
-            failureOf(supervise("print-exit", "1", """{"status":"error","comm""" + "\n")).kind shouldBe
+            failureOf(supervise("print-exit-b64", "1", b64("""{"status":"error","comm""" + "\n"))).kind shouldBe
                 StepImportErrorKind.READ_FAILED
         }
 
         "a JVM fatal-error banner on stdout is never passed through" {
             val banner = "#\n# A fatal error has been detected by the Java Runtime Environment:\n#\n"
-            failureOf(supervise("print-exit", "1", "Error: x\n$banner"), json = false).kind shouldBe
+            failureOf(supervise("print-exit-b64", "1", b64("Error: x\n$banner")), json = false).kind shouldBe
                 StepImportErrorKind.READ_FAILED
         }
 
@@ -190,7 +193,7 @@ class ImportWorkerSupervisorTest :
             val stderr =
                 "[main] INFO dev.kstep.geometry.OcctNativeLibrary - OCCT JNI bridge loaded from /tmp/x\n" +
                     "Exception in thread \"main\" java.lang.IllegalStateException: boom\n"
-            val failure = failureOf(supervise("halt-stderr", "134", stderr))
+            val failure = failureOf(supervise("halt-stderr-b64", "134", b64(stderr)))
             failure.kind shouldBe StepImportErrorKind.READ_FAILED
             val detail = checkNotNull(failure.detail)
             detail shouldContain "Exception"

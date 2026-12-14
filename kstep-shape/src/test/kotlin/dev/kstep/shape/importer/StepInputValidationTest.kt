@@ -51,19 +51,15 @@ class StepInputValidationTest :
             }
         }
 
-        "a FIFO is not a regular file" {
+        // Windows has no FIFOs (a mkfifo from Git Bash creates a file the JVM cannot see).
+        "a FIFO is not a regular file (skipped on Windows)".config(
+            enabled = !System.getProperty("os.name").orEmpty().startsWith("Windows"),
+        ) {
             val fifo = File(dir, "fifo.step")
             fifo.delete()
-            val ok =
-                try {
-                    ProcessBuilder("mkfifo", fifo.path).start().waitFor() == 0
-                } catch (e: Exception) {
-                    false
-                }
-            if (ok) {
-                kindOf { StepInputValidation.readValidated(fifo.path) } shouldBe StepImportErrorKind.NOT_A_REGULAR_FILE
-                fifo.delete()
-            }
+            ProcessBuilder("mkfifo", fifo.path).start().waitFor() shouldBe 0
+            kindOf { StepInputValidation.readValidated(fifo.path) } shouldBe StepImportErrorKind.NOT_A_REGULAR_FILE
+            fifo.delete()
         }
 
         "an empty file is rejected" {

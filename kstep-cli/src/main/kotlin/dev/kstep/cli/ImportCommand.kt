@@ -49,7 +49,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.system.exitProcess
 
-// `kstep import` (ADR-0030, Welle K). Plain println like the rest of the CLI's result rendering.
+// `kstep import` (ADR-0030, Welle K). Plain outLine/errLine like the rest of the CLI's result rendering.
 // The command is read-only: it writes nothing unless --render names an explicit output path.
 
 private val PART_PALETTE =
@@ -181,7 +181,7 @@ fun runImport(command: CliCommand.Import) {
             if (verdict.exitCode != 0) exitProcess(verdict.exitCode)
         }
         is WorkerVerdict.Failure -> {
-            verdict.detail?.let { System.err.println("kstep import: $it") }
+            verdict.detail?.let { errLine("kstep import: $it") }
             reportImportError(command.jsonOutput, verdict.kind, verdict.message)
         }
     }
@@ -224,9 +224,9 @@ internal fun runImportInProcess(command: CliCommand.Import) {
             } else {
                 importText(command, model, validation, render)
             }
-        println(report)
+        outLine(report)
         if (!command.jsonOutput) {
-            for (warning in model.warnings) System.err.println("kstep import: $warning")
+            for (warning in model.warnings) errLine("kstep import: $warning")
         }
         if (validationFailed) {
             model.close()
@@ -289,7 +289,7 @@ private fun renderImported(
     }
     try {
         val composition = composeImportedMesh(model)
-        for (warning in composition.warnings) System.err.println(warning)
+        for (warning in composition.warnings) errLine(warning)
         val colored = composition.colored
         if (colored == null) {
             model.close()
@@ -382,7 +382,7 @@ private fun reportImportError(
     kind: StepImportErrorKind,
     message: String,
 ): Nothing {
-    println(importErrorReport(jsonOutput, kind, message))
+    outLine(importErrorReport(jsonOutput, kind, message))
     exitProcess(1)
 }
 

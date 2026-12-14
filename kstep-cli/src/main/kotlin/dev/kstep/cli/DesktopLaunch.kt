@@ -275,7 +275,7 @@ internal fun runDesktop(
 ): Int {
     when (val plan = DesktopLauncher.plan(command.path, env)) {
         is DesktopLaunchPlan.Refused -> {
-            err.println("kstep desktop: error[${plan.code}]: ${plan.message}")
+            err.printLine("kstep desktop: error[${plan.code}]: ${plan.message}")
             return 1
         }
         is DesktopLaunchPlan.Start ->
@@ -289,11 +289,11 @@ internal fun runDesktop(
                                 ?.toString()
                                 ?.let { n -> DisplayName.escaped(n, 80) }
                         }
-                    out.println(if (name == null) "Started kSTEP Desktop." else "Started kSTEP Desktop with $name.")
+                    out.printLine(if (name == null) "Started kSTEP Desktop." else "Started kSTEP Desktop with $name.")
                     return 0
                 }
                 is StartOutcome.Failed -> {
-                    err.println(
+                    err.printLine(
                         "kstep desktop: error[${DesktopLaunchCodes.START_FAILED}]: " +
                             "kSTEP Desktop could not be started: ${outcome.reason}",
                     )

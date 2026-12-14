@@ -14,7 +14,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.system.exitProcess
 
-// `kstep export --validate` (ADR-0024). Plain println like the rest of the CLI's own result
+// `kstep export --validate` (ADR-0024). Plain outLine/errLine like the rest of the CLI's own result
 // rendering (see Main.kt). Kept out of printExportError on purpose: that function is shared with
 // `render` and takes a KStepScriptOutcome, which this opt-in check deliberately does not extend.
 
@@ -52,7 +52,7 @@ internal fun printModelValidationFailure(
     exit: (Int) -> Nothing,
 ): Nothing {
     if (jsonOutput) {
-        println(
+        outLine(
             buildJsonObject {
                 put("status", "error")
                 put("errorKind", "model_validation_failed")
@@ -91,7 +91,7 @@ internal fun printModelValidationFailure(
             }.toString(),
         )
     } else {
-        println(result.failureText())
+        outLine(result.failureText())
     }
     exit(1)
 }
@@ -103,7 +103,7 @@ internal fun printModelValidationUnavailable(
     exit: (Int) -> Nothing,
 ): Nothing {
     if (jsonOutput) {
-        println(
+        outLine(
             buildJsonObject {
                 put("status", "error")
                 put("errorKind", "model_validation_unavailable")
@@ -114,7 +114,7 @@ internal fun printModelValidationUnavailable(
             }.toString(),
         )
     } else {
-        println(outcome.failureText())
+        outLine(outcome.failureText())
     }
     exit(1)
 }

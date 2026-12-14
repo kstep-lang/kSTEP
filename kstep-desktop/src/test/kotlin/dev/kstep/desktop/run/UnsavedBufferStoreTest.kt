@@ -1,11 +1,16 @@
 package dev.kstep.desktop.run
 
 import dev.kstep.cli.UnsavedBufferInput
+import dev.kstep.desktop.TestPlatform
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.AclEntry
+import java.nio.file.attribute.AclEntryPermission
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.AclFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.attribute.UserPrincipal
 import java.security.MessageDigest
@@ -27,12 +32,92 @@ class UnsavedBufferStoreTest :
 
         fun perms(path: Path) = PosixFilePermissions.toString(Files.getPosixFilePermissions(path))
 
-        "a buffer is a 0600 file with a random UUID name in a 0700 folder, with the hash of its bytes" {
+        fun aclView(path: Path) = Files.getFileAttributeView(path, AclFileAttributeView::class.java)
+        val aclOnly = !TestPlatform.posixPermissions && TestPlatform.isWindows
+
+        "a buffer is a 0600 file in a 0700 folder (skipped without POSIX permissions)".config(
+            enabled = TestPlatform.posixPermissions,
+        ) {
+            withBase { base ->
+                val store = UnsavedBufferStore(base)
+                val ok = store.write("a").shouldBeInstanceOf<UnsavedBufferStore.Written.Ok>()
+                perms(ok.path) shouldBe "rw-------"
+                perms(ok.path.parent) shouldBe "rwx------"
+                store.close()
+            }
+        }
+
+        "a buffer is an owner-only file in an owner-only folder (ACL, skipped except on Windows)".config(
+            enabled = aclOnly,
+        ) {
+            withBase { base ->
+                val store = UnsavedBufferStore(base)
+                val ok = store.write("a").shouldBeInstanceOf<UnsavedBufferStore.Written.Ok>()
+                for (path in listOf(ok.path.parent, ok.path)) {
+                    val entry = aclView(path).acl.single()
+                    entry.type() shouldBe AclEntryType.ALLOW
+                    entry.principal() shouldBe Files.getOwner(ok.path.parent)
+                }
+                store.close()
+                Files.exists(ok.path.parent) shouldBe false
+            }
+        }
+
+        "an extra ACL entry is unsafe and not repaired (skipped except on Windows)".config(enabled = aclOnly) {
+            withBase { base ->
+                val store = UnsavedBufferStore(base)
+                val first = store.write("a").shouldBeInstanceOf<UnsavedBufferStore.Written.Ok>()
+                val dir = first.path.parent
+                // "Everyone" is a well-known SID; its name is the English one on every system Java resolves it on,
+                // else the German one
+                val lookup = dir.fileSystem.userPrincipalLookupService
+                val everyone =
+                    runCatching { lookup.lookupPrincipalByName("Everyone") }
+                        .getOrElse { lookup.lookupPrincipalByName("Jeder") }
+                val extra =
+                    AclEntry
+                        .newBuilder()
+                        .setType(AclEntryType.ALLOW)
+                        .setPrincipal(everyone)
+                        .setPermissions(AclEntryPermission.LIST_DIRECTORY)
+                        .build()
+                aclView(dir).acl = aclView(dir).acl + extra
+                val widened = aclView(dir).acl
+                store.write("b").shouldBeInstanceOf<UnsavedBufferStore.Written.Unsafe>()
+                aclView(dir).acl shouldBe widened
+                store.close()
+            }
+        }
+
+        "a buffer that did not inherit the owner-only entry is removed and unsafe (skipped except on Windows)".config(
+            enabled = aclOnly,
+        ) {
+            withBase { base ->
+                val store = UnsavedBufferStore(base)
+                val first = store.write("a").shouldBeInstanceOf<UnsavedBufferStore.Written.Ok>()
+                val dir = first.path.parent
+                // the folder stays owner-only, so its check passes; without inheritance a new file gets the
+                // default ACL of the process instead
+                val entry = aclView(dir).acl.single()
+                aclView(dir).acl =
+                    listOf(
+                        AclEntry
+                            .newBuilder()
+                            .setType(entry.type())
+                            .setPrincipal(entry.principal())
+                            .setPermissions(entry.permissions())
+                            .build(),
+                    )
+                store.write("b") shouldBe UnsavedBufferStore.Written.Unsafe("permissions of the buffer")
+                Files.list(dir).use { it.toList() } shouldBe listOf(first.path)
+                store.close()
+            }
+        }
+
+        "a buffer has a random UUID name in one folder, with the hash of its bytes" {
             withBase { base ->
                 val store = UnsavedBufferStore(base)
                 val ok = store.write("val x = 1\n").shouldBeInstanceOf<UnsavedBufferStore.Written.Ok>()
-                perms(ok.path) shouldBe "rw-------"
-                perms(ok.path.parent) shouldBe "rwx------"
                 UnsavedBufferInput.FILE_NAME.matches(ok.path.fileName.toString()) shouldBe true
                 ok.path.parent.parent shouldBe base
                 Files.readString(ok.path) shouldBe "val x = 1\n"
@@ -44,7 +129,9 @@ class UnsavedBufferStoreTest :
             }
         }
 
-        "the folder is replaced by a link: nothing is written, it is unsafe" {
+        "the folder is replaced by a link: nothing is written, it is unsafe (skipped without symlink support)".config(
+            enabled = TestPlatform.symlinksSupported,
+        ) {
             withBase { base ->
                 val store = UnsavedBufferStore(base)
                 val first = store.write("a").shouldBeInstanceOf<UnsavedBufferStore.Written.Ok>()
@@ -57,7 +144,9 @@ class UnsavedBufferStoreTest :
             }
         }
 
-        "wider permissions are unsafe and are not repaired" {
+        "wider permissions are unsafe and are not repaired (skipped without POSIX permissions)".config(
+            enabled = TestPlatform.posixPermissions,
+        ) {
             withBase { base ->
                 val store = UnsavedBufferStore(base)
                 val first = store.write("a").shouldBeInstanceOf<UnsavedBufferStore.Written.Ok>()
@@ -80,7 +169,19 @@ class UnsavedBufferStoreTest :
             }
         }
 
-        "a pre-planted link or file with the next name is never followed or overwritten" {
+        "an existing file with the next name is never overwritten" {
+            withBase { base ->
+                val store = UnsavedBufferStore(base, newName = { "same.kstep.kts" })
+                val first = store.write("a").shouldBeInstanceOf<UnsavedBufferStore.Written.Ok>()
+                store.write("again").shouldBeInstanceOf<UnsavedBufferStore.Written.Failed>() // CREATE_NEW refuses
+                Files.readString(first.path) shouldBe "a"
+                store.close()
+            }
+        }
+
+        "a pre-planted link with the next name is never followed (skipped without symlink support)".config(
+            enabled = TestPlatform.symlinksSupported,
+        ) {
             withBase { base ->
                 var next = "first.kstep.kts"
                 val store = UnsavedBufferStore(base, newName = { next })
@@ -92,9 +193,6 @@ class UnsavedBufferStoreTest :
                 next = "planted.kstep.kts"
                 store.write("evil").shouldBeInstanceOf<UnsavedBufferStore.Written.Failed>()
                 Files.readString(target) shouldBe "precious"
-                next = "first.kstep.kts" // the same name again: CREATE_NEW refuses
-                store.write("again").shouldBeInstanceOf<UnsavedBufferStore.Written.Failed>()
-                Files.readString(first.path) shouldBe "a"
             }
         }
 

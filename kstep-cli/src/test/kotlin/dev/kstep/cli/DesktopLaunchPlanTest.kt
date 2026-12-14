@@ -61,9 +61,10 @@ class DesktopLaunchPlanTest :
             val app = DesktopTestFiles.fakeApp(dir)
             val file = dir.resolve("a.kstep.kts").also { Files.writeString(it, "x") }
             val env = DesktopTestFiles.env(vars = mapOf("KSTEP_DESKTOP_APP" to app.toString()))
-            start(DesktopLauncher.plan(null, env)).argv shouldBe listOf("/usr/bin/open", "-n", "-a", app.toString())
+            start(DesktopLauncher.plan(null, env)).argv shouldBe
+                listOf(env.openTool.toString(), "-n", "-a", app.toString())
             start(DesktopLauncher.plan(file.toString(), env)).argv shouldBe
-                listOf("/usr/bin/open", "-n", "-a", app.toString(), "--args", file.toString())
+                listOf(env.openTool.toString(), "-n", "-a", app.toString(), "--args", file.toString())
         }
 
         "the first valid candidate wins and an invalid first one is skipped" {
@@ -89,20 +90,24 @@ class DesktopLaunchPlanTest :
             refused(DesktopLauncher.plan(null, env), "KSTEP-D-039") shouldContain "KSTEP_DESKTOP_APP"
         }
 
-        "a wrong bundle id, a missing or non-executable launcher, a big plist or a name without .app are refused" {
+        fun refusedApp(app: Path) =
+            refused(
+                DesktopLauncher.plan(null, DesktopTestFiles.env(vars = mapOf("KSTEP_DESKTOP_APP" to app.toString()))),
+                "KSTEP-D-039",
+            )
+
+        // Windows has no executable bit: Files.isExecutable is true for every file there.
+        "a non-executable launcher is refused (skipped on Windows)".config(enabled = !TestPlatform.isWindows) {
+            val dir = DesktopTestFiles.newDir()
+            refusedApp(DesktopTestFiles.fakeApp(dir, executable = false))
+        }
+
+        "a wrong bundle id, a missing launcher, a big plist or a name without .app are refused" {
             val dir = DesktopTestFiles.newDir()
 
-            fun check(app: Path) =
-                refused(
-                    DesktopLauncher.plan(
-                        null,
-                        DesktopTestFiles.env(vars = mapOf("KSTEP_DESKTOP_APP" to app.toString())),
-                    ),
-                    "KSTEP-D-039",
-                )
+            fun check(app: Path) = refusedApp(app)
             check(DesktopTestFiles.fakeApp(dir.resolve("1").also { Files.createDirectories(it) }, bundleId = "x.y"))
             check(DesktopTestFiles.fakeApp(dir.resolve("2").also { Files.createDirectories(it) }, withLauncher = false))
-            check(DesktopTestFiles.fakeApp(dir.resolve("3").also { Files.createDirectories(it) }, executable = false))
             val big = DesktopTestFiles.fakeApp(dir.resolve("4").also { Files.createDirectories(it) })
             Files.writeString(
                 big.resolve("Contents/Info.plist"),
@@ -131,7 +136,6 @@ class DesktopLaunchPlanTest :
             val names =
                 listOf(
                     "a b.kstep.kts",
-                    "q\"uote.kstep.kts",
                     "s'ingle.kstep.kts",
                     "\$(touch pwned).kstep.kts",
                     "semi;colon.kstep.kts",
@@ -150,6 +154,18 @@ class DesktopLaunchPlanTest :
             // relative path with a leading dash: normalized to an absolute one
             val rel = DesktopLauncher.checkPath("./-n.kstep.kts")
             rel.shouldBeInstanceOf<DesktopLauncher.Result.Refused>() // not in the working directory
+        }
+
+        "a path name with a quote becomes one verbatim argv element (skipped on Windows)".config(
+            enabled = !TestPlatform.isWindows,
+        ) {
+            val dir = DesktopTestFiles.newDir()
+            val app = DesktopTestFiles.fakeApp(dir)
+            val env = DesktopTestFiles.env(vars = mapOf("KSTEP_DESKTOP_APP" to app.toString()))
+            val file = dir.resolve("q\"uote.kstep.kts").also { Files.writeString(it, "x") }
+            val plan = start(DesktopLauncher.plan(file.toString(), env))
+            plan.argv.last() shouldBe file.toString()
+            plan.argv.size shouldBe 6
         }
 
         "the path checks refuse what is not an openable file" {

@@ -1,15 +1,20 @@
 package dev.kstep.desktop.export
 
+import dev.kstep.desktop.TestPlatform
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.string.shouldNotContain
+import java.nio.file.FileSystems
 import java.nio.file.Path
 
 class ExportPathTextTest :
     StringSpec({
+        // The label shows the platform's own form of a path: "/home/me" on Unix, "C:\\home\\me" on Windows.
+        val root: Path = FileSystems.getDefault().rootDirectories.first()
+
         "the file name is whole, the folder is shortened and has no trailing separator" {
             val label =
                 ExportPathText.label(
@@ -23,13 +28,14 @@ class ExportPathTextTest :
         }
 
         "a short folder is shown whole" {
-            ExportPathText.label(Path.of("/home/me/parts/a.step")).folder shouldBe "/home/me/parts"
+            val parts = root.resolve("home").resolve("me").resolve("parts")
+            ExportPathText.label(parts.resolve("a.step")).folder shouldBe parts.toString()
         }
 
         "a file directly in the root and a path without parent" {
-            ExportPathText.label(Path.of("/a.step")).folder shouldBe "/"
-            ExportPathText.label(Path.of("/")).fileName shouldBe ""
-            ExportPathText.label(Path.of("/")).folder shouldBe "/"
+            ExportPathText.label(root.resolve("a.step")).folder shouldBe root.toString()
+            ExportPathText.label(root).fileName shouldBe ""
+            ExportPathText.label(root).folder shouldBe root.toString()
         }
 
         "a name of 300 characters keeps its extension within the limit" {
@@ -45,7 +51,18 @@ class ExportPathTextTest :
             label.folder shouldEndWith "segment40"
         }
 
-        "bidirectional and control characters are escaped everywhere" {
+        "bidirectional characters are escaped everywhere" {
+            val label = ExportPathText.label(Path.of("/tmp/a‮b/f‮.step"))
+            for (text in listOf(label.fileName, label.folder, label.full)) {
+                text shouldNotContain "‮"
+            }
+            label.full shouldContain "‹U+202E›"
+        }
+
+        // Windows does not allow control characters in a path.
+        "bidirectional and control characters are escaped everywhere (skipped on Windows)".config(
+            enabled = !TestPlatform.isWindows,
+        ) {
             val label = ExportPathText.label(Path.of("/tmp/a‮b/c\u0007d/f‮.step"))
             for (text in listOf(label.fileName, label.folder, label.full)) {
                 text shouldNotContain "‮"

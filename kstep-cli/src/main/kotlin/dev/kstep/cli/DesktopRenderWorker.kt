@@ -25,12 +25,12 @@ object DesktopRenderWorker {
         KotlinLoggingConfiguration.logStartupMessage = false
         val unsaved = parseUnsaved(args)
         if (unsaved == null) {
-            System.err.println("kstep desktop render worker: invalid arguments")
+            errLine("kstep desktop render worker: invalid arguments")
             exitProcess(USAGE_EXIT_CODE)
         }
         val command = resolveCommand(arrayOf("render") + unsaved.rest)
         if (command !is CliCommand.Render || !command.jsonOutput) {
-            System.err.println("kstep desktop render worker: invalid arguments")
+            errLine("kstep desktop render worker: invalid arguments")
             exitProcess(USAGE_EXIT_CODE)
         }
         val source =
@@ -38,7 +38,7 @@ object DesktopRenderWorker {
                 when (val loaded = UnsavedBufferInput.load(command.scriptPath, o.scriptDir, o.displayName, o.sha256)) {
                     is UnsavedBufferInput.Result.Ok -> loaded.source
                     is UnsavedBufferInput.Result.Refused -> {
-                        System.err.println("${UnsavedBufferInput.REFUSED_MARKER}${loaded.reason.name}")
+                        errLine("${UnsavedBufferInput.REFUSED_MARKER}${loaded.reason.name}")
                         exitProcess(USAGE_EXIT_CODE)
                     }
                 }

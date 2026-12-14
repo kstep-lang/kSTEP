@@ -309,7 +309,7 @@ internal fun printGeometryExportError(
     message: String,
 ): Nothing {
     if (jsonOutput) {
-        println(
+        outLine(
             buildJsonObject {
                 put("status", "error")
                 put("errorKind", errorKind)
@@ -319,7 +319,7 @@ internal fun printGeometryExportError(
             }.toString(),
         )
     } else {
-        println("Geometry export failed: $message")
+        outLine("Geometry export failed: $message")
     }
     exitProcess(1)
 }

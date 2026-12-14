@@ -29,10 +29,12 @@ object UnsavedRunPolicy {
 /**
  * Where the text of an unsaved run is put for the worker (ADR-0086). The folder is NOT the session folder: the sandbox
  * lets a script write to the session folder, so a buffer there could be swapped by a script of an earlier run of the
- * warm worker. This folder is a randomly named sibling in the system temp folder, mode `rwx------`, read-only for the
- * sandbox. Every write re-checks it ([Written.Unsafe] when it is a link, has another owner or other permissions, or is
- * another folder than the first time); permissions are NOT repaired, a deviation is a sign of tampering. Files get a
- * random name, are created with `CREATE_NEW` and without following links, and the worker checks the SHA-256 on reading.
+ * warm worker. This folder is a randomly named sibling in the system temp folder, read-only for the sandbox, and only
+ * its owner may access it: mode `rwx------` where POSIX permissions exist, else an ACL with one entry for the owner
+ * ([OwnerOnlyAcl], Windows). On a file system with neither, nothing is written. Every write re-checks the folder
+ * ([Written.Unsafe] when it is a link, has another owner or other permissions, or is another folder than the first
+ * time); permissions are NOT repaired, a deviation is a sign of tampering. Files get a random name, are created with
+ * `CREATE_NEW` and without following links, and the worker checks the SHA-256 on reading.
  *
  * Nothing here logs a path, a name or content.
  */
@@ -60,11 +62,13 @@ open class UnsavedBufferStore(
         ) : Written
     }
 
+    private enum class Protection { POSIX, ACL }
+
     private class Known(
         val dir: Path,
         val real: Path,
-        val owner: UserPrincipal?,
-        val posix: Boolean,
+        val owner: UserPrincipal,
+        val protection: Protection,
     )
 
     private var known: Known? = null
@@ -81,10 +85,10 @@ open class UnsavedBufferStore(
             } catch (_: IOException) {
                 return Written.Failed("the folder could not be created")
             }
-        verify(dir)?.let { return Written.Unsafe(it) }
+        verify(dir)?.let { return unsafe(it) }
         val file = dir.dir.resolve(newName())
         val attrs =
-            if (dir.posix) {
+            if (dir.protection == Protection.POSIX) {
                 arrayOf(PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
             } else {
                 emptyArray()
@@ -101,21 +105,42 @@ open class UnsavedBufferStore(
                 return Written.Failed("the buffer could not be created")
             }
         return try {
-            channel.use {
-                val buffer = ByteBuffer.wrap(bytes)
-                while (buffer.hasRemaining()) it.write(buffer)
-                (it as? java.nio.channels.FileChannel)?.force(true)
+            val protected =
+                channel.use {
+                    // checked before the text goes in: the file must have inherited the owner-only entry
+                    if (dir.protection == Protection.ACL && !OwnerOnlyAcl.isOwnerOnly(file, dir.owner)) {
+                        false
+                    } else {
+                        val buffer = ByteBuffer.wrap(bytes)
+                        while (buffer.hasRemaining()) it.write(buffer)
+                        (it as? java.nio.channels.FileChannel)?.force(true)
+                        true
+                    }
+                }
+            if (protected) {
+                Written.Ok(file, hex(MessageDigest.getInstance("SHA-256").digest(bytes)))
+            } else {
+                discard(file)
+                unsafe("permissions of the buffer")
             }
-            Written.Ok(file, hex(MessageDigest.getInstance("SHA-256").digest(bytes)))
         } catch (_: IOException) {
             // the file is ours (created by this call): a half-written one must not stay
-            try {
-                Files.deleteIfExists(file)
-            } catch (_: IOException) {
-                // nothing more to do
-            }
+            discard(file)
             Written.Failed("the buffer could not be written")
         }
+    }
+
+    private fun discard(file: Path) {
+        try {
+            Files.deleteIfExists(file)
+        } catch (_: IOException) {
+            // nothing more to do
+        }
+    }
+
+    private fun unsafe(reason: String): Written.Unsafe {
+        logger.warn { "unsaved buffer refused: $reason" }
+        return Written.Unsafe(reason)
     }
 
     /** Removes one buffer file. Never follows a link; a failure is only logged, without path or content. */
@@ -147,17 +172,25 @@ open class UnsavedBufferStore(
                 Files.createTempDirectory(base, FOLDER_PREFIX)
             }
         try {
-            val owner =
-                if (posix) {
-                    currentOwner?.invoke() ?: DraftStore.probeOwner(dir) ?: throw IOException("owner unknown")
-                } else {
-                    runCatching { Files.getOwner(dir, LinkOption.NOFOLLOW_LINKS) }.getOrNull()
-                }
-            return Known(dir, dir.toRealPath(), owner, posix)
+            val owner: UserPrincipal
+            val protection: Protection
+            if (posix) {
+                owner = currentOwner?.invoke() ?: DraftStore.probeOwner(dir) ?: throw IOException("owner unknown")
+                protection = Protection.POSIX
+            } else {
+                if (!OwnerOnlyAcl.supported(dir)) throw IOException("no permission model")
+                val actual = Files.getOwner(dir, LinkOption.NOFOLLOW_LINKS)
+                OwnerOnlyAcl.restrict(dir, actual)
+                if (!OwnerOnlyAcl.isOwnerOnly(dir, actual)) throw IOException("the ACL was not applied")
+                owner = currentOwner?.invoke() ?: actual
+                protection = Protection.ACL
+            }
+            return Known(dir, dir.toRealPath(), owner, protection)
         } catch (e: Exception) {
             // the folder was just made by this call and is still empty: it must not stay behind
             runCatching { Files.deleteIfExists(dir) }
-            throw e
+            logger.warn { "no private folder for unsaved buffers (${e::class.simpleName})" }
+            throw e as? IOException ?: IOException("the folder could not be protected", e)
         }
     }
 
@@ -168,15 +201,21 @@ open class UnsavedBufferStore(
             when {
                 attrs.isSymbolicLink || !attrs.isDirectory -> "not a plain folder"
                 k.dir.toRealPath() != k.real -> "another folder"
-                k.owner != null && Files.getOwner(k.dir, LinkOption.NOFOLLOW_LINKS) != k.owner -> "owner changed"
-                k.posix && !permissionsOk(k.dir) -> "permissions changed"
+                Files.getOwner(k.dir, LinkOption.NOFOLLOW_LINKS) != k.owner -> "owner changed"
+                !permissionsOk(k) -> "permissions changed"
                 else -> null
             }
         } catch (_: IOException) {
             "folder not readable"
         }
 
-    private fun permissionsOk(dir: Path): Boolean {
+    private fun permissionsOk(k: Known): Boolean =
+        when (k.protection) {
+            Protection.POSIX -> posixPermissionsOk(k.dir)
+            Protection.ACL -> OwnerOnlyAcl.isOwnerOnly(k.dir, k.owner)
+        }
+
+    private fun posixPermissionsOk(dir: Path): Boolean {
         val view = Files.getFileAttributeView(dir, PosixFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
         val perms: Set<PosixFilePermission> = view?.readAttributes()?.permissions() ?: return false
         return perms == PosixFilePermissions.fromString("rwx------")

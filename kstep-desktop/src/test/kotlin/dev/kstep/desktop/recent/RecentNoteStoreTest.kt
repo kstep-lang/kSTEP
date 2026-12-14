@@ -148,16 +148,21 @@ class RecentNoteStoreTest :
             RecentOpenCheck.check(RecentEntry(sub.resolve("gone.md"), RecentKind.NOTE, root)) shouldBe
                 RecentCheck.Missing
             RecentOpenCheck.check(RecentEntry(sub, RecentKind.NOTE, root)) shouldBe RecentCheck.WrongType
-            try {
-                val rootLink = Files.createSymbolicLink(dir.resolve("wslink"), root)
-                RecentOpenCheck.check(RecentEntry(rootLink.resolve("sub/n.md"), RecentKind.NOTE, rootLink)) shouldBe
-                    RecentCheck.Link
-                val inner = Files.createSymbolicLink(root.resolve("inner"), sub)
-                RecentOpenCheck.check(RecentEntry(inner.resolve("n.md"), RecentKind.NOTE, root)) shouldBe
-                    RecentCheck.Link
-            } catch (_: UnsupportedOperationException) {
-                // no symbolic links here
-            }
+        }
+
+        "the check of a note finds links as its root and above it (skipped without symlink support)".config(
+            enabled = dev.kstep.desktop.TestPlatform.symlinksSupported,
+        ) {
+            val dir = TestSupport.newDir()
+            val root = Files.createDirectory(dir.resolve("ws"))
+            val sub = Files.createDirectory(root.resolve("sub"))
+            Files.writeString(sub.resolve("n.md"), "# n")
+            val rootLink = Files.createSymbolicLink(dir.resolve("wslink"), root)
+            RecentOpenCheck.check(RecentEntry(rootLink.resolve("sub/n.md"), RecentKind.NOTE, rootLink)) shouldBe
+                RecentCheck.Link
+            val inner = Files.createSymbolicLink(root.resolve("inner"), sub)
+            RecentOpenCheck.check(RecentEntry(inner.resolve("n.md"), RecentKind.NOTE, root)) shouldBe
+                RecentCheck.Link
         }
 
         "the wrong-type text and the label of a note" {

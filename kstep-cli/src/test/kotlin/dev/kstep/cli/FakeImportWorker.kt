@@ -3,6 +3,7 @@ package dev.kstep.cli
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.util.Base64
 import kotlin.system.exitProcess
 
 /**
@@ -19,21 +20,24 @@ object FakeImportWorker {
 
     private val okJson = """{"status":"success","command":"import","file":"a.step"}""" + "\n"
 
+    // Payloads are base64: a JSON document as a plain argument loses its quotes in a Windows child process.
+    private fun decode(payload: String) = String(Base64.getDecoder().decode(payload), Charsets.UTF_8)
+
     @JvmStatic
     fun main(args: Array<String>) {
         when (args.firstOrNull()) {
-            "print-exit" -> {
-                print(args[2])
+            "print-exit-b64" -> {
+                print(decode(args[2]))
                 System.out.flush()
                 exitProcess(args[1].toInt())
             }
-            "halt" -> {
-                print(args[2])
+            "halt-b64" -> {
+                print(decode(args[2]))
                 System.out.flush()
                 Runtime.getRuntime().halt(args[1].toInt())
             }
-            "halt-stderr" -> {
-                System.err.print(args[2])
+            "halt-stderr-b64" -> {
+                System.err.print(decode(args[2]))
                 System.err.flush()
                 Runtime.getRuntime().halt(args[1].toInt())
             }
