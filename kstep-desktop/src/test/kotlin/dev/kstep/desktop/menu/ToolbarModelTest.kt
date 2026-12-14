@@ -16,6 +16,8 @@ class ToolbarModelTest :
             scriptOpen = export,
             knowledgeOpen = knowledge,
             exportEnabled = export,
+            fileOpen = true,
+            geometryShown = visibility,
             visibilityAvailable = visibility,
             hasSelection = selection,
             nothingChanged = nothingChanged,
@@ -68,7 +70,8 @@ class ToolbarModelTest :
             val c = ctx()
             treeToolbarState(true).selected shouldBe true
             treeToolbarState(false).selected shouldBe false
-            aiToolbarState(c, true).selected shouldBe true
+            aiToolbarState(c.copy(aiPanelShown = true)).selected shouldBe true
+            aiToolbarState(c).selected shouldBe false
             listOf(
                 openToolbarState(c),
                 exportToolbarState(c),
@@ -81,16 +84,31 @@ class ToolbarModelTest :
         }
 
         "AI is disabled in a knowledge workspace with the reason" {
-            val s = aiToolbarState(ctx(knowledge = true), on = false)
+            val s = aiToolbarState(ctx(knowledge = true))
             s.enabled shouldBe false
             s.reason shouldBe MenuReasons.KNOWLEDGE_UNAVAILABLE
-            aiToolbarState(ctx(), on = false).enabled shouldBe true
+            aiToolbarState(ctx()).enabled shouldBe true
         }
 
-        "Open and Home are always enabled" {
+        "AI in a narrow window is off, not selected, and says how wide it must be" {
+            val s = aiToolbarState(ctx().copy(aiWindowWideEnough = false))
+            s.selected shouldBe false
+            toolbarTooltip(s) shouldBe "AI Panel — Widen the window to at least 900 pixels"
+        }
+
+        "Export says that an export is running" {
+            val s = exportToolbarState(ctx(export = true).copy(exportRunning = true))
+            toolbarTooltip(s) shouldBe "Export… — An export is running"
+        }
+
+        "Home says why it is off" {
+            toolbarTooltip(homeToolbarState(ctx(visibility = false))) shouldBe "Home — No geometry to show"
+            toolbarTooltip(homeToolbarState(ctx().copy(fileOpen = false))) shouldBe "Home — Open a script first"
+        }
+
+        "Open is always enabled" {
             for (k in listOf(true, false)) {
                 openToolbarState(ctx(knowledge = k)).enabled shouldBe true
-                homeToolbarState(ctx(knowledge = k)).enabled shouldBe true
                 openToolbarState(ctx(knowledge = k)).reason shouldBe null
             }
         }

@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -122,13 +123,15 @@ import dev.kstep.desktop.menu.FocusTarget
 import dev.kstep.desktop.menu.HelpAction
 import dev.kstep.desktop.menu.MenuContext
 import dev.kstep.desktop.menu.MenuOs
-import dev.kstep.desktop.menu.ShortcutKey
 import dev.kstep.desktop.menu.ShortcutRouting
 import dev.kstep.desktop.menu.UrlOpener
 import dev.kstep.desktop.menu.ViewAction
 import dev.kstep.desktop.menu.aiToolbarState
+import dev.kstep.desktop.menu.exportActionState
 import dev.kstep.desktop.menu.exportToolbarState
 import dev.kstep.desktop.menu.homeToolbarState
+import dev.kstep.desktop.menu.isAiPanelShown
+import dev.kstep.desktop.menu.isAiWindowWideEnough
 import dev.kstep.desktop.menu.isPlainKey
 import dev.kstep.desktop.menu.openDocumentation
 import dev.kstep.desktop.menu.openToolbarState
@@ -231,7 +234,6 @@ private const val AGENT_EXPORT_NAME_MAX = 80
 private const val EMPTY_RECENT_SHOWN = 5
 private const val AI_TICK_MS = 1_000L
 private const val AI_PANEL_DP = 360
-private const val AI_MIN_WINDOW_DP = 900
 private const val ERROR_BAR_MAX_FRACTION = 0.4f
 private const val SCRIPT_FILTER_SUFFIX = ".kstep.kts"
 private const val MIN_PANE_DP = 240
@@ -313,6 +315,8 @@ fun FrameWindowScope.DesktopApp(
     val aiUi by ai.ui.collectAsState()
     val aiRepair by ai.repair.collectAsState()
     var aiVisible by remember { mutableStateOf(false) }
+    // Only the yes/no of the width is kept, so a resize does not recompose the whole window at every step.
+    var aiWindowWideEnough by remember { mutableStateOf(true) }
     // The MCP server (ADR-0095): its dialog and the indicator in the status bar (ADR-0099).
     var mcpDialogVisible by remember { mutableStateOf(false) }
     val mcpStatus by mcp.status.collectAsState()
@@ -886,8 +890,12 @@ fun FrameWindowScope.DesktopApp(
         val canOpenExport =
             exportScript != null &&
                 editorView.state is EditorState.Editing &&
-                !exportRunning &&
-                convertState is ConvertState.Idle
+                exportActionState(
+                    knowledgeOpen,
+                    exportEnabled,
+                    exportRunning,
+                    convertState !is ConvertState.Idle,
+                ).enabled
         if (canOpenExport) {
             exportNotice =
                 ExportNotice.retain(exportNotice, state.file, state, knowledgeOpen, exportDialogOpened = true)
@@ -1143,7 +1151,18 @@ fun FrameWindowScope.DesktopApp(
             editorIsScript = !(knowledgeOpen && state.file?.let { knowledge.isWorkspaceFile(it) } == true),
             editorDirty = editorView.dirty,
             draftOfferOpen = editorView.draftOffer != null,
+            aiPanelShown = isAiPanelShown(aiVisible, knowledgeOpen, aiWindowWideEnough),
+            aiWindowWideEnough = aiWindowWideEnough,
+            exportRunning = exportRunning,
+            geometryShown = display?.mesh != null,
         )
+    // Menu, shortcut and toolbar; hiding by a narrow window never resets aiVisible.
+    val toggleAiPanel: () -> Unit = {
+        if (stateOf(ViewAction.AI_PANEL, menuContext).enabled) {
+            aiVisible = !aiVisible
+            if (aiVisible) aiFocus++
+        }
+    }
     // The tools of the MCP server only read this snapshot; the window never waits for them (ADR-0095).
     val mcpPublisher = remember(mcpHost) { McpSnapshotPublisher(mcpHost) }
     LaunchedEffect(mcpPublisher, editorView, state, knowledgeOpen, menuContext.editorIsScript) {
@@ -1292,10 +1311,7 @@ fun FrameWindowScope.DesktopApp(
             ViewAction.HIDE -> applyVisibility(target, VisibilityMachine::toggleHidden)
             ViewAction.ISOLATE -> applyVisibility(target, VisibilityMachine::isolate)
             ViewAction.SHOW_ALL -> visibilityState = VisibilityMachine.showAll(visibilityState)
-            ViewAction.AI_PANEL -> {
-                aiVisible = true
-                aiFocus++
-            }
+            ViewAction.AI_PANEL -> toggleAiPanel()
             ViewAction.MCP_SERVER -> mcpDialogVisible = true
             ViewAction.SOFT_WRAP -> {
                 softWrap = !softWrap
@@ -1375,7 +1391,13 @@ fun FrameWindowScope.DesktopApp(
                             true
                         }
                         isPlainKey(command, event.isAltPressed) && !textFocus && event.key == Key.H -> {
-                            home()
+                            val state = stateOf(ViewAction.HOME, menuContext)
+                            if (state.enabled) {
+                                home()
+                            } else {
+                                transientNotice = state.reason
+                                noticeNonce++
+                            }
                             true
                         }
                         else ->
@@ -1477,6 +1499,7 @@ fun FrameWindowScope.DesktopApp(
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val errorBarMax = maxHeight * ERROR_BAR_MAX_FRACTION
                 val windowWidth = maxWidth
+                SideEffect { aiWindowWideEnough = isAiWindowWideEnough(windowWidth.value) }
                 Column(Modifier.fillMaxSize()) {
                     Toolbar(
                         onOpen = openFile,
@@ -1497,11 +1520,7 @@ fun FrameWindowScope.DesktopApp(
                         explodeStep = effectiveStep,
                         explodeDisabledReason = explodeReason,
                         onExplodeStep = { explodeStep = it },
-                        aiOn = aiVisible && !knowledgeOpen,
-                        onAi = {
-                            aiVisible = !aiVisible
-                            if (aiVisible) aiFocus++
-                        },
+                        onAi = toggleAiPanel,
                     )
 
                     val totalPx = with(LocalDensity.current) { windowWidth.toPx() }
@@ -1757,7 +1776,7 @@ fun FrameWindowScope.DesktopApp(
                                 }
                             }
                         }
-                        if (aiVisible && !knowledgeOpen && windowWidth >= AI_MIN_WINDOW_DP.dp) {
+                        if (isAiPanelShown(aiVisible, knowledgeOpen, isAiWindowWideEnough(windowWidth.value))) {
                             Box(Modifier.width(1.dp).fillMaxHeight().background(DIM.copy(alpha = 0.5f)))
                             AiPanel(
                                 controller = ai,
@@ -1865,7 +1884,6 @@ private fun Toolbar(
     explodeStep: Int,
     explodeDisabledReason: String?,
     onExplodeStep: (Int) -> Unit,
-    aiOn: Boolean,
     onAi: () -> Unit,
 ) {
     Row(
@@ -1882,7 +1900,7 @@ private fun Toolbar(
             ToolbarDivider()
             IconTooltipButton(homeToolbarState(menuContext), onHome)
             if (treeAvailable) IconTooltipButton(treeToolbarState(treeOn), onTree)
-            IconTooltipButton(aiToolbarState(menuContext, aiOn), onAi)
+            IconTooltipButton(aiToolbarState(menuContext), onAi)
             if (visibilityEnabled) {
                 ToolbarDivider()
                 VisibilityControls(menuContext, counts, alphaStep, onShowAll, onIsolate, onHide, onAlpha)
@@ -2087,28 +2105,6 @@ private fun DropOverlay(
         )
     }
 }
-
-/** The key of the menu shortcuts (letters and arrows); any other key is not menu-owned. */
-private fun menuKey(key: Key): ShortcutKey? =
-    when (key) {
-        Key.O -> ShortcutKey.Letter('O')
-        Key.S -> ShortcutKey.Letter('S')
-        Key.E -> ShortcutKey.Letter('E')
-        Key.Z -> ShortcutKey.Letter('Z')
-        Key.Y -> ShortcutKey.Letter('Y')
-        Key.F -> ShortcutKey.Letter('F')
-        Key.H -> ShortcutKey.Letter('H')
-        Key.L -> ShortcutKey.Letter('L')
-        Key.R -> ShortcutKey.Letter('R')
-        Key.K -> ShortcutKey.Letter('K')
-        Key.X -> ShortcutKey.Letter('X')
-        Key.C -> ShortcutKey.Letter('C')
-        Key.V -> ShortcutKey.Letter('V')
-        Key.A -> ShortcutKey.Letter('A')
-        Key.DirectionUp -> ShortcutKey.Up
-        Key.DirectionDown -> ShortcutKey.Down
-        else -> null
-    }
 
 internal fun isMac(): Boolean =
     System

@@ -76,7 +76,7 @@ class HelpMenuTest :
             }
         }
 
-        "the View group lists Toggle Hidden, Isolate, Show All, Show AI Panel and Banner Actions with their keys" {
+        "the View group lists Toggle Hidden, Isolate, Show All, AI Panel and Banner Actions with their keys" {
             fun viewRow(
                 os: MenuOs,
                 label: String,
@@ -96,9 +96,9 @@ class HelpMenuTest :
             }
             viewRow(MenuOs.MAC, "Toggle Hidden") shouldContainExactly listOf("V")
             viewRow(MenuOs.MAC, "Show All") shouldContainExactly listOf("\u21e7V")
-            viewRow(MenuOs.MAC, "Show AI Panel") shouldContainExactly listOf("\u2318K")
+            viewRow(MenuOs.MAC, "AI Panel") shouldContainExactly listOf("\u2318K")
             viewRow(MenuOs.WINDOWS, "Show All") shouldContainExactly listOf("Shift+V")
-            viewRow(MenuOs.WINDOWS, "Show AI Panel") shouldContainExactly listOf("Ctrl+K")
+            viewRow(MenuOs.WINDOWS, "AI Panel") shouldContainExactly listOf("Ctrl+K")
             viewRow(MenuOs.WINDOWS, "Banner Actions") shouldContainExactly listOf("Ctrl+Shift+B")
         }
 

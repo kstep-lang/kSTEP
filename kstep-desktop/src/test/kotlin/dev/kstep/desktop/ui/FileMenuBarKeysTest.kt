@@ -113,13 +113,16 @@ class FileMenuBarKeysTest :
             keyFor(ShortcutKey.Letter('A')) shouldBe Key.A
         }
 
-        "DesktopApp maps X, C, V and A to menu keys, or a disabled shortcut would fall into the text field" {
-            val text = Files.readString(root.resolve("DesktopApp.kt"))
-            val start = text.indexOf("private fun menuKey(")
-            val block = text.substring(start, text.indexOf("\n}\n", start))
-            for (c in listOf('X', 'C', 'V', 'A')) {
-                block.contains("Key.$c -> ShortcutKey.Letter('$c')") shouldBe true
+        "the window knows every key the menu owns, or a disabled shortcut would fail silently" {
+            for (os in MenuOs.entries) {
+                for (sc in dev.kstep.desktop.menu.ShortcutRouting
+                    .menuOwnedShortcuts(os)
+                    .keys) {
+                    MENU_KEYS[keyFor(sc.key)] shouldBe sc.key
+                }
             }
+            menuKey(Key.B) shouldBe ShortcutKey.Letter('B')
+            menuKey(Key.Q) shouldBe null
         }
 
         "the editor handles the clipboard keys before the redo alias and always takes the key" {

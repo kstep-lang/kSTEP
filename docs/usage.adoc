@@ -1070,7 +1070,8 @@ visible with a yellow badge and the time of that result; the error bar below sho
 | Ctrl/Cmd+R | Run again now (the saved file)
 | Shift+Ctrl/Cmd+R | Run Unsaved: preview the editor text as it is now, once (ADR-0086)
 | Shift+Ctrl/Cmd+B | Banner Actions: move the keyboard focus to the buttons of the banner (Tab or arrows, Enter or Space, Escape)
-| H | Reset camera and fit scale to the current shape (`H` does not hide a part; hiding is `V`)
+| Ctrl/Cmd+K | View > AI Panel: show or hide it (the window must be at least 900 pixels wide)
+| H | Reset camera and fit scale to the current shape (`H` does not hide a part; hiding is `V`). Without a script or without geometry the status line says why nothing happens
 | T | Toggle the selected part or sub-assembly transparent
 | V | Toggle it hidden
 | I | Isolate it: it stays visible, everything else turns transparent (parts that are hidden stay hidden)
@@ -1164,7 +1165,8 @@ Export names (ADR-0063): a script can suggest file names for the `Export...` dia
 its format (`.step` or `.stp`, `.glb`, `.stl`, `.3mf`, `.dxf`, `.svg`) and is rejected, not corrected, if it has a path part, a control or direction
 character, a reserved Windows device name or more than 120 characters. The block writes nothing: the dialog shows the names ("From
 script"), a click sets format and name, and you still choose the folder. The dialog also remembers the last format and folder
-between sessions (`export.json` in the kSTEP config folder). A script without a block behaves as before.
+between sessions (`export.json` in the kSTEP config folder). A script without a block behaves as before. While an export is running,
+*Export...* (menu, shortcut and toolbar button) is disabled.
 
 Sketch drawings (Welle L6, ADR-0137): below the four solid formats the dialog lists "Sketch (2D)" with DXF R12 and SVG. They draw the sketches
 registered with `sketchShape(...)` and need no native bridge. A row that cannot work shows its reason under it ("This script registers no sketch..."

@@ -121,7 +121,9 @@ enum class ViewAction(
     HIDE("Toggle Hidden", KeyHint('V', false)),
     ISOLATE("Isolate", KeyHint('I', false)),
     SHOW_ALL("Show All", KeyHint('V', true)),
-    AI_PANEL("Show AI Panel", null),
+
+    /** A check item: the panel on the right. It needs a window of at least [AI_MIN_WINDOW_DP]. */
+    AI_PANEL("AI Panel", null),
 
     /** Opens the dialog of the built-in MCP server (ADR-0095). Always available, no key. */
     MCP_SERVER("MCP Server…", null),
@@ -202,6 +204,18 @@ data class ActionState(
     }
 }
 
+/** Below this window width the AI panel is not drawn. */
+const val AI_MIN_WINDOW_DP = 900
+
+fun isAiWindowWideEnough(widthDp: Float): Boolean = widthDp >= AI_MIN_WINDOW_DP
+
+/** Whether the AI panel is on screen: the one rule for the window, the menu check mark and the toolbar. */
+fun isAiPanelShown(
+    aiVisible: Boolean,
+    knowledgeOpen: Boolean,
+    wideEnough: Boolean,
+): Boolean = aiVisible && !knowledgeOpen && wideEnough
+
 data class MenuContext(
     val scriptOpen: Boolean,
     val knowledgeOpen: Boolean,
@@ -242,6 +256,14 @@ data class MenuContext(
     val editorDirty: Boolean = false,
     /** A crash-draft offer waits for Restore or Discard (ADR-0084). */
     val draftOfferOpen: Boolean = false,
+    /** The AI panel is on screen (see [isAiPanelShown]). */
+    val aiPanelShown: Boolean = false,
+    /** The window is wide enough for the AI panel (see [isAiWindowWideEnough]). */
+    val aiWindowWideEnough: Boolean = true,
+    /** An export is running, by the dialog or by an agent. */
+    val exportRunning: Boolean = false,
+    /** The viewer shows geometry, so Home has something to fit. */
+    val geometryShown: Boolean = false,
 )
 
 object MenuReasons {
@@ -269,11 +291,41 @@ object MenuReasons {
     const val NO_PART_LIST = "No part list for this preview"
     const val SINGLE_PART = "Needs an assembly with at least two parts"
     const val NO_SPREAD = "All parts share one centre"
+    const val AI_NEEDS_WIDTH = "Widen the window to at least $AI_MIN_WINDOW_DP pixels"
+    const val EXPORT_RUNNING = "An export is running"
+    const val NO_GEOMETRY = "No geometry to show"
 }
 
 private val ENABLED = ActionState(true, null)
 
 private fun disabled(reason: String) = ActionState(false, reason)
+
+/** The one source for the state of [FileAction.EXPORT] and for the guard of the window before it opens the dialog. */
+fun exportActionState(
+    knowledgeOpen: Boolean,
+    exportEnabled: Boolean,
+    exportRunning: Boolean,
+    convertDialogVisible: Boolean,
+): ActionState =
+    when {
+        knowledgeOpen -> disabled(MenuReasons.KNOWLEDGE_UNAVAILABLE)
+        !exportEnabled -> disabled(MenuReasons.OPEN_SCRIPT_FIRST)
+        exportRunning -> disabled(MenuReasons.EXPORT_RUNNING)
+        convertDialogVisible -> disabled(MenuReasons.CLOSE_CONVERT_FIRST)
+        else -> ENABLED
+    }
+
+/** The check mark of a View entry, or null for a plain entry. */
+fun checkedOf(
+    action: ViewAction,
+    ctx: MenuContext,
+): Boolean? =
+    when (action) {
+        ViewAction.AI_PANEL -> ctx.aiPanelShown
+        ViewAction.SOFT_WRAP -> ctx.softWrap
+        ViewAction.PREVIEW_UNSAVED -> ctx.previewUnsaved
+        else -> null
+    }
 
 fun stateOf(
     action: FileAction,
@@ -284,12 +336,7 @@ fun stateOf(
         FileAction.CLOSE_WORKSPACE -> if (ctx.knowledgeOpen) ENABLED else disabled(MenuReasons.NO_FOLDER_OPEN)
         FileAction.SAVE -> if (ctx.scriptOpen) ENABLED else disabled(MenuReasons.OPEN_SCRIPT_FIRST)
         FileAction.EXPORT ->
-            when {
-                ctx.knowledgeOpen -> disabled(MenuReasons.KNOWLEDGE_UNAVAILABLE)
-                !ctx.exportEnabled -> disabled(MenuReasons.OPEN_SCRIPT_FIRST)
-                ctx.convertDialogVisible -> disabled(MenuReasons.CLOSE_CONVERT_FIRST)
-                else -> ENABLED
-            }
+            exportActionState(ctx.knowledgeOpen, ctx.exportEnabled, ctx.exportRunning, ctx.convertDialogVisible)
         FileAction.CONVERT ->
             when {
                 ctx.convertRunning -> disabled(MenuReasons.CONVERSION_RUNNING)
@@ -334,27 +381,40 @@ fun stateOf(
                 !ctx.editorDirty -> disabled(MenuReasons.NO_UNSAVED_CHANGES)
                 else -> ENABLED
             }
-        ViewAction.HOME -> ENABLED
+        ViewAction.HOME ->
+            when {
+                !ctx.fileOpen -> disabled(MenuReasons.OPEN_SCRIPT_FIRST)
+                !ctx.geometryShown -> disabled(MenuReasons.NO_GEOMETRY)
+                else -> ENABLED
+            }
         ViewAction.PREVIOUS_BLOCK, ViewAction.NEXT_BLOCK ->
             if (ctx.knowledgeOpen) ENABLED else disabled(MenuReasons.NO_FOLDER_OPEN)
         ViewAction.TRANSPARENT, ViewAction.HIDE, ViewAction.ISOLATE ->
-            when {
-                !ctx.visibilityAvailable -> disabled(MenuReasons.OPEN_SCRIPT_FIRST)
-                !ctx.hasSelection -> disabled(MenuReasons.SELECT_PART_FIRST)
-                else -> ENABLED
-            }
+            visibilityBlocker(ctx)
+                ?: if (ctx.hasSelection) ENABLED else disabled(MenuReasons.SELECT_PART_FIRST)
         ViewAction.SHOW_ALL ->
+            visibilityBlocker(ctx)
+                ?: if (ctx.nothingChanged) disabled(MenuReasons.NOTHING_CHANGED) else ENABLED
+        ViewAction.AI_PANEL ->
             when {
-                !ctx.visibilityAvailable -> disabled(MenuReasons.OPEN_SCRIPT_FIRST)
-                ctx.nothingChanged -> disabled(MenuReasons.NOTHING_CHANGED)
+                ctx.knowledgeOpen -> disabled(MenuReasons.KNOWLEDGE_UNAVAILABLE)
+                !ctx.aiWindowWideEnough -> disabled(MenuReasons.AI_NEEDS_WIDTH)
                 else -> ENABLED
             }
-        ViewAction.AI_PANEL -> if (ctx.knowledgeOpen) disabled(MenuReasons.KNOWLEDGE_UNAVAILABLE) else ENABLED
         ViewAction.MCP_SERVER -> ENABLED
         ViewAction.SOFT_WRAP -> ENABLED
         ViewAction.PREVIEW_UNSAVED ->
             if (ctx.knowledgeOpen || !ctx.editorIsScript) disabled(MenuReasons.NOTES_SAVED_ONLY) else ENABLED
         ViewAction.FOCUS_BANNER -> if (ctx.bannerHasActions) ENABLED else disabled(MenuReasons.NO_BANNER_ACTIONS)
+    }
+
+/** Why no visibility action can work at all, or null when there is a part list to act on. */
+private fun visibilityBlocker(ctx: MenuContext): ActionState? =
+    when {
+        !ctx.fileOpen -> disabled(MenuReasons.OPEN_SCRIPT_FIRST)
+        !ctx.geometryShown -> disabled(MenuReasons.NO_GEOMETRY)
+        !ctx.visibilityAvailable -> disabled(MenuReasons.NO_PART_LIST)
+        else -> null
     }
 
 /**

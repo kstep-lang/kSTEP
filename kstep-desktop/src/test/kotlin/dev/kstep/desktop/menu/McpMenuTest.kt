@@ -8,7 +8,7 @@ class McpMenuTest :
     StringSpec({
         val base = MenuContext(scriptOpen = false, knowledgeOpen = false, exportEnabled = false)
 
-        "it comes directly after Show AI Panel, in the same group" {
+        "it comes directly after AI Panel, in the same group" {
             val entries = viewMenu()
             val ai = entries.indexOf(MenuEntry.ViewItem(ViewAction.AI_PANEL))
             entries[ai + 1] shouldBe MenuEntry.ViewItem(ViewAction.MCP_SERVER)

@@ -9,6 +9,7 @@ import dev.kstep.desktop.menu.MenuEntry
 import dev.kstep.desktop.menu.MenuOs
 import dev.kstep.desktop.menu.MenuText
 import dev.kstep.desktop.menu.ViewAction
+import dev.kstep.desktop.menu.checkedOf
 import dev.kstep.desktop.menu.editMenu
 import dev.kstep.desktop.menu.helpMenuEntries
 import dev.kstep.desktop.menu.iconOf
@@ -55,13 +56,16 @@ internal fun MenuScope.viewMenuItems(
             is MenuEntry.ViewItem -> {
                 val a = entry.action
                 val state = stateOf(a, ctx)
-                if (a == ViewAction.SOFT_WRAP || a == ViewAction.PREVIEW_UNSAVED) {
+                val checked = checkedOf(a, ctx)
+                if (checked != null) {
                     CheckboxItem(
                         a.menuText(os),
-                        checked = if (a == ViewAction.SOFT_WRAP) ctx.softWrap else ctx.previewUnsaved,
-                        onCheckedChange = { onView(a) },
+                        checked = checked,
+                        // The state can change without a click (window resize, workspace): only a change is a request.
+                        onCheckedChange = { new -> if (new != checked) onView(a) },
                         icon = menuIcon(iconOf(a), enabled = state.enabled),
                         enabled = state.enabled,
+                        shortcut = registeredShortcut(a, ctx, os)?.let { keyShortcutOf(it, os) },
                     )
                 } else {
                     Item(

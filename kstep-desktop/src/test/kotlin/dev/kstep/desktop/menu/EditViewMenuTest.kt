@@ -7,7 +7,10 @@ import io.kotest.matchers.shouldBe
 class EditViewMenuTest :
     StringSpec({
         val base = MenuContext(scriptOpen = false, knowledgeOpen = false, exportEnabled = false)
-        val open = base.copy(scriptOpen = true, editorOpen = true, fileOpen = true, visibilityAvailable = true)
+        val open =
+            base
+                .copy(scriptOpen = true, editorOpen = true, fileOpen = true, visibilityAvailable = true)
+                .copy(geometryShown = true)
 
         "the Edit menu lists its entries in order with the separators" {
             editMenu() shouldBe
@@ -67,10 +70,81 @@ class EditViewMenuTest :
             }
         }
 
-        "Run needs a file, Home is always on" {
+        "Run needs a file, Home too" {
             stateOf(ViewAction.RUN, base) shouldBe ActionState(false, MenuReasons.OPEN_SCRIPT_FIRST)
             stateOf(ViewAction.RUN, open) shouldBe ActionState(true, null)
-            stateOf(ViewAction.HOME, base) shouldBe ActionState(true, null)
+            stateOf(ViewAction.HOME, base) shouldBe ActionState(false, MenuReasons.OPEN_SCRIPT_FIRST)
+        }
+
+        "Home and the visibility entries name the first missing thing: file, geometry, part list, selection" {
+            val visibility =
+                listOf(ViewAction.TRANSPARENT, ViewAction.HIDE, ViewAction.ISOLATE, ViewAction.SHOW_ALL)
+            val noGeometry = base.copy(fileOpen = true)
+            val noPartList = noGeometry.copy(geometryShown = true)
+            val parts = noPartList.copy(visibilityAvailable = true)
+            for (a in visibility + ViewAction.HOME) {
+                stateOf(a, base) shouldBe ActionState(false, MenuReasons.OPEN_SCRIPT_FIRST)
+                // a leftover geometry or part list does not count without a file
+                stateOf(a, parts.copy(fileOpen = false)) shouldBe ActionState(false, MenuReasons.OPEN_SCRIPT_FIRST)
+                stateOf(a, noGeometry) shouldBe ActionState(false, "No geometry to show")
+                stateOf(a, noGeometry.copy(visibilityAvailable = true)) shouldBe
+                    ActionState(false, "No geometry to show")
+            }
+            stateOf(ViewAction.HOME, noPartList) shouldBe ActionState(true, null)
+            for (a in visibility) {
+                stateOf(a, noPartList) shouldBe ActionState(false, "No part list for this preview")
+            }
+            for (a in visibility - ViewAction.SHOW_ALL) {
+                stateOf(a, parts) shouldBe ActionState(false, MenuReasons.SELECT_PART_FIRST)
+            }
+        }
+
+        "the check mark belongs to AI Panel, Soft Wrap and Preview Unsaved Changes only" {
+            for (a in ViewAction.entries) {
+                val checkable =
+                    a == ViewAction.AI_PANEL || a == ViewAction.SOFT_WRAP || a == ViewAction.PREVIEW_UNSAVED
+                checkedOf(a, open) shouldBe (if (checkable) false else null)
+            }
+            checkedOf(ViewAction.AI_PANEL, open.copy(aiPanelShown = true)) shouldBe true
+            checkedOf(ViewAction.SOFT_WRAP, open.copy(softWrap = true)) shouldBe true
+            checkedOf(ViewAction.PREVIEW_UNSAVED, open.copy(previewUnsaved = true)) shouldBe true
+            ViewAction.AI_PANEL.menuText(MenuOs.MAC) shouldBe "AI Panel"
+        }
+
+        "the AI panel needs a window of at least 900 dp" {
+            isAiWindowWideEnough(899f) shouldBe false
+            isAiWindowWideEnough(899.5f) shouldBe false
+            isAiWindowWideEnough(900f) shouldBe true
+        }
+
+        "the AI panel is shown only when asked for, outside a workspace and in a wide window" {
+            for (visible in listOf(false, true)) {
+                for (knowledge in listOf(false, true)) {
+                    for (wide in listOf(false, true)) {
+                        isAiPanelShown(visible, knowledge, wide) shouldBe (visible && !knowledge && wide)
+                    }
+                }
+            }
+        }
+
+        "a narrow window disables AI Panel with the reason, the workspace reason wins" {
+            val narrow = open.copy(aiWindowWideEnough = false)
+            stateOf(ViewAction.AI_PANEL, narrow) shouldBe
+                ActionState(false, "Widen the window to at least 900 pixels")
+            stateOf(ViewAction.AI_PANEL, narrow.copy(knowledgeOpen = true)) shouldBe
+                ActionState(false, MenuReasons.KNOWLEDGE_UNAVAILABLE)
+            for (os in MenuOs.entries) {
+                registeredShortcut(ViewAction.AI_PANEL, narrow, os) shouldBe null
+                ShortcutRouting.route(ShortcutKey.Letter('K'), true, false, false, os, narrow) shouldBe
+                    ShortcutRouting.Route.ShowReason(MenuReasons.AI_NEEDS_WIDTH)
+            }
+        }
+
+        "Banner Actions without a banner answers its key with the reason" {
+            for (os in MenuOs.entries) {
+                ShortcutRouting.route(ShortcutKey.Letter('B'), true, true, false, os, open) shouldBe
+                    ShortcutRouting.Route.ShowReason("No banner with actions is shown")
+            }
         }
 
         "Previous and Next Block need a folder" {

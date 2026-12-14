@@ -89,6 +89,44 @@ class StateOfTest :
                     }
             }
         }
+
+        "Export: one rule for the menu entry and the window, in all 16 combinations" {
+            for (knowledge in bools) {
+                for (enabled in bools) {
+                    for (running in bools) {
+                        for (convert in bools) {
+                            val state = exportActionState(knowledge, enabled, running, convert)
+                            state.reason shouldBe
+                                when {
+                                    knowledge -> MenuReasons.KNOWLEDGE_UNAVAILABLE
+                                    !enabled -> MenuReasons.OPEN_SCRIPT_FIRST
+                                    running -> MenuReasons.EXPORT_RUNNING
+                                    convert -> MenuReasons.CLOSE_CONVERT_FIRST
+                                    else -> null
+                                }
+                            val ctx =
+                                MenuContext(
+                                    scriptOpen = true,
+                                    knowledgeOpen = knowledge,
+                                    exportEnabled = enabled,
+                                    exportRunning = running,
+                                    convertDialogVisible = convert,
+                                )
+                            stateOf(FileAction.EXPORT, ctx) shouldBe state
+                        }
+                    }
+                }
+            }
+        }
+
+        "while an export runs, Export registers no shortcut and its key shows the reason" {
+            val ctx = MenuContext(scriptOpen = true, knowledgeOpen = false, exportEnabled = true, exportRunning = true)
+            for (os in MenuOs.entries) {
+                registeredShortcut(FileAction.EXPORT, ctx, os) shouldBe null
+                ShortcutRouting.route(ShortcutKey.Letter('E'), true, false, false, os, ctx) shouldBe
+                    ShortcutRouting.Route.ShowReason("An export is running")
+            }
+        }
     })
 
 /** File > Convert (ADR-0078): enabled unless a conversion runs or the export dialog is open. */

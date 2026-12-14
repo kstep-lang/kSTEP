@@ -79,10 +79,8 @@ fun homeToolbarState(ctx: MenuContext): ToolbarButtonState =
 
 fun treeToolbarState(on: Boolean): ToolbarButtonState = ToolbarButtonState(ToolbarButtonId.TREE, true, null, on)
 
-fun aiToolbarState(
-    ctx: MenuContext,
-    on: Boolean,
-): ToolbarButtonState = toolbarState(ToolbarButtonId.AI, stateOf(ViewAction.AI_PANEL, ctx), on)
+fun aiToolbarState(ctx: MenuContext): ToolbarButtonState =
+    toolbarState(ToolbarButtonId.AI, stateOf(ViewAction.AI_PANEL, ctx), ctx.aiPanelShown)
 
 fun showAllToolbarState(ctx: MenuContext): ToolbarButtonState =
     toolbarState(ToolbarButtonId.SHOW_ALL, stateOf(ViewAction.SHOW_ALL, ctx))
