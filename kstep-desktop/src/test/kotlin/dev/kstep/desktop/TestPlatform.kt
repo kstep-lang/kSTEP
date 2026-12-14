@@ -28,4 +28,7 @@ internal object TestPlatform {
     }
 
     val posixPermissions: Boolean = "posix" in FileSystems.getDefault().supportedFileAttributeViews()
+
+    /** Windows: the owner-only ACL cases run here. Not probed on purpose: a Windows without ACLs must fail them. */
+    val ownerOnlyAcl: Boolean = isWindows && !posixPermissions
 }

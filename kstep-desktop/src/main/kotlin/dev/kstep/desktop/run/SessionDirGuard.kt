@@ -1,5 +1,6 @@
 package dev.kstep.desktop.run
 
+import dev.kstep.desktop.fs.OwnerOnlyAcl
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -33,10 +34,11 @@ internal class SessionDirGuard(
             false
         }
 
-    private fun isLinkOrNotDir(p: Path): Boolean =
-        !Files
-            .readAttributes(p, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-            .isDirectory
+    /** Also true for a Windows junction, which is a "directory" but not a symbolic link. */
+    private fun isLinkOrNotDir(p: Path): Boolean {
+        val attrs = Files.readAttributes(p, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        return !attrs.isDirectory || OwnerOnlyAcl.isReparseDir(attrs)
+    }
 
     companion object {
         const val MESSAGE: String = "the session folder was changed while the script ran; the check is stopped"

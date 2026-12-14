@@ -119,6 +119,8 @@ the link:docs/roadmap.adoc[Roadmap]. Both say what is and is not verified.
   skipped there, as are tests of Unix-only features (`sandbox-exec`/`bubblewrap`, FIFOs, POSIX permissions, file names Windows does
   not allow) and, without Developer Mode or administrator rights, of symbolic links. Guards against symbolic links are therefore not
   tested on such a machine. CI runs this suite on Windows without the native bridges.
+* kSTEP Desktop from source on Windows (NTFS): the session folder, the crash drafts, the text of "Run Unsaved" and the MCP token file
+  are restricted to their owner by an ACL. This does not sandbox scripts and does not keep out SYSTEM or administrators.
 
 == Quickstart
 

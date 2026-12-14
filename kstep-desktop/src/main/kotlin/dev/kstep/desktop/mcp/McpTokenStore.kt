@@ -1,12 +1,14 @@
 package dev.kstep.desktop.mcp
 
 import dev.kstep.desktop.ai.settings.defaultConfigDir
+import dev.kstep.desktop.fs.OwnerOnlyAcl
 import dev.kstep.desktop.settings.PrivateConfigFile
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.UserPrincipal
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -37,14 +39,21 @@ class McpToken internal constructor(
 /**
  * Keeps the token in `mcp-token` in the desktop config folder (ADR-0095): 32 random bytes, base64url without padding
  * (43 characters), created lazily on the first switch-on. Loaded as untrusted input: a regular file (no symbolic link)
- * of at most 128 bytes with exactly that shape and, where POSIX permissions exist, exactly `rw-------`. A file that is
- * wider than that is not repaired silently: it counts as invalid and the next switch-on creates a new token.
+ * of at most 128 bytes with exactly that shape and owner-only: exactly `rw-------` with POSIX permissions, on Windows
+ * owned by the current owner with an ACL that names nobody else. A file that is wider than that is not repaired
+ * silently: it counts as invalid and the next switch-on creates a new token. On a file system with neither model no
+ * token is stored or accepted.
  */
 class McpTokenStore(
     private val dir: Path = defaultConfigDir(),
     private val random: SecureRandom = SecureRandom(),
+    /** The ACL check (Windows); injectable so that "the ACL was not applied" can be tested. */
+    private val verify: (Path, UserPrincipal) -> Boolean = OwnerOnlyAcl::isOwnerOnly,
 ) {
     private val file: Path get() = dir.resolve(FILE_NAME)
+
+    /** Probed once: [current] must not create a probe file on every call. */
+    private var probedOwner: UserPrincipal? = null
 
     /** The stored token, or `null` when there is none or the file is not valid. Never throws. */
     @Synchronized
@@ -68,7 +77,9 @@ class McpTokenStore(
     fun regenerate(): McpToken {
         val bytes = ByteArray(TOKEN_BYTES).also { random.nextBytes(it) }
         val value = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-        if (!PrivateConfigFile.writeAtomic(dir, FILE_NAME, "mcp-token", value + "\n")) throw McpTokenWriteException()
+        val written =
+            PrivateConfigFile.writeAtomic(dir, FILE_NAME, "mcp-token", value + "\n", ownerOnly = true, verify = verify)
+        if (!written) throw McpTokenWriteException()
         return McpToken(value)
     }
 
@@ -77,8 +88,11 @@ class McpTokenStore(
             if (Files.getFileStore(dir).supportsFileAttributeView("posix")) {
                 Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS) ==
                     setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
+            } else if (OwnerOnlyAcl.supported(dir)) {
+                val owner = probedOwner ?: OwnerOnlyAcl.probeOwner(dir)?.also { probedOwner = it }
+                owner != null && OwnerOnlyAcl.ownerOf(file) == owner && verify(file, owner)
             } else {
-                true
+                false
             }
         } catch (_: Exception) {
             false

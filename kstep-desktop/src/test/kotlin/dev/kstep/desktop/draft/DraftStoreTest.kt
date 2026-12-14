@@ -1,12 +1,16 @@
 package dev.kstep.desktop.draft
 
+import dev.kstep.desktop.TestPlatform
 import dev.kstep.desktop.TestSupport
+import dev.kstep.desktop.fs.AclTestSupport
+import dev.kstep.desktop.fs.OwnerOnlyAcl
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
@@ -22,8 +26,9 @@ class DraftStoreTest :
         val day = 24L * 60 * 60 * 1000
         val start = 1_700_000_000_000L
 
-        class Env {
-            val root: Path = TestSupport.newDir()
+        class Env(
+            val root: Path = TestSupport.newDir(),
+        ) {
             val dir: Path = root.resolve("config").resolve("drafts")
             var now = start
             var owner: (() -> UserPrincipal?)? = null
@@ -43,8 +48,10 @@ class DraftStoreTest :
             fun done() = root.toFile().deleteRecursively()
         }
 
-        fun withEnv(block: (Env) -> Unit) {
-            val env = Env()
+        fun withEnv(
+            env: Env = Env(),
+            block: (Env) -> Unit,
+        ) {
             try {
                 block(env)
             } finally {
@@ -331,4 +338,90 @@ class DraftStoreTest :
                 e.store.newestHeader { false } shouldBe null
             }
         }
+
+        "a new folder and a written draft are owner-only (ACL, skipped except on Windows)"
+            .config(enabled = TestPlatform.ownerOnlyAcl) {
+                withEnv(Env(AclTestSupport.inheritedBase())) { e ->
+                    e.store.write(e.draft()) shouldBe DraftStore.Write.Written
+                    val owner = OwnerOnlyAcl.ownerOf(e.fileOf())
+                    OwnerOnlyAcl.isOwnerOnly(e.dir, owner) shouldBe true
+                    OwnerOnlyAcl.isOwnerOnly(e.fileOf(), owner) shouldBe true
+                    AclTestSupport.entries(e.fileOf()) shouldBe 1
+                    e.store.read(DraftKey.normalize(e.script)).shouldBeInstanceOf<DraftStore.Read.Found>()
+                    e.names().size shouldBe 1
+                }
+            }
+
+        "an own folder with inherited rights is narrowed (ACL, skipped except on Windows)"
+            .config(enabled = TestPlatform.ownerOnlyAcl) {
+                withEnv(Env(AclTestSupport.inheritedBase())) { e ->
+                    Files.createDirectories(e.dir)
+                    val owner = OwnerOnlyAcl.ownerOf(e.dir)
+                    OwnerOnlyAcl.isOwnerOnly(e.dir, owner) shouldBe false
+                    e.store.write(e.draft()) shouldBe DraftStore.Write.Written
+                    OwnerOnlyAcl.isOwnerOnly(e.dir, owner) shouldBe true
+                    OwnerOnlyAcl.isOwnerOnly(e.fileOf(), owner) shouldBe true
+                }
+            }
+
+        "a planted draft with inherited rights is refused and deleted (ACL, skipped except on Windows)"
+            .config(enabled = TestPlatform.ownerOnlyAcl) {
+                withEnv(Env(AclTestSupport.inheritedBase())) { e ->
+                    e.store.write(e.draft()) shouldBe DraftStore.Write.Written
+                    // a valid draft made outside the folder keeps its wider ACL when it is moved in
+                    val planted = Files.write(e.root.resolve("planted"), Files.readAllBytes(e.fileOf()))
+                    Files.move(planted, e.fileOf(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                    (AclTestSupport.entries(e.fileOf()) > 1) shouldBe true
+                    e.store
+                        .read(DraftKey.normalize(e.script))
+                        .shouldBeInstanceOf<DraftStore.Read.Rejected>()
+                        .reason shouldBe RejectReason.PERMISSIONS
+                    Files.exists(e.fileOf()) shouldBe false
+                }
+            }
+
+        "a draft with an entry for somebody else is refused and deleted (ACL, skipped except on Windows)"
+            .config(enabled = TestPlatform.ownerOnlyAcl) {
+                withEnv { e ->
+                    e.store.write(e.draft()) shouldBe DraftStore.Write.Written
+                    val owner = OwnerOnlyAcl.ownerOf(e.fileOf())
+                    AclTestSupport.addForeignEntry(e.fileOf(), owner)
+                    e.store
+                        .read(DraftKey.normalize(e.script))
+                        .shouldBeInstanceOf<DraftStore.Read.Rejected>()
+                        .reason shouldBe RejectReason.PERMISSIONS
+                    Files.exists(e.fileOf()) shouldBe false
+                }
+            }
+
+        "a folder of somebody else is not used (ACL, skipped except on Windows)"
+            .config(enabled = TestPlatform.ownerOnlyAcl) {
+                withEnv { e ->
+                    Files.createDirectories(e.dir)
+                    val stranger = AclTestSupport.foreignPrincipal(OwnerOnlyAcl.ownerOf(e.dir))
+                    e.owner = { stranger }
+                    e.store.available shouldBe false
+                    e.store.write(e.draft()) shouldBe DraftStore.Write.Unavailable
+                    OwnerOnlyAcl.isOwnerOnly(e.dir, stranger) shouldBe false
+                }
+            }
+
+        "a folder that is a junction is not used and its target is untouched (ACL, skipped except on Windows)"
+            .config(enabled = TestPlatform.ownerOnlyAcl) {
+                withEnv { e ->
+                    val target = Files.createDirectories(e.root.resolve("elsewhere"))
+                    val targetAcl = AclTestSupport.entries(target)
+                    Files.createDirectories(e.dir.parent)
+                    AclTestSupport.junction(e.dir, target)
+                    try {
+                        e.store.available shouldBe false
+                        e.store.write(e.draft()) shouldBe DraftStore.Write.Unavailable
+                        e.store.read(DraftKey.normalize(e.script)) shouldBe DraftStore.Read.Unavailable
+                        Files.list(target).use { it.count() } shouldBe 0
+                        AclTestSupport.entries(target) shouldBe targetAcl
+                    } finally {
+                        Files.delete(e.dir)
+                    }
+                }
+            }
     })

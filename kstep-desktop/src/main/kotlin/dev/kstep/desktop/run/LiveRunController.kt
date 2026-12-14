@@ -2,6 +2,7 @@ package dev.kstep.desktop.run
 
 import dev.kstep.cli.ImportWorkerSupervisor
 import dev.kstep.cli.WorkerTempDir
+import dev.kstep.desktop.fs.OwnerOnlyAcl
 import dev.kstep.desktop.watch.DependencyWatch
 import dev.kstep.desktop.watch.DependencyWatcher
 import dev.kstep.desktop.watch.FileChangeWatcher
@@ -10,9 +11,11 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
+import java.nio.file.attribute.UserPrincipal
 import java.time.Instant
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -357,20 +360,57 @@ class LiveRunController(
     companion object {
         private const val NANOS_PER_MILLI = 1_000_000L
         private const val CLOSE_WAIT_SECONDS = 15L
+        private const val SESSION_PREFIX = "kstep-desktop-"
 
-        /** A fresh, randomly named session directory (mode 0700 where supported), not a predictable `kstep-desktop-<pid>` (F2). */
+        /**
+         * A fresh, randomly named session directory, not a predictable `kstep-desktop-<pid>` (F2): mode 0700 with POSIX
+         * permissions, an ACL with one entry for the owner on Windows (inherited by everything created inside). Where
+         * the file system has ACLs but the ACL cannot be applied, this throws instead of using an open folder. A file
+         * system with neither model gets a plain folder.
+         *
+         * A future Windows sandbox (AppContainer) has its own SID and would need an entry of its own here.
+         *
+         * @throws IOException when the folder cannot be created or protected.
+         */
         fun createSessionDir(base: Path = Path.of(System.getProperty("java.io.tmpdir"))): Path =
+            createSessionDir(base, OwnerOnlyAcl::isOwnerOnly)
+
+        /** [verify] is injectable so that "the ACL was not applied" can be tested. */
+        internal fun createSessionDir(
+            base: Path,
+            verify: (Path, UserPrincipal) -> Boolean,
+        ): Path =
             if ("posix" in base.fileSystem.supportedFileAttributeViews()) {
                 Files.createTempDirectory(
                     base,
-                    "kstep-desktop-",
-                    java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
-                        PosixFilePermissions.fromString("rwx------"),
-                    ),
+                    SESSION_PREFIX,
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
                 )
+            } else if (OwnerOnlyAcl.supported(base)) {
+                createAclSessionDir(base, verify)
             } else {
-                Files.createTempDirectory(base, "kstep-desktop-")
+                logger.warn { "the session folder has no owner-only protection: no permission model" }
+                Files.createTempDirectory(base, SESSION_PREFIX)
             }
+
+        private fun createAclSessionDir(
+            base: Path,
+            verify: (Path, UserPrincipal) -> Boolean,
+        ): Path {
+            val owner = OwnerOnlyAcl.probeOwner(base) ?: throw IOException("owner unknown")
+            val dir = Files.createTempDirectory(base, SESSION_PREFIX, OwnerOnlyAcl.dirAttribute(owner))
+            try {
+                if (OwnerOnlyAcl.ownerOf(dir) != owner || !verify(dir, owner)) {
+                    throw IOException("the ACL was not applied")
+                }
+                return dir
+            } catch (e: Exception) {
+                // the folder was just made by this call and is still empty: it must not stay behind
+                runCatching { Files.deleteIfExists(dir) }
+                logger.warn { "no private session folder (${e::class.simpleName})" }
+                throw e as? IOException ?: IOException("the folder could not be protected", e)
+            }
+        }
 
         /**
          * The production wiring: a real [WorkerRunner] and a polling [FileChangeWatcher]. [route] may hand a file to

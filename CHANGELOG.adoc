@@ -17,6 +17,7 @@ minor versions may contain breaking changes.
 
 === Changed
 
+* kSTEP Desktop on Windows, once after the update: crash drafts written by an earlier build have inherited rights, so they are deleted instead of offered for recovery, and the existing MCP token is replaced by a new one the next time the server is switched on; MCP clients need the new token.
 * The macOS dmg needs a newer macOS than before: the minimum is that of the bundled libraries (macOS 15 for builds on the `macos-15` release runner). It is about 40 MB larger.
 * kSTEP Desktop: if bundled libraries cannot be loaded, the window names the cause and asks to reinstall from the dmg.
 * kSTEP Desktop: *Convert…* and *Open Feature History…* moved from File to Tools, *MCP Server…* from View to Tools, *AI Panel* from View to AI.
@@ -34,6 +35,7 @@ minor versions may contain breaking changes.
 * kSTEP Desktop: the single keys H, T, V, Shift+V and I no longer act while you type in a text field (search, replace, go to line, AI prompt, dialog fields).
 * kSTEP Desktop: the content of the Export, Convert and AI provider dialogs scrolls in a low window, and the button rows of the Export dialog wrap.
 * kSTEP Desktop: File > Open Recent always has at least three items, so it opens with an empty or a short list.
+* kSTEP Desktop on Windows: a directory junction in place of the crash-draft folder, or in place of a folder below the session folder such as `ai/`, was not detected as a link.
 * CLI: text and `--output json` output ends lines with `\n` on every platform; on Windows it was `\r\n`.
 * Repository: `.gitattributes` pins LF line endings (CRLF for `*.bat`/`*.cmd`), so a checkout with `core.autocrlf=true` has LF files.
 * Tests: the JVM test suite passes on Windows. Cases that need Unix-only features, names Windows does not allow, POSIX permissions or symbolic links are reported as skipped there.
@@ -48,7 +50,8 @@ minor versions may contain breaking changes.
 
 === Security
 
-* kSTEP Desktop on Windows: the folder of "Run Unsaved" now has an owner-only ACL, checked before every write (ADR-0086). Before, no permissions were set or checked there. Without POSIX permissions and ACLs nothing is written. The session folder, the draft store and the MCP token file are unchanged and still set no ACL.
+* kSTEP Desktop on Windows: the folder of "Run Unsaved" now has an owner-only ACL, checked before every write (ADR-0086). Before, no permissions were set or checked there. Without POSIX permissions and ACLs nothing is written.
+* kSTEP Desktop on Windows: the session folder, the crash-draft folder with its drafts and the MCP token file now get an owner-only ACL at creation time, and it is checked. Before, no ACL was set there. If the session folder cannot be protected on a file system with ACLs, it is not used (the start of that part fails). The draft folder is narrowed when it is your own, and a draft with wider rights or another owner is not loaded. A token that cannot be protected is not stored, and on a file system with neither POSIX permissions nor ACLs no MCP token is stored or accepted, so the MCP server cannot start there. Verified on Windows 11 (NTFS) with JDK 21 only. Limits: the owner is the owner Windows gives to new files, which for an elevated process can be the Administrators group (a folder created that way is not usable without elevation, and the other way round); no ACL keeps out SYSTEM, backup privileges or an administrator who takes ownership.
 
 == 0.9.1 — 2026-12-13 (pre-release)
 

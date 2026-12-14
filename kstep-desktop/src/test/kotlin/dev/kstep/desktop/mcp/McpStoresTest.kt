@@ -1,5 +1,8 @@
 package dev.kstep.desktop.mcp
 
+import dev.kstep.desktop.TestPlatform
+import dev.kstep.desktop.fs.AclTestSupport
+import dev.kstep.desktop.fs.OwnerOnlyAcl
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -124,7 +127,93 @@ class McpTokenStoreTest :
                 t.matches("") shouldBe false
             }
         }
+        "a new token file and folder are owner-only and no temp file stays (ACL, skipped except on Windows)"
+            .config(enabled = TestPlatform.ownerOnlyAcl) {
+                withInheritedDir { base ->
+                    val dir = base.resolve("fresh").resolve("config")
+                    val store = McpTokenStore(dir)
+                    val token = store.regenerate()
+                    val file = dir.resolve(McpTokenStore.FILE_NAME)
+                    val owner = OwnerOnlyAcl.ownerOf(file)
+                    OwnerOnlyAcl.isOwnerOnly(file, owner) shouldBe true
+                    OwnerOnlyAcl.isOwnerOnly(dir, owner) shouldBe true
+                    AclTestSupport.entries(file) shouldBe 1
+                    store.current()!!.value shouldBe token.value
+                    AclTestSupport.names(dir) shouldBe listOf(McpTokenStore.FILE_NAME)
+                }
+            }
+
+        "an existing config folder is not changed (ACL, skipped except on Windows)"
+            .config(enabled = TestPlatform.ownerOnlyAcl) {
+                withInheritedDir { dir ->
+                    val before = AclTestSupport.entries(dir)
+                    McpTokenStore(dir).regenerate()
+                    AclTestSupport.entries(dir) shouldBe before
+                    AclTestSupport.entries(dir.resolve(McpTokenStore.FILE_NAME)) shouldBe 1
+                }
+            }
+
+        "a token file with inherited rights is not used and is replaced (ACL, skipped except on Windows)"
+            .config(enabled = TestPlatform.ownerOnlyAcl) {
+                withInheritedDir { dir ->
+                    val file = dir.resolve(McpTokenStore.FILE_NAME)
+                    Files.writeString(file, "A".repeat(43))
+                    (AclTestSupport.entries(file) > 1) shouldBe true
+                    val store = McpTokenStore(dir)
+                    store.current() shouldBe null
+                    val fresh = store.getOrCreate()
+                    (fresh.value == "A".repeat(43)) shouldBe false
+                    OwnerOnlyAcl.isOwnerOnly(file, OwnerOnlyAcl.ownerOf(file)) shouldBe true
+                    store.current()!!.value shouldBe fresh.value
+                }
+            }
+
+        "a token file with an entry for somebody else is not used (ACL, skipped except on Windows)"
+            .config(enabled = TestPlatform.ownerOnlyAcl) {
+                withDir { dir ->
+                    val store = McpTokenStore(dir)
+                    store.getOrCreate()
+                    val file = dir.resolve(McpTokenStore.FILE_NAME)
+                    AclTestSupport.addForeignEntry(file, OwnerOnlyAcl.ownerOf(file))
+                    store.current() shouldBe null
+                }
+            }
+
+        "when the ACL is not applied nothing is stored (ACL, skipped except on Windows)"
+            .config(enabled = TestPlatform.ownerOnlyAcl) {
+                withDir { dir ->
+                    val store = McpTokenStore(dir, verify = { _, _ -> false })
+                    shouldThrow<McpTokenWriteException> { store.regenerate() }
+                    AclTestSupport.names(dir) shouldBe emptyList()
+                }
+            }
+
+        "when the moved file fails the check it is deleted (ACL, skipped except on Windows)"
+            .config(enabled = TestPlatform.ownerOnlyAcl) {
+                withDir { dir ->
+                    val store = McpTokenStore(dir, verify = { path, _ -> path.fileName.toString().endsWith(".tmp") })
+                    shouldThrow<McpTokenWriteException> { store.regenerate() }
+                    AclTestSupport.names(dir) shouldBe emptyList()
+                }
+            }
+
+        "the preferences file is written as before, without an ACL of its own (ACL, skipped except on Windows)"
+            .config(enabled = TestPlatform.ownerOnlyAcl) {
+                withInheritedDir { dir ->
+                    McpPreferencesStore(dir).save(McpSettings(true, 7400)) shouldBe true
+                    (AclTestSupport.entries(dir.resolve(McpPreferencesStore.FILE_NAME)) > 1) shouldBe true
+                }
+            }
     })
+
+private fun withInheritedDir(block: (Path) -> Unit) {
+    val dir = AclTestSupport.inheritedBase()
+    try {
+        block(dir)
+    } finally {
+        dir.toFile().deleteRecursively()
+    }
+}
 
 class McpPreferencesStoreTest :
     StringSpec({

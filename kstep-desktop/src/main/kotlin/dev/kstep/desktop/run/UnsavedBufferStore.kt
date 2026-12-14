@@ -2,7 +2,7 @@ package dev.kstep.desktop.run
 
 import dev.kstep.cli.WorkerTempDir
 import dev.kstep.desktop.draft.DraftPolicy
-import dev.kstep.desktop.draft.DraftStore
+import dev.kstep.desktop.fs.OwnerOnlyAcl
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -175,7 +175,7 @@ open class UnsavedBufferStore(
             val owner: UserPrincipal
             val protection: Protection
             if (posix) {
-                owner = currentOwner?.invoke() ?: DraftStore.probeOwner(dir) ?: throw IOException("owner unknown")
+                owner = currentOwner?.invoke() ?: OwnerOnlyAcl.probeOwner(dir) ?: throw IOException("owner unknown")
                 protection = Protection.POSIX
             } else {
                 if (!OwnerOnlyAcl.supported(dir)) throw IOException("no permission model")

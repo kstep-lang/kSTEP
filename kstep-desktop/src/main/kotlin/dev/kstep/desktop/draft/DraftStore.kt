@@ -1,6 +1,7 @@
 package dev.kstep.desktop.draft
 
 import dev.kstep.desktop.ai.settings.defaultConfigDir
+import dev.kstep.desktop.fs.OwnerOnlyAcl
 import dev.kstep.desktop.run.DesktopErrorCodes
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.ByteBuffer
@@ -24,7 +25,9 @@ private val logger = KotlinLogging.logger {}
 /**
  * The crash drafts in `<config>/drafts/` (ADR-0084): one file per script, named by a hash of its path. Everything in the
  * folder is untrusted on load (it may have been planted): links are never followed, the owner and the permissions are
- * checked, sizes are limited before reading, and a draft is bound to its name twice (hash and header path). Nothing
+ * checked, sizes are limited before reading, and a draft is bound to its name twice (hash and header path).
+ * "Permissions" are modes 0700/0600 with POSIX permissions and an ACL with one entry for the owner on Windows
+ * ([OwnerOnlyAcl]); on a file system with neither, only links, type and size are checked. Nothing
  * here throws; a failure is a result. Logs carry codes and reasons, never a path, a name or content.
  *
  * [currentOwner] is injectable so that "a folder of somebody else" can be tested without `chown`.
@@ -58,10 +61,15 @@ open class DraftStore(
         data object Unavailable : Write
     }
 
+    private enum class Protection { POSIX, ACL, NONE }
+
     private class Prepared(
-        val posix: Boolean,
+        val protection: Protection,
+        /** Set for [Protection.POSIX] and [Protection.ACL]. */
         val owner: UserPrincipal?,
-    )
+    ) {
+        val posix: Boolean get() = protection == Protection.POSIX
+    }
 
     private val prepared: Prepared? by lazy { ensureDir() }
 
@@ -104,17 +112,12 @@ open class DraftStore(
         var tmp: Path? = null
         return try {
             val bytes = DraftFormat.serialize(draft)
-            tmp =
-                if (ready.posix) {
-                    Files.createTempFile(
-                        dir,
-                        ".draft-",
-                        ".tmp",
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
-                    )
-                } else {
-                    Files.createTempFile(dir, ".draft-", ".tmp")
-                }
+            tmp = createTemp(ready)
+            // checked before the text goes in
+            if (ready.protection == Protection.ACL && !ownedAndClosed(tmp, ready.owner)) {
+                logger.warn { "${DesktopErrorCodes.DRAFT_WRITE_FAILED}: the draft could not be protected" }
+                return Write.Failed
+            }
             FileChannel.open(tmp, StandardOpenOption.WRITE).use { ch ->
                 val buffer = ByteBuffer.wrap(bytes)
                 while (buffer.hasRemaining()) ch.write(buffer)
@@ -144,6 +147,25 @@ open class DraftStore(
             }
         }
     }
+
+    private fun createTemp(ready: Prepared): Path =
+        when (ready.protection) {
+            Protection.POSIX ->
+                Files.createTempFile(
+                    dir,
+                    ".draft-",
+                    ".tmp",
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
+                )
+            Protection.ACL ->
+                Files.createTempFile(dir, ".draft-", ".tmp", OwnerOnlyAcl.fileAttribute(checkNotNull(ready.owner)))
+            Protection.NONE -> Files.createTempFile(dir, ".draft-", ".tmp")
+        }
+
+    private fun ownedAndClosed(
+        path: Path,
+        owner: UserPrincipal?,
+    ): Boolean = owner != null && OwnerOnlyAcl.ownerOf(path) == owner && OwnerOnlyAcl.isOwnerOnly(path, owner)
 
     /** Deletes the draft of [normalized]; a link is removed, never its target. */
     open fun delete(normalized: Path) {
@@ -287,6 +309,11 @@ open class DraftStore(
                 }
             if (loose) return rejectVerdict(file, RejectReason.PERMISSIONS)
         }
+        if (ready.protection == Protection.ACL) {
+            val owner = checkNotNull(ready.owner)
+            if (OwnerOnlyAcl.ownerOf(file) != owner) return rejectVerdict(file, RejectReason.OWNER)
+            if (!OwnerOnlyAcl.isOwnerOnly(file, owner)) return rejectVerdict(file, RejectReason.PERMISSIONS)
+        }
         if (attrs.size() > DraftPolicy.MAX_FILE_BYTES) return rejectVerdict(file, RejectReason.TOO_LARGE)
         return Verdict.Ok
     }
@@ -336,61 +363,72 @@ open class DraftStore(
         try {
             val parent = dir.parent
             if (parent != null && !Files.isDirectory(parent)) Files.createDirectories(parent)
-            val posix = (parent ?: dir).let { Files.getFileStore(it).supportsFileAttributeView("posix") }
-            val owner = if (posix) (currentOwner?.invoke() ?: probeOwner(parent ?: dir)) else null
-            if (posix && owner == null) {
+            val anchor = parent ?: dir
+            val protection =
+                when {
+                    Files.getFileStore(anchor).supportsFileAttributeView("posix") -> Protection.POSIX
+                    OwnerOnlyAcl.supported(anchor) -> Protection.ACL
+                    else -> Protection.NONE
+                }
+            val owner =
+                if (protection == Protection.NONE) {
+                    null
+                } else {
+                    currentOwner?.invoke() ?: OwnerOnlyAcl.probeOwner(anchor)
+                }
+            if (protection != Protection.NONE && owner == null) {
                 unavailable()
             } else {
-                var attrs = readAttributes(dir, posix)
-                if (attrs == null) {
-                    Files.createDirectory(
-                        dir,
-                        *(
-                            if (posix) {
-                                arrayOf(
-                                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
-                                )
-                            } else {
-                                emptyArray()
-                            }
-                        ),
-                    )
-                    attrs = readAttributes(dir, posix)
-                }
-                when {
-                    attrs == null || attrs.isSymbolicLink || !attrs.isDirectory -> unavailable()
-                    attrs is PosixFileAttributes && attrs.owner() != owner -> unavailable()
-                    else -> {
-                        if (attrs is PosixFileAttributes &&
-                            attrs.permissions() != PosixFilePermissions.fromString("rwx------")
-                        ) {
-                            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
-                        }
-                        Prepared(posix, owner)
-                    }
-                }
+                prepareDir(Prepared(protection, owner))
             }
         } catch (_: Exception) {
             unavailable()
         }
 
+    private fun prepareDir(ready: Prepared): Prepared? {
+        var attrs = readAttributes(dir, ready.posix)
+        if (attrs == null) {
+            when (ready.protection) {
+                Protection.POSIX ->
+                    Files.createDirectory(
+                        dir,
+                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
+                    )
+                Protection.ACL -> Files.createDirectory(dir, OwnerOnlyAcl.dirAttribute(checkNotNull(ready.owner)))
+                Protection.NONE -> Files.createDirectory(dir)
+            }
+            attrs = readAttributes(dir, ready.posix)
+        }
+        return when {
+            attrs == null || attrs.isSymbolicLink || !attrs.isDirectory -> unavailable()
+            // a junction is a "directory" that is no symbolic link
+            ready.protection == Protection.ACL && OwnerOnlyAcl.isReparseDir(attrs) -> unavailable()
+            attrs is PosixFileAttributes && attrs.owner() != ready.owner -> unavailable()
+            ready.protection == Protection.ACL && OwnerOnlyAcl.ownerOf(dir) != ready.owner -> unavailable()
+            else -> {
+                if (attrs is PosixFileAttributes &&
+                    attrs.permissions() != PosixFilePermissions.fromString("rwx------")
+                ) {
+                    Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
+                }
+                if (ready.protection == Protection.ACL && !repairAcl(checkNotNull(ready.owner))) {
+                    unavailable()
+                } else {
+                    ready
+                }
+            }
+        }
+    }
+
+    /** Narrows an own folder that is wider than owner-only, like the POSIX mode repair; `false` if that failed. */
+    private fun repairAcl(owner: UserPrincipal): Boolean {
+        if (OwnerOnlyAcl.isOwnerOnly(dir, owner)) return true
+        OwnerOnlyAcl.restrict(dir, owner)
+        return OwnerOnlyAcl.isOwnerOnly(dir, owner)
+    }
+
     private fun unavailable(): Prepared? {
         logger.warn { "${DesktopErrorCodes.DRAFT_STORE_UNAVAILABLE}: the draft folder is not usable" }
         return null
-    }
-
-    companion object {
-        /** The owner of a fresh file in [folder]; `null` if it cannot be determined. No JDK-internal user API (jlink). */
-        internal fun probeOwner(folder: Path): UserPrincipal? =
-            try {
-                val probe = Files.createTempFile(folder, ".probe-", ".tmp")
-                try {
-                    Files.getOwner(probe, LinkOption.NOFOLLOW_LINKS)
-                } finally {
-                    Files.deleteIfExists(probe)
-                }
-            } catch (_: Exception) {
-                null
-            }
     }
 }
