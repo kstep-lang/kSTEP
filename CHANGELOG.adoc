@@ -11,6 +11,13 @@ minor versions may contain breaking changes.
 
 * kSTEP Desktop: exploded view (Welle M12, ADR-0152). A toolbar slider (0 % to 100 % in 5 % steps) pulls the parts of an assembly away from its centre. It is a view setting only: the script, the inspector, the tree, MCP answers and export keep the original model. Picking and `H` (fit) work on the shown positions, and the status bar says "Exploded view N %". Without a part list, with a single part or with all parts around one centre the slider is disabled and its tooltip says why. New `ColoredMesh.withCoordinates` in `kstep-geometry`.
 
+=== Fixed
+
+* kSTEP Desktop: the Help menu opens on macOS. A menu with fewer than three items did not open there (JDK 21 and 25); Help now has Documentation…, Keyboard Shortcuts and About. Without a browser the status bar shows the documentation address and it is copied to the clipboard.
+* kSTEP Desktop: the single keys H, T, V, Shift+V and I no longer act while you type in a text field (search, replace, go to line, AI prompt, dialog fields).
+* kSTEP Desktop: the content of the Export, Convert and AI provider dialogs scrolls in a low window, and the button rows of the Export dialog wrap.
+* kSTEP Desktop: File > Open Recent always has at least three items, so it opens with an empty or a short list.
+
 == 0.9.1 — 2026-12-13 (pre-release)
 
 Patch release: the kSTEP Desktop app icon and the MCP server dialog.

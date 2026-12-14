@@ -66,7 +66,7 @@ private const val LIST_MAX_DP = 200
 internal class ConvertHost(
     private val controller: ConvertController,
     private val store: ConvertPreferencesStore,
-    private val window: Frame,
+    private val window: Frame?,
 ) {
     val state: StateFlow<ConvertState> get() = controller.state
 
@@ -87,8 +87,8 @@ internal class ConvertHost(
 
     fun open(prefill: ConvertRequest) {
         if (visible) {
-            window.toFront()
-            window.requestFocus()
+            window?.toFront()
+            window?.requestFocus()
             return
         }
         titleText = ""
@@ -145,15 +145,18 @@ internal class ConvertHost(
     }
 
     fun chooseFile(current: ConvertRequest) {
-        chooseSourceFile(window)?.let { chooseSource(current, it, isDirectory = false) }
+        val w = window ?: return
+        chooseSourceFile(w)?.let { chooseSource(current, it, isDirectory = false) }
     }
 
     fun chooseFolder(current: ConvertRequest) {
-        chooseFolderDialog(window, "Choose a folder to convert")?.let { chooseSource(current, it, isDirectory = true) }
+        val w = window ?: return
+        chooseFolderDialog(w, "Choose a folder to convert")?.let { chooseSource(current, it, isDirectory = true) }
     }
 
     fun chooseOut(current: ConvertRequest) {
-        chooseFolderDialog(window, "Choose the output folder")?.let { change(current.copy(outDir = it)) }
+        val w = window ?: return
+        chooseFolderDialog(w, "Choose the output folder")?.let { change(current.copy(outDir = it)) }
     }
 }
 
@@ -237,7 +240,11 @@ private fun ConvertDialog(
             },
         title = { Text(ConvertText.title(state)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // The content scrolls, so nothing is cut off in a small window; the buttons stay outside.
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 when (state) {
                     is ConvertState.Editing -> EditingBody(host, state)
                     is ConvertState.Running -> RunningBody()
@@ -351,14 +358,14 @@ private fun EditingBody(
             onValueChange = { host.change(request, titleChange = it) },
             label = { Text(ConvertText.TITLE_LABEL) },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().reportsTextInputFocus(),
         )
         OutlinedTextField(
             value = host.tagsText,
             onValueChange = { host.change(request, tagsChange = it) },
             label = { Text(ConvertText.TAGS_LABEL) },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().reportsTextInputFocus(),
         )
     }
     state.error?.let { Text(it.text, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }

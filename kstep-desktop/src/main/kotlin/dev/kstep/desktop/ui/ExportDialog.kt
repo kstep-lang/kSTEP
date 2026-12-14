@@ -3,10 +3,14 @@ package dev.kstep.desktop.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -106,7 +110,11 @@ internal fun ExportDialog(
             },
         title = { Text("Export ${context.scriptName}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // The content scrolls, so nothing is cut off in a small window; the buttons stay outside.
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 when (state) {
                     is ExportState.Configuring ->
                         ConfiguringBody(
@@ -270,6 +278,7 @@ private fun ConfiguringBody(
  * The names the script suggested (ADR-0063): one muted line for a single name, a row of plain text buttons for two to
  * four. Nothing is drawn without an `export { }` block, so the dialog of an ordinary script is unchanged.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScriptTargetsRow(
     state: ExportState.Configuring,
@@ -285,7 +294,11 @@ private fun ScriptTargetsRow(
             }
         else -> {
             Text("From script", fontSize = 12.sp, color = DIM)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 targets.forEachIndexed { index, target ->
                     TextButton(onClick = { onScriptTarget(index) }) {
                         Text(
@@ -307,6 +320,7 @@ private fun ScriptTargetsRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConfiguringActions(
     state: ExportState.Configuring,
@@ -316,7 +330,11 @@ private fun ConfiguringActions(
 ) {
     val replace = state.overwrite is Overwrite.NeedsConfirm
     val ready = state.target != null && formatReason(state.format, context) == null
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
         TextButton(onClick = onClose) { Text("Cancel") }
         if (context.dirty) {
             OutlinedButton(onClick = { onExport(false) }, enabled = ready) { Text("Export Saved Version") }

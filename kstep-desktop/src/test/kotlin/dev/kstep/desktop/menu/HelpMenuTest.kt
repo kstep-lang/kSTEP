@@ -3,12 +3,15 @@ package dev.kstep.desktop.menu
 import dev.kstep.cli.kstepVersion
 import dev.kstep.desktop.recent.RecentList
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldMatch
+import io.kotest.matchers.string.shouldStartWith
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.time.Duration.Companion.seconds
 
 /** The Help menu, the shortcut overview and the slimmer toolbar (ADR-0076). */
 class HelpMenuTest :
@@ -67,7 +70,8 @@ class HelpMenuTest :
         "Help entries: About is in Help on every system (hand test D3d-3, ADR-0076 update)" {
             // macOS gets a second About entry in the application menu, but Help keeps its own: both open one dialog.
             for (os in MenuOs.entries) {
-                helpMenuEntries(os) shouldContainExactly HelpAction.entries
+                helpMenuEntries(os) shouldContainExactly
+                    listOf(HelpAction.DOCUMENTATION, HelpAction.SHORTCUTS, HelpAction.ABOUT)
                 helpMenuEntries(os).last() shouldBe HelpAction.ABOUT
             }
         }
@@ -189,7 +193,7 @@ class HelpMenuTest :
 
         "the Alt+H fix: the Home key of the window handler ignores Alt" {
             desktopApp.contains(
-                "isPlainKey(command, event.isAltPressed) && !editorFocused && event.key == Key.H",
+                "isPlainKey(command, event.isAltPressed) && !textFocus && event.key == Key.H",
             ) shouldBe
                 true
         }
@@ -219,6 +223,43 @@ class HelpMenuTest :
             stateOf(FileAction.CLOSE_WORKSPACE, MenuContext(false, true, false)) shouldBe ActionState(true, null)
             stateOf(FileAction.CLOSE_WORKSPACE, MenuContext(false, false, false)).reason shouldBe
                 MenuReasons.NO_FOLDER_OPEN
+        }
+
+        "the documentation address is the fixed https one" {
+            DOCUMENTATION_URL shouldBe "https://github.com/kstep-lang/kSTEP/blob/master/docs/usage.adoc"
+            DOCUMENTATION_URL shouldStartWith "https://"
+        }
+
+        "the documentation notice only appears when the browser did not open" {
+            documentationFeedback(opened = true, copied = false) shouldBe null
+            documentationFeedback(opened = true, copied = true) shouldBe null
+            documentationFeedback(opened = false, copied = false) shouldBe
+                "Could not open a browser. Documentation: $DOCUMENTATION_URL"
+            documentationFeedback(opened = false, copied = true) shouldBe
+                "Could not open a browser. Documentation: $DOCUMENTATION_URL (copied to clipboard)"
+        }
+
+        "opening the documentation copies the address only when the browser fails".config(timeout = 60.seconds) {
+            val opened = mutableListOf<String>()
+            val copied = mutableListOf<String>()
+            val copy: suspend (String) -> Boolean = {
+                copied += it
+                true
+            }
+            openDocumentation(
+                {
+                    opened += it
+                    true
+                },
+                copy,
+            ) shouldBe null
+            opened shouldContainExactly listOf(DOCUMENTATION_URL)
+            copied.shouldBeEmpty()
+            openDocumentation({ false }, copy) shouldBe documentationFeedback(opened = false, copied = true)
+            copied shouldContainExactly listOf(DOCUMENTATION_URL)
+            openDocumentation({ error("no desktop") }, copy) shouldBe
+                documentationFeedback(opened = false, copied = true)
+            openDocumentation({ false }, { false }) shouldBe documentationFeedback(opened = false, copied = false)
         }
 
         "the version of the jar is a real version" {

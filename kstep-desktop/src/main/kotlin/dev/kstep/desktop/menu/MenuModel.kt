@@ -249,6 +249,7 @@ object MenuReasons {
     const val OPEN_SCRIPT_FIRST = "Open a script first"
     const val NO_FOLDER_OPEN = "No folder is open"
     const val NO_RECENT = "No Recent Items"
+    const val RECENT_HINT = "Recent scripts appear here"
     const val CLEAR_RECENT = "Clear Recent"
     const val NOTHING_TO_UNDO = "Nothing to undo"
     const val NOTHING_TO_REDO = "Nothing to redo"
@@ -408,8 +409,16 @@ data class RecentItem(
 data class RecentSubmenu(
     val items: List<RecentItem>,
     val emptyPlaceholder: String?,
+    /** A greyed line while the list is short; see [itemCount]. */
+    val hint: String?,
     val clearEnabled: Boolean,
-)
+) {
+    /**
+     * The entries the submenu shows (without the separator). On macOS with JDK 21 and 25 a menu with fewer than three
+     * items does not open, so there are always at least three; this holds on every system, so Linux CI catches it.
+     */
+    val itemCount: Int get() = items.size + listOfNotNull(emptyPlaceholder, hint).size + 1 // Clear Recent
+}
 
 object RecentSubmenuModel {
     fun of(list: RecentList): RecentSubmenu {
@@ -422,6 +431,7 @@ object RecentSubmenuModel {
         return RecentSubmenu(
             items = items,
             emptyPlaceholder = if (items.isEmpty()) MenuReasons.NO_RECENT else null,
+            hint = if (items.size < 2) MenuReasons.RECENT_HINT else null,
             clearEnabled = items.isNotEmpty(),
         )
     }

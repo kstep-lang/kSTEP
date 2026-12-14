@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
@@ -107,7 +109,11 @@ internal fun AiProviderDialog(
         onDismissRequest = onClose,
         title = { Text("AI provider") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // The content scrolls, so nothing is cut off in a small window; the buttons stay outside.
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Text("Provider: ${ui.provider.displayName} (${ui.provider.host})", fontSize = 13.sp)
                 Text("Model", fontSize = 12.sp, color = DIM)
                 ProviderCatalog.models(ui.provider).forEach { m ->
@@ -145,7 +151,7 @@ internal fun AiProviderDialog(
                         label = { Text("API key") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().reportsTextInputFocus(),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(

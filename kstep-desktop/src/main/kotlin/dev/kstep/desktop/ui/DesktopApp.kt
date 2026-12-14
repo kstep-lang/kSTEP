@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -123,11 +124,13 @@ import dev.kstep.desktop.menu.MenuContext
 import dev.kstep.desktop.menu.MenuOs
 import dev.kstep.desktop.menu.ShortcutKey
 import dev.kstep.desktop.menu.ShortcutRouting
+import dev.kstep.desktop.menu.UrlOpener
 import dev.kstep.desktop.menu.ViewAction
 import dev.kstep.desktop.menu.aiToolbarState
 import dev.kstep.desktop.menu.exportToolbarState
 import dev.kstep.desktop.menu.homeToolbarState
 import dev.kstep.desktop.menu.isPlainKey
+import dev.kstep.desktop.menu.openDocumentation
 import dev.kstep.desktop.menu.openToolbarState
 import dev.kstep.desktop.menu.stateOf
 import dev.kstep.desktop.menu.treeToolbarState
@@ -257,6 +260,7 @@ fun FrameWindowScope.DesktopApp(
     onQuit: () -> Unit,
     userSandbox: StateFlow<UserSandboxState> = MutableStateFlow(UserSandboxState.Unknown),
     resolveUserSandbox: () -> UserSandboxState = { userSandbox.value },
+    urlOpener: UrlOpener = UrlOpener(::openUrl),
 ) {
     val sandboxState by userSandbox.collectAsState()
     val sandboxNotice = sandboxNotice(sandboxState)
@@ -353,6 +357,8 @@ fun FrameWindowScope.DesktopApp(
         }
     }
     var editorFocused by remember { mutableStateOf(false) }
+    // every text field of the window and its dialogs reports here, so single keys do not fire while typing
+    val textInputFocus = remember { TextInputFocusTracker() }
     var editorFocusTarget by remember { mutableStateOf(false) }
     var textSelected by remember { mutableStateOf(false) }
     var clipboardHasText by remember { mutableStateOf(false) }
@@ -1326,10 +1332,21 @@ fun FrameWindowScope.DesktopApp(
         onClearRecent = { updateRecent { it.clear() } },
         onEdit = onEditAction,
         onView = onViewAction,
-        onHelp = { helpDialog = it },
+        onHelp = { action ->
+            if (action == HelpAction.DOCUMENTATION) {
+                scope.launch {
+                    openDocumentation(urlOpener, { ClipboardText.write(clipboard, it) })?.let {
+                        transientNotice = it
+                        noticeNonce++
+                    }
+                }
+            } else {
+                helpDialog = action
+            }
+        },
     )
 
-    MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+    WindowTheme(dark, textInputFocus) {
         Surface(
             Modifier
                 .fillMaxSize()
@@ -1337,6 +1354,8 @@ fun FrameWindowScope.DesktopApp(
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     val command = event.isMetaPressed || event.isCtrlPressed
+                    // read here, at the time of the key press, not while composing
+                    val textFocus = editorFocused || textInputFocus.anyFocused
                     // The shortcuts of the File, Edit and View entries belong to the menu (ADR-0072, ADR-0074): never run here.
                     val menuRoute =
                         menuKey(event.key)?.let { key ->
@@ -1355,7 +1374,7 @@ fun FrameWindowScope.DesktopApp(
                             transientNotice = menuRoute.reason
                             true
                         }
-                        isPlainKey(command, event.isAltPressed) && !editorFocused && event.key == Key.H -> {
+                        isPlainKey(command, event.isAltPressed) && !textFocus && event.key == Key.H -> {
                             home()
                             true
                         }
@@ -1366,7 +1385,7 @@ fun FrameWindowScope.DesktopApp(
                                     event.isShiftPressed,
                                     command,
                                     event.isAltPressed,
-                                    editorFocused,
+                                    textFocus,
                                     inTree = false,
                                 )
                             ) {
@@ -1399,7 +1418,7 @@ fun FrameWindowScope.DesktopApp(
             when (helpDialog) {
                 HelpAction.SHORTCUTS -> ShortcutsDialog(menuOs) { helpDialog = null }
                 HelpAction.ABOUT -> AboutDialog(aboutInfo) { helpDialog = null }
-                null -> Unit
+                HelpAction.DOCUMENTATION, null -> Unit
             }
             convertHost.ConvertDialogHost()
             if (mcpDialogVisible) McpServerDialog(mcp) { mcpDialogVisible = false }
@@ -1811,6 +1830,18 @@ fun FrameWindowScope.DesktopApp(
             }
             dragHint?.let { DropOverlay(it, editorView.dirty) }
         }
+    }
+}
+
+/** The Material theme of the window; the text fields below it (dialogs included) report to [textInputFocus]. */
+@Composable
+private fun WindowTheme(
+    dark: Boolean,
+    textInputFocus: TextInputFocusTracker,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(LocalTextInputFocus provides textInputFocus) {
+        MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme(), content = content)
     }
 }
 

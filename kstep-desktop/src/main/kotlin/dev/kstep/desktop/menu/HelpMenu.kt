@@ -1,9 +1,17 @@
 package dev.kstep.desktop.menu
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
+
+private val logger = KotlinLogging.logger {}
+
 /** The entries of the Help menu (ADR-0076). */
 enum class HelpAction(
     val label: String,
 ) {
+    DOCUMENTATION("Documentation…"),
     SHORTCUTS("Keyboard Shortcuts"),
     ABOUT("About kSTEP Desktop"),
 }
@@ -13,7 +21,48 @@ enum class HelpAction(
  * application menu offers a second entry that opens the same dialog (D3d-3, ADR-0076 update).
  */
 @Suppress("UNUSED_PARAMETER")
-fun helpMenuEntries(os: MenuOs): List<HelpAction> = listOf(HelpAction.SHORTCUTS, HelpAction.ABOUT)
+fun helpMenuEntries(os: MenuOs): List<HelpAction> = HelpAction.entries
+
+/** The fixed address of the user documentation; never built from user input. */
+const val DOCUMENTATION_URL = "https://github.com/kstep-lang/kSTEP/blob/master/docs/usage.adoc"
+
+/** Opens an address in the browser; false if that is not possible. May block, so never call it on the UI thread. */
+fun interface UrlOpener {
+    fun open(url: String): Boolean
+}
+
+/** The notice after "Documentation…", or null if the browser opened. */
+fun documentationFeedback(
+    opened: Boolean,
+    copied: Boolean,
+): String? {
+    if (opened) return null
+    val suffix = if (copied) " (copied to clipboard)" else ""
+    return "Could not open a browser. Documentation: $DOCUMENTATION_URL$suffix"
+}
+
+/**
+ * Opens the documentation. [opener] runs on [io] (Desktop.browse can hang on Linux); [copy] puts the address on the
+ * clipboard only if the browser did not open, in the caller's context. Returns the notice to show, or null.
+ */
+suspend fun openDocumentation(
+    opener: UrlOpener,
+    copy: suspend (String) -> Boolean,
+    io: CoroutineContext = Dispatchers.IO,
+): String? {
+    val opened =
+        withContext(io) {
+            try {
+                opener.open(DOCUMENTATION_URL)
+            } catch (
+                @Suppress("TooGenericExceptionCaught") e: Exception,
+            ) {
+                logger.warn(e) { "Could not open the documentation in the browser." }
+                false
+            }
+        }
+    return documentationFeedback(opened, copied = !opened && copy(DOCUMENTATION_URL))
+}
 
 /** The Help entries are always available. */
 @Suppress("UNUSED_PARAMETER")
@@ -60,7 +109,8 @@ data class ShortcutGroup(
     val footnote: String?,
 )
 
-private const val SINGLE_KEY_NOTE = "Single keys work when the script editor does not have focus."
+private const val SINGLE_KEY_NOTE =
+    "Single keys work only when no text field (script editor, search, AI prompt, dialog fields) has focus."
 
 /**
  * The shortcut overview, built from the menu model so it can never drift from the real keys (ADR-0076). Entries without

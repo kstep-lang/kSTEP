@@ -212,7 +212,7 @@ internal fun AiPanel(
                         }
                     },
                 modifier =
-                    Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { e ->
+                    Modifier.fillMaxWidth().focusRequester(focus).reportsTextInputFocus().onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown || !promptField.selection.collapsed) {
                             return@onPreviewKeyEvent false
                         }

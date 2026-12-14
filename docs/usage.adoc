@@ -1071,13 +1071,15 @@ visible with a yellow badge and the time of that result; the error bar below sho
 | Shift+Ctrl/Cmd+R | Run Unsaved: preview the editor text as it is now, once (ADR-0086)
 | Shift+Ctrl/Cmd+B | Banner Actions: move the keyboard focus to the buttons of the banner (Tab or arrows, Enter or Space, Escape)
 | H | Reset camera and fit scale to the current shape (`H` does not hide a part; hiding is `V`)
-| T | Toggle the selected part or sub-assembly transparent (not while the editor has the focus)
+| T | Toggle the selected part or sub-assembly transparent
 | V | Toggle it hidden
 | I | Isolate it: it stays visible, everything else turns transparent (parts that are hidden stay hidden)
 | Shift+V | Show everything again (the opacity stays)
 | Space | Cycle the selected tree row: visible, transparent, hidden (only with the focus in the tree)
 | Drag, Shift-drag, scroll, double-click | Orbit, pan, zoom, reset camera (as in `kstep-viewer`)
 |===
+
+Single keys work only when no text field (script editor, search, AI prompt, dialog fields) has focus.
 
 [cols="1,3",options="header"]
 |===
@@ -1242,7 +1244,10 @@ features cannot be shown (the file reports it as such); there is no editing, reo
 
 === The Help menu (Desktop)
 
-The Help menu has Keyboard Shortcuts and, below a separator, About kSTEP Desktop, on every system. On macOS the
+The Help menu has Documentation…, Keyboard Shortcuts and, below a separator, About kSTEP Desktop, on every system.
+Documentation… opens https://github.com/kstep-lang/kSTEP/blob/master/docs/usage.adoc in the browser (the documentation of
+the current development state, not of the installed version). If no browser can be opened, the status bar shows the address
+and the app copies it to the clipboard. On macOS the
 application menu has a second About entry; both open the same dialog. The Keyboard Shortcuts list is built from the menu, so
 it shows every key of the File, Edit and View menus and the editor keys. Entries without a key (Soft Wrap, Preview Unsaved
 Changes) are not in the list. The list has a visible scroll bar; its height follows the window (at most 480 dp, at least

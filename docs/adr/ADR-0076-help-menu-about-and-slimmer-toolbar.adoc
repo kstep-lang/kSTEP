@@ -55,3 +55,14 @@ D9. Two icons, drawn like the others (ADR-0073, ADR-0074): `KEYBOARD` and `INFO`
 * Entries without a key (Soft Wrap, Preview Unsaved Changes) stay out of the list on purpose: the dialog lists keys, not all
   menu items. A completeness test checks that every action with a key has exactly one row and every row has such an action.
 * Not verified: the look on a Mac; the missing lines of the hand test could not be reproduced from the data.
+
+== Update 2026-12 (desktop fix wave 1)
+
+* The Help menu has a third entry, Documentation…, before Keyboard Shortcuts. It opens the fixed address of
+  `docs/usage.adoc` on `master` off the UI thread; without a browser the status bar shows the address and the app copies it
+  to the clipboard.
+* A native macOS menu with fewer than three items does not open (JDK 21 and 25). Every menu, Open Recent included (with a
+  greyed hint line), has at least three items on every system, and `MenuMinimumItemsTest` checks it.
+* The single keys are blocked while any text field has the focus, not only the script editor. Every text field adds
+  `Modifier.reportsTextInputFocus()`; `TextInputFocusSourceTest` checks that none is missing.
+* Not verified: that the Help menu opens in a real macOS window.

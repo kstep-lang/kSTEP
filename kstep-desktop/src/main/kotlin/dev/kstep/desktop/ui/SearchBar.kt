@@ -123,6 +123,7 @@ private fun BarField(
                 Modifier
                     .fillMaxWidth()
                     .onFocusChanged { onFocus(it.isFocused) }
+                    .reportsTextInputFocus()
                     .let { if (focusRequester != null) it.focusRequester(focusRequester) else it },
         )
     }

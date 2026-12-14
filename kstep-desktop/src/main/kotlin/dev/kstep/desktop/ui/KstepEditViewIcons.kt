@@ -407,6 +407,29 @@ internal object KstepEditViewIcons {
                         horizontalLineTo(10.5f)
                     },
                 )
+            MenuIconId.DOCUMENTATION ->
+                listOf(
+                    {
+                        moveTo(8.5f, 4.5f)
+                        lineTo(6.5f, 3.5f)
+                        horizontalLineTo(2.5f)
+                        verticalLineTo(12.5f)
+                        horizontalLineTo(6.5f)
+                        lineTo(8.5f, 13.5f)
+                    },
+                    {
+                        moveTo(8.5f, 4.5f)
+                        lineTo(10.5f, 3.5f)
+                        horizontalLineTo(14.5f)
+                        verticalLineTo(12.5f)
+                        horizontalLineTo(10.5f)
+                        lineTo(8.5f, 13.5f)
+                    },
+                    {
+                        moveTo(8.5f, 4.5f)
+                        verticalLineTo(13.5f)
+                    },
+                )
             MenuIconId.INFO ->
                 listOf(
                     {

@@ -32,6 +32,13 @@ class RecentSubmenuTest :
             sub.clearEnabled shouldBe false
         }
 
+        "the hint fills the submenu while there are fewer than two entries" {
+            RecentSubmenuModel.of(RecentList.empty(false)).hint shouldBe "Recent scripts appear here"
+            val one = RecentList.empty(false).touch(script("a"))
+            RecentSubmenuModel.of(one).hint shouldBe "Recent scripts appear here"
+            RecentSubmenuModel.of(one.touch(script("b"))).hint shouldBe null
+        }
+
         "a full list keeps its order, at most ten, without a placeholder" {
             var list = RecentList.empty(false)
             (1..10).forEach { list = list.touch(script("s$it")) }

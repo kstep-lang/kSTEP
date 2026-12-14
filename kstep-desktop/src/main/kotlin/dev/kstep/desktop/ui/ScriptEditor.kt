@@ -801,6 +801,7 @@ internal fun ScriptEditor(
                                     }
                                 }.focusRequester(focus)
                                 .onFocusChanged { onFocusChanged(it.isFocused) }
+                                .reportsTextInputFocus()
                                 .onPreviewKeyEvent { event ->
                                     if (event.type != KeyEventType.KeyDown ||
                                         editing == null

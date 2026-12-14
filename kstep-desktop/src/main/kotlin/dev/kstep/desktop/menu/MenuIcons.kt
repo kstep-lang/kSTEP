@@ -39,6 +39,7 @@ enum class MenuIconId {
     BANNER,
     KEYBOARD,
     INFO,
+    DOCUMENTATION,
     TREE,
     OPEN_FEATURE_HISTORY,
     EXPLODE,
@@ -93,6 +94,7 @@ fun iconOf(action: ViewAction): MenuIconId =
 /** The icon of a Help action. Exhaustive. */
 fun iconOf(action: HelpAction): MenuIconId =
     when (action) {
+        HelpAction.DOCUMENTATION -> MenuIconId.DOCUMENTATION
         HelpAction.SHORTCUTS -> MenuIconId.KEYBOARD
         HelpAction.ABOUT -> MenuIconId.INFO
     }

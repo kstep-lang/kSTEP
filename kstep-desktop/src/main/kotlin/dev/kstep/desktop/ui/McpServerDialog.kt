@@ -158,6 +158,7 @@ internal fun McpServerDialog(
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .reportsTextInputFocus()
                             .onFocusChanged { if (!it.isFocused && state.portEditable) commitPort() }
                             .onPreviewKeyEvent { event ->
                                 if (event.key == Key.Enter &&

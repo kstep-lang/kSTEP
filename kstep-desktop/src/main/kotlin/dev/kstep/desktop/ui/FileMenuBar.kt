@@ -110,6 +110,7 @@ fun FrameWindowScope.FileMenuBar(
                                 Item(item.text, onClick = { onRecent(item.entry) })
                             }
                             sub.emptyPlaceholder?.let { Item(it, enabled = false, onClick = {}) }
+                            sub.hint?.let { Item(it, enabled = false, onClick = {}) }
                             Separator()
                             Item(
                                 MenuReasons.CLEAR_RECENT,

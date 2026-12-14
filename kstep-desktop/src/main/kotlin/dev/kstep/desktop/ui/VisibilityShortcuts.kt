@@ -6,8 +6,8 @@ import androidx.compose.ui.input.key.Key
 internal enum class VisibilityAction { ToggleTransparent, ToggleHidden, Isolate, ShowAll, Cycle }
 
 /**
- * Maps a key to a visibility action, or `null` when the key is not ours: with Meta, Ctrl or Alt held, while the script
- * editor has the focus, and for Shift+T and Shift+I. Spacebar (cycle) only works inside the assembly tree. `H` stays the
+ * Maps a key to a visibility action, or `null` when the key is not ours: with Meta, Ctrl or Alt held, while a text
+ * field (script editor, search, AI prompt, dialog fields) has the focus, and for Shift+T and Shift+I. Spacebar (cycle) only works inside the assembly tree. `H` stays the
  * camera reset, so "hide" is `V`.
  */
 internal fun visibilityAction(
@@ -15,10 +15,10 @@ internal fun visibilityAction(
     shift: Boolean,
     command: Boolean,
     alt: Boolean,
-    editorFocused: Boolean,
+    textInputFocused: Boolean,
     inTree: Boolean,
 ): VisibilityAction? {
-    if (command || alt || editorFocused) return null
+    if (command || alt || textInputFocused) return null
     return when (key) {
         Key.T -> if (shift) null else VisibilityAction.ToggleTransparent
         Key.V -> if (shift) VisibilityAction.ShowAll else VisibilityAction.ToggleHidden

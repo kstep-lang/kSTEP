@@ -14,9 +14,9 @@ class VisibilityShortcutsTest :
             shift: Boolean = false,
             command: Boolean = false,
             alt: Boolean = false,
-            editor: Boolean = false,
+            textInput: Boolean = false,
             tree: Boolean = false,
-        ) = visibilityAction(key, shift, command, alt, editor, tree)
+        ) = visibilityAction(key, shift, command, alt, textInput, tree)
 
         "T, V, I and Shift+V map to their actions" {
             action(Key.T) shouldBe VisibilityAction.ToggleTransparent
@@ -41,13 +41,14 @@ class VisibilityShortcutsTest :
             action(Key.H, tree = true).shouldBeNull()
         }
 
-        "Meta, Ctrl, Alt and the script editor keep their keys" {
+        "Meta, Ctrl, Alt and a focused text field keep their keys" {
             for (key in listOf(Key.T, Key.V, Key.I)) {
                 action(key, command = true).shouldBeNull()
                 action(key, alt = true).shouldBeNull()
-                action(key, editor = true).shouldBeNull()
+                action(key, textInput = true).shouldBeNull()
             }
-            action(Key.Spacebar, editor = true, tree = true).shouldBeNull()
+            action(Key.Spacebar, textInput = true, tree = true).shouldBeNull()
+            action(Key.V, shift = true, textInput = true).shouldBeNull()
         }
 
         "the part mode codes equal the canvas codes" {
