@@ -276,6 +276,8 @@ internal sealed interface FunctionStatement {
     class Assign(
         val local: String,
         val value: WhereRuleExpression,
+        // `a[i] := v` on an ARRAY variable (ADR-0162): the index expression, null for a plain assignment.
+        val index: WhereRuleExpression? = null,
     ) : FunctionStatement
 
     class If(
@@ -499,13 +501,35 @@ internal class FunctionBodyCompiler(
         }
         ctx.assignmentStmt()?.let {
             val target = it.generalRef().text.lowercase()
-            if (it.qualifier().isNotEmpty()) fail("assignment to a qualified target '${clipForMessage(it.text)}'")
+            val qualifiers = it.qualifier()
+            val elementIndex = qualifiers.singleOrNull()?.indexQualifier()?.takeIf { q -> q.index2() == null }
+            if (qualifiers.size > 1 && qualifiers.any { q -> q.indexQualifier() != null }) {
+                fail("assignment to a nested or chained index '${clipForMessage(it.text)}'")
+            }
+            if (qualifiers.isNotEmpty() && elementIndex == null) {
+                fail("assignment to a qualified target '${clipForMessage(it.text)}'")
+            }
             if (target in sc.readOnly) fail("assignment to the REPEAT variable '${clipForMessage(target)}' (read-only)")
             if (target !in sc.assignable) {
                 fail(
                     "assignment target '${clipForMessage(target)}' is not a declared LOCAL variable" +
                         if (isProcedure) " or VAR parameter" else "",
                 )
+            }
+            if (elementIndex != null) {
+                if (sc.types[target] !is FunctionValueType.ArrayOf) {
+                    fail("indexed assignment target '${clipForMessage(target)}' is not an ARRAY (ADR-0162)")
+                }
+                val indexExpression =
+                    simple(
+                        elementIndex
+                            .index1()
+                            .index()
+                            .numericExpression()
+                            .simpleExpression(),
+                        scope,
+                    )
+                return FunctionStatement.Assign(target, expr(it.expression(), scope), indexExpression)
             }
             return FunctionStatement.Assign(target, expr(it.expression(), scope))
         }

@@ -9,6 +9,7 @@ minor versions may contain breaking changes.
 
 === Added
 
+* EXPRESS: `a[i] := v` for ARRAY variables (LOCAL and VAR parameters) in FUNCTION/PROCEDURE bodies, with bounds and element-type checks, behind `allowArithmetic` (ADR-0162). The assignment replaces the array by a modified copy, so no other variable sees the change; each copy is charged to `maxSteps`. Not covered: `a[i][j] := v`, substring and attribute targets, `s[i] := ...` on STRING/BINARY.
 * EXPRESS: `b[i]` and `b[a:b]` on BINARY values in WHERE rules and function bodies, 1-based and inclusive, behind `allowArithmetic` (ADR-0161).
 * kSTEP Desktop MCP: new tools `kstep_desktop_set_camera` (preset views, rotate, pan, zoom, fit, home), `kstep_desktop_set_explode` and `kstep_desktop_set_view_options` (soft wrap, assembly tree panel). `get_view` reports the camera, the exploded view and the tree panel (ADR-0157). New `ViewPreset` and `CameraInteraction.preset` and `clamped` in `kstep-viewer`.
 * kSTEP Desktop: a section (planes across x, y or z, or a box over at most two axes) can be saved as an AP242 saved view with clipping planes (*File > Export Section View (STEP AP242)…*, MCP tool `kstep_desktop_export_section_view`, ADR-0156). Not covered: contour cuts, boxes over all three axes, hidden parts, explode and transparency. The files were not checked with foreign CAD or OpenCascade readers.

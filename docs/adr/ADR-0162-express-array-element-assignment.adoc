@@ -1,0 +1,59 @@
+= ADR-0162: ARRAY element assignment `a[i] := v`
+:toc:
+
+== Status
+
+Accepted (kSTEP wave 5b). Amends ADR-0147 (ARRAY values were read-only) and ADR-0128 (qualified assignment targets).
+
+== Context
+
+`a[i] := v` was refused when a FUNCTION or PROCEDURE was prepared ("assignment to a qualified target"), so an ARRAY
+could only be built from a literal. The ARRAY value is immutable (`ArrayValue` has a private constructor and copies its
+elements), which makes element assignment small and safe: it is a replacement of the variable by a modified copy.
+
+Other candidates were not chosen. Bounds for LIST/BAG/SET (`HIBOUND`/`LOBOUND` on them) need bounds in the value or
+the type and touch `matches`, `adopt` and every aggregate operator. Aggregates of entity instances were refused on
+purpose in ADR-0149 and stay refused.
+
+== Decision
+
+. A statement `name[i] := expr;` is accepted when `name` is a LOCAL variable or a VAR parameter of type
+  `ARRAY [l:u] OF [OPTIONAL] T` (or a generic `ARRAY OF T` VAR parameter). Everything else stays a prepare-time error
+  with a clear message: a LIST, STRING or BINARY target, a substring target `a[1:2]`, a chained index `a[1][2]`, an
+  attribute or group target, the REPEAT variable, a non-VAR parameter and an undeclared name.
+. Evaluation order: the value, then the index, then the element type, then the bounds. When both the element type
+  and the index are wrong, the type error is reported.
+. The index must be an INTEGER and lie in `l..u` (the EXPRESS indices, not zero-based). The check and the message are
+  the ones of reading `a[i]` (`ExpressArithmetic.replaceArrayElement`). A position outside the bounds is an evaluation
+  error, not a verdict `UNKNOWN`.
+. The element is checked with the same rule as an assignment to a variable of the element type. `?` is accepted only
+  if the ARRAY is `OF OPTIONAL`; otherwise it is an error. INTEGER into a REAL element follows the existing type check
+  (INTEGER is accepted for REAL, ADR-0147), it is not decided anew here.
+. An unset ARRAY (a LOCAL without initial value, a VAR argument that is `?`) cannot be assigned into.
+. The assignment stores a new `ArrayValue` in the frame; the old one is never changed. Hence `b := a; a[1] := 9;` does
+  not change `b`, a callee never changes its caller's array except through a VAR parameter, and VAR copy-out (ADR-0128)
+  is unchanged: it writes back the last value, and only after a normal end of the procedure.
+. Cost: every assignment copies the array, so it is charged `1 + size/256` steps to `maxSteps` before the copy is made
+  (the statement itself is charged as before). A loop over a large array therefore ends in the step-budget error
+  instead of running quadratically without limit. The size does not change, so `maxAggregateSize` needs no new check.
+. Behind `BuildOptions.allowArithmetic`, like the rest of the ARRAY support.
+
+== Not covered
+
+`a[i][j] := v` (nested aggregates), a substring or attribute target, `s[i] := ...` on STRING or BINARY, `INSERT`/`REMOVE`
+on an ARRAY (the size is fixed), ARRAY equality (ADR-0151), bounds on LIST/BAG/SET, aggregates of instances (ADR-0149).
+
+== Changed
+
+The test that asserted the refusal of `a[1] := 5` in `WhereRuleArrayFunctionTest` now asserts that it works.
+
+== Rest from memory of ISO 10303-11 (to be confirmed)
+
+The ISO text is not in the repository. These points are from memory and must be checked against it:
+
+. `HIINDEX`/`LOINDEX` of an ARRAY are its upper and lower index (also unconfirmed in ADR-0147).
+. Assignment to the REPEAT control variable is forbidden (clause 13.9).
+. `a[i] := ?` is allowed only for `ARRAY ... OF OPTIONAL`.
+. An assignment copies the value; there is no reference aliasing between variables.
+. The comparison of BINARY values (a proper prefix is smaller) is an open point from ADR-0147.
+. A write outside the bounds is a run-time error and not a verdict `UNKNOWN`.

@@ -329,6 +329,10 @@ internal object FunctionInterpreter {
                 val type =
                     frame.function.assignable[statement.local]
                         ?: error("assignment target '${statement.local}' is not assignable")
+                if (statement.index != null) {
+                    assignElement(statement, value, type, frame, trace, depth)
+                    return Outcome.Continue
+                }
                 if (!matches(type, value, trace, frame.function.limits)) {
                     throw WhereRuleEvaluationException(
                         "cannot assign ${clipForMessage(value.toString())} to local '${statement.local}' " +
@@ -490,6 +494,49 @@ internal object FunctionInterpreter {
             ExpressAggregates.requireDistinctSetLiteral(value.elements) { charge(trace, limits) }
         }
         return WhereRuleValue.ValueAggregate.of(kind, value.elements)
+    }
+
+    // `a[i] := v` (ADR-0162). Order: value, index, then the element type, then the bounds. ArrayValue is
+    // immutable, so a new array is stored in the frame; nothing that holds the old one can see the change.
+    private fun assignElement(
+        statement: FunctionStatement.Assign,
+        value: WhereRuleValue,
+        type: FunctionValueType,
+        frame: Frame,
+        trace: WhereRuleEvaluator.EvaluationTrace,
+        depth: Int,
+    ) {
+        val limits = frame.function.limits
+        val name = clipForMessage(statement.local)
+        val index =
+            WhereRuleEvaluator.evaluateValue(
+                statement.index ?: error("no index"),
+                emptyMap(),
+                trace,
+                depth + 1,
+                null,
+                frame,
+            )
+        val array = frame.values[statement.local]
+        if (array !is WhereRuleValue.ArrayValue || type !is FunctionValueType.ArrayOf) {
+            throw WhereRuleEvaluationException("cannot assign element of '$name': the ARRAY is unset (?)")
+        }
+        if (value is WhereRuleValue.Unset) {
+            if (!type.optional) {
+                throw WhereRuleEvaluationException(
+                    "cannot assign ? to element of '$name' (${describe(type)} is not OPTIONAL)",
+                )
+            }
+        } else if (!matches(type.element, value, trace, limits)) {
+            throw WhereRuleEvaluationException(
+                "cannot assign ${clipForMessage(value.toString())} to element of '$name' " +
+                    "(${describe(type)}) of '${clipForMessage(frame.function.name)}'",
+            )
+        }
+        frame.values[statement.local] =
+            ExpressArithmetic.replaceArrayElement(array, index, value) {
+                WhereRuleEvaluator.chargeSteps(trace, limits, it)
+            }
     }
 
     // INSERT(v, e, p) / REMOVE(v, p) on a LIST variable (ADR-0141). Copy-on-write: values are shared by aliasing,

@@ -160,10 +160,11 @@ class WhereRuleArrayFunctionTest :
             }
         }
 
-        "an array cannot be mutated" {
+        "INSERT and REMOVE cannot change an array" {
             refused(body("INSERT(a, 1, 0);", "TRUE", A)) shouldContain "LIST"
             refused(body("REMOVE(a, 1);", "TRUE", A)) shouldContain "LIST"
-            refused(body("a[1] := 5;", "TRUE", A)) shouldContain "qualified target"
+            // Element assignment `a[i] := v` is supported since ADR-0162 (see WhereRuleArrayAssignmentTest).
+            holds(functionLibrary(body("a[1] := 5;", "a[1] = 5", A))) shouldBe true
         }
 
         "unsupported array declarations are refused when the function is prepared" {

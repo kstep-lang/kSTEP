@@ -253,6 +253,34 @@ internal object ExpressArithmetic {
         return element
     }
 
+    /**
+     * `a[i] := v` on an ARRAY (ADR-0162): a new ARRAY with element [index] replaced; [array] is never changed.
+     * Same bounds check and message as reading `a[i]`; the copy is charged 1 + size/256 steps BEFORE it is made.
+     */
+    fun replaceArrayElement(
+        array: WhereRuleValue.ArrayValue,
+        index: WhereRuleValue,
+        element: WhereRuleValue,
+        charge: (Long) -> Unit,
+    ): WhereRuleValue.ArrayValue {
+        val position =
+            (index as? WhereRuleValue.IntegerValue)?.value
+                ?: throw WhereRuleEvaluationException("an index must be an INTEGER but got ${describe(index)}")
+        if (position < array.lowerIndex || position > array.upperIndex) {
+            throw WhereRuleEvaluationException(
+                "index $position out of bounds ${array.lowerIndex}..${array.upperIndex}",
+            )
+        }
+        charge(1L + array.size / CHARS_PER_STEP)
+        val copy = array.elements.toMutableList()
+        copy[(position - array.lowerIndex).toInt()] = element
+        return try {
+            WhereRuleValue.ArrayValue.of(array.lowerIndex, copy)
+        } catch (e: IllegalArgumentException) {
+            throw WhereRuleEvaluationException("invalid ARRAY element: ${clipForMessage(e.message ?: "")}")
+        }
+    }
+
     private fun addSubMul(
         op: ArithmeticOperator,
         left: WhereRuleValue,
