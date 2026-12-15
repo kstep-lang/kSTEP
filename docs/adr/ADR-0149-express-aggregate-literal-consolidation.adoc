@@ -25,6 +25,7 @@ The rules below are the single reference for the current behaviour. They are unc
 . *SET semantics.* A SET built from a literal with a duplicate is a `WhereRuleEvaluationException` at the boundary
   (fail closed). Duplicates use exact equality, so `1` and `1.0` are distinct in a literal. The aggregate operators of
   ADR-0146 use promotion equality instead; the two are deliberately not unified here (see "Not planned").
+  *Amended by ADR-0161:* literals now use promotion equality too.
 . *Limits.* A literal has at most 1000 entries (checked when it is built, `unsupported`). A repetition `[x : n]` needs an
   INTEGER `n >= 0`; the running size is checked against `maxAggregateSize` in `Long` arithmetic before allocating, and
   every produced element is charged one step against `maxSteps`.
@@ -42,6 +43,7 @@ The rules below are the single reference for the current behaviour. They are unc
 * Nested literals and literals of entity instances (a representation change; an evaluation error today).
 * `INSERT`/`REMOVE` on SET and BAG (not defined by ISO 10303-11 for these types).
 * Promotion equality for SET duplicates in literals (it would change the verdicts of ADR-0141).
+  (Done after all by ADR-0161.)
 * The `?` literal.
 
 == Consequences

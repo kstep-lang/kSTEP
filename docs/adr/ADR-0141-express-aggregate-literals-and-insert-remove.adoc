@@ -28,6 +28,7 @@ and is unchanged.
   is copied with the target kind (`AGGREGATE OF` gives LIST). For SET the elements must be pairwise distinct, otherwise
   a `WhereRuleEvaluationException` (fail closed). Known limitation: duplicate detection uses exact element equality, so
   `1` and `1.0` count as different.
+  (Superseded by ADR-0161: duplicates are now detected by value equality.)
 . *Elements.* Strings, integers, reals, booleans. A nested aggregate, entity reference or instance aggregate is an
   evaluation error (never an `IllegalArgumentException`). Heterogeneous literals pass at expression level and fail at the
   first typed boundary with the existing "incompatible value" messages.

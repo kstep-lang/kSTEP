@@ -466,7 +466,7 @@ internal object FunctionInterpreter {
     }
 
     // A literal `[...]` (ADR-0141) that passed [matches] takes the kind of its target type; for SET the elements must
-    // be pairwise distinct (exact element equality, so 1 and 1.0 differ). Other values are returned as they are.
+    // be pairwise distinct under `=` (so `1` and `1.0` are duplicates; ADR-0161). Other values are returned as they are.
     private fun adopt(
         type: FunctionValueType,
         value: WhereRuleValue,
@@ -487,17 +487,7 @@ internal object FunctionInterpreter {
         }
         val kind = type.kind ?: AggregateKind.LIST
         if (kind == AggregateKind.SET) {
-            val seen = HashSet<WhereRuleValue>()
-            for (element in value.elements) {
-                charge(trace, limits)
-                if (!seen.add(element)) {
-                    throw WhereRuleEvaluationException(
-                        "SET value built from a literal contains a duplicate element ${clipForMessage(
-                            element.toString(),
-                        )}",
-                    )
-                }
-            }
+            ExpressAggregates.requireDistinctSetLiteral(value.elements) { charge(trace, limits) }
         }
         return WhereRuleValue.ValueAggregate.of(kind, value.elements)
     }

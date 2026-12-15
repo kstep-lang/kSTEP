@@ -9,6 +9,7 @@ minor versions may contain breaking changes.
 
 === Added
 
+* EXPRESS: `b[i]` and `b[a:b]` on BINARY values in WHERE rules and function bodies, 1-based and inclusive, behind `allowArithmetic` (ADR-0161).
 * kSTEP Desktop MCP: new tools `kstep_desktop_set_camera` (preset views, rotate, pan, zoom, fit, home), `kstep_desktop_set_explode` and `kstep_desktop_set_view_options` (soft wrap, assembly tree panel). `get_view` reports the camera, the exploded view and the tree panel (ADR-0157). New `ViewPreset` and `CameraInteraction.preset` and `clamped` in `kstep-viewer`.
 * kSTEP Desktop: a section (planes across x, y or z, or a box over at most two axes) can be saved as an AP242 saved view with clipping planes (*File > Export Section View (STEP AP242)…*, MCP tool `kstep_desktop_export_section_view`, ADR-0156). Not covered: contour cuts, boxes over all three axes, hidden parts, explode and transparency. The files were not checked with foreign CAD or OpenCascade readers.
 * `kstep-shape`: `Ap242SavedViews` appends and reads saved views with clipping planes. Imported views are not applied in the desktop.
@@ -25,6 +26,7 @@ minor versions may contain breaking changes.
 
 * Windows start scripts: `kstep-desktop.bat` (built from source) starts now, and `kstep-cli.bat` also starts from a deeply nested folder. Their class path line could be too long for cmd.exe.
 * kSTEP Desktop on Windows, once after the update: crash drafts written by an earlier build have inherited rights, so they are deleted instead of offered for recovery, and the existing MCP token is replaced by a new one the next time the server is switched on; MCP clients need the new token.
+* EXPRESS: a `SET` built from a literal with value-equal elements such as `[1, 1.0]` or `[0.0, -0.0]` is now an evaluation error, as in the aggregate operators. Rules that relied on two distinct elements now fail (ADR-0161).
 * `GeneratedFaces`: a face name that a boolean or hole merges with another face now fails on rebuild instead of resolving to the merged face, also when the merge does not enlarge it (ADR-0159).
 * `TrackedEdges` and `GeneratedEdges`: an edge name whose edge a boolean or hole merges into a longer (collinear or co-circular) edge now fails on rebuild with `KSTEP-S-011` (ADR-0160). This also refuses following the short edge of a flush box inside another body, which resolved to the longer edge before. Coinciding edges that are not lengthened are still accepted.
 * `pocket` on a cylindrical, conical or spherical face refuses a profile that covers a hole or a boss of the face instead of removing it silently; a deep hole no longer reports "reaches through" (ADR-0158). Histories that relied on the old behaviour fail on rebuild.

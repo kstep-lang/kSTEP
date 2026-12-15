@@ -99,7 +99,7 @@ charged. Index arithmetic cannot overflow (`Math.addExact`/`subtractExact` or a 
 * `a[i] := v`, `INSERT`/`REMOVE` on an ARRAY (arrays are read-only), ARRAY in `+ - * IN = <> <= >=` and QUERY, bounds given
   as expressions, `ARRAY OF UNIQUE`.
 * LIST/BAG/SET with declared bounds, and `HIBOUND`/`LOBOUND` on them.
-* BINARY: indexing, `b[a:b]`, concatenation, `BINARY(n) FIXED`, `AND`/`OR`/`NOT`.
+* BINARY: concatenation, `BINARY(n) FIXED`, `AND`/`OR`/`NOT` (indexing and `b[a:b]`: done in ADR-0161).
 * BINARY and ARRAY attributes in the V1 instance describers (the factories `ArrayValue.of` and `BinaryValue.of` exist for
   future describers).
 * Hexadecimal and other base literals (the grammar has none) and encoded strings (still refused, ADR-0145).

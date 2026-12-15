@@ -125,9 +125,62 @@ class WhereRuleAggregateLiteralEvaluationTest :
             holds("arg([1, 2])", lib) shouldBe true
         }
 
-        "a SET literal compares elements exactly: 1 and 1.0 are distinct" {
-            val lib = functionLibrary(fnDecl("arg", "RETURN (SIZEOF(v) = 2);", params = "v : SET OF NUMBER"))
-            holds("arg([1, 1.0])", lib) shouldBe true
+        "a SET literal compares elements by value: INTEGER/REAL promotion and -0.0 = 0.0 (ADR-0161)" {
+            for (type in listOf("REAL", "NUMBER")) {
+                val lib =
+                    functionLibrary(
+                        fnDecl("arg", "RETURN (TRUE);", params = "v : SET OF $type"),
+                        fnDecl("attr", "RETURN (arg([1, x]));", params = "x : REAL"),
+                    )
+                for (literal in listOf("[1, 1.0]", "[1.0, 1]", "[0.0, -0.0]", "[0, -0.0]", "[1.5, 1.5]")) {
+                    error("arg($literal)", lib) shouldContain "duplicate element"
+                }
+                error("attr(SELF.x)", lib, mapOf("x" to WhereRuleValue.RealValue(1.0))) shouldContain
+                    "duplicate element"
+            }
+        }
+
+        "the value equality of SET literals applies at every typed boundary" {
+            val lib =
+                functionLibrary(
+                    fnDecl("arg", "RETURN (TRUE);", params = "v : SET OF NUMBER"),
+                    fnDecl("loc", "RETURN (TRUE);", locals = "s : SET OF NUMBER := [1, 1.0];"),
+                    fnDecl("asg", "s := [0.0, -0.0]; RETURN (TRUE);", locals = "s : SET OF REAL;"),
+                    fnDecl("ret", "RETURN ([2, 2.0]);", result = "SET OF NUMBER"),
+                    fnDecl("callret", "s := ret(x); RETURN (TRUE);", locals = "s : SET OF NUMBER;"),
+                    procDecl("fill", "v := [3, 3.0];", params = "VAR v : SET OF NUMBER"),
+                    fnDecl("copyout", "fill(s); RETURN (TRUE);", locals = "s : SET OF NUMBER;"),
+                )
+            for (call in listOf("arg([1, 1.0])", "loc(SELF.n)", "asg(SELF.n)", "callret(SELF.n)", "copyout(SELF.n)")) {
+                error(call, lib) shouldContain "duplicate element"
+            }
+        }
+
+        "distinct values stay valid; BAG and LIST keep value-equal elements" {
+            val lib =
+                functionLibrary(
+                    fnDecl("as_set", "RETURN (SIZEOF(v) = 2);", params = "v : SET OF NUMBER"),
+                    fnDecl("as_bag", "RETURN (SIZEOF(v) = 2);", params = "v : BAG OF NUMBER"),
+                    fnDecl("as_list", "RETURN (SIZEOF(v) = 2);", params = "v : LIST OF NUMBER"),
+                )
+            holds("as_set([1, 2.0])", lib) shouldBe true
+            holds("as_bag([1, 1.0])", lib) shouldBe true
+            holds("as_list([1, 1.0])", lib) shouldBe true
+        }
+
+        "a SET literal mixing REAL with an INTEGER beyond 2^53 is refused" {
+            val lib = functionLibrary(fnDecl("arg", "RETURN (TRUE);", params = "v : SET OF REAL"))
+            error("arg([9007199254740993, 1.5])", lib) shouldContain "2^53"
+        }
+
+        "an indeterminate element in a SET literal is an evaluation error" {
+            val lib =
+                functionLibrary(
+                    fnDecl("arg", "RETURN (TRUE);", params = "v : SET OF REAL"),
+                    fnDecl("loc", "s := [u]; RETURN (TRUE);", locals = "u : REAL; s : SET OF REAL;"),
+                )
+            error("arg([SELF.x])", lib, mapOf("x" to WhereRuleValue.Unset)) shouldContain "is Unset"
+            error("loc(SELF.n)", lib) shouldContain "s"
         }
 
         "the repetition count is checked at the maxAggregateSize boundary" {

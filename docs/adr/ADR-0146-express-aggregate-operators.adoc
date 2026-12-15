@@ -69,6 +69,7 @@ Equality is hashed through a canonical key (Long, or Double when INTEGER and REA
 is refused because promotion through Double is not transitive there), so every operator is O(n+m). The result order is
 deterministic (first occurrence; in a SET the left value wins). *Deviation to note:* ADR-0141 compares SET elements
 exactly (`1` and `1.0` differ) when a literal adopts SET; the new operators use promotion equality. ADR-0141 is not changed.
+(Since ADR-0161 literals use promotion equality as well.)
 
 === `IN`, `HIINDEX`, `LOINDEX`, `SIZEOF`
 

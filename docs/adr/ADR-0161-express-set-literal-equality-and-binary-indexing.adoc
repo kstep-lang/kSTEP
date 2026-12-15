@@ -1,0 +1,57 @@
+= ADR-0161: SET literal duplicates by value equality, and BINARY indexing
+:toc:
+
+== Status
+
+Accepted (kSTEP wave 5a). Amends ADR-0141 (SET duplicate detection), ADR-0147 (BINARY indexing) and ADR-0149
+(SET semantics and "Not planned").
+
+== Context
+
+A SET literal was checked for duplicates with exact Kotlin equality, so `[1, 1.0]` and `[0.0, -0.0]` were accepted as a
+`SET OF REAL` or `SET OF NUMBER` with `SIZEOF = 2`. The aggregate operators of ADR-0146 already treat both pairs as
+equal, so the same value was valid at a typed boundary and then failed in the first operator that used it. `-0.0` occurs
+in practice because the builder folds unary minus on real literals. Separately, `b[i]` and `b[i:j]` on a BINARY were
+evaluation errors.
+
+== Decision
+
+. A SET built from a literal must be pairwise distinct under `=`: INTEGER and REAL are compared by promotion and
+  `-0.0 = 0.0`. The check uses the same hash key as the ADR-0146 operators (`ExpressAggregates`). A duplicate is a
+  `WhereRuleEvaluationException` at each of the five typed boundaries. BAG and LIST are unaffected.
+. If INTEGER and REAL elements are mixed and an INTEGER lies beyond 2^53, the literal is refused, as in ADR-0146,
+  because equality cannot be decided exactly through a Double.
+. `b[i]` yields a BINARY of one bit and `b[i:j]` a BINARY of the bits `i` to `j`, both counted from 1 from the left.
+  An index that is not an INTEGER, a position outside `1..BLENGTH(b)` and a reversed range are evaluation errors.
+. Both forms are built only with `BuildOptions.allowArithmetic`. `b[i]` charges one step; `b[i:j]` charges
+  `1 + length/256` steps before the copy is allocated. Bounds are compared as `Long` before any narrowing.
+
+== Results
+
+[cols="2,2,2"]
+|===
+| Expression | Before | Now
+
+| `[1, 1.0]` as `SET OF NUMBER` | accepted, `SIZEOF = 2` | error "duplicate element"
+| `[0.0, -0.0]` as `SET OF REAL` | accepted, `SIZEOF = 2` | error "duplicate element"
+| `[1, 2.0]` as `SET OF NUMBER` | accepted | unchanged
+| `[1, 1.0]` as `BAG` or `LIST` | accepted | unchanged
+| `b[2]` with `b = %1011` | error | `%0`
+| `b[2:3]` with `b = %1011` | error | `%01`
+|===
+
+Affected cases of the first two rows move from a result to an error. No rule changes between TRUE and FALSE without an
+error.
+
+== Not covered
+
+* BINARY concatenation, `BINARY(n) [FIXED]`, aggregates of BINARY, BINARY and ARRAY attributes in the V1 describers,
+  `b[i] := x`, chained indices (`b[1:2][1]`). DERIVE and the code generator keep refusing indexing.
+* SET values that do not come from a literal (for example `ValueAggregate.of(SET, ...)` passed as an attribute value)
+  are not checked for duplicates at typed boundaries or by `SIZEOF`; only the aggregate operators check them.
+
+== To be confirmed against ISO 10303-11
+
+The ISO text is not in the repository. To be confirmed: SET elements are pairwise not instance equal, with `1 = 1.0` and
+`0.0 = -0.0` for simple types; `b[i]` and `b[i:j]` yield BINARY, 1-based from the left. The standard makes an
+out-of-range index indeterminate; kSTEP reports an error, as for STRING (ADR-0145).

@@ -1,8 +1,8 @@
 package dev.kstep.express.validation
 
 /**
- * EXPRESS arithmetic, LIST indexing and (ADR-0145) STRING `+`, `s[i]`, `s[a:b]` and `LENGTH` over
- * [WhereRuleValue]s (ADR-0131), ISO 10303-11 section 12.2.1 in the
+ * EXPRESS arithmetic, LIST indexing, (ADR-0145) STRING `+`, `s[i]`, `s[a:b]` and `LENGTH`, and (ADR-0161)
+ * BINARY `b[i]` and `b[a:b]` over [WhereRuleValue]s (ADR-0131), ISO 10303-11 section 12.2.1 in the
  * kSTEP variant without `?`: every undefined outcome (division by zero, overflow, out-of-range index, ...)
  * is a [WhereRuleEvaluationException], never a verdict and never an unchecked JVM exception.
  */
@@ -63,20 +63,24 @@ internal object ExpressArithmetic {
         return WhereRuleValue.StringValue(left.value + right.value)
     }
 
-    /** `s[from:to]` over code points, both ends inclusive; empty and reversed ranges are errors (ADR-0145). */
+    /**
+     * `s[from:to]` over code points of a STRING (ADR-0145) or over the bits of a BINARY (ADR-0161), both ends
+     * inclusive; out-of-range and reversed ranges are errors.
+     */
     fun substring(
         aggregate: WhereRuleValue,
         from: WhereRuleValue,
         to: WhereRuleValue,
         charge: (Long) -> Unit,
     ): WhereRuleValue {
+        if (aggregate is WhereRuleValue.BinaryValue) return binaryRange(aggregate, from, to, charge)
         val text =
             (aggregate as? WhereRuleValue.StringValue)?.value
                 ?: throw WhereRuleEvaluationException(
                     if (aggregate is WhereRuleValue.ValueAggregate || aggregate is WhereRuleValue.InstanceAggregate) {
-                        "a range [a:b] is only defined for STRING (sublists are not supported)"
+                        "a range [a:b] is only defined for STRING and BINARY (sublists are not supported)"
                     } else {
-                        "a range [a:b] requires a STRING but got ${describe(aggregate)}"
+                        "a range [a:b] requires a STRING or BINARY but got ${describe(aggregate)}"
                     },
                 )
         val a = indexOperand(from)
@@ -90,6 +94,40 @@ internal object ExpressArithmetic {
         val start = text.offsetByCodePoints(0, (a - 1L).toInt())
         val end = text.offsetByCodePoints(start, (b - a + 1L).toInt())
         return WhereRuleValue.StringValue(text.substring(start, end))
+    }
+
+    // b[from:to] (ADR-0161). Bounds are compared as Long before any toInt; the steps are charged before the copy.
+    private fun binaryRange(
+        binary: WhereRuleValue.BinaryValue,
+        from: WhereRuleValue,
+        to: WhereRuleValue,
+        charge: (Long) -> Unit,
+    ): WhereRuleValue {
+        val a = indexOperand(from)
+        val b = indexOperand(to)
+        val length = binary.bitLength
+        if (a > b) throw WhereRuleEvaluationException("BINARY range $a:$b is reversed")
+        if (a < 1L || b > length.toLong()) {
+            throw WhereRuleEvaluationException("BINARY range $a:$b out of bounds 1..$length")
+        }
+        charge(1L + (b - a + 1L) / CHARS_PER_STEP)
+        return WhereRuleValue.BinaryValue.of(binary.bits.substring((a - 1L).toInt(), b.toInt()))
+    }
+
+    // b[i] (ADR-0161): a BINARY of one bit, counted from 1 from the left.
+    private fun indexBinary(
+        binary: WhereRuleValue.BinaryValue,
+        index: WhereRuleValue,
+        charge: (Long) -> Unit,
+    ): WhereRuleValue {
+        val position = indexOperand(index)
+        charge(1L)
+        val length = binary.bitLength
+        if (position < 1L || position > length.toLong()) {
+            throw WhereRuleEvaluationException("index $position out of bounds 1..$length")
+        }
+        val at = (position - 1L).toInt()
+        return WhereRuleValue.BinaryValue.of(binary.bits.substring(at, at + 1))
     }
 
     /** `LENGTH(s)` in code points (ADR-0145). */
@@ -157,6 +195,7 @@ internal object ExpressArithmetic {
             val start = text.offsetByCodePoints(0, (position - 1L).toInt())
             return WhereRuleValue.StringValue(text.substring(start, text.offsetByCodePoints(start, 1)))
         }
+        if (aggregate is WhereRuleValue.BinaryValue) return indexBinary(aggregate, index, charge)
         if (aggregate is WhereRuleValue.ArrayValue) return indexArray(aggregate, index, charge)
         val list =
             when (aggregate) {

@@ -187,14 +187,20 @@ sealed interface WhereRuleExpression {
         val operand: WhereRuleExpression,
     ) : WhereRuleExpression
 
-    /** `aggregate[index]` (single index, 1-based, LIST or STRING at evaluation time); ADR-0131, ADR-0145. */
+    /**
+     * `aggregate[index]` (single index; 1-based LIST, STRING or BINARY, or ARRAY over its
+     * declared range, at evaluation time); ADR-0131, ADR-0145, ADR-0147, ADR-0161.
+     */
     data class Index(
         val aggregate: WhereRuleExpression,
         val index: WhereRuleExpression,
         val limits: FunctionEvaluationLimits = FunctionEvaluationLimits(),
     ) : WhereRuleExpression
 
-    /** `string[from:to]` (1-based code points, both ends inclusive, STRING only at evaluation time); ADR-0145. */
+    /**
+     * `value[from:to]` (1-based, both ends inclusive; code points of a STRING or bits of a BINARY at evaluation
+     * time); ADR-0145, ADR-0161.
+     */
     data class Substring(
         val aggregate: WhereRuleExpression,
         val from: WhereRuleExpression,

@@ -1167,3 +1167,7 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   `set_visibility`. Tested headless only; not hand-tested on a screen.
 * Welle M13b (ADR-0155, D11): contour cut (polygon on the face across x, y or z, extruded; inside or outside removed),
   its editor panel and MCP `mode` `contour`. Tested headless only; not hand-tested on a screen.
+* Welle 5a (ADR-0161): a SET literal with value-equal elements (`[1, 1.0]`, `[0.0, -0.0]`) is now an evaluation error;
+  BINARY values can be indexed (`b[i]`, `b[a:b]`, 1-based, inclusive) behind `allowArithmetic`. This closes the BINARY
+  indexing gap named for Welle M7 and replaces the exact-equality limitation of Welle M1. SET values not built from a
+  literal are still only checked by the aggregate operators.

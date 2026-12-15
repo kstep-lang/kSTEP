@@ -55,6 +55,23 @@ internal object ExpressAggregates {
         }
     }
 
+    /** A SET literal must be pairwise distinct under `=` (INTEGER/REAL promotion, -0.0 = 0.0); ADR-0161. */
+    fun requireDistinctSetLiteral(
+        elements: List<WhereRuleValue>,
+        charge: () -> Unit,
+    ) {
+        val keyer = Keyer(elements)
+        val seen = HashSet<Any>()
+        for (element in elements) {
+            charge()
+            if (!seen.add(keyer.key(element))) {
+                throw WhereRuleEvaluationException(
+                    "SET value built from a literal contains a duplicate element ${clipForMessage(element.toString())}",
+                )
+            }
+        }
+    }
+
     /** `left <= right` (subset) or `left >= right` (superset) of two BAG/SET values. */
     fun subset(
         op: ComparisonOperator,
