@@ -15,6 +15,7 @@ import dev.kstep.geometry.OcctUnavailableException
 import dev.kstep.geometry.PartFaceColoring
 import dev.kstep.geometry.PlacedMesh
 import dev.kstep.geometry.Placement
+import dev.kstep.geometry.PreviewMeshing
 import dev.kstep.geometry.TriangleMesh
 import dev.kstep.geometry.style.ShapeStyle
 import dev.kstep.geometry.style.StepColour
@@ -183,10 +184,19 @@ private fun triangulateStyled(
     style: ShapeStyle,
     toleranceMm: Double?,
     warnings: MutableList<String>,
+    preview: Boolean,
+    previewMaxTriangles: Int = PreviewMeshing.MAX_PREVIEW_TRIANGLES,
 ): StyledMesh {
     val byIndex = java.util.TreeMap<Int, MeshColor>()
     for (face in style.faces) face.colour?.let { byIndex[face.faceIndex] = it.toMeshColor() }
-    val mapped = FaceColouring.triangulateWithFaceColours(shape, byIndex, toleranceMm)
+    val mapped =
+        FaceColouring.triangulateWithFaceColours(
+            shape,
+            byIndex,
+            toleranceMm,
+            preview = preview,
+            previewMaxTriangles = previewMaxTriangles,
+        )
     warnings += mapped.warnings
     return StyledMesh(mapped.mesh, mapped.coloring)
 }
@@ -197,6 +207,21 @@ private fun triangulateStyled(
 // a RuntimeError" half of the Pflicht-Fallback; resolveContent's own catch clauses cover the
 // "model exists, but its shape didn't triangulate" half.
 private const val OCCT_UNAVAILABLE_EXCEPTION_CLASS = "dev.kstep.geometry.OcctUnavailableException"
+
+/**
+ * `true` when the rendered geometry is drawn as SVG or PNG (ADR-0165): only then the finer preview mesh is used.
+ * GLB, STL and 3MF export the very same mesh, so they keep the export meshing; the text card has no mesh at all.
+ * `AUTO` without an extension hint resolves to SVG for geometry.
+ */
+private fun wantsPreviewMesh(request: PreviewRequest): Boolean {
+    val format =
+        if (request.format != RenderFormat.AUTO) {
+            request.format
+        } else {
+            request.outPathHint?.let { RenderFormat.fromExtension(it) } ?: RenderFormat.AUTO
+        }
+    return format == RenderFormat.SVG || format == RenderFormat.PNG || format == RenderFormat.AUTO
+}
 
 /**
  * Evaluate -> detect geometry -> resolve container -> render bytes -> close shapes.
@@ -314,6 +339,7 @@ object PreviewRenderer {
                     request.width,
                     request.height,
                     request.meshToleranceMm,
+                    wantsPreviewMesh(request),
                 )
             return finishRender(request, content, model, occt, warnings, dependencies, validation)
         } finally {
@@ -427,6 +453,7 @@ object PreviewRenderer {
         width: Int,
         height: Int,
         toleranceMm: Double?,
+        preview: Boolean,
     ): Pair<RenderContent, List<String>> {
         if (!model.hasGeometry) {
             return RenderContent.Summary to emptyList()
@@ -468,10 +495,10 @@ object PreviewRenderer {
                             "kstep render: $unplaced shape(s) are not part of the assembly structure and are " +
                             "not drawn (see docs/adr/ADR-0035-placement-aware-render.adoc)."
                     }
-                    assemblyGeometry(model, expansion.instances, width, height, toleranceMm, warnings)
+                    assemblyGeometry(model, expansion.instances, width, height, toleranceMm, warnings, preview)
                 } else {
                     val first = model.shapes.first()
-                    val styled = triangulateStyled(first.shape, first.style, toleranceMm, warnings)
+                    val styled = triangulateStyled(first.shape, first.style, toleranceMm, warnings, preview)
                     val mesh = styled.mesh
                     val faceColoring = styled.coloring
                     val colour = first.style.colour
@@ -557,6 +584,7 @@ object PreviewRenderer {
         height: Int,
         toleranceMm: Double?,
         warnings: MutableList<String>,
+        preview: Boolean,
     ): RenderContent.Geometry {
         val shapeOf = IdentityHashMap<ProductDefinition, ShapeAssignment>()
         for (assignment in model.shapes) {
@@ -583,7 +611,12 @@ object PreviewRenderer {
         for (pd in distinctInOrder) {
             val count = instanceCountOf.getValue(pd)
             val assignment = shapeOf.getValue(pd)
-            val styled = triangulateStyled(assignment.shape, assignment.style, toleranceMm, warnings)
+            // The whole drawing shares the preview budget: a part placed `count` times may use 1/count of what is
+            // left, so a big assembly falls back to the export mesh instead of multiplying the finer mesh
+            // (ADR-0165, D3). Parts over budget keep the export mesh, exactly as before.
+            val perPartBudget = ((PreviewMeshing.MAX_PREVIEW_TRIANGLES - total) / count).toInt().coerceAtLeast(1)
+            val styled =
+                triangulateStyled(assignment.shape, assignment.style, toleranceMm, warnings, preview, perPartBudget)
             val mesh = styled.mesh
             styled.coloring?.let { faceColoringOf[pd] = it }
             meshOf[pd] = mesh

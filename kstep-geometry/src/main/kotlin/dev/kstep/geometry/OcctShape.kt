@@ -460,6 +460,99 @@ class OcctShape internal constructor(
     }
 
     /**
+     * Triangulates this shape with the finer angular deflection of the 2D preview (SVG/PNG, ADR-0165). Same contract as
+     * [triangulate]; the registered shape keeps no triangulation afterwards, so [triangulate] output is unaffected by
+     * calling this. Prefer [triangulateForPreviewOrCoarse] in render paths: it falls back to the export mesh when the
+     * fine mesh would be too large for an SVG.
+     */
+    fun triangulateForPreview(toleranceMm: Double? = null): TriangleMesh {
+        require(toleranceMm == null || (toleranceMm.isFinite() && toleranceMm > 0.0)) {
+            "toleranceMm must be finite and > 0, got $toleranceMm"
+        }
+        return withHandle { h ->
+            val raw =
+                try {
+                    OcctBridge.nativeShapeTrianglesPreview(h, toleranceMm ?: 0.0)
+                } catch (e: IllegalArgumentException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to triangulate shape (handle=$handle)", e)
+                }
+            decodeTriangles(raw)
+        }
+    }
+
+    /** The face-count variant of [triangulateForPreview] (same layout contract as [triangulateWithFaceTriangleCounts]). */
+    fun triangulateForPreviewWithFaceTriangleCounts(toleranceMm: Double? = null): TriangulatedWithFaces {
+        require(toleranceMm == null || (toleranceMm.isFinite() && toleranceMm > 0.0)) {
+            "toleranceMm must be finite and > 0, got $toleranceMm"
+        }
+        return withHandle { h ->
+            val raw =
+                try {
+                    OcctBridge.nativeShapeTrianglesPreviewWithFaceCounts(h, toleranceMm ?: 0.0)
+                } catch (e: IllegalArgumentException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to triangulate shape (handle=$handle)", e)
+                }
+            try {
+                decodeTrianglesWithFaceCounts(raw)
+            } catch (e: IllegalStateException) {
+                throw OcctGeometryException("OCCT returned a malformed face-count payload (handle=$handle)", e)
+            }
+        }
+    }
+
+    /**
+     * Preview mesh with a budget: meshes with the fine preview parameters; if the result exceeds [maxTriangles] or the
+     * native triangle guard trips, re-meshes with the export parameters ([triangulate]) and logs both counts once.
+     * A user-supplied [toleranceMm] that is invalid still throws.
+     */
+    fun triangulateForPreviewOrCoarse(
+        toleranceMm: Double? = null,
+        maxTriangles: Int = PreviewMeshing.MAX_PREVIEW_TRIANGLES,
+    ): TriangleMesh {
+        val fine =
+            try {
+                triangulateForPreview(toleranceMm)
+            } catch (e: IllegalArgumentException) {
+                if (toleranceMm != null && !(toleranceMm.isFinite() && toleranceMm > 0.0)) throw e
+                logger.info { "Preview mesh exceeded the native triangle guard; falling back to the export mesh." }
+                return triangulate(toleranceMm)
+            }
+        if (fine.triangleCount <= maxTriangles) return fine
+        val coarse = triangulate(toleranceMm)
+        logger.info {
+            "Preview mesh has ${fine.triangleCount} triangles (> $maxTriangles); " +
+                "falling back to the export mesh with ${coarse.triangleCount} triangles."
+        }
+        return coarse
+    }
+
+    /** Face-count variant of [triangulateForPreviewOrCoarse]; the fallback keeps the counts of the same (coarse) run. */
+    fun triangulateForPreviewWithFaceTriangleCountsOrCoarse(
+        toleranceMm: Double? = null,
+        maxTriangles: Int = PreviewMeshing.MAX_PREVIEW_TRIANGLES,
+    ): TriangulatedWithFaces {
+        val fine =
+            try {
+                triangulateForPreviewWithFaceTriangleCounts(toleranceMm)
+            } catch (e: IllegalArgumentException) {
+                if (toleranceMm != null && !(toleranceMm.isFinite() && toleranceMm > 0.0)) throw e
+                logger.info { "Preview mesh exceeded the native triangle guard; falling back to the export mesh." }
+                return triangulateWithFaceTriangleCounts(toleranceMm)
+            }
+        if (fine.mesh.triangleCount <= maxTriangles) return fine
+        val coarse = triangulateWithFaceTriangleCounts(toleranceMm)
+        logger.info {
+            "Preview mesh has ${fine.mesh.triangleCount} triangles (> $maxTriangles); " +
+                "falling back to the export mesh with ${coarse.mesh.triangleCount} triangles."
+        }
+        return coarse
+    }
+
+    /**
      * Runs [block] with this shape's native handle, with the two invariants every existing native
      * call site in this class already upholds applied centrally: [checkOpen] first, and a
      * [Reference.reachabilityFence] around the call so the [Cleaner] cannot free the native shape

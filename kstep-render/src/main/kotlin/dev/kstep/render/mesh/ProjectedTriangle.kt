@@ -28,9 +28,10 @@ data class VertexShades(
  * @property shade 0.0 (dark) .. 1.0 (light), a grayscale value for flat shading -- ALWAYS derived
  *   from the triangle's flat face normal, exactly as before [vertexShades] existed; never averaged
  *   or otherwise redefined by the presence of per-vertex normals (see [vertexShades]'s own KDoc).
- *   [dev.kstep.render.image.TriangleRasterizer] and [dev.kstep.render.svg.TriangleSvgWriter] read
- *   only this (via [litR]/[litG]/[litB]) and are therefore completely unaffected by
- *   [vertexShades]'s presence or absence -- see `PngSvgBitIdentityTest`.
+ *   [litR]/[litG]/[litB] stay the flat colour. Since ADR-0165 [dev.kstep.render.image.TriangleRasterizer] and
+ *   [dev.kstep.render.svg.TriangleSvgWriter] additionally interpolate [vertexShades] (Gouraud) when
+ *   [isSmoothShaded]; without vertex shades, or with a span below [SMOOTH_SPAN_THRESHOLD], they stay flat and
+ *   byte-identical to the earlier output (ADR-0165 supersedes ADR-0018 condition 6 for PNG/SVG).
  * @property depth Centroid depth along the view direction; LARGER means farther away. The list
  *   [MeshProjection.project] returns is already sorted descending by [depth]. The SVG writer draws it in
  *   list order (a painter's algorithm); the PNG rasterizer and the viewer depth-test per sample using
@@ -81,6 +82,23 @@ data class ProjectedTriangle(
     val litB: Double get() = shade * color.b
 
     /**
+     * Largest difference between the clamped corner shades of [vertexShades] (`0.0` without vertex shades). The PNG
+     * rasterizer and the SVG writer interpolate (Gouraud, ADR-0165) only when this is at least
+     * [SMOOTH_SPAN_THRESHOLD]; below it the triangle keeps its flat colour, byte-identical to the pre-ADR-0165 output.
+     */
+    val vertexShadeSpan: Double
+        get() {
+            val v = vertexShades ?: return 0.0
+            val a = v.a.coerceIn(0.0, 1.0)
+            val b = v.b.coerceIn(0.0, 1.0)
+            val c = v.c.coerceIn(0.0, 1.0)
+            return maxOf(a, b, c) - minOf(a, b, c)
+        }
+
+    /** `true` when the corner shades differ enough to be drawn as a gradient (see [vertexShadeSpan]). */
+    val isSmoothShaded: Boolean get() = vertexShadeSpan >= SMOOTH_SPAN_THRESHOLD
+
+    /**
      * `(red, green, blue)` at one corner (`0` = a, `1` = b, `2` = c), combining [color] with
      * either the matching entry of [vertexShades] (smooth shading) or plain [shade] (flat
      * fallback, when [vertexShades] is `null`) -- the per-corner analogue of [litR]/[litG]/[litB].
@@ -96,5 +114,10 @@ data class ProjectedTriangle(
                 else -> throw IllegalArgumentException("corner must be 0, 1, or 2, got $corner")
             }
         return doubleArrayOf(cornerShade * color.r, cornerShade * color.g, cornerShade * color.b)
+    }
+
+    companion object {
+        /** Two 8-bit colour steps: smaller shade differences across one triangle are not visible. */
+        const val SMOOTH_SPAN_THRESHOLD: Double = 2.0 / 255.0
     }
 }

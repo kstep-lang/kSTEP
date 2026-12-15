@@ -19,15 +19,31 @@ object FaceColouring {
      * Triangulates [shape] and maps [faceColours] onto the mesh. Without any face colour this is exactly the unchanged
      * [OcctShape.triangulate] call. Indices beyond the shape's faces are dropped with one warning each (ascending); if
      * the per-face counts cannot be mapped to the mesh, no face colour is drawn. Never throws for a mismatch.
+     * With [preview] the finer 2D-preview mesh (with a fallback to the export mesh above [previewMaxTriangles], ADR-0165) is used; the default keeps export meshing.
      */
     fun triangulateWithFaceColours(
         shape: OcctShape,
         faceColours: Map<Int, MeshColor>,
         toleranceMm: Double? = null,
         warningPrefix: String = "kstep render: ",
+        preview: Boolean = false,
+        previewMaxTriangles: Int = PreviewMeshing.MAX_PREVIEW_TRIANGLES,
     ): Mapped {
-        if (faceColours.isEmpty()) return Mapped(shape.triangulate(toleranceMm), null, emptyList())
-        val triangulated = shape.triangulateWithFaceTriangleCounts(toleranceMm)
+        if (faceColours.isEmpty()) {
+            val mesh =
+                if (preview) {
+                    shape.triangulateForPreviewOrCoarse(toleranceMm, previewMaxTriangles)
+                } else {
+                    shape.triangulate(toleranceMm)
+                }
+            return Mapped(mesh, null, emptyList())
+        }
+        val triangulated =
+            if (preview) {
+                shape.triangulateForPreviewWithFaceTriangleCountsOrCoarse(toleranceMm, previewMaxTriangles)
+            } else {
+                shape.triangulateWithFaceTriangleCounts(toleranceMm)
+            }
         return mapFaceColours(triangulated.mesh, triangulated.faceTriangleCounts, faceColours, warningPrefix)
     }
 

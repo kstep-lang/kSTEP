@@ -1,0 +1,93 @@
+= ADR-0165: Smooth 2D preview (SVG and PNG)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Supersedes condition 6 of ADR-0018 (PNG and SVG stay flat-shaded). Related: ADR-0011
+(headless preview), ADR-0018 (smooth vertex normals), ADR-0049 (mesh tolerance), ADR-0105 (per-pixel depth buffer),
+ADR-0119 (face colours in the preview).
+
+== Context
+
+The 2D preview (`kstep render` to SVG or PNG, the MCP render tool, the Obsidian plugin, the website playground) looked
+faceted: a pipe or a sphere showed visible flat bands. Two causes, both found in the code:
+
+. *Mesh.* The preview used the export mesh: chordal deflection 0.5 % of the bounding-box diagonal and an angular
+  deflection of 0.5 rad (about 29 degrees per facet).
+. *Shading.* Since ADR-0018 the mesh carries per-vertex normals and `MeshProjection` computes per-corner shades
+  (`ProjectedTriangle.vertexShades`), but only the desktop viewer used them. PNG and SVG read the flat face shade
+  (ADR-0018 condition 6 demanded exactly that, to keep the output byte-identical).
+
+== Decision
+
+. *D1: a finer mesh for SVG and PNG only.* New fixed angular deflection 0.2 rad (`kPreviewMeshAngularDeflection`), new
+  native entry points `nativeShapeTrianglesPreview` and `nativeShapeTrianglesPreviewWithFaceCounts`, Kotlin
+  `OcctShape.triangulateForPreview...`. The chordal deflection rule is unchanged. There is no caller-controlled quality
+  parameter (the DoS rule of ADR-0049 stands). Export (STL, 3MF, GLB), import, the 3D viewers and the section code keep
+  0.5 rad: `PreviewRenderer` uses the preview mesh only when the resolved format is SVG or PNG (`AUTO` without a hint
+  resolves to SVG), because GLB, STL and 3MF are written from the very same mesh.
+. *D2: no `BRepBuilderAPI_Copy`.* The design text asked for a copy of the shape. It is not needed: the existing meshing
+  code already holds a `TriangulationCleanupGuard` (`BRepTools::Clean` on every exit path) and the same mutex, so a
+  registered shape never keeps a triangulation and the next export meshes fresh. A copy would only cost memory and could
+  re-introduce shared-TShape hazards. The independence is tested (`OcctSmoothPreviewMeshTest`: export mesh before and
+  after a preview run is equal, on a cylinder, a sphere and a swept pipe).
+. *D3: a budget with a fallback.* If the preview mesh has more than `PreviewMeshing.MAX_PREVIEW_TRIANGLES` (50 000, equal
+  to `RenderLimits.SVG_TRIANGLE_WARN_THRESHOLD`, asserted by a test) triangles, or the native triangle guard trips, the
+  render re-meshes with the export parameters and logs both counts once (`logger.info`). Invalid user tolerances are
+  still rejected.
+. *D4: Gouraud in PNG.* `TriangleRasterizer` passes the three corner colours (`litRgbAt`) to the depth rasterizer, which
+  already interpolates corner colours linearly in screen space (premultiplied for translucent triangles).
+. *D5: an exact affine gradient per triangle in SVG.* A linear function of the screen position is fixed by its three
+  corner values, so one `linearGradient` (`userSpaceOnUse`) reproduces the corner colours exactly: the gradient vector
+  is the affine fit of the corner shades, running from the position of the darkest to that of the brightest corner shade.
+  Fill and the one-pixel stroke (opaque triangles) both use the gradient; translucent triangles keep `crispEdges`,
+  `opacity` and no stroke.
+. *D6: a threshold of 2/255.* A triangle whose corner shades differ by less than two 8-bit steps (and every triangle
+  without vertex normals, and degenerate ones) keeps today's flat output, byte-identical. A mesh with normals equal to
+  the face normal therefore produces the same bytes as a mesh without normals.
+. *D7: painter order unchanged.* SVG stays sorted by triangle centroid (ADR-0105). No new switch on the CLI, no `<title>`.
+. *D8: no new normal computation.* Normals stay per face (OCCT computes them per face triangulation), so box edges stay
+  sharp. Nothing is averaged across faces in Kotlin.
+
+== Measurements
+
+`swept-pipe.kstep.kts` (the website playground script), 800 x 600, macOS arm64, OCCT 7.9.3. Before is `master`
+(`b7f207a`). The flat sizes at the finer meshes are not measured separately; one flat polygon line of the original
+costs about 110 bytes.
+
+[cols="2,1,1,1,1"]
+|===
+| Variant | Triangles | Gradients | SVG bytes | Factor
+
+| before: 0.5 rad, flat | 520 | 0 | 57 626 | 1.0
+| 0.5 rad, smooth (same mesh) | 520 | 452 | 150 679 | 2.6
+| 0.3 rad, smooth | 1 176 | 1 035 | 343 626 | 6.0
+| 0.25 rad, smooth | 1 633 | 1 422 | 475 150 | 8.2
+| *0.2 rad, smooth (chosen)* | 2 394 | 2 034 | 687 340 | 11.9
+| 0.15 rad, smooth (the design value) | 4 032 | 3 213 | 1 115 125 | 19.3
+|===
+
+PNG render time (whole CLI process including JVM start, median of 5): 1.65 s before, 1.68 s after. The extra cost of the
+mesh and the interpolation is lost in the start-up time.
+
+*The acceptance bound of the design text (smooth SVG at most 3 times the original and under 50 000 triangles) is met for
+the triangle count and missed for the size.* The size bound cannot hold together with a finer mesh and one gradient per
+triangle: a smoothed triangle costs about 280 bytes against 110. The plan said to fall back to 0.2 rad if 0.15 rad
+missed; 0.2 rad also misses (11.9 times). Only an unchanged mesh stays inside 3 times (2.6 times, but then the silhouette
+stays polygonal). 0.2 rad was chosen on the rendered result: at 3 times magnification the silhouette at 0.3 rad is still
+visibly polygonal, at 0.2 rad it is not. *The size budget is the design team's number and needs the user's decision
+before the website playground is republished* (about 12 times larger files).
+
+Looked at in rsvg-convert renderings: the bands are gone, the shading is continuous across facets and the box test keeps
+three clearly different face shades. A thin dark line along the pipe (seam of the swept surface) is present before and
+after the change; it comes from the painter order of long thin triangles and was not changed (D7).
+
+== Consequences
+
+* SVG and PNG of curved parts are visibly smoother and larger; PNG and SVG of flat parts (boxes) are unchanged.
+* `PngSvgBitIdentityTest` is replaced by `SmoothPreviewShadingTest` (pure Kotlin, no OCCT, no fonts, byte comparisons only
+  within one run) and `OcctSmoothPreviewMeshTest` (OCCT-gated).
+* The tests for the preview mesh run only where OCCT is available (Linux and macOS CI jobs "OCCT + PlaneGCS required"); the
+  skip guard of `ci.yml` was checked by test name only. *Verification on CI is outstanding: nothing was pushed.*
+* A second angular value lives in the native layer. Changing it affects only SVG and PNG.
+* Open: a switch for the old flat look, if users ask for it; a per-triangle sort by depth in SVG (ADR-0105).

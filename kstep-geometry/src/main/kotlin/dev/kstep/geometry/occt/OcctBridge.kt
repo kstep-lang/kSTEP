@@ -344,6 +344,29 @@ object OcctBridge {
         toleranceMm: Double,
     ): DoubleArray
 
+    /**
+     * Like [nativeShapeTriangles] / [nativeShapeTrianglesWithTolerance] (same return layout and exceptions) but meshed
+     * with the finer fixed angular deflection of the 2D preview (0.2 rad instead of 0.5, ADR-0165). Same mutex region,
+     * same triangulation clean-up guard and same triangle-count guard; the shape keeps no triangulation afterwards, so
+     * a later export mesh is unaffected. There is no caller-controlled angular parameter.
+     *
+     * @param toleranceMm `0.0` = automatic chordal deflection; otherwise finite and > 0 (clamped natively).
+     * @throws IllegalArgumentException if [toleranceMm] is negative, NaN or infinite, or the triangle guard trips.
+     */
+    external fun nativeShapeTrianglesPreview(
+        handle: Long,
+        toleranceMm: Double,
+    ): DoubleArray
+
+    /**
+     * The face-count variant of [nativeShapeTrianglesPreview]: same layout as [nativeShapeTrianglesWithFaceCounts]
+     * (`[N, F, 9N positions, (9N normals), F counts]`).
+     */
+    external fun nativeShapeTrianglesPreviewWithFaceCounts(
+        handle: Long,
+        toleranceMm: Double,
+    ): DoubleArray
+
     // ---------------------------------------------------------------------------------------
     // Welle K: STEP import via XCAF (docs/adr/ADR-0030-read-geometry.adoc)
     // ---------------------------------------------------------------------------------------

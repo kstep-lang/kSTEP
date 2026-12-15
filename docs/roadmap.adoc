@@ -432,7 +432,7 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   question first); simulation with external solvers (linear statics, fluid flow, thermodynamics including thermoacoustics and
   Stirling engines); assemblies spread over several STEP files; manufacturing beyond today's STL, 3MF and sketch DXF export
   (DXF outlines of flat parts, later STEP-NC); a link to kUML (requirements to parts and analysis results).
-  Also planned (2026-12-15): better 2D previews (finer mesh and smooth shading for SVG and PNG, the current output looks faceted), and a Linux
+  Done, unreleased (2026-12-15, ADR-0165): better 2D previews (finer mesh and smooth shading for SVG and PNG; open: the SVG size budget, a decision before the website is republished). Also planned: a Linux
   package for kSTEP Desktop in the APT repository (Java required as a package dependency, tested on a real Linux desktop).
   Still open across the geometry layer: multi-platform distribution of the
   native bridges, viewer and CLI beyond Linux x86-64 and macOS arm64 (Windows

@@ -183,9 +183,9 @@ per-corner values from the SAME two-light formula evaluated against each
 corner's own normal. `TriangleRasterizer` and `TriangleSvgWriter` read
 only `litR`/`litG`/`litB` (which derive from `shade`, never
 `vertexShades`) and are therefore provably, not just probably, unaffected
--- pinned by `PngSvgBitIdentityTest`'s byte-identity assertions,
+-- (superseded by ADR-0165: PNG and SVG now interpolate the corner shades; `PngSvgBitIdentityTest` was replaced by `SmoothPreviewShadingTest`; formerly pinned by `PngSvgBitIdentityTest`'s byte-identity assertions,
 including one case with genuinely divergent vertex normals (ruling out a
-vacuous pass).
+vacuous pass)).
 
 **Viewer: Skia `drawVertices`, empirically measured before implementing
 anything else in `kstep-viewer` (per this wave's own risk-mitigation

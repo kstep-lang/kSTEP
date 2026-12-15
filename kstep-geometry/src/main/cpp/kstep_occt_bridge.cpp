@@ -500,6 +500,9 @@ constexpr double kMinMeshDeflection = 1e-5;
 constexpr double kMinRelativeDeflection = 0.0005;  // Welle AB: finest accepted caller tolerance = diagonal / 2000
 constexpr double kMaxMeshDeflection = 1e3;
 constexpr double kMeshAngularDeflection = 0.5;
+// ADR-0165: finer angular deflection used ONLY by the 2D preview entry points (SVG/PNG). Export, import and the 3D
+// viewers keep kMeshAngularDeflection. Fixed -- never caller-controlled.
+constexpr double kPreviewMeshAngularDeflection = 0.2;
 
 /**
  * RAII wrapper around JNIEnv::GetDoubleArrayElements/ReleaseDoubleArrayElements. Always releases
@@ -5123,7 +5126,12 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeChamferEdgesNamed(
 // recorded (index i = TopExp::MapShapes(FACE) position i+1, i.e. OcctShape.faces[i].index) and the result uses the
 // header layout [N, F, 9N positions, (9N normals), F counts]. nullptr keeps the historic layout byte-identical.
 static jdoubleArray
-shapeTrianglesImpl(JNIEnv* env, jlong handle, double requestedTolerance, std::vector<double>* faceCountsOut = nullptr) {
+shapeTrianglesImpl(
+    JNIEnv* env,
+    jlong handle,
+    double requestedTolerance,
+    std::vector<double>* faceCountsOut = nullptr,
+    double angularDeflection = kMeshAngularDeflection) {
     try {
         // Welle AB (ADR-0049): a requested chordal tolerance is validated BEFORE any OCCT object is
         // created (hostile values abort the process on some OCCT builds). 0.0 = automatic.
@@ -5197,7 +5205,7 @@ shapeTrianglesImpl(JNIEnv* env, jlong handle, double requestedTolerance, std::ve
                     // isRelative=false, isInParallel=false -- deterministic, reproducible
                     // triangle counts (see nativeShapeTriangles's Kotlin-side KDoc and T-8's
                     // "two consecutive calls produce identical output" regression test).
-                    BRepMesh_IncrementalMesh mesher(*shape, deflection, Standard_False, kMeshAngularDeflection, Standard_False);
+                    BRepMesh_IncrementalMesh mesher(*shape, deflection, Standard_False, angularDeflection, Standard_False);
                     // IsDone()==false means the algorithm did not complete for (at least) one
                     // face -- surfaced below as meshingIncomplete, same "check status, don't just
                     // trust Shape()/the output" rule this file already applies to every other OCCT
@@ -5494,6 +5502,35 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeTrianglesWithFaceCounts(
     }
     std::vector<double> faceCounts;
     return shapeTrianglesImpl(env, handle, toleranceMm, &faceCounts);
+}
+
+// ADR-0165: preview variants of the two entry points above. Identical meshing run (same mutex region, same
+// TriangulationCleanupGuard, same kMaxTriangles guard, same layouts) but with kPreviewMeshAngularDeflection. The shape
+// never keeps the finer triangulation (the guard cleans it), so later export meshing is unaffected. Tolerance 0.0 =
+// automatic; any other value must be finite and > 0.
+JNIEXPORT jdoubleArray JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeTrianglesPreview(
+    JNIEnv* env, jobject /*self*/, jlong handle, jdouble toleranceMm) {
+    if (toleranceMm != 0.0 && !(toleranceMm > 0.0 && std::isfinite(toleranceMm))) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            "nativeShapeTrianglesPreview: tolerance must be 0 (automatic) or finite and > 0");
+        return nullptr;
+    }
+    return shapeTrianglesImpl(env, handle, toleranceMm, nullptr, kPreviewMeshAngularDeflection);
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeTrianglesPreviewWithFaceCounts(
+    JNIEnv* env, jobject /*self*/, jlong handle, jdouble toleranceMm) {
+    if (toleranceMm != 0.0 && !(toleranceMm > 0.0 && std::isfinite(toleranceMm))) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            "nativeShapeTrianglesPreviewWithFaceCounts: tolerance must be 0 (automatic) or finite and > 0");
+        return nullptr;
+    }
+    std::vector<double> faceCounts;
+    return shapeTrianglesImpl(env, handle, toleranceMm, &faceCounts, kPreviewMeshAngularDeflection);
 }
 
 // ------------------------------------------------------------------------------------------

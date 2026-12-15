@@ -286,7 +286,7 @@
   and a `Camera` (azimuth/elevation orbit pose, defaulting to
   `Camera.ISOMETRIC` for source- and behavior-compatibility with every
   pre-ADR-0012 call site) into a
-  backface-culled, flat-shaded, painter's-algorithm-sorted, canvas-fit
+  backface-culled, flat- or (ADR-0165) Gouraud-shaded per corner, painter's-algorithm-sorted, canvas-fit
   `List<ProjectedTriangle>` (since ADR-0105 the PNG and viewer rasterizer
   decides visibility per pixel; only SVG relies on the order) -- consumed identically by
   `dev.kstep.render.image.TriangleRasterizer` (plain AWT, promoted from a

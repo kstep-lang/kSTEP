@@ -17,11 +17,17 @@ private val logger = KotlinLogging.logger {}
  * places): two renders of the same triangle list produce byte-identical output, which is what
  * makes a `kstep render`-produced `.svg` diffable in version control and reproducible in CI.
  *
+ * Triangles with visibly different corner shades are filled with an exact per-triangle linear gradient (ADR-0165);
+ * all others keep the flat colour, byte-identical to the earlier output.
+ *
  * Limitation (ADR-0105): SVG output stays painter-sorted by triangle centroid, so long or interpenetrating
  * triangles can be drawn in the wrong order. The PNG rasterizer and the viewer depth-test per sample.
  */
 object TriangleSvgWriter {
     private const val DECIMALS = 2
+
+    /** Triangles smaller than this (px^2, doubled area) keep a flat colour: their gradient would be numerically unstable. */
+    private const val MIN_GRADIENT_AREA = 1e-6
 
     /**
      * @param triangles ALREADY in the order they must be painted (far-to-near, as
@@ -53,6 +59,7 @@ object TriangleSvgWriter {
                 "viewBox=\"0 0 $width $height\">\n",
         )
         sb.append("<rect x=\"0\" y=\"0\" width=\"$width\" height=\"$height\" fill=\"#ffffff\"/>\n")
+        var gradientCount = 0
         for (t in triangles) {
             // See TriangleRasterizer's identical comment: litR/litG/litB combine shade with the
             // triangle's MeshColor multiplicatively, and are byte-identical to plain shade at
@@ -65,6 +72,17 @@ object TriangleSvgWriter {
             val points =
                 listOf(t.ax to t.ay, t.bx to t.by, t.cx to t.cy)
                     .joinToString(" ") { (x, y) -> "${round(x)},${round(y)}" }
+            // ADR-0165: a triangle whose corner shades differ visibly gets an exact affine linear gradient (the
+            // affine fit of the three corner colours); otherwise `paint` is the flat colour, byte-identical to before.
+            var paint = color
+            if (t.isSmoothShaded) {
+                val gradient = gradientFor(t, "g$gradientCount")
+                if (gradient != null) {
+                    sb.append(gradient)
+                    paint = "url(#g$gradientCount)"
+                    gradientCount++
+                }
+            }
             // fill + a stroke of the SAME color, one pixel wide: closes the antialiasing seam
             // between adjacent flat-shaded triangles that a fill-only path leaves as a hairline
             // white gap -- see docs/adr/ADR-0011-headless-preview-rendering.adoc's Stolperfallen
@@ -80,14 +98,88 @@ object TriangleSvgWriter {
                         .trimEnd('.')
                         .ifEmpty { "0" }
                 sb.append(
-                    "<polygon points=\"$points\" fill=\"$color\" shape-rendering=\"crispEdges\" opacity=\"$opacity\"/>\n",
+                    "<polygon points=\"$points\" fill=\"$paint\" shape-rendering=\"crispEdges\" opacity=\"$opacity\"/>\n",
                 )
             } else {
-                sb.append("<polygon points=\"$points\" fill=\"$color\" stroke=\"$color\" stroke-width=\"1\"/>\n")
+                sb.append("<polygon points=\"$points\" fill=\"$paint\" stroke=\"$paint\" stroke-width=\"1\"/>\n")
             }
         }
         sb.append("</svg>\n")
         return sb.toString()
+    }
+
+    /**
+     * The `<linearGradient>` reproducing the three corner colours of [t] exactly (a linear function of the screen
+     * position is determined by its three corner values). `null` for a degenerate (collinear) triangle, which keeps
+     * the flat colour. The gradient runs from the position of the minimum corner shade to the position of the maximum
+     * shade along the shade gradient vector.
+     */
+    private fun gradientFor(
+        t: ProjectedTriangle,
+        id: String,
+    ): String? {
+        val shades = t.vertexShades ?: return null
+        val s0 = shades.a.coerceIn(0.0, 1.0)
+        val s1 = shades.b.coerceIn(0.0, 1.0)
+        val s2 = shades.c.coerceIn(0.0, 1.0)
+        val e1x = t.bx - t.ax
+        val e1y = t.by - t.ay
+        val e2x = t.cx - t.ax
+        val e2y = t.cy - t.ay
+        val det = e1x * e2y - e1y * e2x
+        if (!det.isFinite() || Math.abs(det) < MIN_GRADIENT_AREA) return null
+        val d1 = s1 - s0
+        val d2 = s2 - s0
+        val gx = (d1 * e2y - d2 * e1y) / det
+        val gy = (d2 * e1x - d1 * e2x) / det
+        val g2 = gx * gx + gy * gy
+        if (!g2.isFinite() || g2 <= 0.0) return null
+        val minShade = minOf(s0, s1, s2)
+        val maxShade = maxOf(s0, s1, s2)
+        val minCorner =
+            if (s0 == minShade) {
+                0
+            } else if (s1 == minShade) {
+                1
+            } else {
+                2
+            }
+        val startX =
+            if (minCorner == 0) {
+                t.ax
+            } else if (minCorner == 1) {
+                t.bx
+            } else {
+                t.cx
+            }
+        val startY =
+            if (minCorner == 0) {
+                t.ay
+            } else if (minCorner == 1) {
+                t.by
+            } else {
+                t.cy
+            }
+        val scale = (maxShade - minShade) / g2
+        val endX = startX + gx * scale
+        val endY = startY + gy * scale
+
+        fun stop(shade: Double): String {
+            val r = (shade * t.color.r).coerceIn(0.0, 1.0)
+            val g = (shade * t.color.g).coerceIn(0.0, 1.0)
+            val b = (shade * t.color.b).coerceIn(0.0, 1.0)
+            return String.format(
+                Locale.ROOT,
+                "#%02x%02x%02x",
+                (r * 255.0).toInt(),
+                (g * 255.0).toInt(),
+                (b * 255.0).toInt(),
+            )
+        }
+        return "<linearGradient id=\"$id\" gradientUnits=\"userSpaceOnUse\" " +
+            "x1=\"${round(startX)}\" y1=\"${round(startY)}\" x2=\"${round(endX)}\" y2=\"${round(endY)}\">" +
+            "<stop offset=\"0\" stop-color=\"${stop(minShade)}\"/>" +
+            "<stop offset=\"1\" stop-color=\"${stop(maxShade)}\"/></linearGradient>\n"
     }
 
     private fun round(value: Double): String {
