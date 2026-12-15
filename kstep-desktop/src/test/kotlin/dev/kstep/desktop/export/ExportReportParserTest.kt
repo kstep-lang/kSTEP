@@ -97,6 +97,13 @@ class ExportReportParserTest :
             parse("""{"status":"error","errorKind":"zzz"}""").shouldBeInstanceOf<ExportReport.Failed>()
         }
 
+        "a pmi_invalid export failure shows its message instead of an unknown error" {
+            val json =
+                """{"status":"error","errorKind":"pmi_invalid","code":"KSTEP-S-019","message":"datum A is not on a face"}"""
+            val failed = parse(json).shouldBeInstanceOf<ExportReport.Failed>()
+            failed.errors.single().message shouldBe "datum A is not on a face"
+        }
+
         "a hostile message loses its ANSI escapes" {
             val report =
                 parse("""{"status":"error","errorKind":"geometry_export_failed","message":"\u001b[31mred\u001b[0m"}""")

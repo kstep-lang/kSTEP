@@ -1,6 +1,5 @@
 package dev.kstep.shape
 
-import dev.kstep.step21.Part21ComplexInstance
 import dev.kstep.step21.Part21Document
 import dev.kstep.step21.Part21EntityInstance
 import dev.kstep.step21.Part21Header
@@ -315,21 +314,11 @@ object Ap242SavedViews {
         index: Index,
         contextId: Int,
     ) {
-        val context = index.byId[contextId] as? Part21ComplexInstance ?: throw SectionViewException(BAD_FILE)
-        if (context.parts.none { it.entityName == "GEOMETRIC_REPRESENTATION_CONTEXT" }) {
-            throw SectionViewException(BAD_FILE)
+        when (Ap242Units.millimetreUnit(index.byId, contextId)) {
+            is MillimetreLookup.Millimetre -> Unit
+            MillimetreLookup.BadContext -> throw SectionViewException(BAD_FILE)
+            MillimetreLookup.NotMillimetre -> throw SectionViewException(NOT_MILLIMETRE)
         }
-        val units =
-            context.parts.firstOrNull { it.entityName == "GLOBAL_UNIT_ASSIGNED_CONTEXT" }
-                ?: throw SectionViewException(NOT_MILLIMETRE)
-        val millimetre =
-            references(units.args.getOrNull(0)).any { unitId ->
-                val unit = index.byId[unitId] as? Part21ComplexInstance ?: return@any false
-                if (unit.parts.none { it.entityName == "LENGTH_UNIT" }) return@any false
-                val si = unit.parts.firstOrNull { it.entityName == "SI_UNIT" } ?: return@any false
-                si.args == listOf(Part21Value.Enumeration("MILLI"), Part21Value.Enumeration("METRE"))
-            }
-        if (!millimetre) throw SectionViewException(NOT_MILLIMETRE)
     }
 
     /** An `AXIS2_PLACEMENT_3D` among the items of [representation] at the origin with the standard axes. */

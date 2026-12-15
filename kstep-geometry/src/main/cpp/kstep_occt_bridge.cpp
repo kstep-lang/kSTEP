@@ -119,6 +119,11 @@
 #include <Message_SequenceOfPrinters.hxx>
 #include <STEPControl_Writer.hxx>
 #include <STEPCAFControl_Writer.hxx>
+#include <STEPConstruct.hxx>
+#include <StepRepr_RepresentationItem.hxx>
+#include <Transfer_FinderProcess.hxx>
+#include <XSControl_TransferWriter.hxx>
+#include <XSControl_WorkSession.hxx>
 #include <Quantity_ColorRGBA.hxx>
 #include <set>
 #include <type_traits>
@@ -3131,6 +3136,25 @@ void setSurfaceColour(
         colorTool->SetColor(label, Quantity_ColorRGBA(colour, static_cast<float>(a)), XCAFDoc_ColorSurf);
     }
 }
+
+/**
+ * ADR-0164: for each requested face index, the STEP entity number OCCT's writer gave the ADVANCED_FACE of that face
+ * (0 = no entity recorded). Must run after Transfer on the same writer, under g_mutex. The caller never trusts
+ * a number blindly: Kotlin cross-checks every one geometrically before it writes any PMI.
+ */
+void collectFaceNumbers(
+    const Handle(XSControl_WorkSession)& ws, const Handle(StepData_StepModel)& model,
+    const TopTools_IndexedMapOfShape& faceMap, const std::vector<jint>& indices, std::vector<jint>& out) {
+    out.clear();
+    Handle(Transfer_FinderProcess) fp = ws->TransferWriter()->FinderProcess();
+    for (jint idx : indices) {
+        TopLoc_Location loc;
+        Handle(StepRepr_RepresentationItem) item = STEPConstruct::FindEntity(fp, faceMap.FindKey(idx + 1), loc);
+        out.push_back(item.IsNull() || model.IsNull() ? 0 : static_cast<jint>(model->Number(item)));
+    }
+}
+
+constexpr jsize kMaxPmiFaces = 1024;
 }  // extern "C++"
 }  // namespace
 
@@ -3141,10 +3165,11 @@ void setSurfaceColour(
  * face, null = no layer; edgeColours: 3 doubles per edge (opaque only). Returns the
  * IFSelect_ReturnStatus as nativeWriteStep does. Invalid arguments throw IllegalArgumentException.
  */
-JNIEXPORT jint JNICALL Java_dev_kstep_geometry_occt_OcctBridge_nativeWriteStepStyled(
-    JNIEnv* env, jobject /*self*/, jlong handle, jstring absolutePath, jstring schema, jdoubleArray partColour,
+static jint writeStyledImpl(
+    JNIEnv* env, jlong handle, jstring absolutePath, jstring schema, jdoubleArray partColour,
     jstring partLayer, jintArray faceIndices, jdoubleArray faceColours, jobjectArray faceLayers,
-    jintArray edgeIndices, jdoubleArray edgeColours) {
+    jintArray edgeIndices, jdoubleArray edgeColours, const std::vector<jint>* pmiFaces,
+    std::vector<jint>* pmiOut) {
     if (absolutePath == nullptr || schema == nullptr || faceIndices == nullptr || faceColours == nullptr ||
         faceLayers == nullptr || edgeIndices == nullptr || edgeColours == nullptr) {
         throwJava(env, "java/lang/NullPointerException", "nativeWriteStepStyled: null argument");
@@ -3274,6 +3299,11 @@ JNIEXPORT jint JNICALL Java_dev_kstep_geometry_occt_OcctBridge_nativeWriteStepSt
                 for (jsize i = 0; i < nFaces; ++i) {
                     if (indices[static_cast<size_t>(i)] >= faceMap.Extent()) faceOutOfRange = true;
                 }
+                if (pmiFaces != nullptr) {
+                    for (jint pf : *pmiFaces) {
+                        if (pf >= faceMap.Extent()) faceOutOfRange = true;
+                    }
+                }
                 TopTools_IndexedMapOfShape edgeMap;
                 TopExp::MapShapes(*shape, TopAbs_EDGE, edgeMap);
                 for (jsize i = 0; i < nEdges; ++i) {
@@ -3337,6 +3367,12 @@ JNIEXPORT jint JNICALL Java_dev_kstep_geometry_occt_OcctBridge_nativeWriteStepSt
                                 result = static_cast<jint>(IFSelect_RetFail);
                             } else {
                                 result = static_cast<jint>(writer.Write(path.c_str()));
+                                if (result == static_cast<jint>(IFSelect_RetDone) && pmiFaces != nullptr &&
+                                    pmiOut != nullptr && !pmiFaces->empty()) {
+                                    collectFaceNumbers(
+                                        writer.ChangeWriter().WS(), writer.ChangeWriter().Model(Standard_False),
+                                        faceMap, *pmiFaces, *pmiOut);
+                                }
                             }
                         }
                     }
@@ -3372,6 +3408,147 @@ JNIEXPORT jint JNICALL Java_dev_kstep_geometry_occt_OcctBridge_nativeWriteStepSt
         throwJava(env, "java/lang/IllegalStateException", "Unknown native error writing styled STEP file");
     }
     return 0;
+}
+
+JNIEXPORT jint JNICALL Java_dev_kstep_geometry_occt_OcctBridge_nativeWriteStepStyled(
+    JNIEnv* env, jobject /*self*/, jlong handle, jstring absolutePath, jstring schema, jdoubleArray partColour,
+    jstring partLayer, jintArray faceIndices, jdoubleArray faceColours, jobjectArray faceLayers,
+    jintArray edgeIndices, jdoubleArray edgeColours) {
+    return writeStyledImpl(
+        env, handle, absolutePath, schema, partColour, partLayer, faceIndices, faceColours, faceLayers, edgeIndices,
+        edgeColours, nullptr, nullptr);
+}
+
+/** Reads and validates a jintArray of face indices (non-negative, distinct, at most kMaxPmiFaces); false = exception thrown. */
+static bool readPmiFaceIndices(JNIEnv* env, jintArray arr, const char* who, std::vector<jint>& out) {
+    if (arr == nullptr) {
+        throwJava(env, "java/lang/NullPointerException", std::string(who) + ": null pmi face array");
+        return false;
+    }
+    const jsize n = env->GetArrayLength(arr);
+    if (n > kMaxPmiFaces) {
+        throwJava(env, "java/lang/IllegalArgumentException", std::string(who) + ": too many pmi faces");
+        return false;
+    }
+    out.assign(static_cast<size_t>(n), 0);
+    if (n > 0) env->GetIntArrayRegion(arr, 0, n, out.data());
+    std::set<jint> seen;
+    for (jint v : out) {
+        if (v < 0 || !seen.insert(v).second) {
+            throwJava(env, "java/lang/IllegalArgumentException", std::string(who) + ": duplicate or negative pmi face index");
+            return false;
+        }
+    }
+    return true;
+}
+
+static jintArray toJavaIntArray(JNIEnv* env, const std::vector<jint>& values) {
+    jintArray result = env->NewIntArray(static_cast<jsize>(values.size()));
+    if (result == nullptr) return nullptr;
+    if (!values.empty()) env->SetIntArrayRegion(result, 0, static_cast<jsize>(values.size()), values.data());
+    return result;
+}
+
+/**
+ * ADR-0164: like nativeWriteStepStyled, plus the STEP entity number of the ADVANCED_FACE of each pmiFaceIndices face.
+ * Returns [status, n_0 .. n_k-1] (n = 0 when OCCT recorded no entity for that face).
+ */
+JNIEXPORT jintArray JNICALL Java_dev_kstep_geometry_occt_OcctBridge_nativeWriteStepStyledFaceNumbers(
+    JNIEnv* env, jobject /*self*/, jlong handle, jstring absolutePath, jstring schema, jdoubleArray partColour,
+    jstring partLayer, jintArray faceIndices, jdoubleArray faceColours, jobjectArray faceLayers,
+    jintArray edgeIndices, jdoubleArray edgeColours, jintArray pmiFaceIndices) {
+    std::vector<jint> pmi;
+    if (!readPmiFaceIndices(env, pmiFaceIndices, "nativeWriteStepStyledFaceNumbers", pmi)) return nullptr;
+    std::vector<jint> numbers;
+    const jint status = writeStyledImpl(
+        env, handle, absolutePath, schema, partColour, partLayer, faceIndices, faceColours, faceLayers, edgeIndices,
+        edgeColours, &pmi, &numbers);
+    if (env->ExceptionCheck()) return nullptr;
+    numbers.resize(pmi.size(), 0);
+    numbers.insert(numbers.begin(), status);
+    return toJavaIntArray(env, numbers);
+}
+
+/**
+ * ADR-0164: like nativeWriteStep (STEPControl_Writer), plus the STEP entity number of the ADVANCED_FACE of each
+ * faceIndices face (TopExp::MapShapes(FACE) order). Returns [status, n_0 .. n_k-1]; n = 0 when no entity was recorded.
+ */
+JNIEXPORT jintArray JNICALL Java_dev_kstep_geometry_occt_OcctBridge_nativeWriteStepFaceNumbers(
+    JNIEnv* env, jobject /*self*/, jlong handle, jstring absolutePath, jstring schema, jintArray faceIndices) {
+    if (absolutePath == nullptr || schema == nullptr) {
+        throwJava(env, "java/lang/NullPointerException", "nativeWriteStepFaceNumbers: absolutePath and schema must not be null");
+        return nullptr;
+    }
+    std::vector<jint> pmi;
+    if (!readPmiFaceIndices(env, faceIndices, "nativeWriteStepFaceNumbers", pmi)) return nullptr;
+    const char* pathChars = env->GetStringUTFChars(absolutePath, nullptr);
+    if (pathChars == nullptr) return nullptr;
+    std::string path(pathChars);
+    env->ReleaseStringUTFChars(absolutePath, pathChars);
+    const char* schemaChars = env->GetStringUTFChars(schema, nullptr);
+    if (schemaChars == nullptr) return nullptr;
+    std::string schemaValue(schemaChars);
+    env->ReleaseStringUTFChars(schema, schemaChars);
+    try {
+        bool found = false;
+        bool schemaAccepted = false;
+        bool faceOutOfRange = false;
+        jint result = 0;
+        std::vector<jint> numbers;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            TopoDS_Shape* shape = findShapeLocked(handle);
+            if (shape != nullptr) {
+                found = true;
+                TopTools_IndexedMapOfShape faceMap;
+                TopExp::MapShapes(*shape, TopAbs_FACE, faceMap);
+                for (jint pf : pmi) {
+                    if (pf >= faceMap.Extent()) faceOutOfRange = true;
+                }
+                if (!faceOutOfRange) {
+                    STEPControl_Writer writer;
+                    PrinterSilencer silencer;
+                    schemaAccepted = Interface_Static::SetCVal("write.step.schema", schemaValue.c_str());
+                    Interface_Static::SetIVal("write.step.assembly", countSolids(*shape) > 1 ? 0 : 2);
+                    if (schemaAccepted) {
+                        const IFSelect_ReturnStatus transferStatus = writer.Transfer(*shape, STEPControl_AsIs);
+                        if (transferStatus != IFSelect_RetDone) {
+                            result = static_cast<jint>(transferStatus);
+                        } else {
+                            result = static_cast<jint>(writer.Write(path.c_str()));
+                            if (result == static_cast<jint>(IFSelect_RetDone)) {
+                                collectFaceNumbers(writer.WS(), writer.Model(Standard_False), faceMap, pmi, numbers);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!found) {
+            throwUnknownHandle(env, handle);
+            return nullptr;
+        }
+        if (faceOutOfRange) {
+            throwJava(env, "java/lang/IllegalArgumentException", "nativeWriteStepFaceNumbers: face index out of range");
+            return nullptr;
+        }
+        if (!schemaAccepted) {
+            throwJava(env, "java/lang/IllegalStateException", "OCCT rejected STEP schema: " + schemaValue);
+            return nullptr;
+        }
+        numbers.resize(pmi.size(), 0);
+        numbers.insert(numbers.begin(), result);
+        return toJavaIntArray(env, numbers);
+    } catch (const Standard_Failure& e) {
+        throwJava(
+            env, "java/lang/IllegalStateException",
+            std::string("OCCT error writing STEP file: ") + e.GetMessageString());
+    } catch (const std::exception& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("Native error writing STEP file: ") + e.what());
+    } catch (...) {
+        throwJava(env, "java/lang/IllegalStateException", "Unknown native error writing STEP file");
+    }
+    return nullptr;
 }
 
 /** Number of XCAF documents currently open in the process (test-only: leak detection). */

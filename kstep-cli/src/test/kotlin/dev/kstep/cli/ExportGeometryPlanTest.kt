@@ -141,3 +141,13 @@ class ExportGeometryPlanPlacedSketchTest :
                 ExportGeometryPlan.Merge
         }
     })
+
+class GeometryFailureKindTest :
+    StringSpec({
+        "a PMI failure keeps its own errorKind, any other code is a generic geometry failure" {
+            geometryFailureKind(dev.kstep.script.KStepScriptOutcomeCodes.PMI_INVALID) shouldBe "pmi_invalid"
+            dev.kstep.script.KStepScriptOutcomeCodes.PMI_INVALID shouldBe "KSTEP-S-019"
+            geometryFailureKind(dev.kstep.script.KStepScriptOutcomeCodes.GEOMETRY_EXPORT_FAILED) shouldBe
+                "geometry_export_failed"
+        }
+    })

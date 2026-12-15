@@ -10,6 +10,7 @@ import dev.kstep.shape.Ap242ShapeExporter
 import dev.kstep.shape.Ap242SketchExporter
 import dev.kstep.shape.ShapeExportException
 import dev.kstep.shape.SketchExportException
+import dev.kstep.shape.pmi.PmiException
 import dev.kstep.step21.Part21EncodingException
 import dev.kstep.step21.Part21LimitExceededException
 import dev.kstep.step21.Part21WriteException
@@ -206,8 +207,11 @@ internal fun mergeGeometry(model: KStepModel): Result<String> =
                 model.placements,
                 model.usageStyles,
                 model.sketches,
+                model.pmi,
             ),
         )
+    } catch (e: PmiException) {
+        Result.failure(GeometryExportFailure(e.message ?: "PMI export failed", KStepScriptOutcomeCodes.PMI_INVALID))
     } catch (e: ShapeExportException) {
         Result.failure(GeometryExportFailure(e.message ?: "geometry export failed"))
     } catch (e: OcctGeometryException) {
@@ -266,6 +270,8 @@ internal fun countPlacedUsages(text: String): Int =
 
 internal class GeometryExportFailure(
     message: String,
+    /** The `KSTEP-S-nnn` code this failure is reported with; the generic geometry-export code by default. */
+    val code: String = KStepScriptOutcomeCodes.GEOMETRY_EXPORT_FAILED,
 ) : RuntimeException(message)
 
 /** Releases every native shape handle; safe to call repeatedly. Must run before any `exitProcess`. */
@@ -301,6 +307,10 @@ internal fun geometryJson(report: GeometryReport): JsonElement =
         }
         report.unmergedReason?.let { put("reason", it) }
     }
+
+/** The `errorKind` of a failed geometry merge: a PMI problem keeps its own kind (KSTEP-S-019), everything else is generic. */
+internal fun geometryFailureKind(code: String): String =
+    if (code == KStepScriptOutcomeCodes.PMI_INVALID) "pmi_invalid" else "geometry_export_failed"
 
 internal fun printGeometryExportError(
     jsonOutput: Boolean,

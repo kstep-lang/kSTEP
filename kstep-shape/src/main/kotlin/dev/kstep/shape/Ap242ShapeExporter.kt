@@ -1,5 +1,11 @@
 package dev.kstep.shape
 
+import dev.kstep.shape.pmi.Ap242Pmi
+import dev.kstep.shape.pmi.PartPmi
+import dev.kstep.shape.pmi.PmiContext
+import dev.kstep.shape.pmi.PmiErrorKind
+import dev.kstep.shape.pmi.PmiException
+import dev.kstep.shape.pmi.PmiRead
 import dev.kstep.step21.Part21Document
 import dev.kstep.step21.Part21EntityInstance
 import dev.kstep.step21.Part21Header
@@ -82,6 +88,12 @@ object Ap242ShapeExporter {
      *   of the instance colours (curve styles). Sketch products not reachable from [roots] are emitted as
      *   extra roots after them. Their ids come after those of the shapes; without sketches nothing changes.
      *
+     * @param pmi semantic PMI (ADR-0164): datums and linear distances on the planar faces of the parts. At most one [PartPmi]
+     *   per product definition, bound to that part's exact shape. It is written as the last block of the file (ids after
+     *   every other entity), so a file without PMI is byte-identical to one written before PMI existed, and every written
+     *   item is read back and compared before the text is returned.
+     *
+     * @throws PmiException if a PMI item cannot be verified or does not belong to an exported shape.
      * @throws ShapeExportException if [assignments] is empty or exceeds [MAX_SHAPES], two
      *   assignments share one product definition, an assignment's product definition is not
      *   reachable from [roots], or OCCT's STEP output has an unexpected structure.
@@ -96,6 +108,7 @@ object Ap242ShapeExporter {
         placements: List<UsagePlacement> = emptyList(),
         usageStyles: List<UsageStyle> = emptyList(),
         sketches: List<SketchAssignment> = emptyList(),
+        pmi: List<PartPmi> = emptyList(),
     ): String {
         if (assignments.isEmpty()) throw ShapeExportException("at least one shape assignment is required")
         if (assignments.size > MAX_SHAPES) {
@@ -113,6 +126,7 @@ object Ap242ShapeExporter {
         }
 
         if (sketches.isNotEmpty()) checkSketchesBesideShapes(sketches, assignments)
+        val pmiOf = checkPmi(pmi, assignments)
 
         // sketch products that no root reaches become extra roots AFTER the script roots (ADR-0132)
         val structure =
@@ -151,9 +165,12 @@ object Ap242ShapeExporter {
         // PD (identity) -> id of its already-renumbered shape representation
         val representationOf = java.util.IdentityHashMap<Any, Int>()
         val bridge = mutableListOf<Part21EntityInstance>()
+        val pendingPmi = mutableListOf<PendingPmi>()
         var usageRefs: List<UsageEntityRefs> = emptyList()
         for ((index, assignment) in assignments.withIndex()) {
-            val occtText = writeOcctStepText(assignment)
+            val partPmi = pmiOf[assignment]
+            val written = writeOcctStepText(assignment, partPmi?.faceIndices().orEmpty())
+            val occtText = written.text
             val occtDoc =
                 readShapeText(
                     // Only the styled path: OCCT wraps string literals longer than ~70 characters (layer names) with a
@@ -184,6 +201,16 @@ object Ap242ShapeExporter {
             val productDefinitionShapeId = nextFreeId
             val shapeDefinitionRepresentationId = addExactId(nextFreeId, 1)
             geometryAll += renumbered
+            if (partPmi != null) {
+                pendingPmi +=
+                    PendingPmi(
+                        pmi = partPmi,
+                        pdsId = productDefinitionShapeId,
+                        representationId = rootRepresentationId,
+                        faceIds = written.faceNumbers.mapValues { addExactId(it.value, offset) },
+                        partIds = renumbered.mapTo(HashSet()) { it.id },
+                    )
+            }
             representationOf[assignment.productDefinition] = rootRepresentationId
             bridge +=
                 Ap242ShapeBridgeEntities.productDefinitionShape(
@@ -336,12 +363,126 @@ object Ap242ShapeExporter {
             bridge += sketchEntities
         }
 
+        // Semantic PMI goes behind everything else (ADR-0164); without any, nothing here runs.
+        if (pendingPmi.isNotEmpty()) {
+            bridge += buildPmiBlock(pendingPmi, structure.instances, geometryAll, bridge)
+        }
+
         // Part21Document.concat's own duplicate-#N guard (Part21WriteException) is real
         // protection against a future change to the offset arithmetic above.
         val structureDoc = Part21Document(header, structure.instances)
         val merged = Part21Document.concat(structureDoc, geometryAll, bridge)
         val document = merged.copy(header = header.copy(schemaIdentifiers = listOf(AP242_SCHEMA_IDENTIFIER)))
         return document.render()
+    }
+
+    private class PendingPmi(
+        val pmi: PartPmi,
+        val pdsId: Int,
+        val representationId: Int,
+        val faceIds: Map<Int, Int>,
+        val partIds: Set<Int>,
+    )
+
+    // Every PartPmi must belong to one of the assignments (same product definition AND same shape object), at most one per part.
+    private fun checkPmi(
+        pmi: List<PartPmi>,
+        assignments: List<ShapeAssignment>,
+    ): Map<ShapeAssignment, PartPmi> {
+        if (pmi.isEmpty()) return emptyMap()
+        var total = 0
+        val result = java.util.IdentityHashMap<ShapeAssignment, PartPmi>()
+        for (p in pmi) {
+            val assignment =
+                assignments.firstOrNull { it.productDefinition === p.productDefinition }
+                    ?: throw PmiException(
+                        PmiErrorKind.TARGET,
+                        "PMI for product definition '${p.productDefinition.id}', which has no shape",
+                    )
+            if (assignment.shape !== p.shape) {
+                throw PmiException(
+                    PmiErrorKind.TARGET,
+                    "the PMI of product definition '${p.productDefinition.id}' belongs to a different shape " +
+                        "than the one exported; declare pmi(...) after the final shape(...)",
+                )
+            }
+            if (result.put(assignment, p) != null) {
+                throw PmiException(
+                    PmiErrorKind.INVALID,
+                    "more than one PMI block for product definition '${p.productDefinition.id}'",
+                )
+            }
+            total = addExactCount(total, p.datums.size + p.distances.size)
+            if (total > MAX_PMI_ITEMS_TOTAL) {
+                throw PmiException(PmiErrorKind.INVALID, "too many PMI items in total (limit $MAX_PMI_ITEMS_TOTAL)")
+            }
+        }
+        return result
+    }
+
+    // ADR-0164: cross-checks every face number geometrically, builds the entities, and reads them back before returning.
+    private fun buildPmiBlock(
+        pending: List<PendingPmi>,
+        structure: List<Part21EntityInstance>,
+        geometry: List<Part21EntityInstance>,
+        bridge: List<Part21EntityInstance>,
+    ): List<Part21EntityInstance> {
+        val byId = HashMap<Int, Part21EntityInstance>((structure.size + geometry.size + bridge.size) * 2)
+        for (i in structure) byId[i.id] = i
+        for (i in geometry) byId[i.id] = i
+        for (i in bridge) byId[i.id] = i
+        var next = addExactId(byId.keys.max(), 1)
+        val block = mutableListOf<Part21EntityInstance>()
+        val expected = mutableListOf<PmiRead>()
+        for (part in pending) {
+            val probes = HashMap<Int, dev.kstep.shape.pmi.PlaneProbe>()
+            part.pmi.datums.forEach { probes[it.faceIndex] = it.expected }
+            part.pmi.distances.forEach {
+                probes[it.fromFace] = it.from
+                probes[it.toFace] = it.to
+            }
+            for (index in part.pmi.faceIndices()) {
+                val id =
+                    part.faceIds[index]
+                        ?: throw PmiException(
+                            PmiErrorKind.UNSUPPORTED_FACE,
+                            "face $index has no STEP entity in the written file (wave 6a, ADR-0164)",
+                        )
+                Ap242Pmi.checkFaceMapping(byId, part.partIds, index, id, probes.getValue(index))
+            }
+            val contextId = sharedContextOf(byId, part.representationId)
+            val context =
+                PmiContext(
+                    pdsId = part.pdsId,
+                    shapeRepresentationId = part.representationId,
+                    geometricContextId = contextId,
+                    lengthUnitId = Ap242Pmi.millimetreUnitId(byId, contextId),
+                    faceEntityIds = part.faceIds,
+                )
+            val built = Ap242Pmi.build(part.pmi, context, next)
+            block += built
+            next = addExactId(built.maxOf { it.id }, 1)
+            part.pmi.datums.forEach { expected += PmiRead.Datum(it.label, part.faceIds.getValue(it.faceIndex)) }
+            part.pmi.distances.forEach {
+                expected +=
+                    PmiRead.LinearDistance(
+                        part.faceIds.getValue(it.fromFace),
+                        part.faceIds.getValue(it.toFace),
+                        it.nominalMm,
+                        if (it.minusMm == 0.0) 0.0 else -it.minusMm, // never -0.0: equality is bitwise
+                        it.plusMm,
+                    )
+            }
+        }
+        // Read back what was built, from the same in-memory instances (a text round trip is covered by the tests).
+        val readBack = Ap242Pmi.readInstances(structure + geometry + bridge + block)
+        if (readBack.size != expected.size || !readBack.containsAll(expected) || !expected.containsAll(readBack)) {
+            throw PmiException(
+                PmiErrorKind.UNSUPPORTED_FACE,
+                "the PMI written does not read back as requested; nothing was exported",
+            )
+        }
+        return block
     }
 
     // The checks of the sketches that need no structure, plus the clash with the shapes (ADR-0132).
@@ -445,6 +586,9 @@ object Ap242ShapeExporter {
     /** Upper bound on shapes per export (DoS guard, ADR-0027). */
     const val MAX_SHAPES: Int = 256
 
+    /** Upper bound on PMI items (datums and distances) over all parts of one export (DoS guard, ADR-0164). */
+    const val MAX_PMI_ITEMS_TOTAL: Int = 4096
+
     /** Upper bound on the summed geometry instance count over all shapes (DoS guard, ADR-0027). */
     const val MAX_TOTAL_GEOMETRY_INSTANCES: Int = 5_000_000
 
@@ -457,8 +601,9 @@ object Ap242ShapeExporter {
         placements: List<UsagePlacement> = emptyList(),
         usageStyles: List<UsageStyle> = emptyList(),
         sketches: List<SketchAssignment> = emptyList(),
+        pmi: List<PartPmi> = emptyList(),
     ): Path {
-        val text = export(header, roots, assignments, placements, usageStyles, sketches)
+        val text = export(header, roots, assignments, placements, usageStyles, sketches, pmi)
         val absolute = target.toAbsolutePath().normalize()
         Files.createDirectories(absolute.parent)
         Files.writeString(absolute, text)
@@ -478,16 +623,30 @@ object Ap242ShapeExporter {
         return absolute
     }
 
+    private class WrittenStep(
+        val text: String,
+        /** face index -> entity number OCCT gave its ADVANCED_FACE (empty without PMI) */
+        val faceNumbers: Map<Int, Int>,
+    )
+
     // Owner-only-permissions, unpredictable-named temp directory (Files.createTempDirectory),
     // never a fixed shared-/tmp path — a fixed name would be a symlink/TOCTOU target for the
     // path OcctShape.writeStepFile is about to (over)write. Always removed in `finally`, whether
     // the native write succeeds or throws.
-    private fun writeOcctStepText(assignment: ShapeAssignment): String {
+    private fun writeOcctStepText(
+        assignment: ShapeAssignment,
+        pmiFaces: List<Int>,
+    ): WrittenStep {
         val tempDir = Files.createTempDirectory("kstep-shape-")
         try {
             val stepFile = tempDir.resolve("occt.step")
-            assignment.shape.writeStepFile(stepFile, style = assignment.style)
-            return Files.readString(stepFile)
+            val numbers =
+                assignment.shape.writeStepFileWithFaceNumbers(
+                    stepFile,
+                    style = assignment.style,
+                    faceIndices = pmiFaces,
+                )
+            return WrittenStep(Files.readString(stepFile), numbers)
         } finally {
             deleteRecursively(tempDir)
         }

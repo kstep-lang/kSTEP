@@ -3,7 +3,7 @@
 
 Per the project's scope-reduction decision (kSTEP-ADR-0001, analogous to
 kUML-ADR-0004), V1 deliberately excludes B-rep geometry and PMI (a geometry layer
-was added afterwards, see Welle H to U below; PMI is still not supported), and
+was added afterwards, see Welle H to U below; PMI has a first slice since ADR-0164), and
 focuses on a semantic core that a type-safe DSL benefits from most:
 
 . EXPRESS parser (done) + EXPRESS-to-Kotlin code generation (done, see
@@ -41,7 +41,7 @@ focuses on a semantic core that a type-safe DSL benefits from most:
   the acyclic usage check are evaluated).
 . A semantic AP242 core: product structure and metadata, without
   B-rep geometry and without PMI (PMI references geometry shape
-  aspects and moves with the geometry milestone). The Kotlin type
+  aspects and moved to the geometry milestone; first slice: ADR-0164). The Kotlin type
   layer for its twelve core AP242 entities (sixteen since Welle D, ADR-0023;
   the original six V1 entities —
   `PRODUCT`, `PRODUCT_DEFINITION` + revision,
@@ -407,7 +407,7 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   back -- see ADR-0042; **(Welle V to Y, done, v0.5.0)** colours and transparent colours on assembly
   instances, their effective colour on import and the opacity in the preview (GLB, SVG,
   PNG) -- see ADR-0044 to ADR-0046; the gates for layers on instances and path-exact
-  colours failed (ADR-0047, ADR-0048); **(Welle G11, done)** face colours in the preview, see ADR-0119; **(Welle H1, done)** tiny-feature check for extrude, revolve and the other feature operations: no crash reproduced, regression matrix only, see ADR-0121 (closes the open point of ADR-0108); **(Welle H1b, done)** silent errors of booleans with a tiny tool: a lost tool is rejected (cut with a tool of 1e-5 / 1e-6), see ADR-0125 (open: tools of about 2e-7, the cuts inside `pocket` and `recess`, the empty-result rule that compares a volume with a length tolerance); **(Welle H2, done)** validity of the draft of planar faces: 73 cases, nothing wrong accepted, regression matrix only, see ADR-0122 (closes the open point of ADR-0112; open: `thicken` with an offset through the body); **(Welle G12, done)** opt-in size, entity-count and time limits for library callers, see ADR-0120 (the native transfer stays uninterruptible; heap bound only in the import worker); **(Welle H3, done)** imported face colours in `kstep import --render`, see ADR-0123 (open: imported part and instance colours as the base colour, a STEP-open entry point in the viewer/desktop/script host); open: face colours in STL/3MF export parts, PMI.
+  colours failed (ADR-0047, ADR-0048); **(Welle G11, done)** face colours in the preview, see ADR-0119; **(Welle H1, done)** tiny-feature check for extrude, revolve and the other feature operations: no crash reproduced, regression matrix only, see ADR-0121 (closes the open point of ADR-0108); **(Welle H1b, done)** silent errors of booleans with a tiny tool: a lost tool is rejected (cut with a tool of 1e-5 / 1e-6), see ADR-0125 (open: tools of about 2e-7, the cuts inside `pocket` and `recess`, the empty-result rule that compares a volume with a length tolerance); **(Welle H2, done)** validity of the draft of planar faces: 73 cases, nothing wrong accepted, regression matrix only, see ADR-0122 (closes the open point of ADR-0112; open: `thicken` with an offset through the body); **(Welle G12, done)** opt-in size, entity-count and time limits for library callers, see ADR-0120 (the native transfer stays uninterruptible; heap bound only in the import worker); **(Welle H3, done)** imported face colours in `kstep import --render`, see ADR-0123 (open: imported part and instance colours as the base colour, a STEP-open entry point in the viewer/desktop/script host); open: face colours in STL/3MF export parts.
   **(Maven Central, done, v0.4.0)** The twelve library modules are published as
   `dev.kstep:<module>`, without native libraries -- see ADR-0043; open: platform
   jars with the native bridges, a Homebrew tap, signatures and provenance for the
@@ -424,8 +424,11 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   ADR-0155; open: a free cutting plane, keyboard shortcuts, caps for open meshes, a check of the look on screen.
   **(Welle M14, done, unreleased)** save the section view as an AP242 saved view with clipping planes (desktop and MCP) --
   see ADR-0156; open: applying an imported saved view in the desktop.
+  **(Welle 6a, done, unreleased)** AP242 PMI, first slice: `pmi(part) { datum(...); distance(...) }` writes datums on planar faces and the
+  distance between two parallel planar faces with a plus/minus tolerance, see ADR-0164; open: 6b persistent names as PMI targets, 6c sizes,
+  6d form tolerances, 6e datum systems and position tolerances, 6f import, 6g schema validation (needs the AP242 long form), 6h MCP access.
   **(Planned next, decided 2026-12-14)** MCP gaps (camera, explosion, menu parity); interference and clearance checks;
-  kinematics with video export; AP242 PMI; electrics and electronics (AP210, harnesses, AP212); buildings via IFC (license
+  kinematics with video export; AP242 PMI (waves 6b to 6h); electrics and electronics (AP210, harnesses, AP212); buildings via IFC (license
   question first); simulation with external solvers (linear statics, fluid flow, thermodynamics including thermoacoustics and
   Stirling engines); assemblies spread over several STEP files; manufacturing beyond today's STL, 3MF and sketch DXF export
   (DXF outlines of flat parts, later STEP-NC); a link to kUML (requirements to parts and analysis results).

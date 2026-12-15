@@ -66,6 +66,12 @@ object KStepScriptOutcomeCodes {
 
     /** `readInput` could not deliver the file: it is missing or larger than the limit (ADR-0080). */
     const val INPUT_FILE_UNREADABLE = "KSTEP-S-017"
+
+    /** A saved section view could not be written or does not read back (ADR-0156). Used by `kstep export --section-view`. */
+    const val SECTION_VIEW_FAILED = "KSTEP-S-018"
+
+    /** A `pmi(...)` request cannot be written: a datum or distance targets a non-planar or non-parallel face, a label or tolerance is invalid, the nominal value disagrees with the geometry, or a face could not be verified against its STEP entity (ADR-0164). Wrong or ambiguous face selections keep `KSTEP-S-011`. */
+    const val PMI_INVALID = "KSTEP-S-019"
 }
 
 /** One compiler diagnostic, stripped down to what a CLI/JSON consumer needs: no internal

@@ -483,7 +483,8 @@ targets. The success document (one line):
 ----
 
 Errors carry `"command":"export"` and an `errorKind` such as `no_export_targets`, `export_target_not_declared`,
-`export_target_invalid`, `target_exists`, `out_dir_invalid` or `geometry_unavailable`.
+`export_target_invalid`, `target_exists`, `out_dir_invalid`, `geometry_unavailable` or `pmi_invalid`
+(a PMI check failed during the export, code `KSTEP-S-019`).
 
 *Geometry (ADR-0027).* A script that registers `shape(definition, occtShape)`
 (together with `root(...)` for the same product structure) is exported with its
@@ -904,6 +905,35 @@ stepFile(fileName = "two-boxes.step") {
   included: SVG `opacity`, PNG blending, GLB `COLOR_0` as `VEC4` with `alphaMode BLEND`; `kstep-viewer` and kSTEP Desktop draw the transparency too, ADR-0106). See docs/adr/ADR-0045-effective-occurrence-colour.adoc.
 * Verified with OCCT's own reader, `kstep import` and FreeCAD (geometry; headless FreeCAD reads no colours):
   `scripts/interop/verify-export-instance-colours.sh`. See docs/adr/ADR-0044-instance-colours.adoc.
+
+== PMI: datums and a distance (ADR-0164)
+
+`pmi(part) { ... }` attaches semantic AP242 product and manufacturing information to the part of a product definition. It
+is written into the STEP file of `kstep export`; glTF, STL and 3MF ignore it, and nothing is drawn in the preview. Call it
+after the final `shape(...)` of the part (a second block for the same part is merged).
+
+[source,kotlin]
+----
+// export-pmi-datums-distance.kstep.kts (excerpt)
+shape(plate, OcctKernel.makeBox(40.0, 30.0, 10.0))
+pmi(plate) {
+    datum("A", Faces.atMin(Direction3.Z))   // datum A on the bottom face
+    datum("B", Faces.atMin(Direction3.X))   // datum B on the left face
+    distance(from = Faces.atMin(Direction3.Z), to = Faces.atMax(Direction3.Z), plus = 0.1, minus = 0.1)
+}
+// distance: nominal 10.0 (computed from the geometry), limits -0.1 and +0.1 mm
+----
+
+* A face is chosen like for `styleFaces`: the selector must match exactly one face, otherwise the export stops with
+  `KSTEP-S-011` and lists the candidates. It is never guessed.
+* Only planar faces are covered, and a distance only between two parallel planes. A cylinder face, non-parallel planes, an
+  invalid label (1 to 3 capital letters, without I, O and Q), tolerances that are not finite, negative or both zero, or a
+  given `nominal` that disagrees with the geometry is `KSTEP-S-019`. So is a face whose STEP entity could not be verified
+  against the geometry; in that case nothing is written.
+* The values are millimetres. A file without `pmi(...)` is byte-identical to one written before PMI existed.
+* Not covered yet: persistent names as PMI targets, sizes (diameter, width), form and position tolerances, datum
+  references, reading PMI of foreign files, MCP access (waves 6b to 6h, see ADR-0164). The entity layout is not confirmed
+  against the standard in every detail and the file was not checked with foreign CAD or a schema validator.
 
 == Section view (Desktop)
 

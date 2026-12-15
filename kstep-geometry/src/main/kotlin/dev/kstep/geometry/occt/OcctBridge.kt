@@ -58,6 +58,33 @@ object OcctBridge {
         edgeColours: DoubleArray,
     ): Int
 
+    /**
+     * ADR-0164: like [nativeWriteStep], plus the STEP entity number OCCT gave the `ADVANCED_FACE` of each face in
+     * [faceIndices] (`TopExp::MapShapes(FACE)` order). Returns `[status, n_0, .., n_k-1]`; a number is 0 when OCCT recorded
+     * no entity for that face. Callers must cross-check every number geometrically before relying on it.
+     */
+    external fun nativeWriteStepFaceNumbers(
+        handle: Long,
+        absolutePath: String,
+        schema: String,
+        faceIndices: IntArray,
+    ): IntArray
+
+    /** ADR-0164: the [nativeWriteStepStyled] variant of [nativeWriteStepFaceNumbers]; same result layout. */
+    external fun nativeWriteStepStyledFaceNumbers(
+        handle: Long,
+        absolutePath: String,
+        schema: String,
+        partColour: DoubleArray?,
+        partLayer: String?,
+        faceIndices: IntArray,
+        faceColours: DoubleArray,
+        faceLayers: Array<String?>,
+        edgeIndices: IntArray,
+        edgeColours: DoubleArray,
+        pmiFaceIndices: IntArray,
+    ): IntArray
+
     /** Number of XCAF documents currently open in the process (test-only: leak detection). */
     external fun nativeXcafDocumentCount(): Int
 

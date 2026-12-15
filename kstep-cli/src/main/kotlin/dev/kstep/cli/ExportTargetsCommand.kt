@@ -188,9 +188,12 @@ internal fun produceStepText(
             val merged = mergeGeometry(model)
             val text = merged.getOrNull()
             if (text == null) {
+                val failureCode =
+                    (merged.exceptionOrNull() as? GeometryExportFailure)?.code
+                        ?: KStepScriptOutcomeCodes.GEOMETRY_EXPORT_FAILED
                 StepProduction.Failed(
-                    "geometry_export_failed",
-                    KStepScriptOutcomeCodes.GEOMETRY_EXPORT_FAILED,
+                    geometryFailureKind(failureCode),
+                    failureCode,
                     merged.exceptionOrNull()?.message ?: "geometry export failed",
                     null,
                 )

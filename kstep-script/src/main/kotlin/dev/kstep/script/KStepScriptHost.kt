@@ -6,6 +6,7 @@ import dev.kstep.geometry.select.FaceNamingException
 import dev.kstep.geometry.select.TopologySelectionException
 import dev.kstep.geometry.style.StyleErrorKind
 import dev.kstep.geometry.style.StyleException
+import dev.kstep.shape.pmi.PmiException
 import dev.kstep.sketch.SketchException
 import dev.kstep.sketch.SketchSolverUnavailableException
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -290,6 +291,8 @@ object KStepScriptHost {
                             StyleErrorKind.CONFLICT -> KStepScriptOutcomeCodes.STYLE_CONFLICT
                             StyleErrorKind.TARGET -> KStepScriptOutcomeCodes.STYLE_TARGET_UNKNOWN
                         } to (current.message ?: "invalid style")
+                    // ADR-0164: semantic PMI of the export.
+                    is PmiException -> KStepScriptOutcomeCodes.PMI_INVALID to (current.message ?: "invalid PMI")
                     // ADR-0080: input files read next to the script.
                     is ScriptInputException ->
                         when (current.kind) {

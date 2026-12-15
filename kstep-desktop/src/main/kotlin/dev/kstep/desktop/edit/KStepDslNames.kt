@@ -20,6 +20,7 @@ object KStepDslNames {
             "styleFaces",
             "styleEdges",
             "styleInstance",
+            "pmi",
             "sketchShape",
             "export",
             "step",

@@ -251,7 +251,9 @@
 | `kstep-shape`
 | AP242 shape assignment -- Geometrie Welle 4, merges `kstep-core` product
   structure with `kstep-geometry` B-Rep solids (`dev.kstep.shape`)
-| Working: sketch export (Welle G9, ADR-0116): `Ap242SketchExporter.export(header, productDefinition, solved)` writes the
+| Working: semantic PMI (`dev.kstep.shape.pmi`, ADR-0164): `Ap242ShapeExporter.export(..., pmi = listOf(PartPmi(...)))` writes datums on
+  planar faces and a linear distance with a plus/minus tolerance as the last block of the file and reads them back
+  (`Ap242Pmi`); sketch export (Welle G9, ADR-0116): `Ap242SketchExporter.export(header, productDefinition, solved)` writes the
   curves of a solved sketch as AP242 wireframe geometry (depends on `kstep-sketch`, `api`; pure Kotlin, no native
   code); since ADR-0027 also `Ap242ShapeExporter.export(header, roots,
   assignments)` (all roots, several shapes, one per product definition; used by

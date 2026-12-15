@@ -250,11 +250,40 @@ class OcctShape internal constructor(
         schema: StepSchema = StepSchema.AP242DIS,
         style: ShapeStyle = ShapeStyle.NONE,
     ): Path {
+        writeStepFileWithFaceNumbers(target, schema, style, emptyList())
+        return target.toAbsolutePath().normalize()
+    }
+
+    /**
+     * [writeStepFile] plus, for every index of [faceIndices] (indices into [faces]), the STEP entity number
+     * (`#n`) OCCT gave the `ADVANCED_FACE` of that face in the written file (ADR-0164). With an empty list this is
+     * exactly [writeStepFile]'s unchanged path and returns an empty map. A face OCCT recorded no entity for is absent
+     * from the result; callers must verify the numbers geometrically before using them.
+     *
+     * @throws StyleException if a face index of [style] or [faceIndices] does not exist.
+     * @throws IllegalArgumentException if [faceIndices] has duplicates or more than [MAX_FACE_NUMBERS] entries.
+     */
+    fun writeStepFileWithFaceNumbers(
+        target: Path,
+        schema: StepSchema = StepSchema.AP242DIS,
+        style: ShapeStyle = ShapeStyle.NONE,
+        faceIndices: List<Int>,
+    ): Map<Int, Int> {
         checkOpen()
+        require(faceIndices.size <= MAX_FACE_NUMBERS) {
+            "too many faces requested: ${faceIndices.size} (limit $MAX_FACE_NUMBERS)"
+        }
+        require(faceIndices.toSet().size == faceIndices.size) { "duplicate face index requested" }
         val absolute = target.toAbsolutePath().normalize()
         val parent = absolute.parent
         require(parent != null && Files.isDirectory(parent)) {
             "Parent directory of $absolute does not exist or is not a directory: $parent"
+        }
+        if (faceIndices.isNotEmpty()) {
+            val faceCount = faces.size
+            faceIndices.firstOrNull { it < 0 || it >= faceCount }?.let {
+                throw StyleException(StyleErrorKind.TARGET, "face index $it is outside 0..${faceCount - 1}")
+            }
         }
         if (!style.isEmpty) {
             val faceCount = faces.size
@@ -272,26 +301,66 @@ class OcctShape internal constructor(
                 )
             }
         }
+        val pmiFaces = faceIndices.toIntArray()
+        var numbers: IntArray? = null
         val status =
             try {
                 if (style.isEmpty) {
-                    OcctBridge.nativeWriteStep(handle, absolute.toString(), schema.occtValue)
+                    if (pmiFaces.isEmpty()) {
+                        OcctBridge.nativeWriteStep(handle, absolute.toString(), schema.occtValue)
+                    } else {
+                        val raw =
+                            OcctBridge.nativeWriteStepFaceNumbers(
+                                handle,
+                                absolute.toString(),
+                                schema.occtValue,
+                                pmiFaces,
+                            )
+                        numbers = raw
+                        raw[0]
+                    }
                 } else {
                     val styled = style.faces.filter { it.colour != null || it.layer != null }
-                    OcctBridge.nativeWriteStepStyled(
-                        handle,
-                        absolute.toString(),
-                        schema.occtValue,
-                        style.colour?.toRgbaArray(),
-                        style.layer,
-                        IntArray(styled.size) { styled[it].faceIndex },
+                    val partColour = style.colour?.toRgbaArray()
+                    val faceIdx = IntArray(styled.size) { styled[it].faceIndex }
+                    val faceCol =
                         DoubleArray(styled.size * 4) { i ->
                             styled[i / 4].colour?.toRgbaArray()?.get(i % 4) ?: Double.NaN
-                        },
-                        Array(styled.size) { styled[it].layer },
-                        IntArray(style.edges.size) { style.edges[it].edgeIndex },
-                        DoubleArray(style.edges.size * 3) { i -> style.edges[i / 3].colour.toArray()[i % 3] },
-                    )
+                        }
+                    val faceLayers = Array(styled.size) { styled[it].layer }
+                    val edgeIdx = IntArray(style.edges.size) { style.edges[it].edgeIndex }
+                    val edgeCol = DoubleArray(style.edges.size * 3) { i -> style.edges[i / 3].colour.toArray()[i % 3] }
+                    if (pmiFaces.isEmpty()) {
+                        OcctBridge.nativeWriteStepStyled(
+                            handle,
+                            absolute.toString(),
+                            schema.occtValue,
+                            partColour,
+                            style.layer,
+                            faceIdx,
+                            faceCol,
+                            faceLayers,
+                            edgeIdx,
+                            edgeCol,
+                        )
+                    } else {
+                        val raw =
+                            OcctBridge.nativeWriteStepStyledFaceNumbers(
+                                handle,
+                                absolute.toString(),
+                                schema.occtValue,
+                                partColour,
+                                style.layer,
+                                faceIdx,
+                                faceCol,
+                                faceLayers,
+                                edgeIdx,
+                                edgeCol,
+                                pmiFaces,
+                            )
+                        numbers = raw
+                        raw[0]
+                    }
                 }
             } catch (e: RuntimeException) {
                 throw OcctGeometryException("OCCT STEP export failed for $absolute", e)
@@ -306,7 +375,16 @@ class OcctShape internal constructor(
                 "OCCT STEP export to $absolute returned IFSelect_ReturnStatus=$status (expected 1/RetDone)",
             )
         }
-        return absolute
+        val raw = numbers ?: return emptyMap()
+        if (raw.size != pmiFaces.size + 1) {
+            throw OcctGeometryException("OCCT face-number result has an unexpected length ${raw.size}")
+        }
+        val result = LinkedHashMap<Int, Int>()
+        for ((i, face) in pmiFaces.withIndex()) {
+            val n = raw[i + 1]
+            if (n > 0) result[face] = n
+        }
+        return result
     }
 
     /**
@@ -550,6 +628,9 @@ internal fun decodeTrianglesWithFaceCounts(raw: DoubleArray): TriangulatedWithFa
     val normals = if (hasNormals) raw.copyOfRange(positionsEnd, normalsEnd) else null
     return TriangulatedWithFaces(TriangleMesh(positions, normals), counts)
 }
+
+/** Upper bound on faces whose STEP entity numbers one write may request (ADR-0164). */
+internal const val MAX_FACE_NUMBERS = 1024
 
 /** Upper bound for the face-count header (decoder sanity bound; the native face count is limited by the shape). */
 private const val MAX_FACE_COUNT_FACES = 10_000_000

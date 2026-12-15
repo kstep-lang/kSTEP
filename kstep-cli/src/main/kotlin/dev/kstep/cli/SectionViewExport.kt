@@ -8,7 +8,7 @@ import kotlin.math.abs
 private val logger = KotlinLogging.logger {}
 
 internal const val SECTION_VIEW_FAILED = "section_view_failed"
-internal const val SECTION_VIEW_FAILED_CODE = "KSTEP-S-018"
+internal const val SECTION_VIEW_FAILED_CODE = dev.kstep.script.KStepScriptOutcomeCodes.SECTION_VIEW_FAILED
 
 private const val SELF_CHECK_FAILED = "the written saved view does not read back"
 private const val TOLERANCE = 1e-12

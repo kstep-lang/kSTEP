@@ -22,6 +22,9 @@ import dev.kstep.shape.SketchAssignment
 import dev.kstep.shape.UsagePlacement
 import dev.kstep.shape.UsageStyle
 import dev.kstep.shape.Vec3
+import dev.kstep.shape.pmi.PartPmi
+import dev.kstep.shape.pmi.PmiErrorKind
+import dev.kstep.shape.pmi.PmiException
 import dev.kstep.sketch.SolvedSketch
 import dev.kstep.step21.Part21Header
 
@@ -78,6 +81,11 @@ data class KStepModel(
     val sketches: List<SketchAssignment> = emptyList(),
     /** Like [shapeSourceLines], parallel to [sketches] (ADR-0130). */
     val sketchSourceLines: List<Int?> = emptyList(),
+    /**
+     * Semantic PMI registered via [KStepModelBuilder.pmi] (ADR-0164): another additive channel, consulted only by the
+     * STEP export when geometry is merged. Every entry is bound to the exact shape registered for its part.
+     */
+    val pmi: List<PartPmi> = emptyList(),
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -114,6 +122,7 @@ class KStepModelBuilder internal constructor() {
     private val registeredShapes = mutableListOf<ShapeAssignment>()
     private val registeredPlacements = mutableListOf<UsagePlacement>()
     private val registeredUsageStyles = mutableListOf<UsageStyle>()
+    private val registeredPmi = mutableListOf<PartPmi>()
     private val shapeLines = mutableListOf<Int?>()
     private val registeredSketches = mutableListOf<SketchAssignment>()
     private val sketchLines = mutableListOf<Int?>()
@@ -274,6 +283,43 @@ class KStepModelBuilder internal constructor() {
             if (acc.edges.containsKey(index)) throw conflict("edge $index already has a colour")
             acc.edges[index] = colour
         }
+    }
+
+    /**
+     * Attaches semantic AP242 PMI to the part of [productDefinition] (ADR-0164, wave 6a): datum letters on planar faces and
+     * the linear distance between two parallel planar faces with a plus/minus tolerance. Faces are selected geometrically
+     * against the shape registered last for the part and never guessed: no match or more than one match fails with
+     * `KSTEP-S-011`. The nominal distance is computed from the geometry. The block is an annotation on the result, no shape
+     * operation; call it after the final `shape(...)` of the part. A second block for the same part is merged.
+     */
+    fun pmi(
+        productDefinition: ProductDefinition,
+        block: PmiScope.() -> Unit,
+    ) {
+        val assignment =
+            registeredShapes.lastOrNull { it.productDefinition === productDefinition }
+                ?: throw PmiException(
+                    PmiErrorKind.TARGET,
+                    "pmi: product definition '${productDefinition.id}' has no shape yet; call shape(...) first",
+                )
+        val scope = PmiScope(assignment.shape)
+        scope.block()
+        val old = registeredPmi.indexOfFirst { it.productDefinition === productDefinition }
+        val previous = if (old >= 0) registeredPmi[old] else null
+        if (previous != null && previous.shape !== assignment.shape) {
+            throw PmiException(
+                PmiErrorKind.TARGET,
+                "pmi: the shape of '${productDefinition.id}' was replaced after its first pmi block; declare pmi after the final shape(...)",
+            )
+        }
+        val merged =
+            PartPmi(
+                productDefinition,
+                assignment.shape,
+                previous?.datums.orEmpty() + scope.datums,
+                previous?.distances.orEmpty() + scope.distances,
+            )
+        if (old >= 0) registeredPmi[old] = merged else registeredPmi += merged
     }
 
     private fun conflict(message: String) = StyleException(StyleErrorKind.CONFLICT, message)
@@ -451,6 +497,7 @@ class KStepModelBuilder internal constructor() {
             exportTargets = declaredExportTargets.orEmpty(),
             sketches = registeredSketches.toList(),
             sketchSourceLines = sketchLines.toList(),
+            pmi = registeredPmi.toList(),
         )
 }
 

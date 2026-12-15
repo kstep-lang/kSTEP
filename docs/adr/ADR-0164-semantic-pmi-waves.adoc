@@ -1,0 +1,182 @@
+= ADR-0164: Semantic PMI (AP242): wave plan and first slice
+:toc:
+
+== Status
+
+Accepted, wave 6a implemented (unreleased). Related: ADR-0009 (Part 21 merge), ADR-0027, ADR-0039 (face styles by face
+index), ADR-0134 (generated faces), ADR-0156 (saved views, the model for extra entities), ADR-0159 (merged faces are
+refused), ADR-0160.
+
+== Context
+
+kSTEP writes geometry and product structure, but no product and manufacturing information (PMI). AP242 can carry PMI in
+a machine-readable (semantic) form: datums and dimensions that point at faces of the B-rep. The hard part is not the
+entities, it is the link from a face the script talks about to the `ADVANCED_FACE` entity in the written file. Nothing in
+Kotlin knew that link before this ADR: face colours (ADR-0039) hand a face index to OCCT and OCCT attaches the style.
+
+== Sources
+
+Only linked or named, nothing from them is part of this repository.
+
+* S1: AP242 MIM long form, https://github.com/stepcode/stepcode/blob/develop/data/ap242/242_mim_lf.exp
+* S2: MBx-IF AP242 edition 2 MIM long form, https://www.mbx-if.org/home/wp-content/uploads/2024/07/ap242ed2_mim_lf_v1.101.zip
+* S3: CAx-IF Recommended Practices for Representation and Presentation of PMI (AP242) v4.1, https://www.mbx-if.org/home/wp-content/uploads/2024/06/rec_pracs_pmi_v41.pdf
+* S5: the OCCT 7.9.3 headers (`StepRepr_ShapeAspect`, `StepDimTol_Datum`, `StepShape_DimensionalLocation`,
+  `StepShape_PlusMinusTolerance`, `StepAP242_GeometricItemSpecificUsage`, ...). A local second source for attribute
+  order, not the standard: OCCT's classes are generated from the schema, but they are the OCCT reading of it.
+
+None of S1 to S3 is stored in the repository (checked), and the standard text is not free. Everything below that cannot
+be read from S5 is therefore recorded as _to be confirmed_.
+
+== What the sources say, and what is not confirmed
+
+Read from S5: the attribute order of `shape_aspect` (`name`, `description`, `of_shape`, `product_definitional`), `datum`
+(the same plus `identification`), `datum_feature`, `dimensional_location` (a `shape_aspect_relationship`: `name`,
+`description`, `relating_shape_aspect`, `related_shape_aspect`), `dimensional_characteristic_representation`
+(`dimension`, `representation`), `shape_dimension_representation` (`name`, `items`, `context_of_items`),
+`plus_minus_tolerance` (`range`, `toleranced_dimension`), `tolerance_value` (`lower_bound`, `upper_bound`) and
+`geometric_item_specific_usage` (`name`, `description`, `definition`, `used_representation`, `identified_item`).
+
+To be confirmed against S1 to S3 (not done: no copy in the repository, and downloading needs the user's approval):
+
+* TBC-1: a datum is a `datum_feature` (product_definitional `.T.`) plus a `datum` (`.F.`, `identification` is the letter)
+  tied by a `shape_aspect_relationship`; the direction of that relationship. The reader accepts both directions.
+* TBC-2: a distance between two faces is a `dimensional_location` named `linear distance` (the practice fixes a list of
+  names), relating the first face's aspect to the second's.
+* TBC-3: the nominal value is a `length_measure_with_unit` complex instance with `measure_representation_item` and
+  `representation_item('nominal value')`, in a `shape_dimension_representation` of the part's geometric context.
+* TBC-4: the plus/minus tolerance is a `plus_minus_tolerance(tolerance_value(lower, upper), dimension)` with signed
+  limits (lower is minus the lower deviation). Written here as plain `length_measure_with_unit`, the practice may want
+  qualified complex instances named `lower limit` and `upper limit`.
+* TBC-5: a size (the width between two opposite faces) needs a composite shape aspect. Not in 6a.
+* TBC-6: letters I, O and Q are excluded from datum labels (ISO 5459 or ASME Y14.5; the stricter rule is used).
+* TBC-7: whether the entity number OCCT's model assigns is the `#n` it writes. 6a does not rely on it: see D3.
+* TBC-8: whether OCCT's `FindEntity` yields exactly one `ADVANCED_FACE` for every face, also reversed ones. Verified for
+  boxes in `OcctPmiExportTest`; the check in D3 refuses anything else.
+
+*A schema validation of the PMI entities is not available in 6a* (no AP242 PMI schema excerpt in the repository), and
+`kstep export --validate` only checks the `kstep-core` product model. The output was not checked with foreign CAD.
+
+== Decision
+
+. *D1: semantic, machine-readable PMI only.* No `annotation_occurrence`, no `draughting_callout`, nothing shown in the
+  preview or the desktop.
+. *D2: own entities, written from Kotlin, as the last block of the file.* Ids start after the largest id in the file
+  (like ADR-0156). Without PMI the file is byte-identical to before (tested as a prefix). OCCT's own GD&T writer
+  (`STEPCAFControl_Writer` with dim/tol mode) is not used: it does not fit the Part 21 merge of ADR-0009, whose product
+  structure is replaced, and its output would have to pass the geometry allow-list. OCCT's GD&T reader is only a check
+  tool, later (6f).
+. *D3: face index to entity.* Two new JNI functions (`nativeWriteStepFaceNumbers`, `nativeWriteStepStyledFaceNumbers`)
+  return, per requested face (`TopExp::MapShapes(FACE)` index), the STEP entity number OCCT gave its `ADVANCED_FACE`
+  (`STEPConstruct::FindEntity` on the writer's finder process). The existing functions are unchanged; the new path is
+  taken only when PMI asks for faces. The final id is the OCCT number plus the merge offset. *Every number is checked
+  geometrically before anything is written*: the entity must belong to the part's geometry, be an `ADVANCED_FACE` on a
+  `PLANE` whose axis is parallel to the face normal (1e-7), and the face centroid must lie in that plane (1e-6 times
+  max(1, |coordinate|)). Anything else is refused (`KSTEP-S-019`), nothing is guessed.
+. *D4: persistent names.* The rule of ADR-0134 and ADR-0159 (refuse instead of pointing at a merged face, `KSTEP-S-011`)
+  holds unchanged once `GeneratedFaces` becomes a PMI target (6b). In 6a only selectors that match exactly one face of
+  the final shape are accepted (`expected = 1`), so an ambiguous or missing face is `KSTEP-S-011`.
+. *D5: the nominal value is computed.* It is the distance of the two parallel planes. A given `nominal` is only compared
+  (1e-6 mm); a mismatch is `KSTEP-S-019`. PMI cannot contradict the geometry.
+. *D6: millimetres only* (as ADR-0156); another unit is refused.
+. *D7: PMI belongs to the part definition*, written once per product definition, not per instance. It is bound to the
+  exact shape object of the part; a later `shape(...)` for the same part makes an earlier `pmi(...)` stale and is refused.
+. *D8: self check.* The written entities are read back (`Ap242Pmi.readInstances`) and compared with what was asked for
+  (labels, face ids, nominal and limits bit for bit). Any difference aborts the export.
+. *D9: limits.* At most 256 items per part, 4096 per export, 1024 faces per write, nominal and tolerances at most 1e6 mm.
+  Datum labels are 1 to 3 capital letters A-Z without I, O, Q; the reader skips anything that is not exactly the shape
+  written here.
+
+== Wave plan
+
+Each wave about two hours including reviews; the order is the dependency order.
+
+* *6a (this ADR):* the native face-to-entity numbers, datums on planar faces, the linear distance between two parallel
+  planes with a plus/minus tolerance, export, self check, DSL and tests.
+* *6b:* persistent names. `GeneratedFaces` and `FaceIndices` as PMI targets against the end shape of a
+  `FeatureSequence`: a virtual final consumer in `TrackingPlanner` and `FeatureRebuilder.rebuild(sequence,
+  finalFaceQueries)`; refusal as in ADR-0159. Depends on 6a.
+* *6c:* sizes: diameter and radius of a cylinder face (`dimensional_size`), the width between two opposite faces after
+  TBC-5. Depends on 6a (and 6b for names).
+* *6d:* form tolerances without a datum (flatness, cylindricity, straightness). Depends on 6a.
+* *6e:* datum systems and position/orientation tolerances (parallelism, perpendicularity, position), no modifiers.
+  Depends on 6a and 6d.
+* *6f:* import of PMI from foreign STEP files, shown in `kstep import --json`, face mapping back to indices, check with
+  OCCT's GD&T reader. Depends on 6a to 6e.
+* *6g:* schema validation with a verbatim PMI excerpt of the AP242 edition 2 long form (NOTICE entry, provenance per
+  declaration). Needs the user's approval for the download.
+* *6h:* MCP access (list the PMI of a script result, imported PMI). May come any time after 6a.
+* *Later, not planned here:* presentation (preview, desktop, saved views with PMI), modifiers (MMC, LMC, envelope),
+  all-around, composite and statistical tolerances, fits, angular dimensions, edges and axes as targets, contour datums.
+
+== DSL
+
+[source,kotlin]
+----
+shape(plate, body)
+pmi(plate) {
+    datum("A", Faces.atMin(Direction3.Z))
+    datum("B", Faces.atMin(Direction3.X))
+    distance(from = Faces.atMin(Direction3.Z), to = Faces.atMax(Direction3.Z), plus = 0.1, minus = 0.1)
+}
+// 6b: datum("C", GeneratedFaces(0, SketchSources.edges("p0" to "p1"), GeneratedRole.SIDE), of = features)
+----
+
+`pmi` must come after the final `shape(...)` of the part (a second block for the same part is merged). Other exports
+(glTF, STL, 3MF) ignore PMI.
+
+== Entities written
+
+[kuml, adr-0164-pmi-entities, svg]
+----
+classDiagram(name = "PMI entities written for datums and a distance") {
+    val feature = classOf(name = "datum_feature") {}
+    val datum = classOf(name = "datum (identification A)") {}
+    val rel = classOf(name = "shape_aspect_relationship") {}
+    val gisu = classOf(name = "geometric_item_specific_usage") {}
+    val face = classOf(name = "advanced_face (existing)") {}
+    val aspect = classOf(name = "shape_aspect") {}
+    val loc = classOf(name = "dimensional_location 'linear distance'") {}
+    val dcr = classOf(name = "dimensional_characteristic_representation") {}
+    val sdr = classOf(name = "shape_dimension_representation") {}
+    val nominal = classOf(name = "length_measure_with_unit (nominal value)") {}
+    val pm = classOf(name = "plus_minus_tolerance") {}
+    val tv = classOf(name = "tolerance_value") {}
+
+    association(rel, feature)
+    association(rel, datum)
+    association(gisu, feature)
+    association(gisu, face)
+    association(gisu, aspect)
+    association(loc, aspect)
+    association(dcr, loc)
+    association(dcr, sdr)
+    association(sdr, nominal)
+    association(pm, loc)
+    association(pm, tv)
+}
+----
+
+The kSTEP documentation does not render the `[kuml]` macro at build time yet; the block was not rendered here.
+
+== Out of scope
+
+Presentation of PMI, anything but planar faces as targets, non-parallel planes, angular and size dimensions, tolerances
+with datum references, modifiers, units other than millimetre, import of PMI, MCP and desktop access.
+
+== Verification
+
+* `OcctPmiExportTest` and `CliExportOcctPmiIntegrationTest` (real OCCT): for a box, every face number the native bridge
+  returns points at a plane with the right normal and position; datums A and B and the distance read back from the written
+  file with nominal 10.0 and limits -0.1/+0.1; the same for the styled write path; PMI of one part in an assembly appears
+  once with correct ids; a file without PMI is a byte-identical prefix of the file with PMI; selectors that are ambiguous
+  (`KSTEP-S-011`), non-planar, non-parallel, a wrong `nominal`, a bad label, or `pmi` before `shape` (all `KSTEP-S-019`).
+* `Ap242PmiTest` (no OCCT): entity numbering, read back, a zero tolerance written as `0.0`, refusal of shifted, tilted,
+  foreign and missing faces, the unit check, label and value validation, limits.
+* Not done: reading the PMI with OCCT's GD&T reader (`STEPCAFControl_Reader` with GD&T mode), checking with FreeCAD or any
+  foreign CAD, and schema validation (see above).
+
+== Not covered
+
+Everything listed under "Out of scope" and the unconfirmed points TBC-1 to TBC-8 above. The files are not known to be
+accepted by third-party PMI tools.
