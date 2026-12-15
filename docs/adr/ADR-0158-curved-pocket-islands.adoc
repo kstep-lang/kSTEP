@@ -1,0 +1,67 @@
+= ADR-0158: Pockets on curved faces do not swallow holes or bosses
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave 4a, unreleased). Amends ADR-0135 (pockets on curved faces).
+
+== Context
+
+A planar pocket refuses a profile whose footprint contains an inner wire of the face: the common area of profile and face
+must equal the profile area. The curved path had no such rule (ADR-0135, "Not covered"). Its checks sample the contour,
+keep the tool's side faces clear of the face's edges, keep the tool start in air and require material under the floor.
+None of them sees an edge that lies completely inside the footprint.
+
+Reproduced on the previous code with OCCT on macOS arm64 (cylinder r=10, height 40, rectangle 6x8, depth 3, hole or boss
+at u=1.5 or u=2):
+
+[cols="2,3",options="header"]
+|===
+| Case | Behaviour before
+| (a) blind radial hole under the profile, shallower than the floor | accepted, the hole was swallowed, no error
+| (b) low boss under the profile, above the face but below the tool start (margin about 0.05, sag about 0.2) | accepted,
+  the boss was cut away, no error
+| (c) radial hole under the profile, deeper than the floor | refused, but with the misleading "reaches through ... use
+  through = true"
+|===
+
+A circle pocket over a small hole on a cone and on a sphere, a polygon around a hole and a `PocketFeature` history over a
+hole were accepted in the same way.
+
+== Decision
+
+* A pocket on a cylindrical, conical or spherical face is refused when an edge of the target face (hole rim, boss base,
+  any other inner wire) lies inside the pocket tool. Degenerate edges (cone apex, sphere poles) are skipped, edges whose
+  bounding box misses the tool's are not looked at. The start, middle and end of each remaining edge are classified
+  against the tool solid; IN or ON refuses.
+* Three points are enough: the rim-distance rule has run before, so an edge is connected and does not cross the sides of
+  the tool. It is completely inside or completely outside.
+* Order: rim distance, air, *islands*, floor. A boss that reaches above the tool start keeps the "material above" message,
+  a wall on a rim keeps "touches its boundary", and a deep hole now gets the island message instead of "reaches through".
+* Message: `the profile must lie completely inside face N (a hole or boss of the face lies under the profile; ADR-0158)`,
+  as `IllegalArgumentException`.
+* The work is bounded: at most `kMaxOpenPocketBoundaryEdges` edges (checked before), three classifications each, under the
+  existing lock.
+* No API change, no change to the history format.
+
+== Consequences
+
+* A history in which a curved pocket swallowed a hole or a boss now fails when it is rebuilt (fail closed).
+* A tool deep enough to reach an edge of the same face on the far side of the body is refused by the same rule.
+* The planar path is unchanged.
+
+== Verification
+
+* `OcctPocketCurvedTest`: the cases (a) to (c), cone, sphere, polygon and history over a hole (red before the change);
+  counter-checks with a hole and a boss outside the profile and the half cylinder of the ADR-0135 spike (case C2).
+
+== Not covered
+
+* Through and open pockets on curved faces; pockets on concave, toroidal and free-form faces.
+* A cross bore below the face that does not touch the face inside the profile: the planar path refuses it, the curved path
+  accepts it. The asymmetry is left to a later wave.
+* The rest of ADR-0125 (cuts with very small tools inside `pocket` and `recess`): the pocket volume bounds have an absolute
+  slack of 1e-6, the planar recess cut has invariants of its own.
+* `recess` with topology changes (grooves open to the rim, curved selections, coincident floors, step fusion) and of
+  free-form faces.
+* A configurable anchor of the pocket frame, and names of faces.

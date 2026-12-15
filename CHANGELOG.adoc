@@ -25,6 +25,7 @@ minor versions may contain breaking changes.
 
 * Windows start scripts: `kstep-desktop.bat` (built from source) starts now, and `kstep-cli.bat` also starts from a deeply nested folder. Their class path line could be too long for cmd.exe.
 * kSTEP Desktop on Windows, once after the update: crash drafts written by an earlier build have inherited rights, so they are deleted instead of offered for recovery, and the existing MCP token is replaced by a new one the next time the server is switched on; MCP clients need the new token.
+* `pocket` on a cylindrical, conical or spherical face refuses a profile that covers a hole or a boss of the face instead of removing it silently; a deep hole no longer reports "reaches through" (ADR-0158). Histories that relied on the old behaviour fail on rebuild.
 * kSTEP Desktop MCP: agents can now move the camera, only with `kstep_desktop_set_camera` and only with "Allow agents to make changes".
 * kSTEP Desktop: highlight and visibility work on the part table of the drawn mesh.
 * The macOS dmg needs a newer macOS than before: the minimum is that of the bundled libraries (macOS 15 for builds on the `macos-15` release runner). It is about 40 MB larger.

@@ -432,6 +432,171 @@ class OcctPocketCurvedTest :
             }
         }
 
+        // Welle 4a (ADR-0158): a hole or boss of a curved face under the profile is refused, never swallowed.
+
+        fun outerFace(shape: OcctShape) =
+            shape.faces.first { it.kind == FaceKind.CYLINDER && abs(it.radius!! - 10.0) < 1e-6 }.index
+
+        fun refusedAsIsland(block: () -> OcctShape) {
+            val e = shouldThrow<IllegalArgumentException> { block().close() }
+            e.message!! shouldContain "ADR-0158"
+            e.message!! shouldContain "inside"
+        }
+
+        "a blind hole under the profile is refused, not swallowed (ADR-0158)".config(
+            enabled = occt,
+            timeout = slow,
+        ) {
+            cylinder().use { c ->
+                val face = curvedFace(c, FaceKind.CYLINDER)
+                // shallower than the pocket floor (3) and deeper than it
+                for (holeDepth in listOf(1.0, 5.0)) {
+                    val hole = PocketProfile.Circle(1.0, 1.5, 2.0)
+                    OcctKernel.pocket(c, face, hole, PocketDepth.Blind(holeDepth)).use { holed ->
+                        refusedAsIsland { OcctKernel.pocket(holed, outerFace(holed), rect, blind) }
+                    }
+                }
+            }
+        }
+
+        "a low boss below the tool plane is refused (ADR-0158)".config(enabled = occt, timeout = limit) {
+            cylinder().use { c ->
+                val face = curvedFace(c, FaceKind.CYLINDER)
+                val fr = OcctKernel.pocketFrame(c, face)
+                val o = fr.origin
+                val n = fr.normal
+                val t = fr.u
+                // the box below is placed axis-aligned, so the frame must be axis-aligned
+                abs(n.x) shouldBe (1.0 plusOrMinus CURVED_TOL)
+                abs(t.y) shouldBe (1.0 plusOrMinus CURVED_TOL)
+                // 1 x 1 x 0.6 at u=2, spanning [-0.7, -0.1] along n from the tangent plane: the face there is about 0.2 below
+                // the plane, so the boss stands about 0.1 above the face but stays below the tool plane at +margin (about
+                // 0.05). The air rule does not see it (the tool face is more than margin/2 away from its top).
+                val cx = o.x + n.x * -0.4 + t.x * 2.0
+                val cy = o.y + n.y * -0.4 + t.y * 2.0
+                val cz = o.z + n.z * -0.4 + t.z * 2.0
+                OcctKernel.makeBox(0.6, 1.0, 1.0).use { box ->
+                    OcctKernel.translate(box, cx - 0.3, cy - 0.5, cz - 0.5).use { placed ->
+                        OcctKernel.boolean(BooleanOperation.UNION, c, placed).use { bossed ->
+                            refusedAsIsland { OcctKernel.pocket(bossed, outerFace(bossed), rect, blind) }
+                        }
+                    }
+                }
+            }
+        }
+
+        "a hole under a circle on a cone and on a sphere is refused (ADR-0158)".config(
+            enabled = occt,
+            timeout = slow,
+        ) {
+            for (body in listOf(OcctKernel.makeCone(12.0, 6.0, 30.0), OcctKernel.makeSphere(15.0))) {
+                body.use { b ->
+                    val face = b.faces.first { it.kind != FaceKind.PLANE }.index
+                    val hole = PocketProfile.Circle(0.5, 1.0, 0.0)
+                    OcctKernel.pocket(b, face, hole, PocketDepth.Blind(0.5)).use { holed ->
+                        // the wall of the hole is a cylinder and its floor a plane: the cone or ball face is the other one
+                        val outer = holed.faces.first { it.kind == FaceKind.OTHER }.index
+                        refusedAsIsland {
+                            OcctKernel.pocket(holed, outer, PocketProfile.Circle(5.0), PocketDepth.Blind(2.0))
+                        }
+                    }
+                }
+            }
+        }
+
+        "a polygon profile around a hole is refused (ADR-0158)".config(enabled = occt, timeout = limit) {
+            val pentagon =
+                PocketProfile.Polygon(
+                    listOf(
+                        dev.kstep.geometry.ProfilePoint(-3.0, -3.0),
+                        dev.kstep.geometry.ProfilePoint(3.0, -3.0),
+                        dev.kstep.geometry.ProfilePoint(3.5, 2.0),
+                        dev.kstep.geometry.ProfilePoint(0.0, 4.5),
+                        dev.kstep.geometry.ProfilePoint(-3.5, 2.0),
+                    ),
+                )
+            cylinder().use { c ->
+                val face = curvedFace(c, FaceKind.CYLINDER)
+                val hole = PocketProfile.Circle(1.0, 1.5, 2.0)
+                OcctKernel.pocket(c, face, hole, PocketDepth.Blind(1.0)).use { holed ->
+                    refusedAsIsland { OcctKernel.pocket(holed, outerFace(holed), pentagon, blind) }
+                }
+            }
+        }
+
+        "holes and bosses outside the profile still cut (ADR-0158)".config(enabled = occt, timeout = slow) {
+            val expected = removedByRectangle(10.0, 6.0, 8.0, 3.0)
+
+            fun checkCut(body: OcctShape) {
+                OcctKernel.pocket(body, outerFace(body), rect, blind).use { p ->
+                    p.topology.solids shouldBe 1
+                    (body.volume - p.volume) shouldBe (expected plusOrMinus expected * 5e-3)
+                }
+            }
+            cylinder().use { c ->
+                val face = curvedFace(c, FaceKind.CYLINDER)
+                // a hole at u=5: its rim is 1.5 from the pocket wall at u=3
+                val hole = PocketProfile.Circle(1.0, 5.0, 0.0)
+                OcctKernel.pocket(c, face, hole, PocketDepth.Blind(2.0)).use { holed -> checkCut(holed) }
+                // a boss at u=6, where the face lies 2 below the tangent plane
+                val fr = OcctKernel.pocketFrame(c, face)
+                val o = fr.origin
+                val n = fr.normal
+                val t = fr.u
+                val cx = o.x + n.x * -2.25 + t.x * 6.0
+                val cy = o.y + n.y * -2.25 + t.y * 6.0
+                val cz = o.z + n.z * -2.25 + t.z * 6.0
+                OcctKernel.makeBox(1.5, 1.0, 1.0).use { box ->
+                    OcctKernel.translate(box, cx - 0.75, cy - 0.5, cz - 0.5).use { placed ->
+                        OcctKernel.boolean(BooleanOperation.UNION, c, placed).use { bossed ->
+                            bossed.topology.solids shouldBe 1
+                            (bossed.volume > c.volume) shouldBe true
+                            checkCut(bossed)
+                        }
+                    }
+                }
+            }
+        }
+
+        "a half cylinder keeps its wide pocket: its straight edges are not islands (ADR-0158)".config(
+            enabled = occt,
+            timeout = limit,
+        ) {
+            cylinder().use { c ->
+                OcctKernel.makeBox(20.0, 10.0, 40.0).use { box ->
+                    OcctKernel.translate(box, -10.0, -10.0, 0.0).use { half ->
+                        OcctKernel.boolean(BooleanOperation.CUT, c, half).use { body ->
+                            // case C2 of the ADR-0135 spike: the walls run 0.5 from the straight edges of the face
+                            OcctKernel
+                                .pocket(
+                                    body,
+                                    curvedFace(body, FaceKind.CYLINDER),
+                                    PocketProfile.Rectangle(19.0, 8.0),
+                                    PocketDepth.Blind(8.0),
+                                ).use { p -> p.topology.solids shouldBe 1 }
+                        }
+                    }
+                }
+            }
+        }
+
+        "a pocket history over a hole fails closed on rebuild (ADR-0158)".config(enabled = occt, timeout = limit) {
+            val outer = SelectFaces(Faces.ofType(FaceKind.CYLINDER, radius = 10.0), expected = 1)
+            val h =
+                FeatureHistory(
+                    FeatureSequence(
+                        listOf(
+                            CylinderFeature(10.0, 40.0),
+                            PocketFeature(0, outer, PocketProfile.Circle(1.0, 1.5, 2.0), PocketDepth.Blind(1.0)),
+                            PocketFeature(1, outer, rect, blind),
+                        ),
+                    ),
+                )
+            val e = shouldThrow<Exception> { h.rebuild().close() }
+            generateSequence<Throwable>(e) { it.cause }.joinToString(" | ") { it.message.orEmpty() } shouldContain
+                "ADR-0158"
+        }
+
         "pocketFrame refuses concave faces, a torus and a bad index".config(enabled = occt, timeout = limit) {
             cylinder().use { c ->
                 shouldThrow<IllegalArgumentException> { OcctKernel.pocketFrame(c, 10_000) }

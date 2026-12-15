@@ -8023,9 +8023,37 @@ static void q2CheckCurvedInside(
 }
 
 /**
+ * Welle 4a (ADR-0158): true when an edge of the target face (hole or boss rim, inner wire) lies inside the pocket tool.
+ * Call only after the rim-distance rule: an edge that passes the box filter is then either completely inside or
+ * completely outside the prism; start, middle and end are classified anyway (fail closed: IN or ON refuses). The box of
+ * the side faces bounds the whole prism. MUST run while g_mutex is held.
+ */
+static bool q2RimEdgeInsideTool(
+    const TopoDS_Shape& prismShape, const TopTools_IndexedMapOfShape& rimEdges, const Bnd_Box& toolBox) {
+    BRepClass3d_SolidClassifier classifier(prismShape);
+    for (int i = 1; i <= rimEdges.Extent(); ++i) {
+        const TopoDS_Edge edge = TopoDS::Edge(rimEdges(i));
+        if (BRep_Tool::Degenerated(edge)) continue;
+        Bnd_Box eb;
+        BRepBndLib::Add(edge, eb);
+        if (eb.IsOut(toolBox)) continue;
+        const BRepAdaptor_Curve curve(edge);
+        const double first = curve.FirstParameter();
+        const double last = curve.LastParameter();
+        for (const double t : {first, (first + last) / 2.0, last}) {
+            classifier.Perform(curve.Value(t), 1e-7);
+            if (classifier.State() == TopAbs_IN || classifier.State() == TopAbs_ON) return true;
+        }
+    }
+    return false;
+}
+
+/**
  * Welle L4b (ADR-0135), checks of the built tool against the curved face: the tool's side faces must keep clear of every
- * rim edge of the face (the inside rule only samples the contour), the profile start must be in air, and the flat floor
- * must lie in material over the whole profile. Edges are tested only when their bounding box meets the tool's.
+ * rim edge of the face (the inside rule only samples the contour), the profile start must be in air, no rim edge of the
+ * face (hole, boss base, other inner wire) may lie inside the tool (Welle 4a, ADR-0158), and the flat floor must lie in
+ * material over the whole profile. Edges are tested only when their bounding box meets the tool's. The order matters: the
+ * island rule runs after the air rule (a boss above the tool start keeps its message) and before the floor rule.
  */
 static bool q2CheckCurvedTool(
     const TopoDS_Shape& prismShape, const TopoDS_Shape& baseFace, const TopoDS_Shape& lastFace, const TopoDS_Face& toolFace,
@@ -8062,6 +8090,10 @@ static bool q2CheckCurvedTool(
     BRepExtrema_DistShapeShape air(toolFace, body);
     if (!air.IsDone() || air.Value() < margin / 2.0) {
         failOp(fail, iae, name + ": there is material above face " + std::to_string(faceIndex) + " under the profile; the pocket must start on the face");
+        return false;
+    }
+    if (q2RimEdgeInsideTool(prismShape, rimEdges, toolBox)) {
+        failOp(fail, iae, name + ": the profile must lie completely inside face " + std::to_string(faceIndex) + " (a hole or boss of the face lies under the profile; ADR-0158)");
         return false;
     }
     BRepAlgoAPI_Common floor(floorFace, body);

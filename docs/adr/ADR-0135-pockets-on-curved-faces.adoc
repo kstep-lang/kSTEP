@@ -117,7 +117,7 @@ exact volume of the intersection tool x body takes milliseconds. The bridge ther
 
 == Not covered
 
-* Islands of the face inside the profile: the planar path refuses a profile whose footprint contains an inner wire (the common area must equal the profile area). The curved path has no such check; a profile that covers a radial hole completely, without any wall crossing it, is accepted and the hole is swallowed (the result is a valid solid, the edge history records the deleted edges). A wall crossing the hole rim is refused by the rim rule.
+* Islands of the face inside the profile: closed by ADR-0158.
 * Variant B (concentric floor along the normals): fails on OCCT 7.9.3, see the spike.
 * Through and open pockets on curved faces (a radial through hole in a shaft), concave faces (bore walls), torus, B-spline,
   revolution and extrusion surfaces.

@@ -1471,7 +1471,9 @@ object OcctKernel {
      * [profile] is given in the local coordinate system of the face (see [PocketProfile]); it must lie completely
      * inside the face -- touching the rim or crossing it is an error, never silently clipped. A blind [depth] must be
      * less than the extent of the body along the face normal; use [PocketDepth.Through] to cut through. [shape] is
-     * neither modified nor consumed.
+     * neither modified nor consumed. On a curved face (see [pocketFrame]; at most
+     * [MAX_CURVED_POCKET_PROFILE_POINTS] polygon points) a profile that covers a hole or a boss of the face is refused
+     * (ADR-0158).
      *
      * @throws IllegalArgumentException for an invalid profile or depth, a face that is not planar or out of range,
      *   a profile that leaves the face, a blind depth that is not less than the extent of the body, or a shape with
