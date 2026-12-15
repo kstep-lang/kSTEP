@@ -25,6 +25,7 @@ minor versions may contain breaking changes.
 
 * Windows start scripts: `kstep-desktop.bat` (built from source) starts now, and `kstep-cli.bat` also starts from a deeply nested folder. Their class path line could be too long for cmd.exe.
 * kSTEP Desktop on Windows, once after the update: crash drafts written by an earlier build have inherited rights, so they are deleted instead of offered for recovery, and the existing MCP token is replaced by a new one the next time the server is switched on; MCP clients need the new token.
+* `GeneratedFaces`: a face name that a boolean or hole merges with another face now fails on rebuild instead of resolving to the merged face, also when the merge does not enlarge it (ADR-0159).
 * `pocket` on a cylindrical, conical or spherical face refuses a profile that covers a hole or a boss of the face instead of removing it silently; a deep hole no longer reports "reaches through" (ADR-0158). Histories that relied on the old behaviour fail on rebuild.
 * kSTEP Desktop MCP: agents can now move the camera, only with `kstep_desktop_set_camera` and only with "Allow agents to make changes".
 * kSTEP Desktop: highlight and visibility work on the part table of the drawn mesh.
@@ -35,6 +36,7 @@ minor versions may contain breaking changes.
 === Fixed
 
 * `kstep export` and the MCP export tool now write a second-precise `FILE_NAME` time stamp (`2026-12-15T07:14:05Z`, no fractional seconds) and the AP242 edition in the default `FILE_SCHEMA` identifier (`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }`, as the geometry export already did). The NIST STEP File Analyzer 5.56 flagged both; it no longer does for an exported assembly.
+* `GeneratedFaces`: a named face that a boolean merges with a coplanar or co-cylindrical face of the other operand is refused with KSTEP-S-011 instead of resolving silently to the larger merged face (ADR-0159). Scripts that relied on this now fail with a message.
 * kSTEP Desktop: after an invalid drag, delete or point insert the contour editor says so and draws the outline dashed; *Esc* restores the applied contour.
 * kSTEP Desktop: *Save As…* reports success exactly when the editor has moved to the new file; a slow clean-up of the old crash draft no longer causes a false "failed" (ADR-0153).
 * kSTEP Desktop: the overwrite question of *New…* and *Save As…* names the real target of a symbolic link, or says that the link points to a missing file or cannot be resolved (ADR-0153).

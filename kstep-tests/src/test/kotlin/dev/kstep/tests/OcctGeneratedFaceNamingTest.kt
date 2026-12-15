@@ -36,6 +36,9 @@ import dev.kstep.geometry.feature.TranslateFeature
 import dev.kstep.geometry.select.Direction3
 import dev.kstep.geometry.select.Faces
 import dev.kstep.geometry.select.and
+import dev.kstep.geometry.select.minus
+import dev.kstep.script.KStepScriptHost
+import dev.kstep.script.KStepScriptOutcome
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.doubles.plusOrMinus
@@ -350,6 +353,119 @@ class OcctGeneratedFaceNamingTest :
                 )
             shouldThrow<IllegalArgumentException> { FeatureRebuilder.validateStructure(outward) }
                 .message!! shouldContain "OUTWARD"
+        }
+
+        // ADR-0159: a flush box next to the block; the union merges the END cap (z = 10) with the top of the box
+        fun flushUnion() =
+            listOf(
+                ExtrudeFeature(rect(), 10.0),
+                BoxFeature(20.0, 30.0, 10.0),
+                TranslateFeature(1, 40.0, 0.0, 0.0),
+                BooleanFeature(BooleanOperation.UNION, 0, 2),
+            )
+
+        fun refusedAsMerged(sequence: FeatureSequence) {
+            val failure = shouldThrow<FeatureRebuildException> { FeatureRebuilder.rebuild(sequence) }
+            val naming = failure.faceNamingFailure ?: error(failure.message.orEmpty())
+            naming.message!! shouldContain "was merged by feature[3] (BooleanFeature)"
+            naming.message!! shouldContain "ADR-0159"
+        }
+
+        "a name that a union merges with a flush face of the other operand is refused (ADR-0159)".config(
+            enabled = occt,
+            timeout = 120.seconds,
+        ) {
+            val end = faceOf(0, GeneratedRole.END)
+            refusedAsMerged(FeatureSequence(flushUnion() + ShellFeature(3, end, 2.0)))
+            refusedAsMerged(FeatureSequence(flushUnion() + ThickenFeature(3, end, 1.0)))
+            refusedAsMerged(
+                FeatureSequence(
+                    flushUnion() +
+                        PocketFeature(3, end, PocketProfile.Rectangle(5.0, 5.0), PocketDepth.Blind(2.0)),
+                ),
+            )
+        }
+
+        "a union that leaves the named face alone does not refuse its name".config(
+            enabled = occt,
+            timeout = 120.seconds,
+        ) {
+            val prefix =
+                listOf(
+                    ExtrudeFeature(rect(), 10.0),
+                    BoxFeature(10.0, 10.0, 5.0),
+                    TranslateFeature(1, 10.0, 10.0, 10.0),
+                    BooleanFeature(BooleanOperation.UNION, 0, 2),
+                )
+            // thicken, not shell: opening the ring face would cut the boss loose from the block
+            val generated = FeatureSequence(prefix + ThickenFeature(3, faceOf(0, GeneratedRole.END), 1.0))
+            val ring = SelectFaces(Faces.normal(z) minus Faces.atMax(z), expected = 1)
+            val direct = FeatureSequence(prefix + ThickenFeature(3, ring, 1.0))
+            FeatureRebuilder.rebuild(generated).use { a ->
+                FeatureRebuilder.rebuild(direct).use { b ->
+                    a.final.volume shouldBe (b.final.volume plusOrMinus 1e-6)
+                    a.final.faces.size shouldBe b.final.faces.size
+                    a.final.volume doubleGreaterThan 0.0
+                }
+            }
+        }
+
+        "a co-cylindrical face that a union merges with a named SIDE face is refused (ADR-0159)".config(
+            enabled = occt,
+            timeout = 120.seconds,
+        ) {
+            // two discs of radius 30 about Y, stacked: the SIDE of profile edge 1 of the lower one is its outer wall
+            fun disc(
+                from: Double,
+                to: Double,
+            ) = RevolveFeature(
+                listOf(
+                    ProfilePoint(0.0, from),
+                    ProfilePoint(30.0, from),
+                    ProfilePoint(30.0, to),
+                    ProfilePoint(0.0, to),
+                ),
+                360.0,
+                RevolveAxis.Y,
+            )
+            val wall = GeneratedFaces(0, listOf(ProfileEdge(1)), GeneratedRole.SIDE, expected = 1)
+            val sequence =
+                FeatureSequence(
+                    listOf(
+                        disc(0.0, 20.0),
+                        disc(20.0, 30.0),
+                        BooleanFeature(BooleanOperation.UNION, 0, 1),
+                        ThickenFeature(2, wall, 1.0),
+                    ),
+                )
+            val failure = shouldThrow<FeatureRebuildException> { FeatureRebuilder.rebuild(sequence) }
+            val naming = failure.faceNamingFailure ?: error(failure.message.orEmpty())
+            naming.message!! shouldContain "was merged by feature[2] (BooleanFeature)"
+            naming.message!! shouldContain "of operand 1"
+        }
+
+        "the script host reports a merged face name as KSTEP-S-011".config(enabled = occt, timeout = 120.seconds) {
+            val script =
+                """
+                import dev.kstep.geometry.feature.*
+
+                val rect = listOf(ProfilePoint(0.0, 0.0), ProfilePoint(40.0, 0.0), ProfilePoint(40.0, 30.0), ProfilePoint(0.0, 30.0))
+                val name = GeneratedFaces(0, listOf(ProfileEdge(0)), GeneratedRole.END, expected = 1)
+                FeatureRebuilder.rebuild(
+                    FeatureSequence(
+                        listOf(
+                            ExtrudeFeature(rect, 10.0),
+                            BoxFeature(20.0, 30.0, 10.0),
+                            TranslateFeature(1, 40.0, 0.0, 0.0),
+                            BooleanFeature(BooleanOperation.UNION, 0, 2),
+                            ShellFeature(3, name, 2.0),
+                        ),
+                    ),
+                )
+                """.trimIndent()
+            val outcome = KStepScriptHost.eval(script) as KStepScriptOutcome.RuntimeError
+            outcome.code shouldBe "KSTEP-S-011"
+            outcome.message shouldContain "was merged by feature[3]"
         }
 
         "generatedFaces fails predictably when the native bridge is unavailable".config(enabled = !occt) {

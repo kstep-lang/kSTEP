@@ -789,6 +789,23 @@ object FeatureRebuilder {
                             emptyList(),
                         )
                 },
+                claimants = { it.faceOperands },
+                onShared = { shared, _, resultShape, at ->
+                    throw FaceNamingException(
+                        "generated face ${shared.trackedFace} of feature[${at.holder}] was merged by " +
+                            "feature[${at.step}] (${features[at.step]::class.simpleName}) with face " +
+                            "${shared.otherFace} of operand ${shared.otherSlot} into face ${shared.image}; the name " +
+                            "would refer to a merged face, not to the generated one, so it is refused (ADR-0159). " +
+                            "Avoid flush coplanar or co-cylindrical faces, or select the face geometrically " +
+                            "(SelectFaces); named by [$named] on feature[${reference.featureIndex}]\n" +
+                            FaceNamingException.detail(perSource, resultShape.faces),
+                        index,
+                        reference.sources,
+                        at.current,
+                        perSource,
+                        resultShape.faces,
+                    )
+                },
             ) { face, holderShape, verdict, node ->
                 throw FaceNamingException(
                     "generated face $face of feature[${node.holder}] was $verdict by feature[${node.step}] " +
@@ -901,6 +918,10 @@ object FeatureRebuilder {
      * Follows [initial] (edge indices of feature [start]) through [steps] using the recorded edge histories.
      * Returns the resulting edge indices (of the last step's feature) and that feature's index. [onLost] must
      * throw when an edge has no successor.
+     *
+     * Only the face path passes [claimants] (the fates of every operand of the step, ADR-0159): a followed face whose
+     * image is also the image of an unfollowed input face was merged, and [onShared] must throw. Edge tracking passes
+     * neither.
      */
     private fun followSteps(
         start: Int,
@@ -909,6 +930,9 @@ object FeatureRebuilder {
         histories: Map<Int, EdgeHistory>,
         built: List<OcctShape>,
         select: (EdgeHistory, TrackStep) -> List<EdgeFate> = { history, step -> history.operands[step.operandSlot] },
+        claimants: ((EdgeHistory) -> List<List<EdgeFate>>?)? = null,
+        onShared: (shared: SharedImage, holderShape: OcctShape, resultShape: OcctShape, at: LossPoint) -> Nothing =
+            { _, _, _, _ -> error("onShared must be given together with claimants") },
         onLost: (edge: Int, holderShape: OcctShape, verdict: String, at: LossPoint) -> Nothing,
     ): Pair<List<Int>, Int> {
         var current = initial
@@ -916,11 +940,8 @@ object FeatureRebuilder {
         for (step in steps) {
             // `current` indexes the edges of built[holder] (the intermediate shape), not of the start shape.
             val holderShape = built[holder]
-            val fates =
-                select(
-                    checkNotNull(histories[step.nodeIndex]) { "no edge history for feature[${step.nodeIndex}]" },
-                    step,
-                )
+            val history = checkNotNull(histories[step.nodeIndex]) { "no edge history for feature[${step.nodeIndex}]" }
+            val fates = select(history, step)
             val next = java.util.TreeSet<Int>()
             for (edge in current) {
                 val fate = fates[edge]
@@ -929,6 +950,12 @@ object FeatureRebuilder {
                     onLost(edge, holderShape, verdict, LossPoint(holder, step.nodeIndex, current))
                 }
                 next.addAll(fate.resultEdges)
+            }
+            val slots = claimants?.invoke(history)
+            if (slots != null) {
+                SharedFaceImages.firstShared(slots, step.operandSlot, current.toSet())?.let { shared ->
+                    onShared(shared, holderShape, built[step.nodeIndex], LossPoint(holder, step.nodeIndex, current))
+                }
             }
             current = next.toList()
             holder = step.nodeIndex

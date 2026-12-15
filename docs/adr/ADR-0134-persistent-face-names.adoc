@@ -5,6 +5,7 @@
 
 *Face history through thicken and recess: see ADR-0139 (wave L8).* Accepted, implemented (kSTEP wave L4a, v0.9.0). Extends ADR-0033 (generation names), ADR-0034 (history), ADR-0108 and
 ADR-0129 (sweeps) and ADR-0109 (face names were out of scope there). Format version stays 1.
+Merged boolean faces are refused: see ADR-0159 (wave 4b).
 
 == Context
 

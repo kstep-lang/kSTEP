@@ -317,3 +317,8 @@ failure that lists the matched faces and the candidates. A pocket needs exactly 
 the outward shell are refused (no face history), never guessed; thicken and recess record one-to-one face history too
 (ADR-0139, a face without a unique image is LOST); a draft records one-to-one face history
 (ADR-0138), so a name set before it is followed through it (`export-generated-faces-draft-shell.kstep.kts`).
+
+A boolean or hole unites coplanar and co-cylindrical faces. A name whose face is united with a face that the name does not
+cover is refused with `KSTEP-S-011` (ADR-0159), because it would refer to a different, usually larger face. This also
+applies when the union does not enlarge the face. Avoid flush faces (for example by offsetting the other body), or select
+the face geometrically with `SelectFaces`.

@@ -301,6 +301,10 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   **(Welle 4a, done)** A curved pocket over a hole or boss of the face is refused -- see ADR-0158; open: through/open pockets on
   curved faces, concave, toroidal and free-form faces, a cross bore below a curved face, the rest of ADR-0125 (small tools in
   `pocket`/`recess`), recess with topology changes, face names.
+  **(Welle 4b, done)** A face name that a boolean merges with a face of the other operand is refused (KSTEP-S-011) -- see
+  ADR-0159; open: loft and pipe joint faces, faces of derived generators (fillet, chamfer, boolean, hole, shell, pocket),
+  multi-body sweeps, history through the outward shell, names through vertices, spatial paths and sketch sources of sweep
+  and loft, the same merge gap for edge names.
   **(Welle L7, done, v0.9.0)** Draft of cones whose axis is parallel to the pull direction and face names through draft -- see ADR-0138; open: draft of
   spheres, tori and free-form faces.
   **(Welle L8, done, v0.9.0)** Face names through thicken and recess; a negative thicken distance points to `recess` -- see ADR-0139; open: recess with

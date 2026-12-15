@@ -1,0 +1,66 @@
+= ADR-0159: A face name merged by a boolean is refused
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave 4b, unreleased). Extends ADR-0134 (persistent face names). Format version stays 1.
+
+== Context
+
+A boolean runs `SimplifyResult()`, which unites coplanar and co-cylindrical faces of both operands. The face history
+(`appendFaceFates`) writes one fate per input face and, unlike `appendOneToOneSection` (shell, draft, thicken, recess),
+has no uniqueness rule. A named face that was united with a face of the other operand therefore had exactly one image,
+`expected = 1` was satisfied, and `shell`, `pocket`, `draft`, `thicken` and `recess` silently worked on the larger face.
+
+== Decisions
+
+. *Rule.* While a `GeneratedFaces` reference is followed, each step refuses the name if a result image of a followed face
+  is also the image (`Modified` or `Kept`) of an input face that is not followed, of any operand. `Deleted` and `Lost`
+  claim nothing. The pure function `SharedFaceImages.firstShared` does the check, linear in the number of input faces.
+. *Face path only.* `TrackedEdges` and `GeneratedEdges` are unchanged.
+. *Allowed co-claimants.* Followed faces of the same operand may share an image (both halves of a split face that are
+  united again); the `expected` count judges the result as before.
+. *No alias handling.* A boolean whose two operands are the same feature, or both derive from the named feature, has two
+  paths to the source and is already refused while planning.
+. *Holes.* A hole is a cut with a drill, so its history has two operands; a drill wall or cap that is united with a
+  followed face is detected like any other face. The drill caps flush with a face of the body are reported `Deleted`, so
+  a hole drilled from a named face does not refuse that face's name.
+. *No format or native change.* The payload already carries the fates of all operands. No new JNI function, no codec
+  change, format version 1; stored histories stay readable.
+. *Error.* `FaceNamingException` (`KSTEP-S-011`), naming the step, the other operand and face, and the candidates.
+  `matched` holds the followed faces of the shape before the step, `candidates` the faces of the step's result.
+
+== Consequences
+
+A script whose face name resolved to a merged face now fails on rebuild. The remedy is to avoid flush coplanar or
+co-cylindrical faces, or to select the face geometrically (`SelectFaces`).
+
+The rule is deliberately conservative: it also refuses a merge that does not enlarge the named face, for example a
+flush face of a body fully inside the block (union), or coinciding faces in a common.
+
+== Verification
+
+Spike on macOS arm64 with Homebrew OpenCASCADE, through `OcctKernel.booleanWithHistory` (temporary test, not kept):
+
+* Union of an extruded 40x30x10 block and a 20x30x10 box at x = 40 (both orders): the END cap of the block (z = 10,
+  area 1200) and the top of the box (area 600) are both `Modified` to the same result face of area 1800. The same holds
+  for the bottom, front and back faces. So the Kotlin rule suffices; no area guard and no native marking are needed.
+* Cut with a blind or through drill whose caps are flush with the block: the caps are `Deleted`.
+* Union with a box flush with the top but inside the block: both tops map to one face of unchanged area 1199.9999999999998
+  (refused, see Consequences).
+* Cut of a drill into an existing bore of the same radius: both cylinder walls map to one face.
+
+Tests: `SharedFaceImagesTest` (no OCCT) and `OcctGeneratedFaceNamingTest` (union with a flush face for shell, thicken and
+pocket; co-cylindrical union on a `SIDE` face; no refusal when the named face only gets a boss; `KSTEP-S-011` through the
+script host). A merge through a `HoleFeature` has no end-to-end test: a coaxial drill of the same radius into a bore
+of a revolve failed OCCT's validity check before any naming; the kernel spike above covers the fates. With the rule switched off the three refusal tests fail. Linux and OpenCASCADE 7.9.2 are not verified (the
+branch was not pushed, so CI did not run).
+
+== Not covered
+
+* Loft faces and the joint faces of pipes.
+* Faces of derived generators (fillet, chamfer, boolean, hole, shell, pocket walls and floor).
+* Multi-body sweeps; history through the outward shell.
+* Names through vertices, spatial paths, sketch sources of sweep and loft.
+* The same merge gap for edge names (`TrackedEdges`, `GeneratedEdges`).
+* A face opened by an inward shell still resolves to the rim (ADR-0134, tested); this is intended.
