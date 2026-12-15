@@ -62,5 +62,5 @@ branch was not pushed, so CI did not run).
 * Faces of derived generators (fillet, chamfer, boolean, hole, shell, pocket walls and floor).
 * Multi-body sweeps; history through the outward shell.
 * Names through vertices, spatial paths, sketch sources of sweep and loft.
-* The same merge gap for edge names (`TrackedEdges`, `GeneratedEdges`).
+* The same merge gap for edge names (`TrackedEdges`, `GeneratedEdges`): closed by ADR-0160.
 * A face opened by an inward shell still resolves to the rim (ADR-0134, tested); this is intended.

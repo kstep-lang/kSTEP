@@ -62,6 +62,32 @@ class SharedFaceImagesTest :
             SharedFaceImages.firstShared(listOf(listOf(modified(0))), 0, emptySet()) shouldBe null
         }
 
+        "the predicate filters a harmless share and still finds a later real merge (ADR-0160)" {
+            val slots = listOf(listOf(modified(1), modified(2)), listOf(modified(1), modified(2)))
+            val asked = mutableListOf<Int>()
+            SharedFaceImages.firstShared(slots, 0, setOf(0, 1)) { image, _, _ ->
+                asked.add(image)
+                image == 2
+            } shouldBe SharedImage(2, 1, 1, 1)
+            asked shouldBe listOf(1, 2)
+            SharedFaceImages.firstShared(slots, 0, setOf(0, 1)) { _, _, _ -> false } shouldBe null
+        }
+
+        "the predicate sees every followed claimant of the image, once per image" {
+            val slots = listOf(listOf(modified(4), modified(4)), listOf(modified(4)))
+            val asked = mutableListOf<List<Int>>()
+            SharedFaceImages.firstShared(slots, 0, setOf(0, 1)) { _, claimants, _ ->
+                asked.add(claimants)
+                false
+            } shouldBe null
+            asked shouldBe listOf(listOf(0, 1))
+        }
+
+        "the predicate is not asked about images without a foreign claimant" {
+            val slots = listOf(listOf(modified(4), modified(4)), listOf(EdgeFate.Deleted, EdgeFate.Lost))
+            SharedFaceImages.firstShared(slots, 0, setOf(0, 1)) { _, _, _ -> error("not shared") } shouldBe null
+        }
+
         // No alias handling is needed: a boolean whose two operands are the same feature has two paths to the source
         // and is refused while planning, before any native call.
         "a boolean with the same operand twice cannot carry a face name" {

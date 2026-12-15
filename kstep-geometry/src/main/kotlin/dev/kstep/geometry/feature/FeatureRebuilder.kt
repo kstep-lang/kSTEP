@@ -19,6 +19,7 @@ import dev.kstep.geometry.TrackedShape
 import dev.kstep.geometry.describe
 import dev.kstep.geometry.resolveGeneratedFaceImages
 import dev.kstep.geometry.resolveGeneratedImages
+import dev.kstep.geometry.select.EdgeInfo
 import dev.kstep.geometry.select.EdgeNamingException
 import dev.kstep.geometry.select.EdgeSelectionException
 import dev.kstep.geometry.select.FaceNamingException
@@ -792,9 +793,9 @@ object FeatureRebuilder {
                 claimants = { it.faceOperands },
                 onShared = { shared, _, resultShape, at ->
                     throw FaceNamingException(
-                        "generated face ${shared.trackedFace} of feature[${at.holder}] was merged by " +
+                        "generated face ${shared.tracked} of feature[${at.holder}] was merged by " +
                             "feature[${at.step}] (${features[at.step]::class.simpleName}) with face " +
-                            "${shared.otherFace} of operand ${shared.otherSlot} into face ${shared.image}; the name " +
+                            "${shared.other} of operand ${shared.otherSlot} into face ${shared.image}; the name " +
                             "would refer to a merged face, not to the generated one, so it is refused (ADR-0159). " +
                             "Avoid flush coplanar or co-cylindrical faces, or select the face geometrically " +
                             "(SelectFaces); named by [$named] on feature[${reference.featureIndex}]\n" +
@@ -877,12 +878,28 @@ object FeatureRebuilder {
         val initial = OcctKernel.selectEdges(source, reference.selector, null, reference.tolerance)
         val steps = checkNotNull(plan.stepsByConsumer[index]) { "no tracking plan for feature[$index]" }
         val (current, holder) =
-            followSteps(reference.sourceIndex, initial, steps, histories, built) {
-                edge,
-                holderShape,
-                verdict,
-                node,
-                ->
+            followSteps(
+                reference.sourceIndex,
+                initial,
+                steps,
+                histories,
+                built,
+                claimants = { it.operands },
+                isMerge = ::isEdgeMerge,
+                onShared = { shared, holderShape, resultShape, at ->
+                    throw EdgeSelectionException(
+                        "tracked " +
+                            mergedEdge(shared, holderShape, resultShape, at, features) +
+                            "the selection would refer to a merged edge, not to the selected one, so it is refused " +
+                            "(ADR-0160). Avoid flush collinear or co-circular edges, or select geometrically " +
+                            "(SelectEdges); selected by ${reference.selector} on feature[${reference.sourceIndex}]",
+                        reference.selector,
+                        reference.expected,
+                        at.current,
+                        queryableEdges(resultShape).orEmpty(),
+                    )
+                },
+            ) { edge, holderShape, verdict, node ->
                 throw EdgeSelectionException(
                     "tracked edge $edge of feature[${node.holder}] was $verdict by " +
                         "feature[${node.step}] " +
@@ -907,6 +924,47 @@ object FeatureRebuilder {
         return current
     }
 
+    /** The edges of [shape], or null if there are more than `OcctKernel.MAX_QUERY_EDGES` of them. */
+    private fun queryableEdges(shape: OcctShape): List<EdgeInfo>? =
+        try {
+            shape.edges
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+
+    /**
+     * ADR-0160: is the result edge [image] a real merge for the [followed] edges? Fails closed (true) if either shape
+     * has too many edges to be queried.
+     */
+    private fun isEdgeMerge(
+        image: Int,
+        followed: List<Int>,
+        holderShape: OcctShape,
+        resultShape: OcctShape,
+    ): Boolean {
+        val before = queryableEdges(holderShape) ?: return true
+        val after = queryableEdges(resultShape) ?: return true
+        return EdgeMergeGuard.extendsBeyond(after[image], followed.map { before[it] })
+    }
+
+    private fun mergedEdge(
+        shared: SharedImage,
+        holderShape: OcctShape,
+        resultShape: OcctShape,
+        at: LossPoint,
+        features: List<Feature>,
+    ): String {
+        val unverified =
+            if (queryableEdges(holderShape) == null || queryableEdges(resultShape) == null) {
+                " (cannot verify: more than ${OcctKernel.MAX_QUERY_EDGES} edges)"
+            } else {
+                ""
+            }
+        return "edge ${shared.tracked} of feature[${at.holder}] was merged by feature[${at.step}] " +
+            "(${features[at.step]::class.simpleName}) with edge ${shared.other} of operand ${shared.otherSlot} " +
+            "into edge ${shared.image}$unverified; "
+    }
+
     /** Where an edge was lost: the holder feature, the operation that lost it, and the edges followed so far. */
     private class LossPoint(
         val holder: Int,
@@ -919,9 +977,9 @@ object FeatureRebuilder {
      * Returns the resulting edge indices (of the last step's feature) and that feature's index. [onLost] must
      * throw when an edge has no successor.
      *
-     * Only the face path passes [claimants] (the fates of every operand of the step, ADR-0159): a followed face whose
-     * image is also the image of an unfollowed input face was merged, and [onShared] must throw. Edge tracking passes
-     * neither.
+     * [claimants] yields the fates of every operand of the step: a followed entity whose image is also the image of an
+     * unfollowed input entity is a merge candidate, [isMerge] judges it (faces: always a merge, ADR-0159; edges:
+     * only if the image reaches beyond the followed edges, ADR-0160), and [onShared] must throw.
      */
     private fun followSteps(
         start: Int,
@@ -931,6 +989,8 @@ object FeatureRebuilder {
         built: List<OcctShape>,
         select: (EdgeHistory, TrackStep) -> List<EdgeFate> = { history, step -> history.operands[step.operandSlot] },
         claimants: ((EdgeHistory) -> List<List<EdgeFate>>?)? = null,
+        isMerge: (image: Int, followed: List<Int>, holderShape: OcctShape, resultShape: OcctShape) -> Boolean =
+            { _, _, _, _ -> true },
         onShared: (shared: SharedImage, holderShape: OcctShape, resultShape: OcctShape, at: LossPoint) -> Nothing =
             { _, _, _, _ -> error("onShared must be given together with claimants") },
         onLost: (edge: Int, holderShape: OcctShape, verdict: String, at: LossPoint) -> Nothing,
@@ -953,9 +1013,13 @@ object FeatureRebuilder {
             }
             val slots = claimants?.invoke(history)
             if (slots != null) {
-                SharedFaceImages.firstShared(slots, step.operandSlot, current.toSet())?.let { shared ->
-                    onShared(shared, holderShape, built[step.nodeIndex], LossPoint(holder, step.nodeIndex, current))
-                }
+                val resultShape = built[step.nodeIndex]
+                SharedFaceImages
+                    .firstShared(slots, step.operandSlot, current.toSet()) { image, followed, _ ->
+                        isMerge(image, followed, holderShape, resultShape)
+                    }?.let { shared ->
+                        onShared(shared, holderShape, resultShape, LossPoint(holder, step.nodeIndex, current))
+                    }
             }
             current = next.toList()
             holder = step.nodeIndex
@@ -982,12 +1046,31 @@ object FeatureRebuilder {
         val perSource = reference.sources.associate { it.describe() to generation.images(it, reference.role) }
         val named = reference.sources.joinToString { it.describe() }
         val (followed, holder) =
-            followSteps(reference.featureIndex, initial, steps, histories, built) {
-                edge,
-                holderShape,
-                verdict,
-                node,
-                ->
+            followSteps(
+                reference.featureIndex,
+                initial,
+                steps,
+                histories,
+                built,
+                claimants = { it.operands },
+                isMerge = ::isEdgeMerge,
+                onShared = { shared, holderShape, resultShape, at ->
+                    val candidates = queryableEdges(resultShape).orEmpty()
+                    throw EdgeNamingException(
+                        "generated " +
+                            mergedEdge(shared, holderShape, resultShape, at, features) +
+                            "the name would refer to a merged edge, not to the generated one, so it is refused " +
+                            "(ADR-0160). Avoid flush collinear or co-circular edges, or select geometrically " +
+                            "(SelectEdges); named by [$named] on feature[${reference.featureIndex}]\n" +
+                            EdgeNamingException.detail(perSource, candidates),
+                        index,
+                        reference.sources,
+                        at.current,
+                        perSource,
+                        candidates,
+                    )
+                },
+            ) { edge, holderShape, verdict, node ->
                 throw EdgeNamingException(
                     "generated edge $edge of feature[${node.holder}] was $verdict by feature[${node.step}] " +
                         "(${features[node.step]::class.simpleName}; the edge no longer exists after that operation; " +

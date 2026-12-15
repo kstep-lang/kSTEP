@@ -223,6 +223,8 @@ native live-shape count over 100 failing builds (with slack, because the Cleaner
   position along the drill; the geometry of an oblique rim is not interpreted further.
 * OCCT 7.8.
 
+Edge names that a later operation merges with a foreign edge are refused since ADR-0160.
+
 == Consequences
 
 * A hole, union or fillet can be dimensioned by sketch and named by what it was given; a parameter change keeps the

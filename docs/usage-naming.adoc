@@ -297,6 +297,14 @@ A sketch whose definition is not in the registry cannot be stored (`UNREGISTERED
 registry that lacks its key fails the same way. Format version 1 is the only one; a future version brings its own
 explicit migrator.
 
+== Edges that a boolean merges
+
+A boolean or hole also unites collinear and co-circular edges. If a followed edge (`TrackedEdges` or `GeneratedEdges`)
+ends up in one edge with an edge that the name does not cover, and that edge is longer than the followed one or leaves its
+line, the name is refused with `KSTEP-S-011` (ADR-0160). Example: the union with a flush box of the same height and width
+turns a 40 mm edge into a 60 mm edge. Edges that merely coincide are accepted. Avoid flush collinear or co-circular
+edges (for example by offsetting the other body), or select the edge geometrically with `SelectEdges`.
+
 == Naming faces (`GeneratedFaces`)
 
 An extrude, revolve or sweep also generates FACES: the lateral face of every profile edge (`SIDE`) and the two caps (`START`,

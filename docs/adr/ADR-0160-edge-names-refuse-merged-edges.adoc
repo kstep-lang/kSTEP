@@ -1,0 +1,70 @@
+= ADR-0160: An edge name merged by a boolean is refused
+:toc:
+
+== Status
+
+Accepted, implemented (kSTEP wave 4c, unreleased). Extends ADR-0033 / ADR-0031 (persistent edge names) the way
+ADR-0159 did for faces. Format version stays 1.
+
+== Context
+
+A boolean runs `SimplifyResult()`, which also unites collinear and co-circular edges. A followed edge and an edge that
+is not followed then have one common image, `expected = 1` is satisfied, and a fillet or chamfer silently works on the
+longer edge. The spike (`OcctBooleanEdgeFateTest`) reproduced this: a flush union turns a 40 mm edge of the block and a
+20 mm edge of a box into one 60 mm edge (both `Modified`), and two half circles become one full circle.
+
+The face rule of ADR-0159 (refuse every shared image) cannot be copied. Coinciding edges are common at flush operands
+and often change nothing: the spike's common of the block with a flush inner box shares eight edges, none of them
+lengthened.
+
+== Decisions
+
+. *Rule.* While `TrackedEdges` or `GeneratedEdges` are followed, each step takes the result images that a followed edge
+  shares with an input edge that is not followed (any operand). `SharedFaceImages.firstShared` offers every such share
+  to a predicate, so a harmless share does not hide a later real one.
+. *Geometric guard.* The pure function `EdgeMergeGuard.extendsBeyond` refuses the name only if the image reaches beyond
+  the followed edges that claim it: its kind differs, its length exceeds the sum of their lengths (relative tolerance
+  1e-6), or, for lines, one of its ends lies on none of their segments (tolerance 1e-6).
+. *All operations with edge history.* No restriction to booleans and holes: images of translate, mirror, fillet,
+  chamfer, shell and draft were not shared in the spike (a box), and a step without a shared image is never judged.
+. *Fails closed.* If the shape before or after the step has more than `OcctKernel.MAX_QUERY_EDGES` edges, the share
+  counts as a merge and the message says "cannot verify".
+. *Errors.* `EdgeSelectionException` for `TrackedEdges`, `EdgeNamingException` for `GeneratedEdges`, both
+  `KSTEP-S-011`, naming the step, the other operand and edge. `matched` holds the followed edges before the step,
+  `candidates` the edges of the step's result.
+. *No format or native change.* The edge fates of all operands were already in the payload.
+
+== Consequences
+
+A script whose edge name resolved to a lengthened edge now fails on rebuild. The remedy is to avoid flush collinear or
+co-circular edges, or to select the edge geometrically (`SelectEdges`).
+
+This includes a case that had only one possible answer before: following the short edge of a box that is unified into a
+block (a flush box inside the block) resolved to the block's long edge; it is now refused. Following the block's own
+edge in the same union still works, as do names through a common that only trims both edges, and through a cut.
+
+== Verification
+
+macOS arm64 with Homebrew OpenCASCADE.
+
+* `OcctBooleanEdgeFateTest` (kept spike): the fates for a flush union (both orders), co-circular union, common and union
+  with a flush inner box, cuts with coinciding tool edges, section edges of an overlapping union (no operand image) and
+  unary operations on a box.
+* `SharedFaceImagesTest`, `EdgeMergeGuardTest` (no OCCT) and `OcctEdgeMergeNamingTest` (refusals for tracked and
+  generated edges, a circle, the script host; unchanged results for the harmless cases).
+* With the edge predicate switched off (`false`), the five refusal tests fail.
+* `clean check -Pkstep.occt.require=true -Pkstep.planegcs.require=true --no-build-cache --rerun-tasks` with the rule
+  active: 6609 tests, 0 failures, 0 errors, 65 skipped (none of the new OCCT tests but the bridge-unavailable one). No
+  existing test started to fail.
+
+Linux and OpenCASCADE 7.9.2 are not verified (the branch was not pushed, so CI did not run).
+
+== Not covered
+
+* Merges inside derived generators: a `SECTION` or `RIM` edge that a boolean or hole unites with an operand edge. The
+  spike found none for an overlapping union; the flush and hole cases were not examined.
+* Curves that are trimmed and at the same time extended by a shorter foreign piece: only the length is compared, so this
+  goes unnoticed (lines are caught by the end check).
+* A lengthening of which OCCT records only the followed edge as an image (no share). Not observed.
+* A merge through a `HoleFeature` has no end-to-end test.
+* Loft edges, pipe joint edges, multi-body sweeps, vertex names.
