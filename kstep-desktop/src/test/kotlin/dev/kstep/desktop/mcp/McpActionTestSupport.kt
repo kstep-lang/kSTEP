@@ -4,6 +4,7 @@ import dev.kstep.desktop.pick.SectionState
 import dev.kstep.desktop.pick.SelectionState
 import dev.kstep.desktop.pick.VisibilityScene
 import dev.kstep.desktop.pick.VisibilityState
+import dev.kstep.viewer.camera.ViewerCameraState
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -110,6 +111,57 @@ class FakePort(
     override fun setSection(next: SectionState) {
         sectionSets++
         section = McpSectionStatus(next, section.frame, section.computing, section.uncapped)
+    }
+
+    var cameraState = ViewerCameraState.HOME
+    var cameraSets = 0
+    var homeReason: String? = null
+    val fitCalls = mutableListOf<Boolean>()
+    var explodeStep = 0
+    var explodeReason: String? = null
+    var modelShown = true
+    var explodeSets = 0
+    var options = McpViewOptions(softWrap = false, treePanel = true, treeAvailable = true)
+    val optionSets = mutableListOf<Pair<Boolean?, Boolean?>>()
+
+    override fun viewerUnavailableReason(): String? = homeReason
+
+    override fun camera(): ViewerCameraState = cameraState
+
+    override fun setCamera(next: ViewerCameraState) {
+        log += "setCamera"
+        cameraSets++
+        cameraState = next
+    }
+
+    override fun fitView(resetPose: Boolean) {
+        log += "fitView"
+        fitCalls += resetPose
+        cameraState =
+            if (resetPose) ViewerCameraState.HOME else cameraState.copy(zoom = 1.0, panX = 0.0, panY = 0.0)
+    }
+
+    override fun explode(): McpExplodeStatus = McpExplodeStatus(explodeStep, explodeReason, modelShown)
+
+    override fun setExplode(step: Int) {
+        log += "setExplode"
+        explodeSets++
+        explodeStep = step
+    }
+
+    override fun viewOptions(): McpViewOptions = options
+
+    override fun setViewOptions(
+        softWrap: Boolean?,
+        treePanel: Boolean?,
+    ) {
+        log += "setViewOptions"
+        optionSets += softWrap to treePanel
+        options =
+            options.copy(
+                softWrap = softWrap ?: options.softWrap,
+                treePanel = treePanel ?: options.treePanel,
+            )
     }
 
     override fun showInScriptTarget(part: String): McpShowTarget {

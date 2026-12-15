@@ -6,6 +6,7 @@ import dev.kstep.desktop.pick.SectionState
 import dev.kstep.desktop.pick.SelectionState
 import dev.kstep.desktop.pick.VisibilityScene
 import dev.kstep.desktop.pick.VisibilityState
+import dev.kstep.viewer.camera.ViewerCameraState
 
 /** The editor as the UI thread sees it right now (never a snapshot). */
 class McpEditorCapture(
@@ -64,11 +65,25 @@ sealed interface McpShowTarget {
     ) : McpShowTarget
 }
 
+/** The exploded view as the window has it now (ADR-0152, ADR-0157). [step] is the effective step, 0 when disabled. */
+class McpExplodeStatus(
+    val step: Int,
+    val disabledReason: String?,
+    val modelShown: Boolean,
+)
+
+/** The view toggles an agent may set (ADR-0157). */
+data class McpViewOptions(
+    val softWrap: Boolean,
+    val treePanel: Boolean,
+    val treeAvailable: Boolean,
+)
+
 /**
  * What the MCP action tools may ask of the application (ADR-0097). Every method except [awaitRun] runs on the UI thread.
  * There is deliberately nothing to write a file, to leave the app or to touch the system clipboard: an agent can only
- * change the editor text of the open buffer, start a run the user could start, and change selection, visibility and the
- * section view.
+ * change the editor text of the open buffer, start a run the user could start, and change selection, visibility, the
+ * section view, the camera, the exploded view and two view toggles (ADR-0157). Only `set_camera` moves the camera.
  * A test checks the method names.
  */
 interface McpActionPort {
@@ -113,6 +128,29 @@ interface McpActionPort {
 
     /** Changes the section view only; model, script and export are untouched (ADR-0155). */
     fun setSection(next: SectionState)
+
+    /** Why the viewer has nothing to show (the reason of the Home entry), or `null`. */
+    fun viewerUnavailableReason(): String?
+
+    fun camera(): ViewerCameraState
+
+    fun setCamera(next: ViewerCameraState)
+
+    /** Like `H`: refits to what is shown; with [resetPose] false the pose stays, zoom becomes 1 and pan 0. */
+    fun fitView(resetPose: Boolean)
+
+    fun explode(): McpExplodeStatus
+
+    /** Changes the drawn picture only, like the toolbar slider; the camera does not move (ADR-0152). */
+    fun setExplode(step: Int)
+
+    fun viewOptions(): McpViewOptions
+
+    /** `null` leaves a setting as it is. */
+    fun setViewOptions(
+        softWrap: Boolean?,
+        treePanel: Boolean?,
+    )
 
     fun showInScriptTarget(part: String): McpShowTarget
 

@@ -4,6 +4,7 @@ import dev.kstep.render.mesh.Camera
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
+import kotlin.time.Duration.Companion.seconds
 
 private const val TOLERANCE = 1e-9
 private const val CW = 800.0
@@ -173,6 +174,45 @@ class CameraInteractionTest :
             pan(start, dx = 0f, dy = 0f, width = 0.0) shouldBe start
             pan(start, dx = 0f, dy = 0f, width = -CW) shouldBe start
             pan(start, dx = 0f, dy = 0f, height = 0.0) shouldBe start
+        }
+
+        "every preset sets its pose and keeps zoom and pan".config(timeout = 60.seconds) {
+            val start = ViewerCameraState(Camera.of(10.0, 10.0), 3.0, 0.2, -0.1)
+            val expected =
+                mapOf(
+                    ViewPreset.ISO to (45.0 to Camera.ISOMETRIC.elevationDeg),
+                    ViewPreset.FRONT to (270.0 to 0.0),
+                    ViewPreset.BACK to (90.0 to 0.0),
+                    ViewPreset.RIGHT to (0.0 to 0.0),
+                    ViewPreset.LEFT to (180.0 to 0.0),
+                    ViewPreset.TOP to (270.0 to 89.0),
+                    ViewPreset.BOTTOM to (270.0 to -89.0),
+                )
+            expected.keys shouldBe ViewPreset.entries.toSet()
+            for ((p, pose) in expected) {
+                val next = CameraInteraction.preset(p, start)
+                next.camera.azimuthDeg shouldBe pose.first
+                next.camera.elevationDeg shouldBe pose.second
+                next.zoom shouldBe 3.0
+                next.panX shouldBe 0.2
+                next.panY shouldBe -0.1
+            }
+            (CameraInteraction.preset(ViewPreset.ISO, start).camera === Camera.ISOMETRIC) shouldBe true
+        }
+
+        "clamped bounds zoom and pan and keeps a valid state".config(timeout = 60.seconds) {
+            val low = CameraInteraction.clamped(ViewerCameraState(Camera.ISOMETRIC, 0.001, -3.0, 3.0))
+            low.zoom shouldBe CameraInteraction.MIN_ZOOM
+            low.panX shouldBe -CameraInteraction.MAX_PAN_FRACTION
+            low.panY shouldBe CameraInteraction.MAX_PAN_FRACTION
+            CameraInteraction.clamped(ViewerCameraState(Camera.ISOMETRIC, 500.0)).zoom shouldBe
+                CameraInteraction.MAX_ZOOM
+            CameraInteraction.clamped(ViewerCameraState.HOME) shouldBe ViewerCameraState.HOME
+        }
+
+        "an azimuth of -30 degrees is normalised to 330".config(timeout = 60.seconds) {
+            val state = ViewerCameraState(Camera.of(-30.0, 0.0), 1.0)
+            CameraInteraction.clamped(state).camera.azimuthDeg shouldBe (330.0 plusOrMinus TOLERANCE)
         }
 
         "reset zeroes an accumulated pan" {

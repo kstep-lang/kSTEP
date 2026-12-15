@@ -110,7 +110,8 @@ their own code as the user.
 == Alternatives rejected
 
 * A confirmation dialog at every change: it would make the tools useless; the switch is the decision.
-* Frame the camera on a selection or a part: an agent must not move the user's view.
+* Frame the camera on a selection or a part: an agent must not move the user's view. Changed by ADR-0157: an explicit
+  `set_camera` call, behind the permission switch, may move it; the user takes it back with `H`. No other tool does.
 * `mode` of `run` as required: the default follows what the user would do (run what they see).
 
 == Not included (MCP-4, done in ADR-0098 except the screenshot)

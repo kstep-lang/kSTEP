@@ -23,8 +23,11 @@ object CameraInteraction {
      *  host OS/input device reports for one event -- see [onScroll]'s KDoc. */
     private const val MAX_NOTCHES_PER_EVENT = 10.0
 
-    private const val MIN_ZOOM = 0.05
-    private const val MAX_ZOOM = 50.0
+    /** Smallest zoom, as a factor on the auto-fit scale. */
+    const val MIN_ZOOM = 0.05
+
+    /** Largest zoom, as a factor on the auto-fit scale. */
+    const val MAX_ZOOM = 50.0
 
     /**
      * Clamp bound for [ViewerCameraState.panX]/[panY], in the same width/height fraction unit --
@@ -35,7 +38,7 @@ object CameraInteraction {
      * derived to the last decimal -- pan is a feel-tuned interaction, not a physical quantity
      * (same spirit as [DEG_PER_PIXEL] above). See docs/adr/ADR-0017-viewer-pan-and-part-colors.adoc.
      */
-    private const val MAX_PAN_FRACTION = 0.5
+    const val MAX_PAN_FRACTION = 0.5
 
     /**
      * Applies one drag delta (screen pixels moved since the last event) to [state]'s camera:
@@ -138,6 +141,28 @@ object CameraInteraction {
         val newPanY = (state.panY + dy / (canvasHeight * state.zoom)).coerceIn(-MAX_PAN_FRACTION, MAX_PAN_FRACTION)
         return state.copy(panX = newPanX, panY = newPanY)
     }
+
+    /**
+     * [state] with zoom and pan kept inside their bounds. The pose needs nothing: [Camera.of] already normalizes it.
+     * Not for non-finite values, the caller refuses those first.
+     */
+    fun clamped(state: ViewerCameraState): ViewerCameraState =
+        state.copy(
+            camera = Camera.of(state.camera.azimuthDeg, state.camera.elevationDeg),
+            zoom = state.zoom.coerceIn(MIN_ZOOM, MAX_ZOOM),
+            panX = state.panX.coerceIn(-MAX_PAN_FRACTION, MAX_PAN_FRACTION),
+            panY = state.panY.coerceIn(-MAX_PAN_FRACTION, MAX_PAN_FRACTION),
+        )
+
+    /** [keep] with the pose of [p]; zoom and pan stay. */
+    fun preset(
+        p: ViewPreset,
+        keep: ViewerCameraState,
+    ): ViewerCameraState =
+        keep.copy(
+            // the ISOMETRIC instance itself, which the projection treats as the exact home pose
+            camera = if (p == ViewPreset.ISO) Camera.ISOMETRIC else Camera.of(p.azimuthDeg, p.elevationDeg),
+        )
 
     /** The home pose/zoom/pan -- what double-click and the `R` key reset to in
      *  [dev.kstep.viewer.ui.ShapeCanvas]. */

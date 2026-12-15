@@ -16,6 +16,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import java.nio.file.Path
 import java.time.Instant
+import kotlin.time.Duration.Companion.seconds
 
 private val file: Path = Path.of("/tmp/a.kstep.kts")
 
@@ -45,6 +46,40 @@ private fun fixture(): Pair<SnapshotHost, McpSnapshotPublisher> {
 
 class McpSnapshotPublisherTest :
     StringSpec({
+        "only a different camera moves the revision, once".config(timeout = 60.seconds) {
+            val (host, p) = fixture()
+            p.onEditorOrRun(editing(), DesktopState.Idle, false, true)
+            p.onCamera(McpCameraView.HOME)
+            host.snapshot.revision shouldBe 1
+            val zoomed = McpCameraView.HOME.copy(zoom = 2.0)
+            p.onCamera(zoomed)
+            p.onCamera(zoomed.copy())
+            host.snapshot.revision shouldBe 2
+            host.snapshot.camera shouldBe zoomed
+        }
+
+        "the exploded view and the tree panel are part of the view input".config(timeout = 60.seconds) {
+            val (host, p) = fixture()
+            p.onEditorOrRun(editing(), DesktopState.Idle, false, true)
+            val input =
+                McpViewInput.of(
+                    SelectionState(),
+                    VisibilityState(),
+                    false,
+                    false,
+                    treePanel = true,
+                    explodeStep = 4,
+                    explodeReason = null,
+                )
+            p.onView(input)
+            host.snapshot.revision shouldBe 2
+            host.snapshot.explodeStep shouldBe 4
+            host.snapshot.viewSettings.treePanel shouldBe true
+            McpSnapshotMapper
+                .of(editing(), DesktopState.Idle, false, true, input)
+                .explodeStep shouldBe 4
+        }
+
         "the first input publishes revision 1" {
             val (host, p) = fixture()
             p.onEditorOrRun(editing(), DesktopState.Idle, false, true)

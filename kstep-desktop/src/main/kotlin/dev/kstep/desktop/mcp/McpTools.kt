@@ -178,7 +178,8 @@ internal class McpToolRegistry(
                         "unsaved changes, with a revision hash. Long text is shortened. Read only.",
                 args = none,
             ) { _, snapshot, _ -> script(snapshot) },
-        ) + McpReadTools.definitions(limits) + McpActionTools.definitions() + McpFileTools.definitions()
+        ) + McpReadTools.definitions(limits) + McpActionTools.definitions() +
+            McpViewTools.definitions() + McpFileTools.definitions()
 
     private val byName = all.associateBy { it.name }
 

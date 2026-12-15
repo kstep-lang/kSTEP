@@ -7,6 +7,7 @@ import dev.kstep.desktop.edit.SearchPattern
 import dev.kstep.desktop.edit.TextSearch
 import dev.kstep.desktop.model.PartInfo
 import dev.kstep.desktop.pick.AssemblyTree
+import dev.kstep.desktop.pick.EXPLODE_PERCENT_PER_STEP
 import dev.kstep.desktop.pick.GroupInspection
 import dev.kstep.desktop.pick.MultiInspection
 import dev.kstep.desktop.pick.SelectionMachine
@@ -146,7 +147,8 @@ internal object McpReadTools {
                     "Reads how the preview is set: how many parts are hidden or transparent, the opacity of " +
                         "transparent parts, and the settings soft wrap and run unsaved. Isolate is not a state of " +
                         "its own: it makes the other parts transparent. section is the section view (display only, " +
-                        "percent of the box of the whole model). Read only.",
+                        "percent of the box of the whole model). camera (updated once it has rested for " +
+                        "150 ms), explode and the setting treePanel are reported too. Read only.",
                 args = McpArgSpec(),
             ) { _, s, _ -> view(s) },
             McpToolDef(
@@ -505,12 +507,22 @@ internal object McpReadTools {
             put("transparentCount", transparent)
             put("opacityPercent", s.visibility.alphaStep * OPACITY_STEP_PERCENT)
             put("section", s.section.json())
+            put("camera", s.camera.json())
+            put(
+                "explode",
+                buildJsonObject {
+                    put("percent", s.explodeStep * EXPLODE_PERCENT_PER_STEP)
+                    put("available", scene != null && s.explodeReason == null)
+                    put("reason", s.explodeReason?.let { JsonPrimitive(it) } ?: JsonNull)
+                },
+            )
             put("previewOrigin", originName(s.previewOrigin))
             put(
                 "settings",
                 buildJsonObject {
                     put("softWrap", s.viewSettings.softWrap)
                     put("previewUnsaved", s.viewSettings.previewUnsaved)
+                    put("treePanel", s.viewSettings.treePanel)
                 },
             )
         }

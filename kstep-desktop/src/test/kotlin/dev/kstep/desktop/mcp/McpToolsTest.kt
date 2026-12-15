@@ -31,10 +31,10 @@ private const val SCRIPT = "kstep_desktop_get_script"
 
 class McpToolsTest :
     StringSpec({
-        "every tool has a prefixed unique name, a description and an object schema; exactly twenty" {
+        "every tool has a prefixed unique name, a description and an object schema; exactly twenty-three" {
             val tools = registry(FakeHost()).all
-            tools.size shouldBe 20
-            tools.map { it.name }.toSet().size shouldBe 20
+            tools.size shouldBe 23
+            tools.map { it.name }.toSet().size shouldBe 23
             tools.map { it.name } shouldContainExactly
                 listOf(
                     "kstep_desktop_get_status",
@@ -52,6 +52,9 @@ class McpToolsTest :
                     "kstep_desktop_set_visibility",
                     "kstep_desktop_set_section",
                     "kstep_desktop_show_in_script",
+                    "kstep_desktop_set_camera",
+                    "kstep_desktop_set_explode",
+                    "kstep_desktop_set_view_options",
                     "kstep_desktop_save",
                     "kstep_desktop_list_recent",
                     "kstep_desktop_open_recent",

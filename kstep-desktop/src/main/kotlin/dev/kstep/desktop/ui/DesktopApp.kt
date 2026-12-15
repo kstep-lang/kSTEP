@@ -113,7 +113,9 @@ import dev.kstep.desktop.mcp.DesktopMcpServerManager
 import dev.kstep.desktop.mcp.McpActionHost
 import dev.kstep.desktop.mcp.McpActionScene
 import dev.kstep.desktop.mcp.McpActivityTracker
+import dev.kstep.desktop.mcp.McpCameraView
 import dev.kstep.desktop.mcp.McpDisplayText
+import dev.kstep.desktop.mcp.McpExplodeStatus
 import dev.kstep.desktop.mcp.McpRunMode
 import dev.kstep.desktop.mcp.McpRunOutcome
 import dev.kstep.desktop.mcp.McpSectionStatus
@@ -121,6 +123,7 @@ import dev.kstep.desktop.mcp.McpSectionView
 import dev.kstep.desktop.mcp.McpServerStatus
 import dev.kstep.desktop.mcp.McpSnapshotPublisher
 import dev.kstep.desktop.mcp.McpViewInput
+import dev.kstep.desktop.mcp.McpViewOptions
 import dev.kstep.desktop.mcp.SnapshotHost
 import dev.kstep.desktop.menu.AboutInfo
 import dev.kstep.desktop.menu.AiAction
@@ -232,10 +235,12 @@ import dev.kstep.viewer.ui.OcctInstallHint
 import dev.kstep.viewer.ui.ShapeCanvas
 import dev.kstep.viewer.ui.UnavailableNotice
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -246,6 +251,7 @@ import java.awt.FileDialog
 import java.awt.Frame
 import java.nio.file.Path
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.milliseconds
 
 internal val DIM = Color(0xFF8A8A8A)
 internal val WARN = Color(0xFFF9A825)
@@ -261,6 +267,9 @@ private const val MIN_PANE_DP = 240
 private const val TREE_DIVIDER_DP = 1
 private const val DIMMED_PICTURE_ALPHA = 0.6f
 private const val EDITOR_DIVIDER_DP = 7 // the 1 dp line and the 6 dp drag handle between editor and viewer
+
+/** How long the camera has to rest before MCP sees it (ADR-0157). */
+private val MCP_CAMERA_DEBOUNCE = 150.milliseconds
 
 /**
  * The whole window content: toolbar, script editor | canvas with badge and progress line, error bar (ADR-0051,
@@ -437,7 +446,8 @@ fun FrameWindowScope.DesktopApp(
     val parts: PartTable? = display?.parts
     // Exploded view (ADR-0152): a view setting only. What is drawn, picked and fitted is a derived copy; `parts`,
     // the inspector, the tree, MCP and export keep the original model. The step is per open file.
-    var explodeStep by rememberExplodeStep(openCount)
+    val explodeHolder = rememberExplodeStep(openCount)
+    var explodeStep by explodeHolder
     val explodeVectors = remember(parts) { parts?.let(::explodeVectors) }
     val explodeReason = explodeDisabledReason(parts, explodeVectors)
     // computed during composition: the reset below would be one frame late
@@ -445,6 +455,8 @@ fun FrameWindowScope.DesktopApp(
     LaunchedEffect(display?.mesh, explodeReason) {
         if (display?.mesh != null && explodeReason != null) explodeStep = 0
     }
+    // what MCP reads of the exploded view (ADR-0157); the setting only, never the derived scene
+    val mcpExplode = McpExplodeStatus(effectiveStep, explodeReason, display?.mesh != null)
     // Visibility (ADR-0055): lives here, per session. A re-run of the same file keeps it (vanished parts are dropped),
     // another file starts clean. Derived arrays are built once per change, never per frame or per hover.
     val visibilityHolder = remember { mutableStateOf(VisibilityState()) }
@@ -1238,6 +1250,12 @@ fun FrameWindowScope.DesktopApp(
         // fits what is shown: at step 0 that is the model itself
         fitReference = shownMesh?.mesh.takeIf { sectionCentre == null } ?: sectionCentre
     }
+    // MCP fit (ADR-0157): refit like Home, but keep the pose
+    val fitKeepingPose: () -> Unit = {
+        val pose = camera.value.camera
+        home()
+        camera.value = camera.value.copy(camera = pose)
+    }
 
     val menuOs = remember { MenuOs.current() }
     val menuContext =
@@ -1295,6 +1313,16 @@ fun FrameWindowScope.DesktopApp(
             McpSectionStatus(effectiveSection, sectionFrame, sectionRun.computing, sectionUncapped),
         )
     val sectionHolderNow = rememberUpdatedState(sectionHolder)
+    val mcpExplodeNow = rememberUpdatedState(mcpExplode)
+    val explodeHolderNow = rememberUpdatedState(explodeHolder)
+    // The camera changes on every drag frame: published only once it rests, so the revision does not flutter.
+    LaunchedEffect(mcpPublisher) {
+        @OptIn(FlowPreview::class)
+        snapshotFlow { camera.value }
+            .debounce(MCP_CAMERA_DEBOUNCE)
+            .distinctUntilChanged()
+            .collect { mcpPublisher.onCamera(McpCameraView.of(it)) }
+    }
     LaunchedEffect(mcpPublisher) {
         snapshotFlow {
             McpViewInput.of(
@@ -1303,6 +1331,9 @@ fun FrameWindowScope.DesktopApp(
                 softWrapNow.value,
                 previewUnsavedNow.value,
                 McpSectionView.of(sectionStatusNow.value),
+                treeVisible,
+                mcpExplodeNow.value.step,
+                mcpExplodeNow.value.disabledReason,
             )
         }.distinctUntilChanged().collect { mcpPublisher.onView(it) }
     }
@@ -1313,6 +1344,10 @@ fun FrameWindowScope.DesktopApp(
     val treeNowState = rememberUpdatedState(tree)
     val sceneNowState = rememberUpdatedState(visibilityScene)
     val displayNowState = rememberUpdatedState(display)
+    val homeNow = rememberUpdatedState(home)
+    val fitKeepingPoseNow = rememberUpdatedState(fitKeepingPose)
+    val treeAvailableNow = rememberUpdatedState(treeAvailable)
+    val saveLayoutNow = rememberUpdatedState(saveLayout)
     DisposableEffect(mcpActions, session, controller) {
         mcpActions.port =
             DesktopMcpActionPort(
@@ -1351,6 +1386,29 @@ fun FrameWindowScope.DesktopApp(
                 visibilitySet = { visibilityHolder.value = it },
                 sectionGet = { sectionStatusNow.value },
                 sectionSet = { sectionHolderNow.value.value = it },
+                cameraGet = { camera.value },
+                cameraSet = { camera.value = it },
+                fit = { resetPose -> if (resetPose) homeNow.value() else fitKeepingPoseNow.value() },
+                explodeGet = {
+                    val shown = mcpExplodeNow.value
+                    // the step from the holder: a change not composed yet counts already
+                    val usable = shown.modelShown && shown.disabledReason == null
+                    McpExplodeStatus(
+                        if (usable) explodeHolderNow.value.value else 0,
+                        shown.disabledReason,
+                        shown.modelShown,
+                    )
+                },
+                explodeSet = { explodeHolderNow.value.value = it },
+                viewOptionsGet = { McpViewOptions(softWrap, treeVisible, treeAvailableNow.value) },
+                viewOptionsSet = { wrap, panel ->
+                    if (panel != null) treeVisible = panel
+                    if (wrap != null) {
+                        // the same path as View > Soft Wrap, so it is stored (ADR-0157)
+                        softWrap = wrap
+                        saveLayoutNow.value()
+                    }
+                },
                 sceneNow = {
                     val p = partsNowState.value
                     val vs = sceneNowState.value

@@ -17,6 +17,7 @@ class McpSnapshotPublisher(
     private var knowledgeOpen = false
     private var editorIsScript = false
     private var view = McpViewInput.EMPTY
+    private var camera = McpCameraView.HOME
     private var hasEditorInput = false
 
     private var sceneModel: DesktopModel? = null
@@ -53,12 +54,18 @@ class McpSnapshotPublisher(
         if (hasEditorInput) publish()
     }
 
+    fun onCamera(next: McpCameraView) {
+        if (next == camera) return
+        camera = next
+        if (hasEditorInput) publish()
+    }
+
     private fun publish() {
         val e = editor ?: return
         val s = state ?: return
         revision++
         host.publish(
-            McpSnapshotMapper.of(e, s, knowledgeOpen, editorIsScript, view, revision, sceneFor(s)),
+            McpSnapshotMapper.of(e, s, knowledgeOpen, editorIsScript, view, revision, sceneFor(s), camera),
         )
     }
 

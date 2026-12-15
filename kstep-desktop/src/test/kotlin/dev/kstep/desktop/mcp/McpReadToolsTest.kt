@@ -17,10 +17,12 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.time.Duration.Companion.seconds
 
 private const val V = McpProtocol.STRUCTURED_VERSION
 private const val OLD = "2025-03-26"
@@ -400,6 +402,32 @@ class McpReadToolsTest :
         }
 
         // ---- get_view ----
+        "get_view reports camera, explode and the tree panel".config(timeout = 60.seconds) {
+            val s =
+                call(
+                    snap(scene = scene3(), settings = McpViewSettings(treePanel = true)),
+                    VIEW,
+                ).sc()
+            val camera = s.getValue("camera").jsonObject
+            camera.str("view") shouldBe "iso"
+            camera.getValue("zoom").jsonPrimitive.double shouldBe 1.0
+            val explode = s.getValue("explode").jsonObject
+            explode.num("percent") shouldBe 0
+            explode.getValue("available").jsonPrimitive.boolean shouldBe true
+            explode.getValue("reason") shouldBe JsonNull
+            s
+                .getValue("settings")
+                .jsonObject
+                .getValue("treePanel")
+                .jsonPrimitive.boolean shouldBe true
+            call(snap(), VIEW)
+                .sc()
+                .getValue("explode")
+                .jsonObject
+                .getValue("available")
+                .jsonPrimitive.boolean shouldBe false
+        }
+
         "get_view counts hidden and transparent parts and reads settings" {
             val scene = scene3()
             val keys = VisibilityScene.of(scene.parts, null).partKey

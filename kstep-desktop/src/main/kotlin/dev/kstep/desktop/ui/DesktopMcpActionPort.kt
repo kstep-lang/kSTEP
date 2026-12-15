@@ -10,11 +10,13 @@ import dev.kstep.desktop.mcp.EditorKind
 import dev.kstep.desktop.mcp.McpActionPort
 import dev.kstep.desktop.mcp.McpActionScene
 import dev.kstep.desktop.mcp.McpEditorCapture
+import dev.kstep.desktop.mcp.McpExplodeStatus
 import dev.kstep.desktop.mcp.McpRunGate
 import dev.kstep.desktop.mcp.McpRunMode
 import dev.kstep.desktop.mcp.McpRunOutcome
 import dev.kstep.desktop.mcp.McpSectionStatus
 import dev.kstep.desktop.mcp.McpShowTarget
+import dev.kstep.desktop.mcp.McpViewOptions
 import dev.kstep.desktop.menu.MenuContext
 import dev.kstep.desktop.menu.ViewAction
 import dev.kstep.desktop.menu.stateOf
@@ -23,6 +25,7 @@ import dev.kstep.desktop.pick.SectionState
 import dev.kstep.desktop.pick.SelectionState
 import dev.kstep.desktop.pick.ShowInScriptInput
 import dev.kstep.desktop.pick.VisibilityState
+import dev.kstep.viewer.camera.ViewerCameraState
 
 /**
  * What the window gives the MCP action tools (ADR-0097). All methods except [awaitRun] run on the UI thread. It reads
@@ -52,6 +55,13 @@ internal class DesktopMcpActionPort(
         McpSectionStatus(SectionState.OFF, null, false, emptyList())
     },
     private val sectionSet: (SectionState) -> Unit = {},
+    private val cameraGet: () -> ViewerCameraState = { ViewerCameraState.HOME },
+    private val cameraSet: (ViewerCameraState) -> Unit = {},
+    private val fit: (resetPose: Boolean) -> Unit = {},
+    private val explodeGet: () -> McpExplodeStatus = { McpExplodeStatus(0, null, false) },
+    private val explodeSet: (step: Int) -> Unit = {},
+    private val viewOptionsGet: () -> McpViewOptions = { McpViewOptions(false, false, false) },
+    private val viewOptionsSet: (softWrap: Boolean?, treePanel: Boolean?) -> Unit = { _, _ -> },
 ) : McpActionPort {
     private fun isScript(): Boolean = menuContext().editorIsScript && !knowledgeOpen()
 
@@ -121,6 +131,25 @@ internal class DesktopMcpActionPort(
     override fun section(): McpSectionStatus = sectionGet()
 
     override fun setSection(next: SectionState) = sectionSet(next)
+
+    override fun viewerUnavailableReason(): String? = stateOf(ViewAction.HOME, menuContext()).reason
+
+    override fun camera(): ViewerCameraState = cameraGet()
+
+    override fun setCamera(next: ViewerCameraState) = cameraSet(next)
+
+    override fun fitView(resetPose: Boolean) = fit(resetPose)
+
+    override fun explode(): McpExplodeStatus = explodeGet()
+
+    override fun setExplode(step: Int) = explodeSet(step)
+
+    override fun viewOptions(): McpViewOptions = viewOptionsGet()
+
+    override fun setViewOptions(
+        softWrap: Boolean?,
+        treePanel: Boolean?,
+    ) = viewOptionsSet(softWrap, treePanel)
 
     override fun showInScriptTarget(part: String): McpShowTarget {
         val view = session.view.value

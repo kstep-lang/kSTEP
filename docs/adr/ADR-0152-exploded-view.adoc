@@ -37,7 +37,7 @@ part, in world coordinates.
   parts" (also the usual case for imported STEP geometry, which arrives as one part), "All parts share one centre".
 . *D8: lifetime and hint.* The step is kept over re-runs of the same file and is 0 for another file, or when the new
   model cannot be exploded. Above 0 % the status bar says "Exploded view N %"; this segment is never dropped.
-. *D9: no key, no menu entry, no MCP control.*
+. *D9: no key, no menu entry, no MCP control.* (MCP control added by ADR-0157.)
 
 == Consequences
 

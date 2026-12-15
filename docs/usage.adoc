@@ -1347,7 +1347,7 @@ claude mcp add --transport http kstep-desktop http://127.0.0.1:7391/mcp --header
 
 If the port is busy the server takes the next free one (up to nine further) and the dialog says so; "Use ... from now on" stores
 that port. "Regenerate Token..." replaces the token at once; agents that use the old one lose access. While the server runs, the
-status bar at the bottom right shows an "MCP" indicator: a dot that pulses while an agent call runs, flashes when one ends and turns red when the last call failed (a denied or unanswered confirmation is not a failure); its tooltip lists the last five calls, a click opens this dialog. There are twenty tools: eight only read (the next list), seven change the app and five work with files (both described below):
+status bar at the bottom right shows an "MCP" indicator: a dot that pulses while an agent call runs, flashes when one ends and turns red when the last call failed (a denied or unanswered confirmation is not a failure); its tooltip lists the last five calls, a click opens this dialog. There are twenty-three tools: eight only read (the next list), ten change the app and five work with files (both described below):
 
 * `kstep_desktop_get_status`: file, unsaved changes, state of the preview, size of the model.
 * `kstep_desktop_get_script`: the editor text including unsaved changes, with a revision hash; more than 1 MiB is cut and marked.
@@ -1355,7 +1355,8 @@ status bar at the bottom right shows an "MCP" indicator: a dot that pulses while
 * `kstep_desktop_get_parts`: the parts of the shown model (name, size, position, colour, script line, hidden, transparent, selected).
 * `kstep_desktop_get_assembly_tree`: the assembly hierarchy as a nested tree.
 * `kstep_desktop_get_selection`: the selected part, parts or group.
-* `kstep_desktop_get_view`: hidden and transparent counts, opacity, section view, soft wrap, preview unsaved.
+* `kstep_desktop_get_view`: hidden and transparent counts, opacity, section view, camera, exploded view, soft wrap, preview
+  unsaved, tree panel. The camera is updated once it has rested for 150 ms; the answer of `set_camera` is current at once.
 * `kstep_desktop_find_in_script`: finds text in the editor with the same safe search as the find bar.
 
 Every answer has `snapshotRevision`, a number that changes when what the window shows changes (a pointer move does not count; it
@@ -1367,8 +1368,8 @@ use them, so treat it like a password.
 
 Under the server switch, "Allow agents to make changes" is off by default. You can turn it on only while the server runs, and you can
 always turn it off. It is checked at every call, so switching it off acts at once and also stops a call that is already waiting. While it is on,
-the indicator reads "MCP edit". The seven tools below do nothing without it (`ACTIONS_DISABLED`). None of them can save or export a file,
-open a file or use the clipboard, and none moves the camera.
+the indicator reads "MCP edit". The ten tools below do nothing without it (`ACTIONS_DISABLED`). None of them can save or export a file,
+open a file or use the clipboard, and only `kstep_desktop_set_camera` moves the camera.
 
 [cols="2,5"]
 |===
@@ -1398,6 +1399,19 @@ waits and answers `finished`, `failed` or `timeout`. At most one run per second.
 
 |`kstep_desktop_show_in_script`
 |Selects, in the editor, the place where a part is made (needs a script that was run unchanged). The editor does not take the focus.
+
+|`kstep_desktop_set_camera`
+|`view` `home` (like `H`), `fit` (refit, keep the pose), `iso`, `front`, `back`, `left`, `right`, `top` or `bottom`;
+`azimuthDeg`, `elevationDeg`, `zoom`, `panX`, `panY`; relative `rotateAzimuthDeg`, `rotateElevationDeg`, `zoomFactor`.
+Z is up, `front` looks from -Y, `top` and `bottom` are 89 degrees. The fit scale is that of the isometric view, so in
+another view parts may reach past the window. Needs geometry (`NOT_AVAILABLE`). Display only.
+
+|`kstep_desktop_set_explode`
+|`percent` 0 to 100 in steps of 5: the exploded view. The camera does not move (use `view` `fit` afterwards).
+
+|`kstep_desktop_set_view_options`
+|`softWrap` and `treePanel`, each `on` or `off`. Soft wrap is stored like the menu entry; the tree panel needs an
+assembly tree.
 |===
 
 A typical round: `get_script` (note `revision`), `replace_in_script` with that `expectedRevision`, `run` with `waitMs` 5000, then `get_errors`.

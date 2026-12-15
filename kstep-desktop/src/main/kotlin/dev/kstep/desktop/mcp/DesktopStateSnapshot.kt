@@ -39,6 +39,10 @@ class DesktopStateSnapshot(
     val visibility: VisibilityState = VisibilityState(),
     val viewSettings: McpViewSettings = McpViewSettings(),
     val section: McpSectionView = McpSectionView.EMPTY,
+    val explodeStep: Int = 0,
+    val explodeReason: String? = null,
+    /** Published with a short delay while the camera moves (ADR-0157). */
+    val camera: McpCameraView = McpCameraView.HOME,
 ) {
     override fun toString(): String = "DesktopStateSnapshot(kind=$editorKind, run=$run, dirty=$dirty)"
 

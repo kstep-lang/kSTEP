@@ -9,6 +9,7 @@ minor versions may contain breaking changes.
 
 === Added
 
+* kSTEP Desktop MCP: new tools `kstep_desktop_set_camera` (preset views, rotate, pan, zoom, fit, home), `kstep_desktop_set_explode` and `kstep_desktop_set_view_options` (soft wrap, assembly tree panel). `get_view` reports the camera, the exploded view and the tree panel (ADR-0157). New `ViewPreset` and `CameraInteraction.preset` and `clamped` in `kstep-viewer`.
 * kSTEP Desktop: a section (planes across x, y or z, or a box over at most two axes) can be saved as an AP242 saved view with clipping planes (*File > Export Section View (STEP AP242)…*, MCP tool `kstep_desktop_export_section_view`, ADR-0156). Not covered: contour cuts, boxes over all three axes, hidden parts, explode and transparency. The files were not checked with foreign CAD or OpenCascade readers.
 * `kstep-shape`: `Ap242SavedViews` appends and reads saved views with clipping planes. Imported views are not applied in the desktop.
 * kSTEP Desktop: section view (ADR-0155). Cut across x, y or z, or with a section box, from the toolbar or the View menu. For display only: script and export are unchanged. Caps are darkened, hatched and outlined. Open or non-manifold meshes get no cap; the status bar says so.
@@ -24,6 +25,7 @@ minor versions may contain breaking changes.
 
 * Windows start scripts: `kstep-desktop.bat` (built from source) starts now, and `kstep-cli.bat` also starts from a deeply nested folder. Their class path line could be too long for cmd.exe.
 * kSTEP Desktop on Windows, once after the update: crash drafts written by an earlier build have inherited rights, so they are deleted instead of offered for recovery, and the existing MCP token is replaced by a new one the next time the server is switched on; MCP clients need the new token.
+* kSTEP Desktop MCP: agents can now move the camera, only with `kstep_desktop_set_camera` and only with "Allow agents to make changes".
 * kSTEP Desktop: highlight and visibility work on the part table of the drawn mesh.
 * The macOS dmg needs a newer macOS than before: the minimum is that of the bundled libraries (macOS 15 for builds on the `macos-15` release runner). It is about 40 MB larger.
 * kSTEP Desktop: if bundled libraries cannot be loaded, the window names the cause and asks to reinstall from the dmg.

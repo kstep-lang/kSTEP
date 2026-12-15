@@ -24,11 +24,11 @@ import kotlinx.serialization.json.put
 /**
  * The tools of ADR-0097 and ADR-0155 that change the application. Every one of them is behind the permission, is rate limited
  * and works on the text revision the agent has read. They never write a file, never leave the app and never move the
- * camera. They can, however, make the app run a script the agent wrote: that script runs as the user (ADR-0097 D12),
+ * camera (only `set_camera` in [McpViewTools] does, ADR-0157). They can, however, make the app run a script the agent wrote: that script runs as the user (ADR-0097 D12),
  * therefore a run, and an edit that would start one on its own, is refused unless the user flow sandbox is active. All checks come first, the change comes last, so a failing call changes nothing.
  */
 internal object McpActionTools {
-    private const val PREFIX = "[Changes the app; requires 'Allow agents to make changes'.] "
+    internal const val PREFIX = "[Changes the app; requires 'Allow agents to make changes'.] "
     private const val MAX_TEXT_CHARS = 1_048_576
     private const val MAX_OLD_TEXT = 65_536
     private const val MAX_NAMES = 100
@@ -250,11 +250,11 @@ internal object McpActionTools {
 
     // ---- shared -------------------------------------------------------------------------------------------------
 
-    private fun portOf(ctx: McpActionContext): McpActionPort =
+    internal fun portOf(ctx: McpActionContext): McpActionPort =
         ctx.host.port ?: throw McpToolException(McpToolCodes.UI_BUSY)
 
     /** The permission is judged again inside every block that changes something, so a switch-off wins at once. */
-    private fun recheck(ctx: McpActionContext) {
+    internal fun recheck(ctx: McpActionContext) {
         if (!ctx.allowActions()) throw McpToolException(McpToolCodes.ACTIONS_DISABLED)
     }
 
@@ -476,7 +476,7 @@ internal object McpActionTools {
             },
         )
 
-    private fun noModel(names: List<String>): McpToolException =
+    internal fun noModel(names: List<String>): McpToolException =
         McpToolException(
             McpToolCodes.NOT_FOUND,
             "no model is shown",

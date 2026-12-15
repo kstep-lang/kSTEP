@@ -5,10 +5,12 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldStartWith
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.concurrent.Executors
+import kotlin.time.Duration.Companion.seconds
 
 private const val V = "MCP-Protocol-Version: 2025-06-18"
 
@@ -26,7 +28,7 @@ class McpActionToolsHttpTest :
             extra = listOf(V),
         )
 
-        "tools/list shows the seven action tools with a prefix text, and the read tools without it" {
+        "tools/list shows the ten action tools with a prefix text, and the read tools without it" {
             withDir { dir ->
                 val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "http-ui").apply { isDaemon = true } }
                 val host = FakeHost(snap())
@@ -53,7 +55,7 @@ class McpActionToolsHttpTest :
                             .getValue("tools")
                             .jsonArray
                             .map { it.jsonObject }
-                    tools.size shouldBe 20
+                    tools.size shouldBe 23
                     for (t in tools) {
                         val name = t.getValue("name").jsonPrimitive.content
                         val schema = t.getValue("inputSchema").jsonObject
@@ -70,6 +72,9 @@ class McpActionToolsHttpTest :
                                     "kstep_desktop_set_visibility",
                                     "kstep_desktop_set_section",
                                     "kstep_desktop_show_in_script",
+                                    "kstep_desktop_set_camera",
+                                    "kstep_desktop_set_explode",
+                                    "kstep_desktop_set_view_options",
                                     "kstep_desktop_save",
                                     "kstep_desktop_list_recent",
                                     "kstep_desktop_open_recent",
@@ -96,6 +101,69 @@ class McpActionToolsHttpTest :
                             description.contains("Changes the app") shouldBe false
                         }
                     }
+                } finally {
+                    manager.shutdown()
+                    executor.shutdownNow()
+                }
+            }
+        }
+
+        "set_camera over HTTP: the schema has the bounds, the call moves the camera".config(timeout = 60.seconds) {
+            withDir { dir ->
+                val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "http-ui").apply { isDaemon = true } }
+                val fake = FakePort()
+                val actions =
+                    McpActionHost(
+                        McpUiBridge(executor.asCoroutineDispatcher(), { Thread.currentThread().name == "http-ui" }),
+                    )
+                actions.port = fake
+                val manager =
+                    DesktopMcpServerManager(
+                        McpPreferencesStore(dir),
+                        McpTokenStore(dir),
+                        FakeHost(snap()),
+                        McpActivityTracker(),
+                        actions,
+                    )
+                try {
+                    manager.startFromSettings()
+                    manager.setEnabled(true)
+                    manager.awaitIdle()
+                    manager.setAllowActions(true) shouldBe ActionsChange.CHANGED
+                    val running = manager.status.value as McpServerStatus.Running
+                    val token = manager.copyToken()!!
+                    val list = Raw.mcp(running.port, rpc("tools/list"), token, extra = listOf(V)).json()
+                    val zoom =
+                        list
+                            .getValue("result")
+                            .jsonObject
+                            .getValue("tools")
+                            .jsonArray
+                            .map { it.jsonObject }
+                            .single { it.getValue("name").jsonPrimitive.content == "kstep_desktop_set_camera" }
+                            .getValue("inputSchema")
+                            .jsonObject
+                            .getValue("properties")
+                            .jsonObject
+                            .getValue("zoom")
+                            .jsonObject
+                    zoom.getValue("minimum").jsonPrimitive.double shouldBe 0.05
+                    zoom.getValue("maximum").jsonPrimitive.double shouldBe 50.0
+                    val answer =
+                        call(running.port, token, "kstep_desktop_set_camera", """{"view":"front","zoom":2}""")
+                            .json()
+                            .getValue("result")
+                            .jsonObject
+                    answer.getValue("isError").jsonPrimitive.boolean shouldBe false
+                    val camera =
+                        answer
+                            .getValue("structuredContent")
+                            .jsonObject
+                            .getValue("camera")
+                            .jsonObject
+                    camera.getValue("view").jsonPrimitive.content shouldBe "front"
+                    camera.getValue("zoom").jsonPrimitive.double shouldBe 2.0
+                    fake.cameraState.camera.azimuthDeg shouldBe 270.0
                 } finally {
                     manager.shutdown()
                     executor.shutdownNow()

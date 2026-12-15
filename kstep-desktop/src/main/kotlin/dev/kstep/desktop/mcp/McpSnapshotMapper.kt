@@ -17,6 +17,7 @@ object McpSnapshotMapper {
         view: McpViewInput = McpViewInput.EMPTY,
         revision: Long = 0L,
         scene: McpScene? = null,
+        camera: McpCameraView = McpCameraView.HOME,
     ): DesktopStateSnapshot {
         val editing = editor.state as? EditorState.Editing
         val kind =
@@ -48,6 +49,9 @@ object McpSnapshotMapper {
             visibility = view.visibility,
             viewSettings = view.settings,
             section = view.section,
+            explodeStep = view.explodeStep,
+            explodeReason = view.explodeReason,
+            camera = camera,
         )
     }
 

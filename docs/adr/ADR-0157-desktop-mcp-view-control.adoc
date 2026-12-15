@@ -1,0 +1,112 @@
+= ADR-0157: View control for agents in kSTEP Desktop (MCP)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Related: ADR-0097 (action tools), ADR-0098 (file actions), ADR-0152 (exploded view),
+ADR-0155 (section view). Replaces, in ADR-0097, the rejected alternative "Frame the camera on a selection or a part".
+
+== Context
+
+An agent could change the selection, the visibility and the section view, but it could not turn the model, pull an
+assembly apart or show the tree. The user could, with the mouse, the toolbar and the View menu.
+
+== Inventory
+
+Every user action of the window and how an agent reaches it.
+
+[cols="2,4,2,5"]
+|===
+|Place |Entry |MCP before |Decision
+
+|File |New… |none |excluded: needs a path or a file dialog (ADR-0098 has no paths)
+|File |Open…, Open Folder… |none |excluded: path or file dialog
+|File |Open Recent |`list_recent`, `open_recent` |unchanged
+|File |Clear Recent |none |user only: deletes user data
+|File |Close Workspace |none |open, possible later (port method names must not contain "close")
+|File |Save |`save` |unchanged
+|File |Save As… |none |excluded: path
+|File |Export…, Export Section View |`export`, `export_section_view` |unchanged
+|File, application menu |Quit |none |user only: leaves the app, unsaved changes
+|Edit |Undo, Redo |none |excluded: acts on the history of the user; the agent has `set_script` with a revision, the user the Undo link
+|Edit |Cut, Copy, Paste |none |excluded: clipboard (ADR-0097)
+|Edit |Select All |none |excluded: of no use to an agent
+|Edit |Find…, Replace… and the find bar |`find_in_script`, `replace_in_script` |unchanged
+|Edit |Go to Line… |partly, `show_in_script` |open
+|View |Run Script, Run Unsaved |`run` |unchanged
+|View |Home (`H`) |none |new: `set_camera` with `view` `home`
+|View |Previous Block, Next Block, the arrows of the block header |none |open: caret navigation, little use
+|View |Toggle Transparent, Toggle Hidden, Isolate, Show All |`set_visibility` |unchanged
+|View |Section Off, Cut X, Y, Z, Section Box, Section Contour, Flip |`set_section` (flip through `keep`) |unchanged
+|View |Soft Wrap |read only (`get_view`) |new: `set_view_options` `softWrap`
+|View |Preview Unsaved Changes |read only |user only: every agent edit would then start a run by itself (ADR-0097 D12), and the setting is stored
+|View |Banner Actions |none |excluded: moves the keyboard focus, which an agent must not do
+|AI |AI Provider Settings… and its dialogs |none |user only: credentials, consent, external service
+|AI |AI Panel and its buttons |none |excluded: opening takes the focus and it calls an external AI service
+|AI |Clear Prompt History |none |user only: deletes user data
+|Tools |Convert… and its dialog |none |excluded: writes files to paths the user picks in the dialog
+|Tools |Open Feature History…, Rebuild, Close |none |open: reads a file
+|Tools |MCP Server… |none |user only: server, permission switches, token
+|Help |Documentation… |none |excluded: opens the browser
+|Help |Keyboard Shortcuts, About (links, copy version, licences) |`get_status` (version) |excluded: browser, clipboard, no use
+|Toolbar |Open, Export, Home |see File and View |Home is new
+|Toolbar |Tree |none |new: `set_view_options` `treePanel`
+|Toolbar |AI |none |excluded, see AI
+|Toolbar |Show All, Isolate, Hide, opacity |`set_visibility` |unchanged
+|Toolbar |Explode slider |none |new: `set_explode`, read with `get_view`
+|Toolbar |Section control (mode, position, box size, flip, contour axis, contour editor) |`set_section` |unchanged
+|Viewer |drag, Shift-drag, scroll, double-click |none |new: `set_camera` (rotate, pan, zoom, home)
+|Viewer |click pick |`select` |unchanged
+|Context menu, inspection panel |Show in Script, Hide, Isolate, Show All |`show_in_script`, `set_visibility` |unchanged
+|Context menu |Copy Name |`get_parts` |excluded: clipboard
+|Context menu |Select Children |none |open: group names in `select` (known from ADR-0097)
+|Inspection panel |Find |`find_in_script` |unchanged
+|Tree |selection, expand and collapse, visibility |`select`, `set_visibility` |expand and collapse: of no use
+|Error bar |expand, collapse, jump to the line, Copy |`get_errors` |excluded: copy is the clipboard, the rest is of no use
+|Editor banner |Restore, Discard, Open, OK, Reload, Keep mine |none |user only: decides which text survives
+|Workspace sidebar |open a note |none |excluded: path
+|Dialogs |MCP Allow and Deny, unsaved changes, draft offer, "Edited by agent: Undo", export and convert dialogs |none |user only: they are the user's decision
+|===
+
+That gives 23 tools: eight read, ten change the app, five work with files. `kstep_desktop_screenshot` stays reserved and
+unlisted.
+
+== Decision
+
+. *D1: the camera is behind "Allow agents to make changes".* `set_camera` is an acting tool like the others: rate limit,
+  permission judged again inside the UI block, checks first and the change last. It does not take the focus. It is
+  refused with `NOT_AVAILABLE` and the reason of the Home entry when there is nothing to show. It is the only tool that
+  moves the camera; the user takes it back with `H`.
+. *D2: reading the camera without a fluttering revision.* The camera changes on every drag frame. It is published to
+  `get_view` once it has rested for 150 ms, and only when it differs. The answer of `set_camera` is always current.
+. *D3: presets.* Z is up, the azimuth says where the camera stands: `front` looks from -Y, `back` from +Y, `right` from
+  +X, `left` from -X, `iso` is the home pose. `top` and `bottom` are 89 degrees, because `Camera` never reaches the
+  poles. A preset keeps zoom and pan. Absolute values are applied after the preset, relative ones after those, then
+  zoom and pan are bounded; `clamped` says when a bound applied. `home` is what `H` does; `fit` refits and keeps the
+  pose. As with `H`, the fit scale is the one of the isometric pose, so in another pose parts may reach past the window.
+. *D4: exploded view.* `set_explode` sets the value of the slider (0 to 100 % in 5 % steps). It stays a view setting
+  (ADR-0152): the camera does not move and the read tools keep the original model. A model that cannot be exploded
+  accepts only 0, otherwise `NOT_AVAILABLE` with the reason of the slider.
+. *D5: two toggles.* `set_view_options` takes `softWrap` and `treePanel` as `on` or `off`, so that "left out" is never
+  confused with "off". Soft wrap takes the same path as the menu entry and is therefore stored in the layout file. The
+  tree panel needs an assembly tree.
+. *D6: exclusions* as in the inventory: paths, the clipboard, leaving the app, credentials and external services, focus
+  changes, deleting user data and every decision dialog stay with the user.
+
+== Consequences
+
+`get_view` reports `camera` (with the preset name or `null`), `explode` (percent, available, reason) and the setting
+`treePanel`. Opening a file resets camera and exploded view, so a `set_camera` or `set_explode` sent right after
+`open_recent` can be overwritten by that reset.
+
+== Open points
+
+* Go to Line, or selecting in the editor by line number.
+* Previous and Next Block; group names in `select` (Select Children).
+* Close Workspace; Open Feature History.
+* The AI panel without taking the focus.
+* A screenshot of the viewer (the name stays reserved).
+* A fit that takes the current pose into account (viewer and `H`).
+* Exact top and bottom views would need a change of the elevation limit in `kstep-render`.
+* An agent camera movement shows only the MCP indicator, no status line notice.
+* Not tried by hand with a real agent or on a screen.
