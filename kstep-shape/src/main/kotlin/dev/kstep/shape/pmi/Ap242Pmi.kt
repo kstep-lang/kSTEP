@@ -30,6 +30,15 @@ sealed interface PmiRead {
         val lower: Double,
         val upper: Double,
     ) : PmiRead
+
+    /** A size (wave 6c); [faceIds] are ascending (a width is symmetric, so the order is not kept). */
+    data class Size(
+        val kind: PmiSizeKind,
+        val faceIds: List<Int>,
+        val nominal: Double,
+        val lower: Double,
+        val upper: Double,
+    ) : PmiRead
 }
 
 /** Entity numbers the writer needs from the part it annotates. */
@@ -65,7 +74,7 @@ object Ap242Pmi {
         pmi: PartPmi,
         ctx: PmiContext,
         startId: Int,
-    ): List<Part21EntityInstance> = build(pmi.datums, pmi.distances, ctx, startId)
+    ): List<Part21EntityInstance> = build(pmi.datums, pmi.distances, pmi.sizes, ctx, startId)
 
     /** [build] from the plain items, so it can be exercised without a shape. */
     internal fun build(
@@ -73,8 +82,17 @@ object Ap242Pmi {
         distances: List<PmiLinearDistance>,
         ctx: PmiContext,
         startId: Int,
+    ): List<Part21EntityInstance> = build(datums, distances, emptyList(), ctx, startId)
+
+    /** [build] with sizes (ADR-0164 wave 6c). */
+    internal fun build(
+        datums: List<PmiDatum>,
+        distances: List<PmiLinearDistance>,
+        sizes: List<PmiSize>,
+        ctx: PmiContext,
+        startId: Int,
     ): List<Part21EntityInstance> {
-        PmiValidation.check(datums, distances)
+        PmiValidation.check(datums, distances, sizes)
         val out = Block(startId)
         val rep = ref(ctx.shapeRepresentationId)
         val pds = ref(ctx.pdsId)
@@ -82,6 +100,35 @@ object Ap242Pmi {
         fun faceOf(index: Int): Int =
             ctx.faceEntityIds[index]
                 ?: throw PmiException(PmiErrorKind.UNSUPPORTED_FACE, "face $index has no verified STEP entity")
+
+        fun aspectOn(face: Int): Int {
+            val aspect = out.add("SHAPE_ASPECT", str(""), str(""), pds, bool(true))
+            out.add("GEOMETRIC_ITEM_SPECIFIC_USAGE", str(""), str(""), ref(aspect), rep, list(ref(faceOf(face))))
+            return aspect
+        }
+
+        // The nominal value, its representation and the plus/minus tolerance of a dimension entity.
+        fun dimensionValues(
+            dimension: Int,
+            nominalMm: Double,
+            plusMm: Double,
+            minusMm: Double,
+        ) {
+            val nominal =
+                out.addComplex(
+                    Part21InstancePart("LENGTH_MEASURE_WITH_UNIT", emptyList()),
+                    Part21InstancePart("MEASURE_REPRESENTATION_ITEM", emptyList()),
+                    Part21InstancePart("MEASURE_WITH_UNIT", listOf(length(nominalMm), ref(ctx.lengthUnitId))),
+                    Part21InstancePart("REPRESENTATION_ITEM", listOf(str("nominal value"))),
+                )
+            val dimensionRepresentation =
+                out.add("SHAPE_DIMENSION_REPRESENTATION", str(""), list(ref(nominal)), ref(ctx.geometricContextId))
+            out.add("DIMENSIONAL_CHARACTERISTIC_REPRESENTATION", ref(dimension), ref(dimensionRepresentation))
+            val lower = out.add("LENGTH_MEASURE_WITH_UNIT", length(-minusMm), ref(ctx.lengthUnitId))
+            val upper = out.add("LENGTH_MEASURE_WITH_UNIT", length(plusMm), ref(ctx.lengthUnitId))
+            val value = out.add("TOLERANCE_VALUE", ref(lower), ref(upper))
+            out.add("PLUS_MINUS_TOLERANCE", ref(value), ref(dimension))
+        }
 
         for (d in datums) {
             val feature = out.add("DATUM_FEATURE", str(""), str(""), pds, bool(true))
@@ -97,38 +144,31 @@ object Ap242Pmi {
             out.add("SHAPE_ASPECT_RELATIONSHIP", str(""), str(""), ref(feature), ref(datum))
         }
         for (dist in distances) {
-            val aspects =
-                listOf(dist.fromFace, dist.toFace).map { face ->
-                    val aspect = out.add("SHAPE_ASPECT", str(""), str(""), pds, bool(true))
-                    out.add(
-                        "GEOMETRIC_ITEM_SPECIFIC_USAGE",
-                        str(""),
-                        str(""),
-                        ref(aspect),
-                        rep,
-                        list(ref(faceOf(face))),
-                    )
-                    aspect
-                }
+            val aspects = listOf(dist.fromFace, dist.toFace).map(::aspectOn)
             val location =
                 out.add("DIMENSIONAL_LOCATION", str(LINEAR_DISTANCE_NAME), str(""), ref(aspects[0]), ref(aspects[1]))
-            val nominal =
-                out.addComplex(
-                    Part21InstancePart("LENGTH_MEASURE_WITH_UNIT", emptyList()),
-                    Part21InstancePart("MEASURE_REPRESENTATION_ITEM", emptyList()),
-                    Part21InstancePart(
-                        "MEASURE_WITH_UNIT",
-                        listOf(length(dist.nominalMm), ref(ctx.lengthUnitId)),
-                    ),
-                    Part21InstancePart("REPRESENTATION_ITEM", listOf(str("nominal value"))),
-                )
-            val dimensionRepresentation =
-                out.add("SHAPE_DIMENSION_REPRESENTATION", str(""), list(ref(nominal)), ref(ctx.geometricContextId))
-            out.add("DIMENSIONAL_CHARACTERISTIC_REPRESENTATION", ref(location), ref(dimensionRepresentation))
-            val lower = out.add("LENGTH_MEASURE_WITH_UNIT", length(-dist.minusMm), ref(ctx.lengthUnitId))
-            val upper = out.add("LENGTH_MEASURE_WITH_UNIT", length(dist.plusMm), ref(ctx.lengthUnitId))
-            val value = out.add("TOLERANCE_VALUE", ref(lower), ref(upper))
-            out.add("PLUS_MINUS_TOLERANCE", ref(value), ref(location))
+            dimensionValues(location, dist.nominalMm, dist.plusMm, dist.minusMm)
+        }
+        for (size in sizes) {
+            val appliesTo =
+                if (size.kind == PmiSizeKind.WIDTH) {
+                    val components = size.faces.map(::aspectOn)
+                    val composite = out.add("COMPOSITE_SHAPE_ASPECT", str(""), str(""), pds, bool(true))
+                    components.forEach {
+                        out.add(
+                            "SHAPE_ASPECT_RELATIONSHIP",
+                            str(""),
+                            str(""),
+                            ref(composite),
+                            ref(it),
+                        )
+                    }
+                    composite
+                } else {
+                    aspectOn(size.faces.single())
+                }
+            val dimension = out.add("DIMENSIONAL_SIZE", ref(appliesTo), str(size.kind.stepName))
+            dimensionValues(dimension, size.nominalMm, size.plusMm, size.minusMm)
         }
         return out.instances
     }
@@ -187,6 +227,16 @@ object Ap242Pmi {
             if (result.size > MAX_READ_ITEMS) break
         }
 
+        // composite aspect id -> the aspects related to it (bounded: more than two components are never read)
+        val componentsOf = HashMap<Int, MutableList<Int>>()
+        for (rel in named["SHAPE_ASPECT_RELATIONSHIP"].orEmpty()) {
+            if (rel.args.size != 4) continue
+            val composite = simple(refId(rel.args[2]))?.takeIf { it.entityName == "COMPOSITE_SHAPE_ASPECT" } ?: continue
+            val component = refId(rel.args[3]) ?: continue
+            val list = componentsOf.getOrPut(composite.id) { ArrayList(2) }
+            if (list.size <= 2) list += component
+        }
+
         for (loc in named["DIMENSIONAL_LOCATION"].orEmpty()) {
             if (result.size > MAX_READ_ITEMS) break
             if (loc.args.size != 4 || (loc.args[0] as? Part21Value.Str)?.text != LINEAR_DISTANCE_NAME) continue
@@ -195,6 +245,27 @@ object Ap242Pmi {
             val nominal = nominalOf(byId, named, loc.id) ?: continue
             val (lower, upper) = toleranceOf(byId, named, loc.id) ?: continue
             result += PmiRead.LinearDistance(from, to, nominal, lower, upper)
+        }
+
+        for (size in named["DIMENSIONAL_SIZE"].orEmpty()) {
+            if (result.size > MAX_READ_ITEMS) break
+            if (size.args.size != 2) continue
+            val name = (size.args[1] as? Part21Value.Str)?.text ?: continue
+            val kind = PmiSizeKind.entries.firstOrNull { it.stepName == name } ?: continue
+            val appliesTo = refId(size.args[0]) ?: continue
+            val faces =
+                if (kind == PmiSizeKind.WIDTH) {
+                    val parts = componentsOf[appliesTo] ?: continue
+                    if (parts.size != 2) continue
+                    val mapped = parts.mapNotNull { faceOfAspect[it] }
+                    if (mapped.size != 2) continue
+                    mapped
+                } else {
+                    listOf(faceOfAspect[appliesTo] ?: continue)
+                }
+            val nominal = nominalOf(byId, named, size.id) ?: continue
+            val (lower, upper) = toleranceOf(byId, named, size.id) ?: continue
+            result += PmiRead.Size(kind, faces.sorted(), nominal, lower, upper)
         }
         return result
     }
@@ -223,11 +294,11 @@ object Ap242Pmi {
     private fun nominalOf(
         byId: Map<Int, Part21EntityInstance>,
         named: Map<String, List<Part21SimpleInstance>>,
-        locationId: Int,
+        dimensionId: Int,
     ): Double? {
         val dcr =
             named["DIMENSIONAL_CHARACTERISTIC_REPRESENTATION"].orEmpty().firstOrNull {
-                (it.args.getOrNull(0) as? Part21Value.Ref)?.id == locationId
+                (it.args.getOrNull(0) as? Part21Value.Ref)?.id == dimensionId
             } ?: return null
         val sdr = byId[(dcr.args.getOrNull(1) as? Part21Value.Ref)?.id] as? Part21SimpleInstance ?: return null
         if (sdr.entityName != "SHAPE_DIMENSION_REPRESENTATION") return null
@@ -238,11 +309,11 @@ object Ap242Pmi {
     private fun toleranceOf(
         byId: Map<Int, Part21EntityInstance>,
         named: Map<String, List<Part21SimpleInstance>>,
-        locationId: Int,
+        dimensionId: Int,
     ): Pair<Double, Double>? {
         val pm =
             named["PLUS_MINUS_TOLERANCE"].orEmpty().firstOrNull {
-                (it.args.getOrNull(1) as? Part21Value.Ref)?.id == locationId
+                (it.args.getOrNull(1) as? Part21Value.Ref)?.id == dimensionId
             } ?: return null
         val value = byId[(pm.args.getOrNull(0) as? Part21Value.Ref)?.id] as? Part21SimpleInstance ?: return null
         if (value.entityName != "TOLERANCE_VALUE") return null
@@ -268,46 +339,79 @@ object Ap242Pmi {
         }
 
     /**
-     * ADR-0164 D3: checks that [faceId] really is the planar face [probe] describes. It must be an `ADVANCED_FACE` of the
-     * part ([partIds] = ids of the part's geometry), on a `PLANE` whose axis is parallel to the probe normal, and the
-     * probe point must lie in that plane. Anything else is refused, never guessed.
+     * ADR-0164 D3: checks that [faceId] really is the face [probe] describes. It must be an `ADVANCED_FACE` of the part
+     * ([partIds] = ids of the part's geometry). A [PlaneProbe] needs a `PLANE` whose axis is parallel to the probe normal with
+     * the probe point in that plane; a [CylinderProbe] (wave 6c) needs a `CYLINDRICAL_SURFACE` with the same axis line
+     * (either direction) and the same radius. Anything else is refused, never guessed.
      */
     internal fun checkFaceMapping(
         byId: Map<Int, Part21EntityInstance>,
         partIds: Set<Int>,
         faceIndex: Int,
         faceId: Int,
-        probe: PlaneProbe,
+        probe: FaceProbe,
     ) {
         fun refuse(): Nothing =
             throw PmiException(
                 PmiErrorKind.UNSUPPORTED_FACE,
-                "face $faceIndex could not be verified against the STEP entity written for it (wave 6a, ADR-0164)",
+                "face $faceIndex could not be verified against the STEP entity written for it (ADR-0164 D3)",
             )
         if (faceId !in partIds) refuse()
         val face = byId[faceId] as? Part21SimpleInstance ?: refuse()
         if (face.entityName != "ADVANCED_FACE" || face.args.size != 4) refuse()
-        val plane = byId[(face.args[2] as? Part21Value.Ref)?.id] as? Part21SimpleInstance ?: refuse()
-        if (plane.entityName != "PLANE" || plane.args.size != 2) refuse()
-        val placement = byId[(plane.args[1] as? Part21Value.Ref)?.id] as? Part21SimpleInstance ?: refuse()
-        if (placement.entityName != "AXIS2_PLACEMENT_3D" || placement.args.size != 4) refuse()
-        val location = vector(byId, placement.args[1], "CARTESIAN_POINT") ?: refuse()
+        val surface = byId[(face.args[2] as? Part21Value.Ref)?.id] as? Part21SimpleInstance ?: refuse()
+        when (probe) {
+            is PlaneProbe -> {
+                if (surface.entityName != "PLANE" || surface.args.size != 2) refuse()
+                val (location, a) = placement(byId, surface.args[1]) ?: refuse()
+                val n = unit(probe.normal) ?: refuse()
+                if (norm(cross(a, n)) > DIRECTION_TOLERANCE) refuse()
+                val scale = max(1.0, max(probe.point.maxOf { abs(it) }, location.maxOf { abs(it) }))
+                val offset = (0 until 3).sumOf { (probe.point[it] - location[it]) * a[it] }
+                if (abs(offset) > DISTANCE_TOLERANCE * scale) refuse()
+            }
+            is CylinderProbe -> {
+                if (surface.entityName != "CYLINDRICAL_SURFACE" || surface.args.size != 3) refuse()
+                val (location, a) = placement(byId, surface.args[1]) ?: refuse()
+                val radius =
+                    (surface.args[2] as? Part21Value.Num)?.lexeme?.toDoubleOrNull()?.takeIf {
+                        it.isFinite() && it > 0.0
+                    }
+                        ?: refuse()
+                val n = unit(probe.axis) ?: refuse()
+                if (norm(cross(a, n)) > DIRECTION_TOLERANCE) refuse()
+                // distance of the probe point from the axis line of the STEP surface (its location along it is arbitrary)
+                val d = DoubleArray(3) { probe.axisPoint[it] - location[it] }
+                val along = d[0] * a[0] + d[1] * a[1] + d[2] * a[2]
+                val perpendicular = DoubleArray(3) { d[it] - along * a[it] }
+                val scale = max(1.0, max(probe.axisPoint.maxOf { abs(it) }, location.maxOf { abs(it) }))
+                if (norm(perpendicular) > DISTANCE_TOLERANCE * scale) refuse()
+                if (abs(radius - probe.radius) > DISTANCE_TOLERANCE * max(1.0, probe.radius)) refuse()
+            }
+        }
+    }
+
+    // The location and the unit axis of an AXIS2_PLACEMENT_3D (an unset axis is Z), or null if it is not that.
+    private fun placement(
+        byId: Map<Int, Part21EntityInstance>,
+        value: Part21Value,
+    ): Pair<DoubleArray, DoubleArray>? {
+        val placement = byId[(value as? Part21Value.Ref)?.id] as? Part21SimpleInstance ?: return null
+        if (placement.entityName != "AXIS2_PLACEMENT_3D" || placement.args.size != 4) return null
+        val location = vector(byId, placement.args[1], "CARTESIAN_POINT") ?: return null
         val axis =
             if (placement.args[2] == Part21Value.Unset) {
                 doubleArrayOf(0.0, 0.0, 1.0)
             } else {
-                vector(byId, placement.args[2], "DIRECTION") ?: refuse()
+                vector(byId, placement.args[2], "DIRECTION") ?: return null
             }
-        val axisLength = norm(axis)
-        val normalLength = norm(probe.normal)
-        if (axisLength <= 0.0 || normalLength <= 0.0) refuse()
-        val a = DoubleArray(3) { axis[it] / axisLength }
-        val n = DoubleArray(3) { probe.normal[it] / normalLength }
-        val c = cross(a, n)
-        if (norm(c) > DIRECTION_TOLERANCE) refuse()
-        val scale = max(1.0, max(probe.point.maxOf { abs(it) }, location.maxOf { abs(it) }))
-        val offset = (0 until 3).sumOf { (probe.point[it] - location[it]) * a[it] }
-        if (abs(offset) > DISTANCE_TOLERANCE * scale) refuse()
+        return location to (unit(axis) ?: return null)
+    }
+
+    private fun unit(v: DoubleArray): DoubleArray? {
+        val length = norm(v)
+        if (!length.isFinite() || length <= 0.0) return null
+        return DoubleArray(3) { v[it] / length }
     }
 
     private fun vector(

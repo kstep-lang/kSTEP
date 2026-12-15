@@ -4,6 +4,7 @@ import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.shape.pmi.Ap242Pmi
 import dev.kstep.shape.pmi.PmiRead
+import dev.kstep.shape.pmi.PmiSizeKind
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
@@ -67,6 +68,25 @@ class CliExportOcctPmiIntegrationTest :
             val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
             (result.exitCode != 0) shouldBe true
             (result.stdout + result.stderr) shouldContain "KSTEP-S-011"
+            out.exists() shouldBe false
+        }
+
+        "kstep export writes a diameter and a width that read back from the file".config(enabled = available) {
+            val script = copyFixture("export-pmi-sizes.kstep.kts")
+            val out = File(workDir, "pmi-sizes.step").apply { delete() }
+            runner.run("export", script.name, "--out", out.name).exitCode shouldBe 0
+            val sizes = Ap242Pmi.read(out.readText()).filterIsInstance<PmiRead.Size>()
+            sizes.size shouldBe 2
+            sizes.single { it.kind == PmiSizeKind.DIAMETER }.nominal shouldBe (8.0 plusOrMinus 1e-9)
+            sizes.single { it.kind == PmiSizeKind.WIDTH }.nominal shouldBe (40.0 plusOrMinus 1e-9)
+        }
+
+        "a diameter on a planar face fails with KSTEP-S-019 and writes no file".config(enabled = available) {
+            val script = copyFixture("export-pmi-size-on-plane.kstep.kts")
+            val out = File(workDir, "size-plane.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
+            (result.exitCode != 0) shouldBe true
+            (result.stdout + result.stderr) shouldContain "KSTEP-S-019"
             out.exists() shouldBe false
         }
     })

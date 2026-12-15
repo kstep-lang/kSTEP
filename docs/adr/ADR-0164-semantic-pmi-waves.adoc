@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, waves 6a and 6b implemented (unreleased). Related: ADR-0009 (Part 21 merge), ADR-0027, ADR-0039 (face styles by face
+Accepted, waves 6a, 6b and 6c implemented (unreleased). Related: ADR-0009 (Part 21 merge), ADR-0027, ADR-0039 (face styles by face
 index), ADR-0134 (generated faces), ADR-0156 (saved views, the model for extra entities), ADR-0159 (merged faces are
 refused), ADR-0160.
 
@@ -72,7 +72,13 @@ To be confirmed against S1 to S3 (not done: no copy in the repository, and downl
   taken only when PMI asks for faces. The final id is the OCCT number plus the merge offset. *Every number is checked
   geometrically before anything is written*: the entity must belong to the part's geometry, be an `ADVANCED_FACE` on a
   `PLANE` whose axis is parallel to the face normal (1e-7), and the face centroid must lie in that plane (1e-6 times
-  max(1, |coordinate|)). Anything else is refused (`KSTEP-S-019`), nothing is guessed.
+  max(1, |coordinate|)). Anything else is refused (`KSTEP-S-019`), nothing is guessed. Wave 6c adds the cylinder
+  branch: the entity must be an `ADVANCED_FACE` on a `CYLINDRICAL_SURFACE` (name, position, radius; read from S5
+  `StepGeom_CylindricalSurface`) whose placement axis is parallel to the face's cylinder axis in either direction
+  (1e-7), whose axis line passes through the face's axis point (perpendicular distance at most 1e-6 times max(1,
+  |coordinate|); the position along the axis is not compared, OCCT and the file may place the location anywhere on the
+  axis) and whose radius equals the face's radius to 1e-6 times max(1, r). A trimmed or B-spline surface is refused,
+  not guessed.
 . *D4: persistent names.* The rule of ADR-0134 and ADR-0159 (refuse instead of pointing at a merged face, `KSTEP-S-011`)
   holds unchanged now that `GeneratedFaces` is a PMI target (6b). Selectors must match exactly one face of the final
   shape, so an ambiguous or missing face is `KSTEP-S-011`. Wave 6b: a name is resolved against the END shape of a
@@ -82,8 +88,9 @@ To be confirmed against S1 to S3 (not done: no copy in the repository, and downl
   sequence that does not produce the registered shape, a face that is not planar, an index out of range) is
   `KSTEP-S-019` with the planner's text. `FaceIndices` are accepted as targets but are not persistent: a parameter
   change shifts the indices.
-. *D5: the nominal value is computed.* It is the distance of the two parallel planes. A given `nominal` is only compared
-  (1e-6 mm); a mismatch is `KSTEP-S-019`. PMI cannot contradict the geometry.
+. *D5: the nominal value is computed.* It is the distance of the two parallel planes (a distance), 2r (a diameter), r (a radius) or
+  the distance of two opposite parallel planes (a width, wave 6c). A given `nominal` is only compared (1e-6 mm); a
+  mismatch is `KSTEP-S-019`. PMI cannot contradict the geometry.
 . *D6: millimetres only* (as ADR-0156); another unit is refused.
 . *D7: PMI belongs to the part definition*, written once per product definition, not per instance. It is bound to the
   exact shape object of the part; a later `shape(...)` for the same part makes an earlier `pmi(...)` stale and is refused.
@@ -92,7 +99,8 @@ To be confirmed against S1 to S3 (not done: no copy in the repository, and downl
 . *D9: limits.* At most 256 items per part, 4096 per export, 1024 faces per write, nominal and tolerances at most 1e6 mm.
   Datum labels are 1 to 3 capital letters A-Z without I, O, Q; the reader skips anything that is not exactly the shape
   written here. Wave 6b adds: at most 64 sequence-based resolutions per part (every call rebuilds the whole sequence)
-  and at most 8 final face references per rebuild.
+  and at most 8 final face references per rebuild. Sizes (6c) count towards the per-part and per-export limits; a
+  diameter and a radius on the same face, or the same width twice, are refused.
 
 == Wave plan
 
@@ -103,8 +111,9 @@ Each wave about two hours including reviews; the order is the dependency order.
 * *6b (done, unreleased):* persistent names. `GeneratedFaces` and `FaceIndices` as PMI targets against the end shape of a
   `FeatureSequence`: a virtual final consumer in `TrackingPlanner` and `FeatureRebuilder.rebuild(sequence,
   finalFaceQueries)`; refusal as in ADR-0159. Depends on 6a.
-* *6c:* sizes: diameter and radius of a cylinder face (`dimensional_size`), the width between two opposite faces after
-  TBC-5. Depends on 6a (and 6b for names).
+* *6c (done, unreleased):* sizes: `diameter` and `radius` of one cylinder face and `width` between two opposite
+  parallel planar faces (`dimensional_size`, a width on a `composite_shape_aspect`), by selector or by persistent name.
+  Needs no native change: the face query already returned a point on the cylinder axis. Depends on 6a (and 6b for names).
 * *6d:* form tolerances without a datum (flatness, cylindricity, straightness). Depends on 6a.
 * *6e:* datum systems and position/orientation tolerances (parallelism, perpendicularity, position), no modifiers.
   Depends on 6a and 6d.
@@ -129,7 +138,16 @@ pmi(plate) {
 datum("C", GeneratedFaces(0, SketchSources.edges("p0" to "p1"), GeneratedRole.SIDE), of = features)   // 6b
 distance(from = GeneratedFaces(0, ..., GeneratedRole.START), to = GeneratedFaces(0, ..., GeneratedRole.END),
          of = features, plus = 0.1, minus = 0.1)
+pmi(plate) {                                                                                                // 6c
+    diameter(Faces.ofType(FaceKind.CYLINDER), plus = 0.02, minus = 0.02)       // nominal 2r, computed
+    radius(Faces.ofType(FaceKind.CYLINDER), plus = 0.01, minus = 0.01)         // refused: same face as the diameter
+    width(Faces.atMin(Direction3.X), Faces.atMax(Direction3.X), plus = 0.1, minus = 0.1)
+    diameter(GeneratedFaces(0, listOf(ProfileEdge(1)), GeneratedRole.SIDE), of = features, plus = 0.1, minus = 0.1)
+}
 ----
+
+A width needs two opposite faces (normals pointing away from each other, as the sides of a plate do); faces that look
+the same way are a `distance`. Datums on cylinders stay refused.
 
 == Corrected assumptions (6b)
 
@@ -143,7 +161,27 @@ distance(from = GeneratedFaces(0, ..., GeneratedRole.START), to = GeneratedFaces
 * Refusals are stored, not thrown, inside `FeatureRebuilder.rebuild(sequence, finalFaces)` (`FinalFaceOutcome`), and
   thrown by the caller after the shape binding was checked.
 
-== Remaining after 6b
+== Remaining after 6c
+
+* Resting only on memory of the standard (no copy in the repository): TBC-1 to TBC-4, TBC-6, plus the new points below.
+* TBC-5 (carried on, not resolved): a width is written as `composite_shape_aspect('','',pds,.T.)` plus two
+  `shape_aspect_relationship('','',composite,component)` (one per face aspect), and a `dimensional_size(composite,
+  'thickness')`. The practice may want `feature_component_relationship` instead. Memory; S5 only shows that
+  `StepRepr_CompositeShapeAspect` carries the attributes of `shape_aspect`.
+* TBC-9 (new): the names `diameter` and `radius` come from the practice's fixed list of size names, from memory. The
+  enum `XCAFDimTolObjects_DimensionType_Size_*` of OCCT 7.9.3 is consistent with it, but is not the standard.
+* TBC-10 (new): the name of a width. OCCT's list has no "width"; its nearest entry is `Size_Thickness`, so `thickness` is
+  written (`WIDTH_NAME`). It may read wrongly for the width of a slot. One constant to change after the standard is read.
+* TBC-11 (new): whether a diameter or radius may sit on a partial cylinder (an arc under 180 degrees, such as a fillet).
+  6c allows it for both without checking the arc.
+* The attribute order of `dimensional_size` (`applies_to`, `name`) and `cylindrical_surface` (`name`, `position`,
+  `radius`) is read from S5 and needs no TBC mark.
+* TBC-8 extended: `FindEntity` for cylinder faces (a full cylinder with a seam edge, a bore made by a boolean cut, a
+  revolve) is verified in `OcctPmiSizesTest`; the D3 cylinder check refuses anything else. Not exercised: cones, tori,
+  spheres, trimmed or B-spline cylinders.
+* No schema validation (6g); not checked with foreign CAD.
+
+== Remaining after 6b (superseded by the section above, kept for 6b)
 
 * Resting only on memory of the standard (no copy of the standard in the repository): TBC-1, TBC-2, TBC-3, TBC-4,
   TBC-6; TBC-5 (size via composite shape aspect) is open and not implemented.
@@ -163,7 +201,7 @@ distance(from = GeneratedFaces(0, ..., GeneratedRole.START), to = GeneratedFaces
 
 [kuml, adr-0164-pmi-entities, svg]
 ----
-classDiagram(name = "PMI entities written for datums and a distance") {
+classDiagram(name = "PMI entities written for datums, a distance and sizes") {
     val feature = classOf(name = "datum_feature") {}
     val datum = classOf(name = "datum (identification A)") {}
     val rel = classOf(name = "shape_aspect_relationship") {}
@@ -176,6 +214,8 @@ classDiagram(name = "PMI entities written for datums and a distance") {
     val nominal = classOf(name = "length_measure_with_unit (nominal value)") {}
     val pm = classOf(name = "plus_minus_tolerance") {}
     val tv = classOf(name = "tolerance_value") {}
+    val size = classOf(name = "dimensional_size 'diameter' | 'radius' | width") {}
+    val composite = classOf(name = "composite_shape_aspect (width only)") {}
 
     association(rel, feature)
     association(rel, datum)
@@ -188,6 +228,11 @@ classDiagram(name = "PMI entities written for datums and a distance") {
     association(sdr, nominal)
     association(pm, loc)
     association(pm, tv)
+    association(size, aspect)
+    association(size, composite)
+    association(composite, aspect)
+    association(dcr, size)
+    association(pm, size)
 }
 ----
 
@@ -195,8 +240,9 @@ The kSTEP documentation does not render the `[kuml]` macro at build time yet; th
 
 == Out of scope
 
-Presentation of PMI, anything but planar faces as targets, non-parallel planes, angular and size dimensions, tolerances
-with datum references, modifiers, units other than millimetre, import of PMI, MCP and desktop access.
+Presentation of PMI, datums and axes on cylinders, sizes of spheres, cones and tori, a width between faces that are not
+opposite parallel planes, sizes on edges, non-parallel planes, angular dimensions, tolerances with datum references,
+modifiers, units other than millimetre, import of PMI, MCP and desktop access.
 
 == Verification
 
@@ -207,10 +253,16 @@ with datum references, modifiers, units other than millimetre, import of PMI, MC
   (`KSTEP-S-011`), non-planar, non-parallel, a wrong `nominal`, a bad label, or `pmi` before `shape` (all `KSTEP-S-019`).
 * `Ap242PmiTest` (no OCCT): entity numbering, read back, a zero tolerance written as `0.0`, refusal of shifted, tilted,
   foreign and missing faces, the unit check, label and value validation, limits.
+* Wave 6c: `OcctPmiSizesTest` (real OCCT): the diameter and radius of a cylinder, of a bore made by a boolean cut and of a
+  ring revolve by persistent name (60 and 20, 70 after a parameter change), the width of a box and of a plate extrude,
+  everything together with datums and a distance (the file without PMI is a prefix), the styled write path, an assembly,
+  and the refusals (plane for a diameter, wrong nominal, non-parallel or same-facing faces for a width, cylinder for a
+  width, duplicate, ambiguous selector). `Ap242PmiTest`: entities, read back with sorted face ids, composite handling,
+  the cylinder face check, validation. `EdgeInfoDecodeTest`: the cylinder axis point.
 * Not done: reading the PMI with OCCT's GD&T reader (`STEPCAFControl_Reader` with GD&T mode), checking with FreeCAD or any
   foreign CAD, and schema validation (see above).
 
 == Not covered
 
-Everything listed under "Out of scope" and the unconfirmed points TBC-1 to TBC-8 above. The files are not known to be
+Everything listed under "Out of scope" and the unconfirmed points TBC-1 to TBC-11 above. The files are not known to be
 accepted by third-party PMI tools.

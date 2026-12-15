@@ -21,14 +21,17 @@ class PmiException(
     message: String,
 ) : RuntimeException(message)
 
+/** What a face must look like for the geometric cross-check (ADR-0164 D3); a plane or a cylinder. */
+sealed interface FaceProbe
+
 /**
- * What a face must look like for the geometric cross-check (ADR-0164 D3): a point on the plane (the centroid of
+ * What a planar face must look like for the geometric cross-check (ADR-0164 D3): a point on the plane (the centroid of
  * the face) and its unit normal, both from the face query of the shape.
  */
 class PlaneProbe(
     val point: DoubleArray,
     val normal: DoubleArray,
-) {
+) : FaceProbe {
     init {
         if (point.size != 3 || normal.size != 3 || !point.all { it.isFinite() } || !normal.all { it.isFinite() }) {
             throw PmiException(PmiErrorKind.INVALID, "a plane probe needs finite 3-vectors")
@@ -39,6 +42,36 @@ class PlaneProbe(
         other is PlaneProbe && point.contentEquals(other.point) && normal.contentEquals(other.normal)
 
     override fun hashCode(): Int = 31 * point.contentHashCode() + normal.contentHashCode()
+}
+
+/**
+ * What a cylindrical face must look like for the geometric cross-check (ADR-0164 D3, wave 6c): a point on the axis
+ * (its position along the axis is arbitrary), the axis direction (sign is irrelevant) and the radius.
+ */
+class CylinderProbe(
+    val axisPoint: DoubleArray,
+    val axis: DoubleArray,
+    val radius: Double,
+) : FaceProbe {
+    init {
+        if (axisPoint.size != 3 ||
+            axis.size != 3 ||
+            !axisPoint.all { it.isFinite() } ||
+            !axis.all { it.isFinite() } ||
+            !radius.isFinite() ||
+            radius <= 0.0
+        ) {
+            throw PmiException(PmiErrorKind.INVALID, "a cylinder probe needs finite 3-vectors and a positive radius")
+        }
+    }
+
+    override fun equals(other: Any?): Boolean =
+        other is CylinderProbe &&
+            axisPoint.contentEquals(other.axisPoint) &&
+            axis.contentEquals(other.axis) &&
+            radius == other.radius
+
+    override fun hashCode(): Int = 31 * (31 * axisPoint.contentHashCode() + axis.contentHashCode()) + radius.hashCode()
 }
 
 /** A datum letter on one planar face; [faceIndex] is the face index of the shape (`TopExp::MapShapes(FACE)` order). */
@@ -62,22 +95,53 @@ data class PmiLinearDistance(
     val to: PlaneProbe,
 )
 
+/** The kind of a semantic size (ADR-0164 wave 6c); [stepName] is the name of the written `DIMENSIONAL_SIZE`. */
+enum class PmiSizeKind(
+    internal val stepName: String,
+    val faceCount: Int,
+) {
+    DIAMETER("diameter", 1),
+    RADIUS("radius", 1),
+    WIDTH(WIDTH_NAME, 2),
+}
+
+// ADR-0164 TBC-10: OCCT's size list has no "width"; its closest entry is "thickness".
+internal const val WIDTH_NAME: String = "thickness"
+
+/**
+ * A size with a plus/minus tolerance in millimetres: the diameter or radius of one cylindrical face, or the width
+ * between two opposite parallel planar faces. [nominalMm] is computed from the geometry (ADR-0164 D5). [probes] is
+ * parallel to [faces]: a [CylinderProbe] for a diameter or radius, a [PlaneProbe] for a width.
+ */
+data class PmiSize(
+    val kind: PmiSizeKind,
+    val faces: List<Int>,
+    val nominalMm: Double,
+    val plusMm: Double,
+    val minusMm: Double,
+    val probes: List<FaceProbe>,
+)
+
 /** All PMI of one part (ADR-0164 D7); bound to the part's [shape] by identity. */
 class PartPmi(
     val productDefinition: ProductDefinition,
     val shape: OcctShape,
     val datums: List<PmiDatum>,
     val distances: List<PmiLinearDistance>,
+    val sizes: List<PmiSize> = emptyList(),
 ) {
     init {
-        PmiValidation.check(datums, distances)
+        PmiValidation.check(datums, distances, sizes)
     }
 
-    val isEmpty: Boolean get() = datums.isEmpty() && distances.isEmpty()
+    val isEmpty: Boolean get() = datums.isEmpty() && distances.isEmpty() && sizes.isEmpty()
 
     /** Face indices this part's PMI points at, ascending and distinct. */
     fun faceIndices(): List<Int> =
-        (datums.map { it.faceIndex } + distances.flatMap { listOf(it.fromFace, it.toFace) }).distinct().sorted()
+        (
+            datums.map { it.faceIndex } + distances.flatMap { listOf(it.fromFace, it.toFace) } +
+                sizes.flatMap { it.faces }
+        ).distinct().sorted()
 
     companion object {
         const val MAX_ITEMS_PER_PART: Int = PmiValidation.MAX_ITEMS_PER_PART
@@ -95,8 +159,9 @@ internal object PmiValidation {
     fun check(
         datums: List<PmiDatum>,
         distances: List<PmiLinearDistance>,
+        sizes: List<PmiSize> = emptyList(),
     ) {
-        if (datums.size + distances.size > MAX_ITEMS_PER_PART) {
+        if (datums.size + distances.size + sizes.size > MAX_ITEMS_PER_PART) {
             throw PmiException(PmiErrorKind.INVALID, "too many PMI items for one part (limit $MAX_ITEMS_PER_PART)")
         }
         val labels = HashSet<String>()
@@ -134,19 +199,71 @@ internal object PmiValidation {
                     "a nominal distance must be finite, positive and at most $MAX_NOMINAL_MM mm",
                 )
             }
-            if (!d.plusMm.isFinite() ||
-                !d.minusMm.isFinite() ||
-                d.plusMm < 0.0 ||
-                d.minusMm < 0.0 ||
-                d.plusMm > MAX_NOMINAL_MM ||
-                d.minusMm > MAX_NOMINAL_MM ||
-                d.plusMm + d.minusMm <= 0.0
-            ) {
+            checkTolerance(d.plusMm, d.minusMm)
+        }
+        checkSizes(sizes)
+    }
+
+    private fun checkTolerance(
+        plus: Double,
+        minus: Double,
+    ) {
+        if (!plus.isFinite() ||
+            !minus.isFinite() ||
+            plus < 0.0 ||
+            minus < 0.0 ||
+            plus > MAX_NOMINAL_MM ||
+            minus > MAX_NOMINAL_MM ||
+            plus + minus <= 0.0
+        ) {
+            throw PmiException(
+                PmiErrorKind.INVALID,
+                "a tolerance needs finite, non-negative values that are not both zero",
+            )
+        }
+    }
+
+    private fun checkSizes(sizes: List<PmiSize>) {
+        val seen = HashSet<List<Int>>()
+        for (z in sizes) {
+            if (z.faces.size != z.kind.faceCount || z.probes.size != z.faces.size) {
                 throw PmiException(
                     PmiErrorKind.INVALID,
-                    "a tolerance needs finite, non-negative values that are not both zero",
+                    "a ${z.kind.name.lowercase()} needs exactly ${z.kind.faceCount} face(s) with one probe each",
                 )
             }
+            if (z.faces.any { it < 0 }) throw PmiException(PmiErrorKind.TARGET, "a face index must not be negative")
+            if (z.kind == PmiSizeKind.WIDTH && z.faces[0] == z.faces[1]) {
+                throw PmiException(PmiErrorKind.INVALID, "a width needs two different faces")
+            }
+            val probeOk =
+                if (z.kind ==
+                    PmiSizeKind.WIDTH
+                ) {
+                    z.probes.all { it is PlaneProbe }
+                } else {
+                    z.probes.all { it is CylinderProbe }
+                }
+            if (!probeOk) {
+                throw PmiException(
+                    PmiErrorKind.INVALID,
+                    "a ${z.kind.name.lowercase()} needs " +
+                        (if (z.kind == PmiSizeKind.WIDTH) "plane probes" else "a cylinder probe"),
+                )
+            }
+            if (!seen.add(z.faces.sorted())) {
+                throw PmiException(
+                    PmiErrorKind.INVALID,
+                    "the size of face(s) ${z.faces.joinToString(", ")} is defined twice",
+                )
+            }
+            if (!z.nominalMm.isFinite() || z.nominalMm <= 0.0 || z.nominalMm > MAX_NOMINAL_MM) {
+                throw PmiException(
+                    PmiErrorKind.INVALID,
+                    "a nominal size must be finite, positive and at most $MAX_NOMINAL_MM mm",
+                )
+            }
+            checkTolerance(z.plusMm, z.minusMm)
         }
     }
 }

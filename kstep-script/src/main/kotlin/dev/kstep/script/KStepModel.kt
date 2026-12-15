@@ -318,6 +318,7 @@ class KStepModelBuilder internal constructor() {
                 assignment.shape,
                 previous?.datums.orEmpty() + scope.datums,
                 previous?.distances.orEmpty() + scope.distances,
+                previous?.sizes.orEmpty() + scope.sizes,
             )
         if (old >= 0) registeredPmi[old] = merged else registeredPmi += merged
     }

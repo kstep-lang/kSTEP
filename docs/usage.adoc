@@ -931,9 +931,31 @@ pmi(plate) {
   given `nominal` that disagrees with the geometry is `KSTEP-S-019`. So is a face whose STEP entity could not be verified
   against the geometry; in that case nothing is written.
 * The values are millimetres. A file without `pmi(...)` is byte-identical to one written before PMI existed.
-* Not covered yet: sizes (diameter, width), form and position tolerances, datum
-  references, reading PMI of foreign files, MCP access (waves 6c to 6h, see ADR-0164). The entity layout is not confirmed
+* Not covered yet: form and position tolerances, datum
+  references, reading PMI of foreign files, MCP access (waves 6d to 6h, see ADR-0164). The entity layout is not confirmed
   against the standard in every detail and the file was not checked with foreign CAD or a schema validator.
+
+=== Sizes: diameter, radius, width (wave 6c)
+
+[source,kotlin]
+----
+// export-pmi-sizes.kstep.kts (excerpt)
+shape(plate, OcctKernel.cut(OcctKernel.makeBox(40.0, 30.0, 10.0), OcctKernel.makeCylinder(4.0, 20.0, 20.0, 15.0, -5.0)))
+pmi(plate) {
+    datum("A", Faces.atMin(Direction3.Z))
+    diameter(Faces.ofType(FaceKind.CYLINDER), plus = 0.02, minus = 0.02)                   // nominal 8.0, computed
+    width(Faces.atMin(Direction3.X), Faces.atMax(Direction3.X), plus = 0.1, minus = 0.1)  // nominal 40.0
+}
+----
+
+* `diameter` and `radius` take one cylinder face, `width` two opposite parallel planar faces (their normals point away
+  from each other, as the sides of a plate do). Each also exists with `FaceReference` and `of = features` (wave 6b).
+* The nominal value is computed from the geometry; a given `nominal` is only compared (1e-6 mm).
+* `KSTEP-S-019`: a diameter or radius on a face that is not a cylinder; a width between faces that are not planar, not
+  parallel or face the same way (use `distance` for those); a wrong `nominal`; a diameter and a radius on one face; the
+  same width twice. An ambiguous selector stays `KSTEP-S-011`.
+* Datums on cylinders are still refused. The width is written with the STEP name `thickness` and the layout is
+  unconfirmed against the standard (ADR-0164, TBC-5, TBC-9 to TBC-11).
 
 === Persistent names as PMI targets (wave 6b)
 

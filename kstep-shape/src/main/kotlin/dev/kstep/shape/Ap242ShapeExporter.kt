@@ -412,7 +412,7 @@ object Ap242ShapeExporter {
                     "more than one PMI block for product definition '${p.productDefinition.id}'",
                 )
             }
-            total = addExactCount(total, p.datums.size + p.distances.size)
+            total = addExactCount(total, p.datums.size + p.distances.size + p.sizes.size)
             if (total > MAX_PMI_ITEMS_TOTAL) {
                 throw PmiException(PmiErrorKind.INVALID, "too many PMI items in total (limit $MAX_PMI_ITEMS_TOTAL)")
             }
@@ -435,18 +435,19 @@ object Ap242ShapeExporter {
         val block = mutableListOf<Part21EntityInstance>()
         val expected = mutableListOf<PmiRead>()
         for (part in pending) {
-            val probes = HashMap<Int, dev.kstep.shape.pmi.PlaneProbe>()
+            val probes = HashMap<Int, dev.kstep.shape.pmi.FaceProbe>()
             part.pmi.datums.forEach { probes[it.faceIndex] = it.expected }
             part.pmi.distances.forEach {
                 probes[it.fromFace] = it.from
                 probes[it.toFace] = it.to
             }
+            part.pmi.sizes.forEach { s -> s.faces.forEachIndexed { i, f -> probes[f] = s.probes[i] } }
             for (index in part.pmi.faceIndices()) {
                 val id =
                     part.faceIds[index]
                         ?: throw PmiException(
                             PmiErrorKind.UNSUPPORTED_FACE,
-                            "face $index has no STEP entity in the written file (wave 6a, ADR-0164)",
+                            "face $index has no STEP entity in the written file (ADR-0164)",
                         )
                 Ap242Pmi.checkFaceMapping(byId, part.partIds, index, id, probes.getValue(index))
             }
@@ -470,6 +471,16 @@ object Ap242ShapeExporter {
                         part.faceIds.getValue(it.toFace),
                         it.nominalMm,
                         if (it.minusMm == 0.0) 0.0 else -it.minusMm, // never -0.0: equality is bitwise
+                        it.plusMm,
+                    )
+            }
+            part.pmi.sizes.forEach {
+                expected +=
+                    PmiRead.Size(
+                        it.kind,
+                        it.faces.map { f -> part.faceIds.getValue(f) }.sorted(),
+                        it.nominalMm,
+                        if (it.minusMm == 0.0) 0.0 else -it.minusMm,
                         it.plusMm,
                     )
             }

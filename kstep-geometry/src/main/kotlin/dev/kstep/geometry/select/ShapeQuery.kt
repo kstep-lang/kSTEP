@@ -35,7 +35,8 @@ data class EdgeInfo(
 
 /**
  * Geometry of one face of an `OcctShape`. [normal] is the outward normal for a [FaceKind.PLANE]
- * and `null` otherwise; [axis]/[radius] describe a [FaceKind.CYLINDER].
+ * and `null` otherwise; [axis]/[radius] describe a [FaceKind.CYLINDER], and [axisPoint] is a point on that axis (its
+ * position along the axis is arbitrary; wave 6c, ADR-0164).
  */
 data class FaceInfo(
     val index: Int,
@@ -46,6 +47,7 @@ data class FaceInfo(
     val axis: Direction3?,
     val radius: Double?,
     val edgeIndices: List<Int>,
+    val axisPoint: Point3? = null,
 )
 
 /**
@@ -229,6 +231,7 @@ internal fun decodeFaceInfo(
             axis = if (kind == FaceKind.CYLINDER) dir else null,
             radius = if (kind == FaceKind.CYLINDER) finiteAt(raw, base + 11) else null,
             edgeIndices = adjacency.edgesOfFace[i],
+            axisPoint = if (kind == FaceKind.CYLINDER) point(raw, base + 8) else null,
         )
     }
 }

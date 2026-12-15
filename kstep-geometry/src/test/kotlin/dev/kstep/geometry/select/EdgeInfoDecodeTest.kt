@@ -120,6 +120,15 @@ class EdgeInfoDecodeTest :
             faces[1].axis shouldBe Direction3.Z
             faces[1].radius shouldBe 3.0
             faces[1].normal shouldBe null
+            faces[1].axisPoint shouldBe Point3(0.0, 0.0, 0.0)
+            faces[0].axisPoint shouldBe null
+        }
+
+        "a cylinder axis point is decoded and a non-finite one is rejected" {
+            val cylinder = doubleArrayOf(1.0, 31.4, 0.0, 0.0, 5.0, 0.0, 0.0, 1.0, 1.5, -2.0, 7.0, 3.0)
+            decodeFaceInfo(cylinder, intArrayOf(1, 0, 0), edgeCount = 0)[0].axisPoint shouldBe Point3(1.5, -2.0, 7.0)
+            val bad = cylinder.copyOf().also { it[8] = Double.NaN }
+            shouldThrow<IllegalStateException> { decodeFaceInfo(bad, intArrayOf(1, 0, 0), edgeCount = 0) }
         }
 
         "a face payload inconsistent with the adjacency is rejected" {

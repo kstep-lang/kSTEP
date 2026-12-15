@@ -14,24 +14,29 @@ import dev.kstep.geometry.select.FaceNamingException
 import dev.kstep.geometry.select.FaceSelector
 import dev.kstep.geometry.select.SelectionTolerance
 import dev.kstep.geometry.select.TopologySelectionException
+import dev.kstep.shape.pmi.CylinderProbe
 import dev.kstep.shape.pmi.PlaneProbe
 import dev.kstep.shape.pmi.PmiDatum
 import dev.kstep.shape.pmi.PmiErrorKind
 import dev.kstep.shape.pmi.PmiException
 import dev.kstep.shape.pmi.PmiLinearDistance
+import dev.kstep.shape.pmi.PmiSize
+import dev.kstep.shape.pmi.PmiSizeKind
 import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
- * The receiver of `pmi(part) { ... }` (ADR-0164, wave 6a). Every face is resolved right away against the shape of the part
+ * The receiver of `pmi(part) { ... }` (ADR-0164, waves 6a to 6c). Every face is resolved right away against the shape of the part
  * with a selector that must match exactly one face (`KSTEP-S-011` otherwise); a face that is not planar, or two faces that are
- * not parallel, are refused with `KSTEP-S-019` instead of being written wrongly.
+ * not parallel, a diameter or radius on a face that is not a cylinder, or a width between faces that are not opposite, are
+ * refused with `KSTEP-S-019` instead of being written wrongly.
  */
 class PmiScope internal constructor(
     private val shape: OcctShape,
 ) {
     internal val datums = mutableListOf<PmiDatum>()
     internal val distances = mutableListOf<PmiLinearDistance>()
+    internal val sizes = mutableListOf<PmiSize>()
     private var namedResolutions = 0
 
     /** A datum [label] (1 to 3 capital letters, without I, O and Q) on the planar face [face] selects. */
@@ -119,12 +124,7 @@ class PmiScope internal constructor(
             )
         }
         val computed = abs((c2.x - c1.x) * n1.x + (c2.y - c1.y) * n1.y + (c2.z - c1.z) * n1.z)
-        if (nominal != null && (!nominal.isFinite() || abs(nominal - computed) > NOMINAL_TOLERANCE)) {
-            throw PmiException(
-                PmiErrorKind.INVALID,
-                "distance: the given nominal value $nominal mm does not match the geometry ($computed mm)",
-            )
-        }
+        checkNominal("distance", nominal, computed)
         distances +=
             PmiLinearDistance(
                 fromFace = fromIndex,
@@ -137,15 +137,199 @@ class PmiScope internal constructor(
             )
     }
 
+    /**
+     * The diameter of the cylindrical face [face] selects, with the tolerance +[plus] / -[minus] (millimetres, not both
+     * zero; wave 6c, ADR-0164). The nominal value 2r is computed; a given [nominal] is only compared (1e-6 mm).
+     */
+    fun diameter(
+        face: FaceSelector,
+        plus: Double,
+        minus: Double,
+        nominal: Double? = null,
+        tolerance: SelectionTolerance = SelectionTolerance(),
+    ) {
+        val (index, info) = resolve(face, tolerance, ::cylindrical)
+        addRound(PmiSizeKind.DIAMETER, index, info, plus, minus, nominal)
+    }
+
+    /** [diameter] of a cylindrical face named in the END shape of the feature sequence [of] (wave 6c). */
+    fun diameter(
+        face: FaceReference,
+        of: FeatureSequence,
+        plus: Double,
+        minus: Double,
+        nominal: Double? = null,
+    ) {
+        val (index, info) = resolveNamed(of, listOf(face), ::cylindrical).single()
+        addRound(PmiSizeKind.DIAMETER, index, info, plus, minus, nominal)
+    }
+
+    /** The radius of the cylindrical face [face] selects; as [diameter] with the nominal value r (wave 6c). */
+    fun radius(
+        face: FaceSelector,
+        plus: Double,
+        minus: Double,
+        nominal: Double? = null,
+        tolerance: SelectionTolerance = SelectionTolerance(),
+    ) {
+        val (index, info) = resolve(face, tolerance, ::cylindrical)
+        addRound(PmiSizeKind.RADIUS, index, info, plus, minus, nominal)
+    }
+
+    /** [radius] of a cylindrical face named in the END shape of the feature sequence [of] (wave 6c). */
+    fun radius(
+        face: FaceReference,
+        of: FeatureSequence,
+        plus: Double,
+        minus: Double,
+        nominal: Double? = null,
+    ) {
+        val (index, info) = resolveNamed(of, listOf(face), ::cylindrical).single()
+        addRound(PmiSizeKind.RADIUS, index, info, plus, minus, nominal)
+    }
+
+    /**
+     * The width between two opposite, parallel planar faces (their normals point away from each other, as the walls of a
+     * slot or the sides of a plate do), with the tolerance +[plus] / -[minus] (wave 6c, ADR-0164). The nominal value is the
+     * distance of the planes; faces that face the same way are refused, use [distance] for them.
+     */
+    fun width(
+        from: FaceSelector,
+        to: FaceSelector,
+        plus: Double,
+        minus: Double,
+        nominal: Double? = null,
+        tolerance: SelectionTolerance = SelectionTolerance(),
+    ) {
+        val (fromIndex, fromInfo) = resolve(from, tolerance)
+        val (toIndex, toInfo) = resolve(to, tolerance)
+        addWidth(fromIndex, fromInfo, toIndex, toInfo, plus, minus, nominal)
+    }
+
+    /** [width] between two faces named in the END shape of the feature sequence [of] (wave 6c). */
+    fun width(
+        from: FaceReference,
+        to: FaceReference,
+        of: FeatureSequence,
+        plus: Double,
+        minus: Double,
+        nominal: Double? = null,
+    ) {
+        val (f, t) = resolveNamed(of, listOf(from, to))
+        addWidth(f.first, f.second, t.first, t.second, plus, minus, nominal)
+    }
+
+    private fun addRound(
+        kind: PmiSizeKind,
+        index: Int,
+        info: FaceInfo,
+        plus: Double,
+        minus: Double,
+        nominal: Double?,
+    ) {
+        val r = info.radius!!
+        val computed = if (kind == PmiSizeKind.DIAMETER) 2.0 * r else r
+        val label = kind.name.lowercase()
+        checkNominal(label, nominal, computed)
+        val a = info.axis!!
+        val p = info.axisPoint!!
+        sizes +=
+            PmiSize(
+                kind,
+                listOf(index),
+                computed,
+                plus,
+                minus,
+                listOf(CylinderProbe(doubleArrayOf(p.x, p.y, p.z), doubleArrayOf(a.x, a.y, a.z), r)),
+            )
+    }
+
+    private fun addWidth(
+        fromIndex: Int,
+        fromInfo: FaceInfo,
+        toIndex: Int,
+        toInfo: FaceInfo,
+        plus: Double,
+        minus: Double,
+        nominal: Double?,
+    ) {
+        if (fromIndex == toIndex) {
+            throw PmiException(PmiErrorKind.INVALID, "width: both selectors resolve to the same face ($fromIndex)")
+        }
+        val n1 = fromInfo.normal!!
+        val n2 = toInfo.normal!!
+        val crossLength =
+            sqrt(
+                square(n1.y * n2.z - n1.z * n2.y) + square(n1.z * n2.x - n1.x * n2.z) +
+                    square(n1.x * n2.y - n1.y * n2.x),
+            )
+        if (crossLength > PARALLEL_TOLERANCE) {
+            throw PmiException(PmiErrorKind.INVALID, "width: faces $fromIndex and $toIndex are not parallel")
+        }
+        if (n1.x * n2.x + n1.y * n2.y + n1.z * n2.z >= 0.0) {
+            throw PmiException(
+                PmiErrorKind.INVALID,
+                "width: faces $fromIndex and $toIndex face the same way; a width needs two opposite faces, " +
+                    "use distance(...) for them",
+            )
+        }
+        val c1 = fromInfo.centroid
+        val c2 = toInfo.centroid
+        val computed = abs((c2.x - c1.x) * n1.x + (c2.y - c1.y) * n1.y + (c2.z - c1.z) * n1.z)
+        checkNominal("width", nominal, computed)
+        sizes +=
+            PmiSize(
+                PmiSizeKind.WIDTH,
+                listOf(fromIndex, toIndex),
+                computed,
+                plus,
+                minus,
+                listOf(probe(fromIndex, fromInfo), probe(toIndex, toInfo)),
+            )
+    }
+
+    private fun checkNominal(
+        label: String,
+        given: Double?,
+        computed: Double,
+    ) {
+        if (given != null && (!given.isFinite() || abs(given - computed) > NOMINAL_TOLERANCE)) {
+            throw PmiException(
+                PmiErrorKind.INVALID,
+                "$label: the given nominal value $given mm does not match the geometry ($computed mm)",
+            )
+        }
+    }
+
+    private fun cylindrical(index: Int): Pair<Int, FaceInfo> {
+        val info = shape.faces[index]
+        val r = info.radius
+        if (info.kind != FaceKind.CYLINDER ||
+            info.axis == null ||
+            info.axisPoint == null ||
+            r == null ||
+            !r.isFinite() ||
+            r <= 0.0
+        ) {
+            throw PmiException(
+                PmiErrorKind.UNSUPPORTED_FACE,
+                "face $index is not cylindrical (${info.kind}); a diameter or radius needs a cylinder face (wave 6c, ADR-0164)",
+            )
+        }
+        return index to info
+    }
+
     private fun resolve(
         selector: FaceSelector,
         tolerance: SelectionTolerance,
-    ): Pair<Int, FaceInfo> = planar(OcctKernel.selectFaces(shape, selector, 1, tolerance).single())
+        require: (Int) -> Pair<Int, FaceInfo> = ::planar,
+    ): Pair<Int, FaceInfo> = require(OcctKernel.selectFaces(shape, selector, 1, tolerance).single())
 
     /** Resolves [refs] against the end shape of [sequence], checks it is this part's shape, and maps the indices. */
     private fun resolveNamed(
         sequence: FeatureSequence,
         refs: List<FaceReference>,
+        require: (Int) -> Pair<Int, FaceInfo> = ::planar,
     ): List<Pair<Int, FaceInfo>> {
         namedResolutions += 1
         if (namedResolutions > MAX_NAMED_RESOLUTIONS) {
@@ -188,7 +372,7 @@ class PmiScope internal constructor(
                     "pmi: face index $index is out of range (${shape.faces.size} faces)",
                 )
             }
-            planar(index)
+            require(index)
         }
     }
 
