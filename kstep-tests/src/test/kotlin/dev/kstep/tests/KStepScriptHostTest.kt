@@ -10,6 +10,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldMatch
 import io.kotest.matchers.string.shouldNotBeBlank
 import io.kotest.matchers.types.shouldBeInstanceOf
 
@@ -40,6 +41,11 @@ class KStepScriptHostTest :
             // The host must have defaulted the blank timestamp the fixture leaves unset.
             val timestamp = success.model.header.timestamp
             timestamp.shouldNotBeBlank()
+            // ISO 10303-21 time_stamp is second-precise: no fractional seconds (NIST SFA flags them).
+            timestamp shouldMatch Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z""")
+            // The default schema identifier carries the AP242 edition object identifier.
+            success.model.header.schemaIdentifiers shouldBe
+                listOf("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }")
 
             val exported = Part21Writer.write(success.model.header, success.model.roots)
             val result = Part21Reader.read(exported)

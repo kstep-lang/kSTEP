@@ -153,7 +153,7 @@ class KStepMcpServerTest :
             exportedText shouldContain "ISO-10303-21;"
             val schemaIds =
                 exportResult.structuredContent!!["schemaIdentifiers"]!!.jsonArray.map { it.jsonPrimitive.content }
-            schemaIds shouldBe listOf("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF")
+            schemaIds shouldBe listOf("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }")
             exportResult.structuredContent!!["rootCount"]!!.jsonPrimitive.int shouldBe 1
             // The full Part-21 text lives only in `content` — `structuredContent` must not carry
             // a second copy of it (see kSTEP M2 Welle 10 security review: doubling a multi-root

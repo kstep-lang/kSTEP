@@ -11,6 +11,7 @@ import dev.kstep.sketch.SketchSolverUnavailableException
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import kotlin.script.experimental.api.EvaluationResult
 import kotlin.script.experimental.api.ResultValue
 import kotlin.script.experimental.api.ResultWithDiagnostics
@@ -334,7 +335,7 @@ object KStepScriptHost {
     // to be isValid (see mapProducedValue), so this never masks a validation failure.
     private fun withDefaultedTimestamp(model: KStepModel): KStepModel =
         if (model.header.timestamp.isBlank()) {
-            model.copy(header = model.header.copy(timestamp = Instant.now().toString()))
+            model.copy(header = model.header.copy(timestamp = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()))
         } else {
             model
         }

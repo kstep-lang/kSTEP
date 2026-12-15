@@ -466,7 +466,7 @@ class KStepModelBuilder internal constructor() {
  */
 fun stepFile(
     fileName: String,
-    schema: String = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF",
+    schema: String = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }",
     timestamp: String = "",
     description: List<String> = emptyList(),
     author: List<String> = emptyList(),

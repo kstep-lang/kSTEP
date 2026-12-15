@@ -33,7 +33,8 @@ import kotlinx.serialization.json.putJsonObject
 private const val TOOL_NAME = "export_part21"
 
 // Matches every other wave's own default — see Part21WriterTest/Part21RoundtripTest/README, not invented here.
-private val DEFAULT_SCHEMA_IDENTIFIERS = listOf("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF")
+private val DEFAULT_SCHEMA_IDENTIFIERS =
+    listOf("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }")
 
 private val INPUT_SCHEMA =
     ToolSchema(

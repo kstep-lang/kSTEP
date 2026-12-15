@@ -25,6 +25,7 @@ minor versions may contain breaking changes.
 
 === Fixed
 
+* `kstep export` and the MCP export tool now write a second-precise `FILE_NAME` time stamp (`2026-12-15T07:14:05Z`, no fractional seconds) and the AP242 edition in the default `FILE_SCHEMA` identifier (`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }`, as the geometry export already did). The NIST STEP File Analyzer 5.56 flagged both; it no longer does for an exported assembly.
 * kSTEP Desktop: *Save As…* reports success exactly when the editor has moved to the new file; a slow clean-up of the old crash draft no longer causes a false "failed" (ADR-0153).
 * kSTEP Desktop: the overwrite question of *New…* and *Save As…* names the real target of a symbolic link, or says that the link points to a missing file or cannot be resolved (ADR-0153).
 * kSTEP Desktop: the unsent AI prompt is kept when the AI panel is hidden (Ctrl/Cmd+K, the knowledge view, a narrow window). It stays in memory only.
