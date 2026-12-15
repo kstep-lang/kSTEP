@@ -412,6 +412,13 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   hierarchical explosion, a direction per part, trace lines, a keyboard shortcut.
   **(Welle M13, done, unreleased)** section view in kSTEP Desktop and MCP control of section and transparency -- see
   ADR-0155; open: a free cutting plane, keyboard shortcuts, caps for open meshes, a check of the look on screen.
+  **(Welle M14, done, unreleased)** save the section view as an AP242 saved view with clipping planes (desktop and MCP) --
+  see ADR-0156; open: applying an imported saved view in the desktop.
+  **(Planned next, decided 2026-12-14)** MCP gaps (camera, explosion, menu parity); interference and clearance checks;
+  kinematics with video export; AP242 PMI; electrics and electronics (AP210, harnesses, AP212); buildings via IFC (license
+  question first); simulation with external solvers (linear statics, fluid flow, thermodynamics including thermoacoustics and
+  Stirling engines); assemblies spread over several STEP files; manufacturing beyond today's STL, 3MF and sketch DXF export
+  (DXF outlines of flat parts, later STEP-NC); a link to kUML (requirements to parts and analysis results).
   Still open across the geometry layer: multi-platform distribution of the
   native bridges, viewer and CLI beyond Linux x86-64 and macOS arm64 (Windows
   and Intel Macs are not supported).
