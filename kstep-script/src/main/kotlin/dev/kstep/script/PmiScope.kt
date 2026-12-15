@@ -2,10 +2,18 @@ package dev.kstep.script
 
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.OcctShape
+import dev.kstep.geometry.feature.FaceReference
+import dev.kstep.geometry.feature.FeatureRebuildException
+import dev.kstep.geometry.feature.FeatureRebuilder
+import dev.kstep.geometry.feature.FeatureSequence
+import dev.kstep.geometry.feature.ShapeCorrespondence
+import dev.kstep.geometry.feature.faceIndexOrThrow
 import dev.kstep.geometry.select.FaceInfo
 import dev.kstep.geometry.select.FaceKind
+import dev.kstep.geometry.select.FaceNamingException
 import dev.kstep.geometry.select.FaceSelector
 import dev.kstep.geometry.select.SelectionTolerance
+import dev.kstep.geometry.select.TopologySelectionException
 import dev.kstep.shape.pmi.PlaneProbe
 import dev.kstep.shape.pmi.PmiDatum
 import dev.kstep.shape.pmi.PmiErrorKind
@@ -24,6 +32,7 @@ class PmiScope internal constructor(
 ) {
     internal val datums = mutableListOf<PmiDatum>()
     internal val distances = mutableListOf<PmiLinearDistance>()
+    private var namedResolutions = 0
 
     /** A datum [label] (1 to 3 capital letters, without I, O and Q) on the planar face [face] selects. */
     fun datum(
@@ -32,6 +41,20 @@ class PmiScope internal constructor(
         tolerance: SelectionTolerance = SelectionTolerance(),
     ) {
         val (index, info) = resolve(face, tolerance)
+        datums += PmiDatum(label, index, probe(index, info))
+    }
+
+    /**
+     * A datum [label] on the planar face [face] names in the END shape of the feature sequence [of] (ADR-0164 wave 6b),
+     * for example `GeneratedFaces(0, listOf(ProfileEdge(1)), GeneratedRole.SIDE)`. The sequence must produce the shape
+     * registered for this part. [FaceIndices] are accepted but are not persistent: a parameter change shifts them.
+     */
+    fun datum(
+        label: String,
+        face: FaceReference,
+        of: FeatureSequence,
+    ) {
+        val (index, info) = resolveNamed(of, listOf(face)).single()
         datums += PmiDatum(label, index, probe(index, info))
     }
 
@@ -49,6 +72,34 @@ class PmiScope internal constructor(
     ) {
         val (fromIndex, fromInfo) = resolve(from, tolerance)
         val (toIndex, toInfo) = resolve(to, tolerance)
+        addDistance(fromIndex, fromInfo, toIndex, toInfo, plus, minus, nominal)
+    }
+
+    /**
+     * [distance] between two faces named in the END shape of the feature sequence [of] (ADR-0164 wave 6b). Both names
+     * are resolved by ONE rebuild of the sequence.
+     */
+    fun distance(
+        from: FaceReference,
+        to: FaceReference,
+        of: FeatureSequence,
+        plus: Double,
+        minus: Double,
+        nominal: Double? = null,
+    ) {
+        val (f, t) = resolveNamed(of, listOf(from, to))
+        addDistance(f.first, f.second, t.first, t.second, plus, minus, nominal)
+    }
+
+    private fun addDistance(
+        fromIndex: Int,
+        fromInfo: FaceInfo,
+        toIndex: Int,
+        toInfo: FaceInfo,
+        plus: Double,
+        minus: Double,
+        nominal: Double?,
+    ) {
         if (fromIndex == toIndex) {
             throw PmiException(PmiErrorKind.INVALID, "distance: both selectors resolve to the same face ($fromIndex)")
         }
@@ -89,8 +140,59 @@ class PmiScope internal constructor(
     private fun resolve(
         selector: FaceSelector,
         tolerance: SelectionTolerance,
-    ): Pair<Int, FaceInfo> {
-        val index = OcctKernel.selectFaces(shape, selector, 1, tolerance).single()
+    ): Pair<Int, FaceInfo> = planar(OcctKernel.selectFaces(shape, selector, 1, tolerance).single())
+
+    /** Resolves [refs] against the end shape of [sequence], checks it is this part's shape, and maps the indices. */
+    private fun resolveNamed(
+        sequence: FeatureSequence,
+        refs: List<FaceReference>,
+    ): List<Pair<Int, FaceInfo>> {
+        namedResolutions += 1
+        if (namedResolutions > MAX_NAMED_RESOLUTIONS) {
+            throw PmiException(
+                PmiErrorKind.INVALID,
+                "pmi: more than $MAX_NAMED_RESOLUTIONS targets named through a feature sequence in one part",
+            )
+        }
+        val indices =
+            try {
+                FeatureRebuilder.rebuild(sequence, refs).use { result ->
+                    ShapeCorrespondence.firstFaceMismatch(shape, result.final)?.let { mismatch ->
+                        throw PmiException(
+                            PmiErrorKind.TARGET,
+                            "pmi: the feature sequence does not produce the shape registered for this part " +
+                                "($mismatch); the persistent names refer to the sequence's own result",
+                        )
+                    }
+                    result.finalFaces.map { it.faceIndexOrThrow() }
+                }
+            } catch (e: FaceNamingException) {
+                throw e
+            } catch (e: TopologySelectionException) {
+                throw e
+            } catch (e: FeatureRebuildException) {
+                // A naming failure inside the rebuild is a name problem (KSTEP-S-011); anything else is a bad sequence.
+                when (val cause = e.cause) {
+                    is FaceNamingException -> throw cause
+                    is TopologySelectionException -> throw cause
+                    is IllegalArgumentException -> throw PmiException(PmiErrorKind.INVALID, "pmi: ${e.message}")
+                    else -> throw e
+                }
+            } catch (e: IllegalArgumentException) {
+                throw PmiException(PmiErrorKind.INVALID, "pmi: ${e.message}")
+            }
+        return indices.map { index ->
+            if (index !in shape.faces.indices) {
+                throw PmiException(
+                    PmiErrorKind.TARGET,
+                    "pmi: face index $index is out of range (${shape.faces.size} faces)",
+                )
+            }
+            planar(index)
+        }
+    }
+
+    private fun planar(index: Int): Pair<Int, FaceInfo> {
         val info = shape.faces[index]
         if (info.kind != FaceKind.PLANE || info.normal == null) {
             throw PmiException(
@@ -117,5 +219,8 @@ class PmiScope internal constructor(
     private companion object {
         const val PARALLEL_TOLERANCE = 1e-9
         const val NOMINAL_TOLERANCE = 1e-6
+
+        /** Each sequence-based call rebuilds the whole sequence (ADR-0164 wave 6b, Q2). */
+        const val MAX_NAMED_RESOLUTIONS = 64
     }
 }

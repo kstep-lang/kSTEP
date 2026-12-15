@@ -49,7 +49,16 @@ internal class TrackingPlan(
 
 /** Pure-Kotlin structural planning for [TrackedEdges] and [GeneratedEdges]; runs before any native call. */
 internal object TrackingPlanner {
-    fun plan(features: List<Feature>): TrackingPlan {
+    /** Most final-shape face references (PMI targets, ADR-0164 wave 6b) one rebuild may resolve. */
+    const val MAX_FINAL_FACES = 8
+
+    fun plan(
+        features: List<Feature>,
+        finalFaces: List<FaceReference> = emptyList(),
+    ): TrackingPlan {
+        require(finalFaces.size <= MAX_FINAL_FACES) {
+            "at most $MAX_FINAL_FACES face references may be resolved against the final shape, got ${finalFaces.size}"
+        }
         val steps = HashMap<Int, List<TrackStep>>()
         val needsHistory = HashSet<Int>()
         val naming = HashMap<Int, MutableSet<GenerationSource>>()
@@ -87,6 +96,26 @@ internal object TrackingPlanner {
                 path.forEach { needsHistory.add(it.nodeIndex) }
             } else if (reference is GeneratedEdges) {
                 planGenerated(features, index, reference, base, steps, needsHistory, naming)
+            }
+        }
+        // Wave 6b: each GeneratedFaces target of the final shape is a virtual consumer after the last feature.
+        if (features.isNotEmpty()) {
+            finalFaces.forEachIndexed { k, ref ->
+                if (ref is GeneratedFaces) {
+                    val consumer = features.size + k
+                    try {
+                        planGeneratedFaces(features, consumer, ref, features.lastIndex, steps, needsHistory, naming)
+                    } catch (e: IllegalArgumentException) {
+                        // The virtual consumer is no real feature: name it for what it is.
+                        throw IllegalArgumentException(
+                            (e.message ?: "invalid face reference").replace(
+                                "feature[$consumer]",
+                                "PMI target #${k + 1}",
+                            ),
+                            e,
+                        )
+                    }
+                }
             }
         }
         return TrackingPlan(steps, needsHistory, naming)

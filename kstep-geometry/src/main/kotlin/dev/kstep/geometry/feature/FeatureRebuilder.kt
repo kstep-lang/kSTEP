@@ -24,6 +24,7 @@ import dev.kstep.geometry.select.EdgeNamingException
 import dev.kstep.geometry.select.EdgeSelectionException
 import dev.kstep.geometry.select.FaceNamingException
 import dev.kstep.geometry.select.SelectorTree
+import dev.kstep.geometry.select.TopologySelectionException
 
 /**
  * Replays a [FeatureSequence] against the existing, unchanged [OcctKernel] API, producing a fresh
@@ -86,9 +87,20 @@ object FeatureRebuilder {
      *   propagates unwrapped, exactly like every [OcctKernel] function's own contract: it means
      *   "the bridge itself is missing", not "this feature is invalid".
      */
-    fun rebuild(sequence: FeatureSequence): FeatureRebuildResult {
+    fun rebuild(sequence: FeatureSequence): FeatureRebuildResult = rebuild(sequence, emptyList())
+
+    /**
+     * [rebuild] that also resolves [finalFaces] against the END shape of the sequence (ADR-0164 wave 6b): each
+     * reference is planned as a virtual consumer after the last feature, so a [GeneratedFaces] name is followed through
+     * every operation up to the final shape. The outcomes land in [FeatureRebuildResult.finalFaces]; a name that cannot
+     * be resolved is stored as a refusal, a structurally unplannable one throws [IllegalArgumentException] up front.
+     */
+    fun rebuild(
+        sequence: FeatureSequence,
+        finalFaces: List<FaceReference>,
+    ): FeatureRebuildResult {
         require(sequence.features.isNotEmpty()) { "sequence must not be empty" }
-        val plan = planStructure(sequence)
+        val plan = planStructure(sequence, finalFaces)
         val histories = HashMap<Int, EdgeHistory>()
         val namings = HashMap<Int, GenerationMap>()
 
@@ -142,7 +154,35 @@ object FeatureRebuilder {
                 }
             built.add(shape)
         }
-        return FeatureRebuildResult(built)
+        val outcomes =
+            finalFaces.mapIndexed { k, ref ->
+                try {
+                    FinalFaceOutcome.Resolved(
+                        resolvePocketFace(
+                            sequence.features.size + k,
+                            ref,
+                            sequence.features.lastIndex,
+                            built,
+                            histories,
+                            plan,
+                            sequence.features,
+                            namings,
+                            what = "a PMI target",
+                        ),
+                    )
+                } catch (e: FaceNamingException) {
+                    FinalFaceOutcome.Refused(e)
+                } catch (e: TopologySelectionException) {
+                    FinalFaceOutcome.Refused(e)
+                } catch (e: IllegalArgumentException) {
+                    built.forEach { it.close() }
+                    throw wrapFailure(sequence.features.lastIndex, sequence.features.last(), built, e)
+                } catch (e: OcctGeometryException) {
+                    built.forEach { it.close() }
+                    throw wrapFailure(sequence.features.lastIndex, sequence.features.last(), built, e)
+                }
+            }
+        return FeatureRebuildResult(built, outcomes)
     }
 
     /**
@@ -154,10 +194,21 @@ object FeatureRebuilder {
      * @throws IllegalArgumentException on the first structural problem found.
      */
     fun validateStructure(sequence: FeatureSequence) {
-        planStructure(sequence)
+        planStructure(sequence, emptyList())
     }
 
-    private fun planStructure(sequence: FeatureSequence): TrackingPlan {
+    /** [validateStructure] that also plans [finalFaces] against the end shape (ADR-0164 wave 6b). */
+    fun validateStructure(
+        sequence: FeatureSequence,
+        finalFaces: List<FaceReference>,
+    ) {
+        planStructure(sequence, finalFaces)
+    }
+
+    private fun planStructure(
+        sequence: FeatureSequence,
+        finalFaces: List<FaceReference>,
+    ): TrackingPlan {
         require(sequence.features.size <= MAX_SEQUENCE_LENGTH) {
             "sequence must have at most $MAX_SEQUENCE_LENGTH features, got ${sequence.features.size}"
         }
@@ -173,8 +224,34 @@ object FeatureRebuilder {
         }
         // Selector trees first and iteratively: planning hashes and compares them, which recurses on a hostile deep tree.
         validateSelectorTrees(sequence.features)
+        require(finalFaces.size <= TrackingPlanner.MAX_FINAL_FACES) {
+            "at most ${TrackingPlanner.MAX_FINAL_FACES} face references may be resolved against the final shape, " +
+                "got ${finalFaces.size}"
+        }
+        finalFaces.forEach { validateFaceTree(it) }
         // Structural planning of TrackedEdges / GeneratedEdges (ancestor, unique-path, generator checks).
-        return TrackingPlanner.plan(sequence.features)
+        return TrackingPlanner.plan(sequence.features, finalFaces)
+    }
+
+    private fun validateFaceTree(reference: FaceReference) {
+        when (reference) {
+            is SelectFaces -> SelectorTree.validate(reference.selector)
+            is GeneratedFaces -> {
+                reference.within?.let { SelectorTree.validate(it) }
+                reference.sources.forEach {
+                    when (it) {
+                        is OperandEdges -> SelectorTree.validate(it.selector)
+                        is OperandFaces -> SelectorTree.validate(it.selector)
+                        is ShellInnerEdges -> SelectorTree.validate(it.selector)
+                        is ShellInnerFaces -> SelectorTree.validate(it.selector)
+                        is ShellOffsetEdges -> SelectorTree.validate(it.selector)
+                        is ShellOffsetFaces -> SelectorTree.validate(it.selector)
+                        else -> Unit
+                    }
+                }
+            }
+            is FaceIndices -> Unit
+        }
     }
 
     /** Bounds every selector tree in [features] (all hierarchies, ADR-0037) before anything hashes or compares them. */
@@ -200,26 +277,7 @@ object FeatureRebuilder {
             }
         }
 
-        fun faces(reference: FaceReference) {
-            when (reference) {
-                is SelectFaces -> SelectorTree.validate(reference.selector)
-                is GeneratedFaces -> {
-                    reference.within?.let { SelectorTree.validate(it) }
-                    reference.sources.forEach {
-                        when (it) {
-                            is OperandEdges -> SelectorTree.validate(it.selector)
-                            is OperandFaces -> SelectorTree.validate(it.selector)
-                            is ShellInnerEdges -> SelectorTree.validate(it.selector)
-                            is ShellInnerFaces -> SelectorTree.validate(it.selector)
-                            is ShellOffsetEdges -> SelectorTree.validate(it.selector)
-                            is ShellOffsetFaces -> SelectorTree.validate(it.selector)
-                            else -> Unit
-                        }
-                    }
-                }
-                is FaceIndices -> Unit
-            }
-        }
+        val faces = ::validateFaceTree
         features.forEach { feature ->
             when (feature) {
                 is SelectedFilletFeature -> edges(feature.edges)
@@ -696,17 +754,18 @@ object FeatureRebuilder {
         plan: TrackingPlan,
         features: List<Feature>,
         namings: Map<Int, GenerationMap>,
+        what: String = "a pocket",
     ): Int =
         when (reference) {
             is SelectFaces ->
                 OcctKernel
                     .selectFaces(built[baseIndex], reference.selector, reference.expected ?: 1, reference.tolerance)
                     .also {
-                        require(it.size == 1) { "a pocket needs exactly one face, the selection matched ${it.size}" }
+                        require(it.size == 1) { "$what needs exactly one face, the selection matched ${it.size}" }
                     }.single()
             is FaceIndices -> {
                 require(reference.indices.size == 1) {
-                    "a pocket needs exactly one face index, got ${reference.indices.size}"
+                    "$what needs exactly one face index, got ${reference.indices.size}"
                 }
                 reference.indices.single()
             }
@@ -715,7 +774,7 @@ object FeatureRebuilder {
                     resolveGeneratedFaces(index, reference, baseIndex, built, histories, plan, features, namings)
                 if (faces.size != 1) {
                     throw FaceNamingException(
-                        "a pocket needs exactly one face, the generated face selection from " +
+                        "$what needs exactly one face, the generated face selection from " +
                             "feature[${reference.featureIndex}] resolves to ${faces.size} faces: $faces\n" +
                             FaceNamingException.detail(emptyMap(), faces.map { built[baseIndex].faces[it] }),
                         index,

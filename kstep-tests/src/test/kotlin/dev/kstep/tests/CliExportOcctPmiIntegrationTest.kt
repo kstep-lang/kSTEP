@@ -48,4 +48,25 @@ class CliExportOcctPmiIntegrationTest :
             (result.stdout + result.stderr) shouldContain "KSTEP-S-011"
             out.exists() shouldBe false
         }
+
+        "kstep export writes PMI on persistent face names that follow a fillet and a translation".config(
+            enabled = available,
+        ) {
+            val script = copyFixture("export-pmi-persistent-names.kstep.kts")
+            val out = File(workDir, "pmi-named.step").apply { delete() }
+            runner.run("export", script.name, "--out", out.name).exitCode shouldBe 0
+            val read = Ap242Pmi.read(out.readText())
+            read.filterIsInstance<PmiRead.Datum>().map { it.label }.sorted() shouldBe listOf("A", "B")
+            val distance = read.filterIsInstance<PmiRead.LinearDistance>().single()
+            distance.nominal shouldBe (10.0 plusOrMinus 1e-9)
+        }
+
+        "a merged face name fails with KSTEP-S-011 and writes no file".config(enabled = available) {
+            val script = copyFixture("export-pmi-merged-name.kstep.kts")
+            val out = File(workDir, "merged.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
+            (result.exitCode != 0) shouldBe true
+            (result.stdout + result.stderr) shouldContain "KSTEP-S-011"
+            out.exists() shouldBe false
+        }
     })

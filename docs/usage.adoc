@@ -931,9 +931,43 @@ pmi(plate) {
   given `nominal` that disagrees with the geometry is `KSTEP-S-019`. So is a face whose STEP entity could not be verified
   against the geometry; in that case nothing is written.
 * The values are millimetres. A file without `pmi(...)` is byte-identical to one written before PMI existed.
-* Not covered yet: persistent names as PMI targets, sizes (diameter, width), form and position tolerances, datum
-  references, reading PMI of foreign files, MCP access (waves 6b to 6h, see ADR-0164). The entity layout is not confirmed
+* Not covered yet: sizes (diameter, width), form and position tolerances, datum
+  references, reading PMI of foreign files, MCP access (waves 6c to 6h, see ADR-0164). The entity layout is not confirmed
   against the standard in every detail and the file was not checked with foreign CAD or a schema validator.
+
+=== Persistent names as PMI targets (wave 6b)
+
+A datum or distance can name its face by what generated it, so it stays on the same logical face when a parameter
+changes or when later features are added. Pass the `FeatureSequence` with `of = features`; the sequence must produce the
+shape registered for the part.
+
+[source,kotlin]
+----
+// export-pmi-persistent-names.kstep.kts (excerpt)
+val features = FeatureSequence(listOf(ExtrudeFeature(rect, 10.0), FilletFeature(0, listOf(0), 2.0)))
+shape(plate, FeatureRebuilder.rebuild(features).final)
+pmi(plate) {
+    datum("A", GeneratedFaces(0, listOf(ProfileEdge(0)), GeneratedRole.START), of = features)
+    distance(
+        from = GeneratedFaces(0, listOf(ProfileEdge(0)), GeneratedRole.START),
+        to = GeneratedFaces(0, listOf(ProfileEdge(0)), GeneratedRole.END),
+        of = features, plus = 0.1, minus = 0.1,
+    )
+}
+----
+
+[cols="3,1"]
+|===
+| Situation | Code
+
+| name unknown, merged by a union, lost or deleted by an operation, split in two, ambiguous selector | `KSTEP-S-011`
+| name cannot be planned (derived generator, loft, vertex source, multi-body sweep, OUTWARD shell on the path) | `KSTEP-S-019`
+| the sequence does not produce the registered shape of the part | `KSTEP-S-019`
+| named face not planar, index out of range, more than 64 sequence-based targets in one part | `KSTEP-S-019`
+|===
+
+`FaceIndices` and `SelectFaces` are accepted too. `FaceIndices` are not persistent: a parameter change shifts them. Every
+sequence-based call rebuilds the whole sequence, which is why the number per part is capped.
 
 == Section view (Desktop)
 

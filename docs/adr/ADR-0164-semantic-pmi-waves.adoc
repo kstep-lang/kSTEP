@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, wave 6a implemented (unreleased). Related: ADR-0009 (Part 21 merge), ADR-0027, ADR-0039 (face styles by face
+Accepted, waves 6a and 6b implemented (unreleased). Related: ADR-0009 (Part 21 merge), ADR-0027, ADR-0039 (face styles by face
 index), ADR-0134 (generated faces), ADR-0156 (saved views, the model for extra entities), ADR-0159 (merged faces are
 refused), ADR-0160.
 
@@ -74,8 +74,14 @@ To be confirmed against S1 to S3 (not done: no copy in the repository, and downl
   `PLANE` whose axis is parallel to the face normal (1e-7), and the face centroid must lie in that plane (1e-6 times
   max(1, |coordinate|)). Anything else is refused (`KSTEP-S-019`), nothing is guessed.
 . *D4: persistent names.* The rule of ADR-0134 and ADR-0159 (refuse instead of pointing at a merged face, `KSTEP-S-011`)
-  holds unchanged once `GeneratedFaces` becomes a PMI target (6b). In 6a only selectors that match exactly one face of
-  the final shape are accepted (`expected = 1`), so an ambiguous or missing face is `KSTEP-S-011`.
+  holds unchanged now that `GeneratedFaces` is a PMI target (6b). Selectors must match exactly one face of the final
+  shape, so an ambiguous or missing face is `KSTEP-S-011`. Wave 6b: a name is resolved against the END shape of a
+  `FeatureSequence` passed with `of = features`. Refusals split in two: a name that cannot be resolved (unknown, merged,
+  lost, deleted, no face history, ambiguous, a rebuild that fails with a naming reason) is `KSTEP-S-011`; a name that
+  cannot even be planned (derived generator, loft, vertex source, multi-body sweep, OUTWARD shell on the path, a
+  sequence that does not produce the registered shape, a face that is not planar, an index out of range) is
+  `KSTEP-S-019` with the planner's text. `FaceIndices` are accepted as targets but are not persistent: a parameter
+  change shifts the indices.
 . *D5: the nominal value is computed.* It is the distance of the two parallel planes. A given `nominal` is only compared
   (1e-6 mm); a mismatch is `KSTEP-S-019`. PMI cannot contradict the geometry.
 . *D6: millimetres only* (as ADR-0156); another unit is refused.
@@ -85,7 +91,8 @@ To be confirmed against S1 to S3 (not done: no copy in the repository, and downl
   (labels, face ids, nominal and limits bit for bit). Any difference aborts the export.
 . *D9: limits.* At most 256 items per part, 4096 per export, 1024 faces per write, nominal and tolerances at most 1e6 mm.
   Datum labels are 1 to 3 capital letters A-Z without I, O, Q; the reader skips anything that is not exactly the shape
-  written here.
+  written here. Wave 6b adds: at most 64 sequence-based resolutions per part (every call rebuilds the whole sequence)
+  and at most 8 final face references per rebuild.
 
 == Wave plan
 
@@ -93,7 +100,7 @@ Each wave about two hours including reviews; the order is the dependency order.
 
 * *6a (this ADR):* the native face-to-entity numbers, datums on planar faces, the linear distance between two parallel
   planes with a plus/minus tolerance, export, self check, DSL and tests.
-* *6b:* persistent names. `GeneratedFaces` and `FaceIndices` as PMI targets against the end shape of a
+* *6b (done, unreleased):* persistent names. `GeneratedFaces` and `FaceIndices` as PMI targets against the end shape of a
   `FeatureSequence`: a virtual final consumer in `TrackingPlanner` and `FeatureRebuilder.rebuild(sequence,
   finalFaceQueries)`; refusal as in ADR-0159. Depends on 6a.
 * *6c:* sizes: diameter and radius of a cylinder face (`dimensional_size`), the width between two opposite faces after
@@ -119,8 +126,35 @@ pmi(plate) {
     datum("B", Faces.atMin(Direction3.X))
     distance(from = Faces.atMin(Direction3.Z), to = Faces.atMax(Direction3.Z), plus = 0.1, minus = 0.1)
 }
-// 6b: datum("C", GeneratedFaces(0, SketchSources.edges("p0" to "p1"), GeneratedRole.SIDE), of = features)
+datum("C", GeneratedFaces(0, SketchSources.edges("p0" to "p1"), GeneratedRole.SIDE), of = features)   // 6b
+distance(from = GeneratedFaces(0, ..., GeneratedRole.START), to = GeneratedFaces(0, ..., GeneratedRole.END),
+         of = features, plus = 0.1, minus = 0.1)
 ----
+
+== Corrected assumptions (6b)
+
+* The script layer has no `FeatureSequence` of its own: scripts rebuild the sequence themselves and hand only the shape
+  to `shape(...)`. So a name needs the sequence, passed as `of = features`; `pmi` itself did not change.
+* A rebuilt shape is a new object, so binding by identity is impossible. The rebuilt end shape is bound to the
+  registered one by a geometric fingerprint (`ShapeCorrespondence`: face count, volume, and kind, area, centroid and
+  normal of every face, relative 1e-9). A sequence that does not reproduce the registered shape is `KSTEP-S-019`
+  ("does not produce"), checked before any naming error so a wrong sequence is not reported as a naming problem.
+* The virtual consumer index is `features.size + k`; messages name it "PMI target #k" instead of a nonexistent feature.
+* Refusals are stored, not thrown, inside `FeatureRebuilder.rebuild(sequence, finalFaces)` (`FinalFaceOutcome`), and
+  thrown by the caller after the shape binding was checked.
+
+== Remaining after 6b
+
+* Resting only on memory of the standard (no copy of the standard in the repository): TBC-1, TBC-2, TBC-3, TBC-4,
+  TBC-6; TBC-5 (size via composite shape aspect) is open and not implemented.
+* Verified only against OCCT 7.9.3 headers and boxes: TBC-7, TBC-8. Named faces are checked again by the D3 geometric
+  test, but only planar faces on boxes and plates (with fillet, translation, draft) were exercised.
+* New in 6b and resting on measurement: the `ShapeCorrespondence` tolerance and that rebuilds are deterministic.
+* Not done: schema validation (6g), check with foreign CAD or OCCT's GD&T reader (6f), sizes 6c, form tolerances 6d,
+  datum systems and position tolerances 6e, import 6f, MCP 6h, presentation, modifiers, angular dimensions, edges and
+  axes as targets.
+* Face names stay limited as in ADR-0134: sweep generators only, no derived generators, no loft, no multi-body, no
+  OUTWARD shell.
 
 `pmi` must come after the final `shape(...)` of the part (a second block for the same part is merged). Other exports
 (glTF, STL, 3MF) ignore PMI.

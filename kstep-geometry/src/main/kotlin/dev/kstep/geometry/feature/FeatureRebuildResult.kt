@@ -14,6 +14,8 @@ import dev.kstep.geometry.OcctShape
  */
 class FeatureRebuildResult(
     val shapes: List<OcctShape>,
+    /** The outcome of every face reference passed to `rebuild(sequence, finalFaces)`, in that order (ADR-0164 wave 6b). */
+    val finalFaces: List<FinalFaceOutcome> = emptyList(),
 ) : AutoCloseable {
     /** The shape built from the last [Feature] in the sequence -- the rebuild's end result. */
     val final: OcctShape get() = shapes.last()
@@ -22,3 +24,26 @@ class FeatureRebuildResult(
         shapes.forEach { it.close() }
     }
 }
+
+/**
+ * What resolving one face reference against the FINAL shape of a rebuild came to. A refusal is stored, not thrown, so
+ * the caller can first check that the rebuilt shape is the one it expected (ADR-0164 wave 6b).
+ */
+sealed interface FinalFaceOutcome {
+    /** The reference named exactly one face: its index in the final shape's face list. */
+    data class Resolved(
+        val faceIndex: Int,
+    ) : FinalFaceOutcome
+
+    /** The reference was refused (unknown, merged, lost, ambiguous, no face history ...); [reason] is the original exception. */
+    data class Refused(
+        val reason: IllegalArgumentException,
+    ) : FinalFaceOutcome
+}
+
+/** The face index of a [FinalFaceOutcome.Resolved]; rethrows the original exception of a [FinalFaceOutcome.Refused]. */
+fun FinalFaceOutcome.faceIndexOrThrow(): Int =
+    when (this) {
+        is FinalFaceOutcome.Resolved -> faceIndex
+        is FinalFaceOutcome.Refused -> throw reason
+    }

@@ -160,7 +160,7 @@
   `dev.kstep.geometry.feature` subpackage adds a parametric-history
   foundation on top of the above, unmodified: `Feature` (sealed --
   `BoxFeature`/`ExtrudeFeature`/`FilletFeature`), `FeatureSequence`, and
-  `FeatureRebuilder.rebuild(sequence)` replay a sequence of `OcctKernel`
+  `FeatureRebuilder.rebuild(sequence)` (and, for PMI targets by persistent face name, `rebuild(sequence, finalFaces)` with `ShapeCorrespondence` to bind the rebuilt shape to a registered one, ADR-0164 wave 6b) replay a sequence of `OcctKernel`
   calls and return a `FeatureRebuildResult` (all built shapes, not just the
   final one, all `AutoCloseable` together) -- letting a caller change one
   `Feature`'s value (e.g. a `FilletFeature.radius` via `.copy(...)`) and
