@@ -1,0 +1,66 @@
+= ADR-0163: Bounds on LIST, SET and BAG in function types
+:toc:
+
+== Status
+
+Accepted (kSTEP wave 5c). Amends ADR-0141 (INSERT/REMOVE) and ADR-0147 (bounds were only modelled for ARRAY).
+
+== Context
+
+`LIST [1:3] OF T`, `SET [..] OF T` and `BAG [..] OF T` were refused when a FUNCTION or PROCEDURE was prepared ("LIST with
+bounds", "SET with bounds", "BAG with bounds"). Every value that enters a typed slot (argument, RETURN value, LOCAL
+initializer, assignment, VAR copy-out) already passes `FunctionInterpreter.matches()` and then `adopt()`. `INSERT` and
+`REMOVE` change the size after adoption and are the one place outside `matches()`.
+
+== Decision
+
+. Bounds `[l:u]` on the LIST/SET/BAG type of a parameter, result, LOCAL or VAR parameter are enforced on every value
+  that enters such a slot and on the result of INSERT/REMOVE.
+. Bounds are integer literals, parsed like the ARRAY bounds (ADR-0147). The upper bound may be `?` (no upper bound).
+  The lower bound must be >= 0. An empty range (`[3:1]`) and a literal that does not fit a Long are refused when the
+  function is prepared.
+. Still refused when the function is prepared, with a clear message: bounds given as expressions, parameters or
+  constants; `LIST ... UNIQUE`; nested aggregates; aggregates of instances (ADR-0149); aggregates of BINARY; named TYPEs.
+. `FunctionValueType.Aggregate` carries `bounds: AggregateBounds?` (`upper == null` means `?`). `AGGREGATE OF` has none.
+. In `matches()` the order is: kind (a mismatch is a plain "incompatible"), then the bounds, then `maxAggregateSize`,
+  then the elements. A bound violation throws `WhereRuleEvaluationException` (`LIST [1:3] OF INTEGER has 4 elements,
+  declared bounds [1:3]`); it is never a plain mismatch and never `UNKNOWN`. The size is the expanded size of a
+  literal with repetitions. The check is O(1) and runs before the element loop, so no step is charged for it. A declared
+  upper bound does not replace the `maxAggregateSize` check.
+. A bounded SET literal is bound-checked before `adopt()`; a literal with duplicates then fails with the duplicate
+  error of ADR-0161.
+. `INSERT` checks `size + 1 <= upper` and `REMOVE` checks `size - 1 >= lower` against the declared type of the target.
+  Order: position, element type, bounds, `maxAggregateSize`.
+. An unset (`?`) LOCAL does not violate a bound. A LOCAL initializer is checked (`LIST [1:?] := []` is a violation).
+. `HIBOUND`/`LOBOUND` on LIST/BAG/SET stay an evaluation error: values do not carry bounds.
+. No operator changes: operators produce untyped intermediate values; the bound is checked when the value enters a
+  typed slot.
+
+== Consequences
+
+Schemas with bounded LIST/SET/BAG function types are now evaluated instead of refused. Strictness is deliberate (a
+violation must never pass silently): a program that removes the last element of a `LIST [1:?]` fails at the REMOVE even
+if it would insert again afterwards. No vendored AP242 function uses bounded function types (bounded SET/LIST there
+are entity attributes), so no existing test changed except the refusal assertion in `WhereRuleFunctionBuilderTest`.
+
+== Left open
+
+Bounds on named TYPEs and on entity attributes (not part of the function interpreter), bounds as expressions or
+constants, `LIST UNIQUE`, `HIBOUND`/`LOBOUND` on LIST/BAG/SET, a value's own bounds, bounds in the V1 describers,
+aggregates of instances (ADR-0149), nested aggregates, ARRAY equality, `a[i][j] := v`, BINARY concatenation and
+`BINARY(n) FIXED`.
+
+== Rest from memory of ISO 10303-11 (to be confirmed)
+
+The ISO text is not in the repository. These points are from memory and must be checked against it:
+
+. A bound is checked when a value is assigned or passed (a conformance rule of the declared type), not at every
+  operator; operators such as `+` return unbounded values.
+. `[l:?]` means no upper bound.
+. The lower bound of a LIST/SET/BAG can be 0; negative bounds are not valid.
+. `HIBOUND`/`LOBOUND` of a LIST/BAG/SET give the declared type bounds (so refusing them is the safe choice).
+. INSERT/REMOVE results must again conform to the declared bounds (strict reading).
+. SET duplicate semantics follow ADR-0161.
+. The empty-LIST initializer of a `LIST [1:?]` LOCAL is a violation when the value is adopted; some implementations
+  accept it until the first read. Strict is chosen so that nothing passes silently.
+. An unset LOCAL does not violate a bound.

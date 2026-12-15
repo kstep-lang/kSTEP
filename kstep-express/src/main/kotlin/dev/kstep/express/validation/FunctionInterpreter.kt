@@ -405,6 +405,7 @@ internal object FunctionInterpreter {
                             }
                     is WhereRuleValue.ValueAggregate ->
                         (type.kind == null || value.literal || type.kind == value.kind) &&
+                            requireBounds(type, value.size) &&
                             checkAggregateSize(value.size, limits) &&
                             value.elements.all {
                                 // Every element visit is charged to the step budget: a hostile model must not be
@@ -565,20 +566,27 @@ internal object FunctionInterpreter {
                     "$keyword requires a LIST but '$name' holds ${clipForMessage(current.toString())}",
                 )
         val size = list.size
+        val declared =
+            frame.function.assignable[statement.variable] as? FunctionValueType.Aggregate
+                ?: error("$keyword target '${statement.variable}' has no aggregate type")
         WhereRuleEvaluator.chargeSteps(trace, limits, 1L + size)
         val updated = ArrayList<WhereRuleValue>(size + 1)
         if (statement.kind == MutationKind.INSERT) {
             if (position < 0 || position > size) {
                 throw WhereRuleEvaluationException("INSERT position $position is outside 0..$size for '$name'")
             }
-            val elementType =
-                (frame.function.assignable[statement.variable] as? FunctionValueType.Aggregate)?.element
-                    ?: error("INSERT target '${statement.variable}' has no aggregate type")
+            val elementType = declared.element
             val value = element ?: error("INSERT without an element")
             if (!matches(elementType, value, trace, limits)) {
                 throw WhereRuleEvaluationException(
                     "INSERT element ${clipForMessage(value.toString())} does not fit ${describe(elementType)} " +
                         "elements of '$name'",
+                )
+            }
+            val upper = declared.bounds?.upper
+            if (upper != null && size + 1 > upper) {
+                throw WhereRuleEvaluationException(
+                    "INSERT would grow '$name' beyond its declared upper bound ${describe(declared)}",
                 )
             }
             if (size + 1 > limits.maxAggregateSize) {
@@ -594,6 +602,12 @@ internal object FunctionInterpreter {
             if (position < 1 || position > size) {
                 throw WhereRuleEvaluationException("REMOVE position $position is outside 1..$size for '$name'")
             }
+            val lower = declared.bounds?.lower
+            if (lower != null && size - 1 < lower) {
+                throw WhereRuleEvaluationException(
+                    "REMOVE would shrink '$name' below its declared lower bound ${describe(declared)}",
+                )
+            }
             val at = position.toInt() - 1
             updated.addAll(list.elements.subList(0, at))
             updated.addAll(list.elements.subList(at + 1, size))
@@ -606,6 +620,20 @@ internal object FunctionInterpreter {
                     "${statement.kind.name} produced an invalid aggregate: ${clipForMessage(e.message ?: "")}",
                 )
             }
+    }
+
+    // A declared LIST/SET/BAG bound violation is an evaluation error, never a plain mismatch or UNKNOWN (ADR-0163).
+    private fun requireBounds(
+        type: FunctionValueType.Aggregate,
+        size: Int,
+    ): Boolean {
+        val bounds = type.bounds ?: return true
+        if (size < bounds.lower || (bounds.upper != null && size > bounds.upper)) {
+            throw WhereRuleEvaluationException(
+                "${describe(type)} has $size elements, declared bounds [${bounds.lower}:${bounds.upper ?: "?"}]",
+            )
+        }
+        return true
     }
 
     // Hard cap on aggregate values crossing a function boundary (ADR-0131); a budget failure, never a verdict.
@@ -629,7 +657,10 @@ internal object FunctionInterpreter {
             FunctionValueType.Str -> "STRING"
             FunctionValueType.Bool -> "BOOLEAN"
             FunctionValueType.Binary -> "BINARY"
-            is FunctionValueType.Aggregate -> "${type.kind?.name ?: "AGGREGATE"} OF ${describe(type.element)}"
+            is FunctionValueType.Aggregate -> {
+                val bounds = type.bounds?.let { " [${it.lower}:${it.upper ?: "?"}]" } ?: ""
+                "${type.kind?.name ?: "AGGREGATE"}$bounds OF ${describe(type.element)}"
+            }
             is FunctionValueType.ArrayOf -> {
                 val bounds = if (type.lower != null) " [${type.lower}:${type.upper}]" else ""
                 "ARRAY$bounds OF ${if (type.optional) "OPTIONAL " else ""}${describe(type.element)}"

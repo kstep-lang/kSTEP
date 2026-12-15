@@ -9,6 +9,7 @@ minor versions may contain breaking changes.
 
 === Added
 
+* EXPRESS: bounds `[l:u]` and `[l:?]` (integer literals, lower bound >= 0) for LIST/SET/BAG in FUNCTION/PROCEDURE parameter, result, LOCAL and VAR types, checked when a value enters such a slot and on INSERT/REMOVE; a violation is an evaluation error, never a verdict `UNKNOWN` (ADR-0163). Still refused: bounds as expressions or constants, `LIST UNIQUE`, nested aggregates, named TYPEs.
 * EXPRESS: `a[i] := v` for ARRAY variables (LOCAL and VAR parameters) in FUNCTION/PROCEDURE bodies, with bounds and element-type checks, behind `allowArithmetic` (ADR-0162). The assignment replaces the array by a modified copy, so no other variable sees the change; each copy is charged to `maxSteps`. Not covered: `a[i][j] := v`, substring and attribute targets, `s[i] := ...` on STRING/BINARY.
 * EXPRESS: `b[i]` and `b[a:b]` on BINARY values in WHERE rules and function bodies, 1-based and inclusive, behind `allowArithmetic` (ADR-0161).
 * kSTEP Desktop MCP: new tools `kstep_desktop_set_camera` (preset views, rotate, pan, zoom, fit, home), `kstep_desktop_set_explode` and `kstep_desktop_set_view_options` (soft wrap, assembly tree panel). `get_view` reports the camera, the exploded view and the tree panel (ADR-0157). New `ViewPreset` and `CameraInteraction.preset` and `clamped` in `kstep-viewer`.

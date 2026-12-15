@@ -227,11 +227,21 @@ internal sealed interface FunctionValueType {
 
     data object Bool : FunctionValueType
 
-    /** `LIST/SET/BAG OF [element]`; [kind] is `null` for `AGGREGATE OF`. */
+    /**
+     * `LIST/SET/BAG [l:u] OF [element]`; [kind] is `null` for `AGGREGATE OF`. [bounds] are only allowed with a
+     * non-null [kind] (`AGGREGATE OF` has none) and are `null` when the type declares none (ADR-0163).
+     */
     data class Aggregate(
         val kind: AggregateKind?,
         val element: FunctionValueType,
+        val bounds: AggregateBounds? = null,
     ) : FunctionValueType
+
+    /** Integer-literal bounds of a LIST/SET/BAG type; [upper] `null` means `?` (unbounded). */
+    data class AggregateBounds(
+        val lower: Long,
+        val upper: Long?,
+    )
 
     /**
      * `ARRAY [lower:upper] OF [OPTIONAL] element` (ADR-0147). The bounds are integer literals; both are `null` for
@@ -788,16 +798,14 @@ internal class FunctionBodyCompiler(
             }
             val general = generalized.generalAggregationTypes() ?: fail("generic type '${clipForMessage(ctx.text)}'")
             general.generalListType()?.let {
-                if (it.boundSpec() != null || it.UNIQUE() != null) fail("LIST with bounds or UNIQUE")
-                return aggregate(AggregateKind.LIST, it.parameterType(), depth)
+                if (it.UNIQUE() != null) fail("LIST with UNIQUE")
+                return aggregate(AggregateKind.LIST, it.parameterType(), depth, aggregateBounds(it.boundSpec(), "LIST"))
             }
             general.generalSetType()?.let {
-                if (it.boundSpec() != null) fail("SET with bounds")
-                return aggregate(AggregateKind.SET, it.parameterType(), depth)
+                return aggregate(AggregateKind.SET, it.parameterType(), depth, aggregateBounds(it.boundSpec(), "SET"))
             }
             general.generalBagType()?.let {
-                if (it.boundSpec() != null) fail("BAG with bounds")
-                return aggregate(AggregateKind.BAG, it.parameterType(), depth)
+                return aggregate(AggregateKind.BAG, it.parameterType(), depth, aggregateBounds(it.boundSpec(), "BAG"))
             }
             general.generalArrayType()?.let {
                 if (it.UNIQUE() != null) fail("ARRAY with UNIQUE")
@@ -830,17 +838,44 @@ internal class FunctionBodyCompiler(
 
         private val ARRAY_BOUND = Regex("[+-]?[0-9]{1,30}")
 
+        // LIST/SET/BAG bounds (ADR-0163): non-negative integer literals; the upper bound may be `?`.
+        private fun aggregateBounds(
+            spec: ExpressParser.BoundSpecContext?,
+            label: String,
+        ): FunctionValueType.AggregateBounds? {
+            if (spec == null) return null
+            val lowerText = spec.bound1().text
+            val upperText = spec.bound2().text
+            val lower = aggregateBound(lowerText, label)
+            val upper = if (upperText == "?") null else aggregateBound(upperText, label)
+            if (upper != null && lower > upper) fail("$label bounds [$lower:$upper] are empty")
+            return FunctionValueType.AggregateBounds(lower, upper)
+        }
+
+        private fun aggregateBound(
+            text: String,
+            label: String,
+        ): Long {
+            if (!AGGREGATE_BOUND.matches(text)) {
+                fail("$label bound '${clipForMessage(text)}' must be a non-negative integer literal or ?")
+            }
+            return text.toLongOrNull() ?: fail("$label bound '${clipForMessage(text)}' is too large")
+        }
+
+        private val AGGREGATE_BOUND = Regex("[0-9]{1,30}")
+
         private fun aggregate(
             kind: AggregateKind?,
             element: ExpressParser.ParameterTypeContext,
             depth: Int,
+            bounds: FunctionValueType.AggregateBounds? = null,
         ): FunctionValueType {
             val mapped = mapType(element, depth + 1)
             if (mapped is FunctionValueType.Aggregate || mapped is FunctionValueType.ArrayOf) {
                 fail("nested aggregate types")
             }
             if (mapped is FunctionValueType.Binary) fail("aggregate OF BINARY (aggregates of BINARY are not modelled)")
-            return FunctionValueType.Aggregate(kind, mapped)
+            return FunctionValueType.Aggregate(kind, mapped, bounds)
         }
 
         private fun mapSimple(ctx: ExpressParser.SimpleTypesContext): FunctionValueType =
