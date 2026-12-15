@@ -31,6 +31,11 @@ object ExportText {
         bytes: Long,
     ): String = "Exported ${ErrorParser.sanitize(fileName)} (${formatSize(bytes)})"
 
+    /** The success message of a section view (ADR-0156): what the file does not carry. */
+    fun sectionSuccessLine(fileName: String): String =
+        "Section view saved to ${ErrorParser.sanitize(fileName)}. Hidden parts, explode and transparency " +
+            "are not part of a STEP view."
+
     fun overwriteLine(
         fileName: String,
         bytes: Long,

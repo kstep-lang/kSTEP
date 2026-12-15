@@ -1,6 +1,7 @@
 package dev.kstep.desktop.menu
 
 import dev.kstep.desktop.pick.SectionMode
+import dev.kstep.desktop.pick.SectionViewExport
 import dev.kstep.desktop.recent.RecentEntry
 import dev.kstep.desktop.recent.RecentList
 import dev.kstep.desktop.recent.RecentMessages
@@ -75,6 +76,7 @@ enum class FileAction(
     SAVE("Save", Shortcut(letter('S'))),
     SAVE_AS("Save As…", Shortcut(letter('S'), shift = true)),
     EXPORT("Export…", Shortcut(letter('E'))),
+    EXPORT_SECTION_VIEW("Export Section View (STEP AP242)…", null),
     CONVERT("Convert…", null),
     QUIT("Quit", null),
     OPEN_FEATURE_HISTORY("Open Feature History…", null),
@@ -299,6 +301,8 @@ data class MenuContext(
     val sectionMode: SectionMode = SectionMode.Off,
     /** There is geometry with a finite size, so it can be cut. */
     val sectionAvailable: Boolean = false,
+    /** Why the section on screen cannot be saved as a STEP view (ADR-0156), or `null` if it can. */
+    val sectionExportRefusal: String? = SectionViewExport.NO_SECTION,
 )
 
 object MenuReasons {
@@ -333,6 +337,9 @@ object MenuReasons {
     const val EXPORT_RUNNING = "An export is running"
     const val NO_GEOMETRY = "No geometry to show"
     const val NO_PROMPT_HISTORY = "No prompt history yet"
+    const val NO_SECTION = "No section active"
+    const val NO_GEOMETRY_TO_CUT = "No geometry"
+    const val CONTOUR_SECTION = "Contour sections cannot be saved as a STEP view yet."
 }
 
 private val ENABLED = ActionState(true, null)
@@ -390,12 +397,27 @@ fun stateOf(
         FileAction.SAVE -> if (ctx.scriptOpen) ENABLED else disabled(MenuReasons.OPEN_SCRIPT_FIRST)
         FileAction.EXPORT ->
             exportActionState(ctx.knowledgeOpen, ctx.exportEnabled, ctx.exportRunning, ctx.convertDialogVisible)
+        FileAction.EXPORT_SECTION_VIEW -> {
+            val export =
+                exportActionState(ctx.knowledgeOpen, ctx.exportEnabled, ctx.exportRunning, ctx.convertDialogVisible)
+            val refusal = ctx.sectionExportRefusal
+            if (export.enabled && refusal != null) disabled(sectionReason(refusal)) else export
+        }
         FileAction.CONVERT ->
             when {
                 ctx.convertRunning -> disabled(MenuReasons.CONVERSION_RUNNING)
                 ctx.exportDialogVisible -> disabled(MenuReasons.CLOSE_EXPORT_FIRST)
                 else -> ENABLED
             }
+    }
+
+/** The menu's wording of a [SectionViewExport] refusal; the other refusals are sentences already. */
+private fun sectionReason(refusal: String): String =
+    when (refusal) {
+        SectionViewExport.NO_SECTION -> MenuReasons.NO_SECTION
+        SectionViewExport.NO_GEOMETRY -> MenuReasons.NO_GEOMETRY_TO_CUT
+        SectionViewExport.CONTOUR -> MenuReasons.CONTOUR_SECTION
+        else -> refusal
     }
 
 fun stateOf(
@@ -670,6 +692,7 @@ fun fileMenu(
         add(MenuEntry.Action(FileAction.SAVE_AS))
         add(MenuEntry.Separator)
         add(MenuEntry.Action(FileAction.EXPORT))
+        add(MenuEntry.Action(FileAction.EXPORT_SECTION_VIEW))
         // On macOS Quit lives in the application menu (Cmd+Q, handled by the quit handler).
         if (os != MenuOs.MAC) {
             add(MenuEntry.Separator)

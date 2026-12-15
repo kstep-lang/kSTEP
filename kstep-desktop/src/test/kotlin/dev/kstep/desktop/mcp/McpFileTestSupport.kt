@@ -128,6 +128,25 @@ class FakeFilePort : McpFilePort {
         return startResult ?: McpExportStart.Started(7, plan.fileName)
     }
 
+    @Volatile var sectionPlan: McpSectionViewPlan =
+        McpSectionViewPlan.Ready("part-section.step", "/home/u/exports", "kSTEP section X 40 %", 1, "X 40 %", Any())
+
+    override fun planSectionView(
+        name: McpSafeFileName?,
+        stamp: McpFileStamp,
+    ): McpSectionViewPlan {
+        log += "planSectionView"
+        return sectionPlan
+    }
+
+    override fun startSectionView(
+        plan: McpSectionViewPlan.Ready,
+        stamp: McpFileStamp,
+    ): McpExportStart {
+        log += "startSectionView"
+        return startResult ?: McpExportStart.Started(7, plan.fileName)
+    }
+
     override fun awaitExport(
         start: McpExportStart.Started,
         timeoutMs: Long,

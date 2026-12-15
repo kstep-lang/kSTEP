@@ -142,7 +142,9 @@ object ExportReportParser {
                         "message",
                     ) ?: "no verdict"}. Nothing was exported.",
                 )
-            "geometry_export_failed", "mesh_not_watertight", "mesh_export_invalid", "io_error" ->
+            "geometry_export_failed", "mesh_not_watertight", "mesh_export_invalid", "io_error",
+            "section_view_failed",
+            ->
                 failed(obj.str("message") ?: "the export failed")
             else ->
                 when (val report = ErrorParser.parseRenderJson(line)) {

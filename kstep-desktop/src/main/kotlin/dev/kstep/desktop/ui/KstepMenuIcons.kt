@@ -302,6 +302,21 @@ internal object KstepMenuIcons {
                     },
                 )
             // An arrow leaving a box towards the upper right.
+            // A page cut by a slanted plane.
+            MenuIconId.EXPORT_SECTION ->
+                listOf(
+                    {
+                        moveTo(3.5f, 2.5f)
+                        horizontalLineTo(12.5f)
+                        verticalLineTo(13.5f)
+                        horizontalLineTo(3.5f)
+                        close()
+                    },
+                    {
+                        moveTo(1.5f, 11.5f)
+                        lineTo(14.5f, 4.5f)
+                    },
+                )
             MenuIconId.EXPORT ->
                 listOf(
                     {

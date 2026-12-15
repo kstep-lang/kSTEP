@@ -133,6 +133,7 @@ class DesktopMcpHttpServerTest :
                         "kstep_desktop_list_recent",
                         "kstep_desktop_open_recent",
                         "kstep_desktop_export",
+                        "kstep_desktop_export_section_view",
                     )
 
                 val status =

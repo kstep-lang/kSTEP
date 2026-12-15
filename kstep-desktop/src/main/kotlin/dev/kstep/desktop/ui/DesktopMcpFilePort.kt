@@ -1,5 +1,6 @@
 package dev.kstep.desktop.ui
 
+import dev.kstep.cli.SectionViewRequest
 import dev.kstep.desktop.edit.EditorSession
 import dev.kstep.desktop.edit.EditorState
 import dev.kstep.desktop.export.ExportController
@@ -22,7 +23,12 @@ import dev.kstep.desktop.mcp.McpOpenResult
 import dev.kstep.desktop.mcp.McpRecentScript
 import dev.kstep.desktop.mcp.McpSafeFileName
 import dev.kstep.desktop.mcp.McpSaveResult
+import dev.kstep.desktop.mcp.McpSectionViewPlan
 import dev.kstep.desktop.menu.MenuContext
+import dev.kstep.desktop.pick.SectionFrame
+import dev.kstep.desktop.pick.SectionState
+import dev.kstep.desktop.pick.SectionViewExport
+import dev.kstep.desktop.pick.SectionViewPlan
 import dev.kstep.desktop.recent.RecentCheck
 import dev.kstep.desktop.recent.RecentKind
 import dev.kstep.desktop.recent.RecentList
@@ -55,6 +61,8 @@ internal class DesktopMcpFilePort(
     private val exportPrefs: ExportPreferencesStore,
     private val exportDialogOpen: () -> Boolean,
     private val converting: () -> Boolean,
+    private val sectionSnapshot: () -> Pair<SectionState, SectionFrame?> = { SectionState.OFF to null },
+    private val previewMatchesSaved: () -> Boolean = { false },
 ) : McpFilePort {
     private class Planned(
         val script: Path,
@@ -206,25 +214,52 @@ internal class DesktopMcpFilePort(
         val editing = session.view.value.state as? EditorState.Editing ?: return McpExportPlan.Stale
         if (stampOf(editing) != stamp) return McpExportPlan.Stale
         val script = editing.path
+        val stem = name?.value ?: ExportNaming.stem(script.fileName.toString())
+        return when (val free = freeTarget(script, stem, format.extension)) {
+            is FreeTarget.Found -> McpExportPlan.Ready(free.name, free.dir.toString(), free.planned(script))
+            FreeTarget.NoFolder -> McpExportPlan.NoFolder
+            FreeTarget.Taken -> McpExportPlan.Exists
+        }
+    }
+
+    private sealed interface FreeTarget {
+        class Found(
+            val name: String,
+            val dir: Path,
+            val path: Path,
+        ) : FreeTarget {
+            fun planned(script: Path) = Planned(script, dir, path)
+        }
+
+        data object NoFolder : FreeTarget
+
+        data object Taken : FreeTarget
+    }
+
+    /** A name that does not exist yet in the folder the user used before for [script]. */
+    private fun freeTarget(
+        script: Path,
+        stem: String,
+        format: String,
+    ): FreeTarget {
         val prefs = exportPrefs.load()
         val remembered = prefs.scripts[ExportPreferencesStore.scriptKey(script)]?.dir ?: prefs.lastDir
         // checked again now: a real folder, reached without a link (the same rule the preferences file is loaded with)
         val dir =
             remembered?.let { exportPrefs.validDir(it.toString(), MAX_DIR_CHARS) }
-                ?: return McpExportPlan.NoFolder
-        val stem = name?.value ?: ExportNaming.stem(script.fileName.toString())
-        val extension = "." + format.extension
+                ?: return FreeTarget.NoFolder
+        val extension = ".$format"
         for (n in 1..MAX_SUFFIX) {
             val candidate = if (n == 1) "$stem$extension" else "$stem-$n$extension"
             val path = dir.resolve(candidate).normalize()
-            if (path.parent != dir) return McpExportPlan.Exists
+            if (path.parent != dir) return FreeTarget.Taken
             if (!java.nio.file.Files
                     .exists(path, LinkOption.NOFOLLOW_LINKS)
             ) {
-                return McpExportPlan.Ready(candidate, dir.toString(), Planned(script, dir, path))
+                return FreeTarget.Found(candidate, dir, path)
             }
         }
-        return McpExportPlan.Exists
+        return FreeTarget.Taken
     }
 
     override fun startExport(
@@ -233,6 +268,61 @@ internal class DesktopMcpFilePort(
         stamp: McpFileStamp,
     ): McpExportStart {
         val planned = plan.opaque as? Planned ?: return McpExportStart.Stale
+        return startPlanned(planned, formatOf(format), plan.fileName, stamp, null)
+    }
+
+    private class PlannedView(
+        val target: Planned,
+        val section: SectionState,
+        val spec: SectionViewRequest,
+    )
+
+    override fun planSectionView(
+        name: McpSafeFileName?,
+        stamp: McpFileStamp,
+    ): McpSectionViewPlan {
+        val editing = session.view.value.state as? EditorState.Editing ?: return McpSectionViewPlan.Stale
+        if (stampOf(editing) != stamp) return McpSectionViewPlan.Stale
+        val (section, frame) = sectionSnapshot()
+        val ready =
+            when (val plan = SectionViewExport.plan(section, frame, previewMatchesSaved())) {
+                is SectionViewPlan.Ready -> plan
+                is SectionViewPlan.Refused -> return McpSectionViewPlan.Refused(plan.reason)
+            }
+        val script = editing.path
+        val stem = name?.value ?: (ExportNaming.stem(script.fileName.toString()) + "-section")
+        return when (val free = freeTarget(script, stem, McpExportFormat.STEP.extension)) {
+            is FreeTarget.Found ->
+                McpSectionViewPlan.Ready(
+                    free.name,
+                    free.dir.toString(),
+                    ready.viewName,
+                    ready.planeCount,
+                    ready.modeLabel,
+                    PlannedView(free.planned(script), section, ready.spec),
+                )
+            FreeTarget.NoFolder -> McpSectionViewPlan.NoFolder
+            FreeTarget.Taken -> McpSectionViewPlan.Exists
+        }
+    }
+
+    override fun startSectionView(
+        plan: McpSectionViewPlan.Ready,
+        stamp: McpFileStamp,
+    ): McpExportStart {
+        val planned = plan.opaque as? PlannedView ?: return McpExportStart.Stale
+        // the user was asked about this section of this picture
+        if (sectionSnapshot().first != planned.section || !previewMatchesSaved()) return McpExportStart.Stale
+        return startPlanned(planned.target, ExportFormat.STEP, plan.fileName, stamp, planned.spec)
+    }
+
+    private fun startPlanned(
+        planned: Planned,
+        format: ExportFormat,
+        fileName: String,
+        stamp: McpFileStamp,
+        sectionView: SectionViewRequest?,
+    ): McpExportStart {
         if (exportDialogOpen() || converting() || exporter.state.value is ExportState.Running) {
             return McpExportStart.UiBusy
         }
@@ -248,8 +338,9 @@ internal class DesktopMcpFilePort(
             return McpExportStart.Stale
         }
         val generation =
-            exporter.startExclusive(planned.script, formatOf(format), planned.target) ?: return McpExportStart.UiBusy
-        return McpExportStart.Started(generation, plan.fileName)
+            exporter.startExclusive(planned.script, format, planned.target, sectionView)
+                ?: return McpExportStart.UiBusy
+        return McpExportStart.Started(generation, fileName)
     }
 
     private fun formatOf(f: McpExportFormat): ExportFormat =

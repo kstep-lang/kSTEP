@@ -121,6 +121,30 @@ sealed interface McpExportResult {
     ) : McpExportResult
 }
 
+/** Whether the section on screen can be exported as a saved view (ADR-0156), decided without a path from the agent. */
+sealed interface McpSectionViewPlan {
+    class Ready(
+        val fileName: String,
+        val folderDisplay: String,
+        val viewName: String,
+        val planeCount: Int,
+        val modeLabel: String,
+        /** The port's own data; the tool only hands it back. */
+        val opaque: Any,
+    ) : McpSectionViewPlan
+
+    data object NoFolder : McpSectionViewPlan
+
+    data object Exists : McpSectionViewPlan
+
+    data object Stale : McpSectionViewPlan
+
+    /** [reason] is a fixed text. */
+    data class Refused(
+        val reason: String,
+    ) : McpSectionViewPlan
+}
+
 /**
  * What the file tools of ADR-0098 may ask of the application. No method takes a path, a file or free text from an
  * agent; the only string is the name of a Recent entry that the tool read from this port itself, so that the port can
@@ -167,6 +191,18 @@ interface McpFilePort {
     fun startExport(
         plan: McpExportPlan.Ready,
         format: McpExportFormat,
+        stamp: McpFileStamp,
+    ): McpExportStart
+
+    /** Like [planExport] for a STEP file with the current section as a saved view. */
+    fun planSectionView(
+        name: McpSafeFileName?,
+        stamp: McpFileStamp,
+    ): McpSectionViewPlan
+
+    /** `Stale` also when the section or the picture changed since the plan. */
+    fun startSectionView(
+        plan: McpSectionViewPlan.Ready,
         stamp: McpFileStamp,
     ): McpExportStart
 

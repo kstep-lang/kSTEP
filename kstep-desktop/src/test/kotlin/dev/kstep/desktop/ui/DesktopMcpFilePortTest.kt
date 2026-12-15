@@ -16,7 +16,11 @@ import dev.kstep.desktop.mcp.McpExportStart
 import dev.kstep.desktop.mcp.McpOpenResult
 import dev.kstep.desktop.mcp.McpSafeFileName
 import dev.kstep.desktop.mcp.McpSaveResult
+import dev.kstep.desktop.mcp.McpSectionViewPlan
 import dev.kstep.desktop.menu.MenuContext
+import dev.kstep.desktop.pick.SectionFrame
+import dev.kstep.desktop.pick.SectionMode
+import dev.kstep.desktop.pick.SectionState
 import dev.kstep.desktop.recent.RecentEntry
 import dev.kstep.desktop.recent.RecentKind
 import dev.kstep.desktop.recent.RecentList
@@ -43,6 +47,8 @@ class DesktopMcpFilePortTest :
             var recent = RecentList.empty(false)
             var workspace = false
             var dialog = false
+            var section = SectionState.OFF
+            var previewSaved = true
             val exporter =
                 ExportController(
                     worker = { _, _, gen, _ ->
@@ -82,6 +88,10 @@ class DesktopMcpFilePortTest :
                     exportPrefs = prefs,
                     exportDialogOpen = { dialog },
                     converting = { false },
+                    sectionSnapshot = {
+                        section to SectionFrame(doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(10.0, 10.0, 10.0))
+                    },
+                    previewMatchesSaved = { previewSaved },
                 )
 
             fun close() {
@@ -100,6 +110,29 @@ class DesktopMcpFilePortTest :
                 block(rig)
             } finally {
                 rig.close()
+            }
+        }
+
+        "planSectionView: refusals, the -section name, and a changed section or picture is stale at start" {
+            withRig { rig ->
+                val port = rig.port()
+                val stamp = port.target().stamp!!
+                port.planSectionView(null, stamp) shouldBe McpSectionViewPlan.Refused("no section active")
+                rig.section = SectionState(SectionMode.X, 40.0)
+                port.planSectionView(null, stamp) shouldBe McpSectionViewPlan.NoFolder
+                val out = Files.createDirectory(rig.dir.resolve("sections")).toRealPath()
+                rig.prefs.remember(ExportFormat.STEP, out, null, null)
+                rig.previewSaved = false
+                port.planSectionView(null, stamp) shouldBe McpSectionViewPlan.Refused("Update the preview first.")
+                rig.previewSaved = true
+                Files.writeString(out.resolve("port-section.step"), "x")
+                val plan = port.planSectionView(null, stamp).shouldBeInstanceOf<McpSectionViewPlan.Ready>()
+                plan.fileName shouldBe "port-section-2.step"
+                plan.planeCount shouldBe 1
+                rig.section = SectionState(SectionMode.X, 41.0)
+                port.startSectionView(plan, stamp) shouldBe McpExportStart.Stale
+                rig.section = SectionState(SectionMode.X, 40.0)
+                port.startSectionView(plan, stamp).shouldBeInstanceOf<McpExportStart.Started>()
             }
         }
 

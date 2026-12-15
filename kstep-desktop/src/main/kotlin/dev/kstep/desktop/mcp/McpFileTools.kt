@@ -1,6 +1,7 @@
 package dev.kstep.desktop.mcp
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -101,6 +102,32 @@ internal object McpFileTools {
                 acting = true,
                 files = true,
                 actingCall = ::export,
+            ),
+            McpToolDef(
+                name = "kstep_desktop_export_section_view",
+                description =
+                    PREFIX + "Exports the open, saved script as STEP with the active section view (planes X, Y, Z or " +
+                        "a box over at most two axes; no contour) stored as an AP242 saved view, to the folder the " +
+                        "user last exported to, as a NEW file, after the user has allowed it. Hidden parts, explode " +
+                        "and transparency are not part of the view. Fails with NOT_AVAILABLE when there is no such " +
+                        "section or the preview is not up to date, and with UNSAVED_CHANGES while there are unsaved " +
+                        "changes.",
+                args =
+                    McpArgSpec(
+                        listOf(
+                            McpArg.StringArg(
+                                "name",
+                                "A file name without a folder (optional).",
+                                false,
+                                1,
+                                NAME_ARG_MAX,
+                            ),
+                            expectedRevision,
+                        ),
+                    ),
+                acting = true,
+                files = true,
+                actingCall = ::exportSectionView,
             ),
         )
 
@@ -320,29 +347,46 @@ internal object McpFileTools {
             plan.folderDisplay,
             "Export as ${format.id.uppercase()}. New file, never replaces an existing one",
         )
+        val begun = start(ctx, port, stamp) { port.startExport(plan, format, stamp) }
+        return finish(port, begun) { put("format", format.id) }
+    }
+
+    /** Starts an export under the UI lock, only if the permissions and the buffer are still those of the question. */
+    private fun start(
+        ctx: McpActionContext,
+        port: McpFilePort,
+        stamp: McpFileStamp,
+        begin: () -> McpExportStart,
+    ): McpExportStart.Started {
         val started =
             ctx.host.bridge.onUiMutating {
                 recheck(ctx)
                 val now = port.target()
                 val current = scriptStamp(now, null)
                 if (current != stamp) throw stale(current.textRevision)
-                port.startExport(plan, format, stamp)
+                begin()
             }
-        val begun =
-            when (started) {
-                is McpExportStart.Started -> started
-                McpExportStart.Stale -> throw stale(stamp.textRevision)
-                McpExportStart.UiBusy -> throw McpToolException(McpToolCodes.UI_BUSY, "the export dialog is in use")
-                McpExportStart.Unsaved -> throw McpToolException(McpToolCodes.UNSAVED_CHANGES)
-                McpExportStart.NoFile -> throw McpToolException(McpToolCodes.NO_FILE)
-                McpExportStart.NotAScript -> throw McpToolException(McpToolCodes.NOT_A_SCRIPT)
-            }
-        return when (val result = port.awaitExport(begun, WAIT_MS)) {
+        return when (started) {
+            is McpExportStart.Started -> started
+            McpExportStart.Stale -> throw stale(stamp.textRevision)
+            McpExportStart.UiBusy -> throw McpToolException(McpToolCodes.UI_BUSY, "the export dialog is in use")
+            McpExportStart.Unsaved -> throw McpToolException(McpToolCodes.UNSAVED_CHANGES)
+            McpExportStart.NoFile -> throw McpToolException(McpToolCodes.NO_FILE)
+            McpExportStart.NotAScript -> throw McpToolException(McpToolCodes.NOT_A_SCRIPT)
+        }
+    }
+
+    private fun finish(
+        port: McpFilePort,
+        begun: McpExportStart.Started,
+        details: JsonObjectBuilder.() -> Unit,
+    ): JsonObject =
+        when (val result = port.awaitExport(begun, WAIT_MS)) {
             is McpExportResult.Done ->
                 buildJsonObject {
                     put("exported", true)
                     put("name", McpJson.text(result.fileName, NAME_ARG_MAX))
-                    put("format", format.id)
+                    details()
                 }
             is McpExportResult.Failed -> throw McpToolException(McpToolCodes.EXPORT_FAILED, result.code)
             McpExportResult.Exists -> throw McpToolException(McpToolCodes.EXISTS)
@@ -351,8 +395,42 @@ internal object McpFileTools {
                     put("exported", false)
                     put("running", true)
                     put("name", McpJson.text(result.fileName, NAME_ARG_MAX))
-                    put("format", format.id)
+                    details()
                 }
+        }
+
+    private fun exportSectionView(
+        a: McpParsedArgs,
+        ctx: McpActionContext,
+    ): JsonObject {
+        val expected = checkedRevision(a)
+        val name =
+            a.string("name")?.let { McpSafeFileName.parse(it) ?: throw McpToolException(McpToolCodes.INVALID_NAME) }
+        val port = portOf(ctx)
+        val target = ctx.host.bridge.onUi { port.target() }
+        val stamp = scriptStamp(target, expected)
+        if (stamp.dirty) throw McpToolException(McpToolCodes.UNSAVED_CHANGES)
+        val plan =
+            when (val p = port.planSectionView(name, stamp)) {
+                is McpSectionViewPlan.Ready -> p
+                McpSectionViewPlan.NoFolder ->
+                    throw McpToolException(McpToolCodes.NOT_AVAILABLE, "export once by hand to choose a folder")
+                McpSectionViewPlan.Exists -> throw McpToolException(McpToolCodes.EXISTS)
+                McpSectionViewPlan.Stale -> throw stale(stamp.textRevision)
+                is McpSectionViewPlan.Refused -> throw McpToolException(McpToolCodes.NOT_AVAILABLE, p.reason)
+            }
+        ask(
+            ctx,
+            McpFileAction.EXPORT_SECTION_VIEW,
+            plan.fileName,
+            plan.folderDisplay,
+            "Export section view (${plan.modeLabel}, planes: ${plan.planeCount}) as STEP. " +
+                "New file, never replaces an existing one",
+        )
+        val begun = start(ctx, port, stamp) { port.startSectionView(plan, stamp) }
+        return finish(port, begun) {
+            put("viewName", plan.viewName)
+            put("planeCount", plan.planeCount)
         }
     }
 }

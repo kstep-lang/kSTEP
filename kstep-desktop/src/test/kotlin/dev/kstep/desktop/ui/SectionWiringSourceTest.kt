@@ -26,4 +26,10 @@ class SectionWiringSourceTest :
             app.contains("val explodeVectors = remember(parts)") shouldBe true
             app.contains("partsNow = { partsNowState.value }") shouldBe true
         }
+
+        "the section export dialog compares the section on screen with the one it was opened for" {
+            val onExport = app.substringAfter("onExport = { saveFirst ->").substringBefore("onStop = exporter::stop")
+            onExport.contains("SectionViewExport.staleReason(") shouldBe true
+            onExport.contains("exporter.requestedSectionView") shouldBe true
+        }
     })

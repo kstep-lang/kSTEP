@@ -36,6 +36,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
@@ -69,6 +70,7 @@ private val SHORT_SIDE = 80.dp
 
 /** Half the side of the 24 dp target of a point. */
 private val HIT_RADIUS = 12.dp
+private val DASH = 6.dp
 private val POINT_RADIUS = 4.dp
 private const val MAX_BOXES = 500
 private const val GRID_LINES = 10
@@ -351,9 +353,22 @@ private fun DrawScope.drawFace(
         )
     }
     val points = editor.points.map { at(it.u, it.v) }
+    // dashed: these points are not the ones the section is cut with
+    val dash =
+        if (editor.unapplied()) {
+            PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx()))
+        } else {
+            null
+        }
     for (i in points.indices) {
         if (i == points.lastIndex && !editor.closed) break
-        drawLine(colors.contour, points[i], points[(i + 1) % points.size], strokeWidth = 2.dp.toPx())
+        drawLine(
+            colors.contour,
+            points[i],
+            points[(i + 1) % points.size],
+            strokeWidth = 2.dp.toPx(),
+            pathEffect = dash,
+        )
     }
     points.forEachIndexed { i, p ->
         drawCircle(colors.contour, POINT_RADIUS.toPx(), p)

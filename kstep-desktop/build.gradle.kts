@@ -39,6 +39,7 @@ dependencies {
     runtimeOnly(libs.slf4j.simple)
     // ExportNamingParityTest compares the desktop's file-name rules with the script's (ADR-0063); test code only.
     testImplementation(project(":kstep-script"))
+    testImplementation(project(":kstep-shape"))
     testImplementation(libs.kotest.runner.junit5)
     testImplementation(libs.kotest.assertions.core)
     testImplementation(libs.androidx.navigationevent)

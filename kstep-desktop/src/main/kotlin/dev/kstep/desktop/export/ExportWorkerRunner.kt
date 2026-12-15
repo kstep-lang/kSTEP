@@ -3,6 +3,8 @@ package dev.kstep.desktop.export
 import dev.kstep.cli.DesktopExportWorker
 import dev.kstep.cli.ImportWorkerLaunch
 import dev.kstep.cli.ImportWorkerSupervisor
+import dev.kstep.cli.SectionViewArg
+import dev.kstep.cli.SectionViewRequest
 import dev.kstep.cli.WorkerOutcome
 import dev.kstep.cli.diagnosticLine
 import dev.kstep.desktop.run.DesktopError
@@ -41,6 +43,8 @@ class ExportWorkerRunner(
     private val validateModel: () -> Boolean = { false },
     /** `null` runs unsandboxed; a real sandbox is the user-flow sandbox of ADR-0062 (never [WorkerSandbox.Unavailable]). */
     private val sandbox: WorkerSandbox? = null,
+    /** Asked once per run: the saved view to add to a STEP file (ADR-0156), or `null`. */
+    private val sectionView: () -> SectionViewRequest? = { null },
     private val supervisorFactory: (Long, Path, (Process) -> Unit) -> ImportWorkerSupervisor =
         { timeout, base, started ->
             ImportWorkerSupervisor(
@@ -83,24 +87,7 @@ class ExportWorkerRunner(
             val outcome =
                 supervisorFactory(timeoutMillis, sessionDir, onStarted).runWith { workerTmp ->
                     ImportWorkerLaunch.command(
-                        listOf(
-                            script.toAbsolutePath().normalize().toString(),
-                            "--format",
-                            format.workerId,
-                            "--out",
-                            out.toString(),
-                            "--output",
-                            "json",
-                        ) +
-                            (
-                                if (validateModel() &&
-                                    format.kind == FormatKind.SOLID
-                                ) {
-                                    listOf("--validate")
-                                } else {
-                                    emptyList()
-                                }
-                            ),
+                        workerArguments(script, format, out),
                         timeoutMillis,
                         mainClass = DesktopExportWorker.MAIN_CLASS,
                         maxHeap = maxHeap,
@@ -120,6 +107,26 @@ class ExportWorkerRunner(
         } finally {
             if (!keep) deleteQuietly(out)
         }
+    }
+
+    /** The arguments of one run; without a section view they are the same as before ADR-0156. */
+    internal fun workerArguments(
+        script: Path,
+        format: ExportFormat,
+        out: Path,
+    ): List<String> {
+        val view = if (format == ExportFormat.STEP) sectionView() else null
+        return listOf(
+            script.toAbsolutePath().normalize().toString(),
+            "--format",
+            format.workerId,
+            "--out",
+            out.toString(),
+            "--output",
+            "json",
+        ) +
+            (view?.let { listOf(SectionViewArg.FLAG, SectionViewArg.format(it)) } ?: emptyList()) +
+            (if (validateModel() && format.kind == FormatKind.SOLID) listOf("--validate") else emptyList())
     }
 
     internal fun judge(

@@ -1,8 +1,11 @@
 package dev.kstep.desktop.ui
 
+import dev.kstep.desktop.pick.ContourCheck
 import dev.kstep.desktop.pick.ContourRules
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
 
 private val RADIUS = HitRadius(5.0, 5.0)
 
@@ -108,6 +111,79 @@ class ContourEditorStateTest :
             e.send(ContourEvent.ApplyText("10 10\n90 10\n50 90"))
             e.applied.single().size shouldBe 6
             e.state.closed shouldBe true
+        }
+
+        "an invalid drag keeps the applied contour and says that Esc restores it; Esc restores it without closing" {
+            val square = doubleArrayOf(10.0, 10.0, 90.0, 10.0, 90.0, 90.0, 10.0, 90.0)
+            val e = Editor(ContourEditorState.of(square))
+            e.send(ContourEvent.DragStart(2))
+            e.send(ContourEvent.DragMove(Pt(0.0, 50.0)))
+            e.send(ContourEvent.DragEnd)
+            e.state.message!! shouldContain "Esc"
+            e.applied shouldBe emptyList()
+            e.state.applied.toList() shouldBe square.toList()
+            e.state.points[2] shouldBe Pt(0.0, 50.0)
+            e.state.unapplied() shouldBe true
+            e.send(ContourEvent.Escape)
+            e.state.flat().toList() shouldBe square.toList()
+            e.state.message shouldBe null
+            e.state.unapplied() shouldBe false
+            e.closedPanel shouldBe 0
+            // then the usual rules: nothing is selected, so the panel closes
+            e.send(ContourEvent.Escape)
+            e.closedPanel shouldBe 1
+        }
+
+        "with a selection after the restore, Esc first clears it and only then closes" {
+            val e = Editor(ContourEditorState.of(doubleArrayOf(10.0, 10.0, 90.0, 10.0, 90.0, 90.0, 10.0, 90.0)))
+            e.send(ContourEvent.DragStart(2))
+            e.send(ContourEvent.DragMove(Pt(0.0, 50.0)))
+            e.send(ContourEvent.DragEnd)
+            e.send(ContourEvent.Escape)
+            e.click(10.0, 10.0)
+            e.state.selected shouldBe 0
+            e.send(ContourEvent.Escape)
+            e.state.selected shouldBe null
+            e.closedPanel shouldBe 0
+            e.send(ContourEvent.Escape)
+            e.closedPanel shouldBe 1
+        }
+
+        "a further drag that makes the contour valid again applies it" {
+            val e = Editor(ContourEditorState.of(doubleArrayOf(10.0, 10.0, 90.0, 10.0, 90.0, 90.0, 10.0, 90.0)))
+            e.send(ContourEvent.DragStart(2))
+            e.send(ContourEvent.DragMove(Pt(0.0, 50.0)))
+            e.send(ContourEvent.DragEnd)
+            e.send(ContourEvent.DragStart(2))
+            e.send(ContourEvent.DragMove(Pt(80.0, 80.0)))
+            e.send(ContourEvent.DragEnd)
+            e.applied shouldBe listOf(listOf(10.0, 10.0, 90.0, 10.0, 80.0, 80.0, 10.0, 90.0))
+            e.state.message shouldBe null
+        }
+
+        "an invalid delete or edge insert on a closed contour is undone by Esc" {
+            val square = doubleArrayOf(10.0, 10.0, 90.0, 10.0, 90.0, 90.0, 10.0, 90.0)
+            val e = Editor(ContourEditorState.of(square))
+            // inserting on the lower edge exactly on its start point gives a repeated point
+            e.send(ContourEvent.Click(Pt(10.0, 10.0), HitRadius(0.0001, 0.0001)))
+            e.send(ContourEvent.Click(Pt(10.0001, 10.0), HitRadius(0.00001, 0.01)))
+            e.state.message!! shouldContain "Esc"
+            e.applied shouldBe emptyList()
+            e.send(ContourEvent.Escape)
+            e.state.flat().toList() shouldBe square.toList()
+            e.state.message shouldBe null
+            e.closedPanel shouldBe 0
+            // without (50, 90) the rest is nearly flat: the delete is refused by the contour rules
+            val thin = doubleArrayOf(10.0, 10.0, 90.0, 10.0, 50.0, 90.0, 50.0, 10.6)
+            ContourRules.validate(thin).shouldBeInstanceOf<ContourCheck.Ok>()
+            val d = Editor(ContourEditorState.of(thin))
+            d.click(50.0, 90.0)
+            d.send(ContourEvent.Delete)
+            d.state.message!! shouldContain "Esc"
+            d.state.points.size shouldBe 3
+            d.applied shouldBe emptyList()
+            d.send(ContourEvent.Escape)
+            d.state.flat().toList() shouldBe thin.toList()
         }
 
         "a hit needs 12 dp around the point, a target of 24 dp" {

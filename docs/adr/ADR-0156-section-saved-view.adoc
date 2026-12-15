@@ -1,0 +1,113 @@
+= ADR-0156: Section view as an AP242 saved view
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Related: ADR-0155 (section view), ADR-0009 (number lexemes), ADR-0098 (MCP file actions).
+
+== Context
+
+The section view of ADR-0155 is a view setting only. Users want to hand it over together with the geometry. AP242 has
+saved views for this: a `draughting_model`, a camera and a `model_geometric_view`; the section is part of the camera.
+
+== Sources
+
+Only linked, nothing from them is part of this repository.
+
+* S1: AP242 MIM long form (ISO TC184/SC4/WG12 N11521), https://github.com/stepcode/stepcode/blob/develop/data/ap242/242_mim_lf.exp
+* S2: MBx-IF AP242 edition 2 MIM long form, https://www.mbx-if.org/home/wp-content/uploads/2024/07/ap242ed2_mim_lf_v1.101.zip
+* S3: CAx-IF Recommended Practices for Representation and Presentation of PMI (AP242) v4.1 (2024-06-20), §9.2, §9.4,
+  https://www.mbx-if.org/home/wp-content/uploads/2024/06/rec_pracs_pmi_v41.pdf
+* S4 (ARM background): ISO 10303-1316 "Camera view 3D", https://www.steptools.com
+
+What S1 to S3 say and this decision relies on: `camera_model_d3_multi_clipping` is a `camera_model_d3` with a set of
+clipping planes; their default combination is the intersection (there are `_intersection` and `_union` subtypes). The
+positive half space of a plane is the side its normal points into; negative half spaces are removed. The practice
+allows only planes that are perpendicular to one common plane (a section that can be extruded from a polyline).
+
+== Decision
+
+. *The kept side is the plane normal.* "Keep below" writes the normal along the negative axis, "keep above" along the
+  positive axis; a box gets inward normals.
+. *Planes and box only.* A box side at exactly 0 or 100 percent cuts nothing and is left out. If the remaining
+  normals span all three axes the export is refused, because the practice does not allow it. A box with no cutting
+  side counts as no section.
+. *Contour sections are not exported yet.* S3 would allow them as extruded polylines through union and intersection;
+  this is a later step.
+. *Where it is written.* In the sandboxed export worker: the desktop passes numbers and a name in one strictly parsed
+  argument (`--section-view`, at most 2048 characters). The desktop still does not parse worker output. The normal
+  export and `kstep export` are unchanged, and without a section view the worker arguments are identical to before.
+. *Text splice.* The new instances are inserted before the last `ENDSEC;`; their ids start after the largest id of
+  the file. Everything before stays byte-identical (ADR-0009). The worker reads the view back and compares name and
+  planes; on any difference no file is written.
+. *Geometry in the view.* Every top-level shape representation (of a product definition that is no child of an
+  assembly usage) is shown through `representation_map` and `mapped_item`, with its identity placement as origin and
+  target, and a null style. An existing `draughting_model` with an empty name in the same context is the global
+  model, otherwise one is created from the same items. The latter is an analogy to §9.2: the file has no annotations.
+  Sketch wireframe representations (ADR-0132) are not mapped.
+. *Refusals.* No shape representation, several top-level shapes in different contexts, a length unit other than
+  millimetre, or no identity placement among the items of a top-level representation (an assembly whose children are
+  all moved has none).
+. *A fixed camera*, not the orbit camera: parallel projection; for a plane it looks at the cut face from the removed
+  side, for a box it is the isometric view from (1, 1, 1). Target is the centre of the section frame, the view window
+  is square with 1.2 times the frame diagonal. Clipping front, back and at the sides is off.
+. *Only the saved picture.* The export is refused with "Update the preview first." unless the preview shows exactly
+  the saved script. The dialog checks again on *Export*: if the section or its frame changed since it was opened,
+  nothing is written and the dialog asks to export again.
+. *Desktop and MCP.* File menu entry and dialog in a section mode (always STEP, default `<name>-section.step`,
+  replacing only after the usual confirmation). MCP tool `kstep_desktop_export_section_view` with the rules of
+  ADR-0098: no paths, a new file only, user confirmation, and `STALE_REVISION` when the section changed meanwhile.
+
+[kuml, adr-0156-saved-view-entities, svg]
+----
+classDiagram(name = "Saved view appended to a STEP file") {
+    val mgv = classOf(name = "model_geometric_view") {}
+    val view = classOf(name = "draughting_model (saved view)") {}
+    val global = classOf(name = "draughting_model ''") {}
+    val rel = classOf(name = "mechanical_design_and_draughting_relationship") {}
+    val cam = classOf(name = "camera_model_d3_multi_clipping") {}
+    val plane = classOf(name = "plane") {}
+    val volume = classOf(name = "view_volume") {}
+    val box = classOf(name = "planar_box") {}
+    val styled = classOf(name = "styled_item (null style)") {}
+    val mapped = classOf(name = "mapped_item") {}
+    val map = classOf(name = "representation_map") {}
+    val shape = classOf(name = "shape_representation (existing)") {}
+
+    association(mgv, cam)
+    association(mgv, view)
+    association(rel, view)
+    association(rel, global)
+    association(view, cam)
+    association(view, styled)
+    association(view, mapped)
+    association(global, styled)
+    association(global, mapped)
+    association(cam, plane)
+    association(cam, volume)
+    association(volume, box)
+    association(styled, mapped)
+    association(mapped, map)
+    association(map, shape)
+}
+----
+
+The kSTEP documentation does not render the `[kuml]` macro at build time yet; the block was rendered once with
+`kuml render` to check it.
+
+== Deviations and unverified points
+
+* `camera_model.WR1` asks for the camera to be used in a representation map or a transformation; the practice does not
+  show this and neither does this writer.
+* `draughting_model.WR2` was not formally evaluated; the null style follows the practice.
+* The practice gives no value for `view_volume_sides_clipping`; `.F.` is written so that the window cuts nothing.
+* The files were not checked with foreign readers (OpenCascade `STEPCAFControl_Reader`, CATIA, NX) and not validated
+  against the EXPRESS schema. Some systems accept at most two clipping planes.
+* The orientation of the camera axes in foreign viewers is not verified.
+
+== Consequences
+
+* `dev.kstep.shape.Ap242SavedViews` can append and read saved views; the desktop does not yet apply views from
+  imported files.
+* Hidden parts, the exploded view and transparency are not part of a view.
+* There is no MCP tool to read views.

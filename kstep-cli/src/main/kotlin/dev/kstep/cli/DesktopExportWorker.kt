@@ -10,8 +10,9 @@ import kotlin.system.exitProcess
  * runner starts this class, as a separate JVM, through [ImportWorkerSupervisor]. A script is only ever evaluated in
  * that subprocess, never in the desktop's JVM.
  *
- * It accepts exactly two argument shapes and nothing else (strict whitelist, [parse]):
- * `<script> --format glb|stl|3mf|step|dxf|svg --out <path> --output json`, optionally followed by one final `--validate`
+ * It accepts exactly these argument shapes and nothing else (strict whitelist, [parse]):
+ * `<script> --format glb|stl|3mf|step|dxf|svg --out <path> --output json`, optionally followed by
+ * `--section-view <spec>` (`step` only, [SectionViewArg], ADR-0156) and then by one final `--validate`
  * (the model check, ADR-0133; not allowed with `dxf`/`svg`, ADR-0137). Any other flag, order or count ends with [USAGE_EXIT_CODE]. The mesh formats run `kstep render` (which already fails closed for STL/3MF, ADR-0049), STEP runs
  * `kstep export`.
  *
@@ -58,12 +59,20 @@ object DesktopExportWorker {
      */
     internal fun parse(args: List<String>): CliCommand? {
         // the only optional part: exactly one `--validate`, and only as the very last argument
-        val validate = args.size == BASE_ARG_COUNT + 1 && args.last() == VALIDATE_FLAG
-        if (args.size != BASE_ARG_COUNT && !validate) return null
+        val validate = args.size > BASE_ARG_COUNT && args.last() == VALIDATE_FLAG
+        val rest = args.drop(BASE_ARG_COUNT).dropLast(if (validate) 1 else 0)
+        if (args.size < BASE_ARG_COUNT) return null
+        val sectionView =
+            when {
+                rest.isEmpty() -> null
+                rest.size == 2 && rest[0] == SectionViewArg.FLAG -> SectionViewArg.parse(rest[1]) ?: return null
+                else -> return null
+            }
         val (script, formatFlag, format, outFlag, out, outputFlag, json) = args.take(BASE_ARG_COUNT)
         if (formatFlag != "--format" || outFlag != "--out" || outputFlag != "--output" || json != "json") return null
         if (script.isBlank() || script.startsWith("-") || out.isBlank() || out.startsWith("-")) return null
         if (script.any { it.isISOControl() } || out.any { it.isISOControl() }) return null
+        if (sectionView != null && format != "step") return null
         if (format == "dxf" || format == "svg") {
             if (validate) return null
             return CliCommand.ExportSketch(
@@ -79,6 +88,7 @@ object DesktopExportWorker {
                 jsonOutput = true,
                 validate = validate,
                 requireGeometry = false,
+                sectionView = sectionView,
             )
         }
         val renderFormat =

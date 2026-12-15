@@ -31,6 +31,7 @@ class FileMenuTest :
                     "Save As…",
                     "-",
                     "Export…",
+                    "Export Section View (STEP AP242)…",
                 )
         }
 
@@ -48,6 +49,7 @@ class FileMenuTest :
                     "Save As…",
                     "-",
                     "Export…",
+                    "Export Section View (STEP AP242)…",
                     "-",
                     "Quit",
                 )
@@ -63,6 +65,7 @@ class FileMenuTest :
                     "Open Folder…",
                     "Save As…",
                     "Export…",
+                    "Export Section View (STEP AP242)…",
                     "Convert…",
                     "Open Feature History…",
                 )

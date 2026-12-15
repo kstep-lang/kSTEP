@@ -1,6 +1,7 @@
 package dev.kstep.desktop.export
 
 import dev.kstep.cli.ImportWorkerSupervisor
+import dev.kstep.cli.SectionViewRequest
 import dev.kstep.cli.WorkerTempDir
 import dev.kstep.desktop.run.DesktopError
 import dev.kstep.desktop.run.DesktopErrorCodes
@@ -19,6 +20,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 private val logger = KotlinLogging.logger {}
 
@@ -69,7 +71,12 @@ class ExportController(
         Executors.newSingleThreadExecutor { r -> Thread(r, "kstep-desktop-export").apply { isDaemon = true } },
     /** The "check the model before saving" choice of the dialog (ADR-0133); read by the production worker per run. */
     private val validateFlag: AtomicBoolean = AtomicBoolean(false),
+    /** The saved view of the run being prepared (ADR-0156); set by [begin], read by the production worker per run. */
+    private val sectionViewRef: AtomicReference<SectionViewRequest?> = AtomicReference(null),
 ) : AutoCloseable {
+    /** The saved view the current dialog or run was begun with (ADR-0156); `null` for an ordinary export. */
+    val requestedSectionView: SectionViewRequest? get() = sectionViewRef.get()
+
     private val lock = Any()
     private val mutableState = MutableStateFlow<ExportState>(ExportStateMachine.initial(ExportFormat.DEFAULT, null))
     private val closed = AtomicBoolean(false)
@@ -103,21 +110,33 @@ class ExportController(
         directory: Path,
         scriptTargets: List<ScriptExportTarget> = emptyList(),
         preferredScriptTarget: Int? = null,
+        sectionView: SectionViewRequest? = null,
     ) {
+        // a section view is a STEP file of its own name, never a name the script declared
+        val targets = if (sectionView == null) scriptTargets else emptyList()
         // a declared name wins over the last used format (ADR-0063); the folder is always the caller's, never the script's
         val suggestion =
-            ExportStateMachine.suggestion(scriptPath.fileName.toString(), scriptTargets, format, preferredScriptTarget)
+            if (sectionView == null) {
+                ExportStateMachine.suggestion(scriptPath.fileName.toString(), targets, format, preferredScriptTarget)
+            } else {
+                ExportStateMachine.Suggestion(
+                    ExportFormat.STEP,
+                    null,
+                    sectionViewFileName(scriptPath.fileName.toString()),
+                )
+            }
         synchronized(lock) {
             if (mutableState.value is ExportState.Running) return
             script = scriptPath.toAbsolutePath().normalize()
+            sectionViewRef.set(sectionView)
             mutableState.value =
                 ExportStateMachine
                     .initial(
                         suggestion.format,
                         null,
-                        scriptTargets = scriptTargets,
+                        scriptTargets = targets,
                         selectedScriptTarget = suggestion.selectedScriptTarget,
-                    ).copy(generation = mutableState.value.generation)
+                    ).copy(generation = mutableState.value.generation, sectionView = sectionView != null)
         }
         chooseExact(directory.resolve(suggestion.fileName))
     }
@@ -171,10 +190,11 @@ class ExportController(
         scriptPath: Path,
         format: ExportFormat,
         target: Path,
+        sectionView: SectionViewRequest? = null,
     ): Long? {
         val folder = target.parent ?: return null
         synchronized(lock) { if (mutableState.value is ExportState.Running) return null }
-        begin(scriptPath, format, folder)
+        begin(scriptPath, format, folder, sectionView = sectionView)
         chooseExact(target)
         val configuring = mutableState.value as? ExportState.Configuring ?: return null
         if (configuring.target != target || configuring.overwrite !is Overwrite.None) return null
@@ -349,6 +369,10 @@ class ExportController(
     }
 
     companion object {
+        /** `<stem>-section.step` (ADR-0156). */
+        fun sectionViewFileName(scriptFileName: String): String =
+            ExportNaming.withExtension("${ExportNaming.stem(scriptFileName)}-section", ExportFormat.STEP)
+
         private const val NANOS_PER_MILLI = 1_000_000L
         private const val CLOSE_WAIT_SECONDS = 15L
 
@@ -361,9 +385,15 @@ class ExportController(
             )
             // With a sandbox (ADR-0062) the runner resolves it at the first export, in the worker thread.
             val validate = AtomicBoolean(false)
+            val view = AtomicReference<SectionViewRequest?>(null)
             val runner =
                 lazy {
-                    ExportWorkerRunner(dir, sandbox = sandbox?.forSession(dir), validateModel = { validate.get() })
+                    ExportWorkerRunner(
+                        dir,
+                        sandbox = sandbox?.forSession(dir),
+                        validateModel = { validate.get() },
+                        sectionView = { view.get() },
+                    )
                 }
             return ExportController(
                 worker = {
@@ -376,6 +406,7 @@ class ExportController(
                 },
                 sessionDir = dir,
                 validateFlag = validate,
+                sectionViewRef = view,
             )
         }
     }

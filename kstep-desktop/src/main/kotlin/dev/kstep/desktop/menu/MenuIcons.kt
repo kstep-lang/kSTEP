@@ -55,6 +55,7 @@ enum class MenuIconId {
     SECTION_BOX,
     SECTION_CONTOUR,
     SECTION_FLIP,
+    EXPORT_SECTION,
 }
 
 /** The icon of a File action. Exhaustive: a new [FileAction] does not compile without an icon. */
@@ -67,6 +68,7 @@ fun iconOf(action: FileAction): MenuIconId =
         FileAction.SAVE -> MenuIconId.SAVE
         FileAction.SAVE_AS -> MenuIconId.SAVE_AS
         FileAction.EXPORT -> MenuIconId.EXPORT
+        FileAction.EXPORT_SECTION_VIEW -> MenuIconId.EXPORT_SECTION
         FileAction.CONVERT -> MenuIconId.CONVERT
         FileAction.QUIT -> MenuIconId.QUIT
         FileAction.OPEN_FEATURE_HISTORY -> MenuIconId.OPEN_FEATURE_HISTORY

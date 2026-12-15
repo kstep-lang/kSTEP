@@ -168,6 +168,8 @@ import dev.kstep.desktop.pick.SectionFrame
 import dev.kstep.desktop.pick.SectionMachine
 import dev.kstep.desktop.pick.SectionMode
 import dev.kstep.desktop.pick.SectionState
+import dev.kstep.desktop.pick.SectionViewExport
+import dev.kstep.desktop.pick.SectionViewPlan
 import dev.kstep.desktop.pick.SelectionEvent
 import dev.kstep.desktop.pick.SelectionMachine
 import dev.kstep.desktop.pick.SelectionNotices
@@ -459,6 +461,9 @@ fun FrameWindowScope.DesktopApp(
     }
     val sectionFrame = remember(display?.mesh, parts) { display?.mesh?.let { SectionFrame.of(it.mesh, parts) } }
     val sectionReason = sectionDisabledReason(display?.mesh != null, sectionFrame)
+    // Saving the section as a STEP view (ADR-0156): the planes come from the picture, which must be the saved script.
+    val previewSaved = previewMatchesSaved(state, editorView.state)
+    val sectionViewPlan = SectionViewExport.plan(sectionState, sectionFrame, previewSaved)
     val effectiveSection = if (sectionReason == null) sectionState else SectionState.OFF
     val hiddenMask =
         remember(visibilityScene, visibilityState) {
@@ -998,6 +1003,34 @@ fun FrameWindowScope.DesktopApp(
             exportVisible = true
         }
     }
+    val openSectionExport: () -> Unit = {
+        val plan = sectionViewPlan as? SectionViewPlan.Ready
+        val script = exportScript
+        val canOpen =
+            script != null &&
+                plan != null &&
+                exportActionState(
+                    knowledgeOpen,
+                    exportEnabled,
+                    exportRunning,
+                    convertState !is ConvertState.Idle,
+                ).enabled
+        if (canOpen) {
+            exportNotice =
+                ExportNotice.retain(exportNotice, state.file, state, knowledgeOpen, exportDialogOpened = true)
+            exportSaveError = null
+            val saved = exportPreferences.load()
+            val dir =
+                saved.scripts[ExportPreferencesStore.scriptKey(script)]?.dir ?: lastExportDir ?: saved.lastDir
+            exporter.begin(
+                script,
+                ExportFormat.STEP,
+                dir ?: script.toAbsolutePath().parent ?: script.toAbsolutePath(),
+                sectionView = plan.spec,
+            )
+            exportVisible = true
+        }
+    }
     val closeExport: () -> Unit = {
         exportVisible = false
         exporter.closeDialog()
@@ -1015,7 +1048,11 @@ fun FrameWindowScope.DesktopApp(
         state.file?.let {
             exportNotice =
                 ExportNotice.onExportSucceeded(
-                    ExportText.successLine(done.fileName, done.bytes),
+                    if (done.sectionView) {
+                        ExportText.sectionSuccessLine(done.fileName)
+                    } else {
+                        ExportText.successLine(done.fileName, done.bytes)
+                    },
                     done.dir,
                     it,
                     state.generation,
@@ -1042,7 +1079,8 @@ fun FrameWindowScope.DesktopApp(
         exportNotice = ExportNotice.retain(exportNotice, state.file, state, knowledgeOpen, exportDialogOpened = false)
     }
     LaunchedEffect(exportState.generation, exportState is ExportState.Running) {
-        (exportState as? ExportState.Running)?.takeIf { it.generation != exporter.exclusiveGeneration }?.let { run ->
+        val running = exportState as? ExportState.Running
+        running?.takeIf { it.generation != exporter.exclusiveGeneration && !it.sectionView }?.let { run ->
             lastExportFormat = run.format
             lastExportTargetName = run.selectedScriptTarget?.let { run.scriptTargets.getOrNull(it)?.fileName }
         }
@@ -1233,6 +1271,7 @@ fun FrameWindowScope.DesktopApp(
             geometryShown = display?.mesh != null,
             sectionMode = effectiveSection.mode,
             sectionAvailable = sectionReason == null,
+            sectionExportRefusal = (sectionViewPlan as? SectionViewPlan.Refused)?.reason,
             hasPromptHistory = promptHistory.isNotEmpty(),
         )
     // Menu, shortcut and toolbar; hiding by a narrow window never resets aiVisible.
@@ -1342,6 +1381,8 @@ fun FrameWindowScope.DesktopApp(
     val workspaceNow = rememberUpdatedState(workspace)
     val exportVisibleNow = rememberUpdatedState(exportVisible)
     val convertingNow = rememberUpdatedState(convertState !is ConvertState.Idle)
+    val sectionNow = rememberUpdatedState(sectionState to sectionFrame)
+    val previewSavedNow = rememberUpdatedState(previewSaved)
     DisposableEffect(mcpActions, session, exporter) {
         mcpActions.filePort =
             DesktopMcpFilePort(
@@ -1356,6 +1397,10 @@ fun FrameWindowScope.DesktopApp(
                 exportPrefs = exportPreferences,
                 exportDialogOpen = { exportVisibleNow.value },
                 converting = { convertingNow.value },
+                sectionSnapshot = { sectionNow.value },
+                previewMatchesSaved = {
+                    previewSavedNow.value && previewMatchesSaved(controller.state.value, session.view.value.state)
+                },
             )
         onDispose { mcpActions.filePort = null }
     }
@@ -1501,6 +1546,7 @@ fun FrameWindowScope.DesktopApp(
             FileAction.SAVE -> session.save()
             FileAction.SAVE_AS -> saveScriptAs()
             FileAction.EXPORT -> openExport()
+            FileAction.EXPORT_SECTION_VIEW -> openSectionExport()
             FileAction.CONVERT -> convertHost.open(convertHost.prefill(state.file, openRoot))
             FileAction.QUIT -> onQuit()
             FileAction.OPEN_FEATURE_HISTORY -> openFeatureHistory()
@@ -1662,7 +1708,22 @@ fun FrameWindowScope.DesktopApp(
                     },
                     onExport = { saveFirst ->
                         exportSaveError = null
-                        if (saveFirst && !session.saveAndWait()) {
+                        val sectionExport = (exportState as? ExportState.Configuring)?.sectionView == true
+                        // the planes belong to the picture: script and section must still be those of begin()
+                        val stale =
+                            if (!sectionExport) {
+                                null
+                            } else if (saveFirst) {
+                                SectionViewExport.STALE_PREVIEW
+                            } else {
+                                SectionViewExport.staleReason(
+                                    SectionViewExport.plan(sectionState, sectionFrame, previewSaved),
+                                    exporter.requestedSectionView,
+                                )
+                            }
+                        if (stale != null) {
+                            exportSaveError = stale
+                        } else if (saveFirst && !session.saveAndWait()) {
                             exportSaveError = "The script could not be saved (KSTEP-D-011). Nothing was exported."
                         } else {
                             if ((exportState as? ExportState.Configuring)?.overwrite is Overwrite.NeedsConfirm) {

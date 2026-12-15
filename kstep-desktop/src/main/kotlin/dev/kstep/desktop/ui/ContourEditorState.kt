@@ -43,6 +43,11 @@ internal class ContourEditorState(
     }
 }
 
+/** A closed contour whose points differ from the ones the section has (an invalid edit that was not applied). */
+internal fun ContourEditorState.unapplied(): Boolean = closed && !flat().contentEquals(applied)
+
+private const val RESTORE_HINT = " – Esc restores the applied contour."
+
 /** How near a click must be, in percent of each direction. */
 internal data class HitRadius(
     val u: Double,
@@ -153,7 +158,7 @@ internal object ContourEditor {
                 } else {
                     val released = s.copy(dragging = null)
                     if (released.closed && !released.flat().contentEquals(released.applied)) {
-                        accept(released)
+                        acceptClosed(released)
                     } else {
                         released to null
                     }
@@ -161,7 +166,9 @@ internal object ContourEditor {
             ContourEvent.Enter -> if (s.closed) s to null else close(s)
             ContourEvent.Delete -> delete(s)
             ContourEvent.Escape ->
-                if (!s.closed && s.points.isNotEmpty()) {
+                if (s.unapplied()) {
+                    ContourEditorState.of(s.applied) to null
+                } else if (!s.closed && s.points.isNotEmpty()) {
                     ContourEditorState.of(s.applied) to null
                 } else if (s.selected != null) {
                     s.copy(selected = null, message = null) to null
@@ -199,13 +206,19 @@ internal object ContourEditor {
         val edge = contourEdgeHit(s.points, at, radius) ?: return s.copy(selected = null, message = null) to null
         if (s.points.size >= ContourRules.MAX_POINTS) return s.copy(message = ContourRules.BAD_COUNT) to null
         val points = s.points.toMutableList().also { it.add(edge + 1, at) }
-        return accept(s.copy(points = points, selected = edge + 1))
+        return acceptClosed(s.copy(points = points, selected = edge + 1))
     }
 
     private fun close(s: ContourEditorState): Pair<ContourEditorState, ContourEffect?> {
         val (next, effect) = accept(s)
         // an invalid contour stays open
         return if (effect == null) next to null else next.copy(closed = true) to effect
+    }
+
+    /** [accept] for an edit of a closed contour: the section keeps the old one, so the message says how to get it back. */
+    private fun acceptClosed(s: ContourEditorState): Pair<ContourEditorState, ContourEffect?> {
+        val (next, effect) = accept(s)
+        return if (effect == null) next.copy(message = next.message + RESTORE_HINT) to null else next to effect
     }
 
     private fun accept(s: ContourEditorState): Pair<ContourEditorState, ContourEffect?> =
@@ -231,6 +244,6 @@ internal object ContourEditor {
         }
         val index = s.selected ?: return s to null
         if (s.points.size <= ContourRules.MIN_POINTS) return s.copy(message = ContourRules.BAD_COUNT) to null
-        return accept(s.copy(points = s.points.filterIndexed { i, _ -> i != index }, selected = null))
+        return acceptClosed(s.copy(points = s.points.filterIndexed { i, _ -> i != index }, selected = null))
     }
 }

@@ -9,6 +9,7 @@ import dev.kstep.script.KStepScriptOutcomeCodes
 import dev.kstep.script.ScriptExportFormat
 import dev.kstep.script.SketchFailure
 import dev.kstep.script.passedText
+import dev.kstep.shape.SectionViewException
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -123,6 +124,8 @@ sealed interface CliCommand {
         val jsonOutput: Boolean,
         val validate: Boolean = false,
         val requireGeometry: Boolean = false,
+        /** Added as a saved view to the written file (ADR-0156). Only the desktop export worker sets it. */
+        val sectionView: SectionViewRequest? = null,
     ) : CliCommand
 
     /**
@@ -761,9 +764,26 @@ private fun exportModel(
                 }
             }
         }
-    val text = produced.text
     val geometry = produced.geometry
     produced.stderrNotes.forEach { errLine(it) }
+    // Without merged geometry the caller reports the missing native bridge and discards the file.
+    val view = command.sectionView?.takeIf { shapeCount == 0 || geometry?.merged == true }
+    val text =
+        if (view == null) {
+            produced.text
+        } else {
+            try {
+                appendSectionView(produced.text, view)
+            } catch (e: SectionViewException) {
+                closeShapes(model)
+                printGeometryExportError(
+                    command.jsonOutput,
+                    SECTION_VIEW_FAILED,
+                    SECTION_VIEW_FAILED_CODE,
+                    e.message.orEmpty(),
+                )
+            }
+        }
     val outPath = command.outPath ?: deriveOutputPath(command.scriptPath)
     // The complete text exists before the file is opened, so a failure above never leaves a
     // partial or truncated output file behind.

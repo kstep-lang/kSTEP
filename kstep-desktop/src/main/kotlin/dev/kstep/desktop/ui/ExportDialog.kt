@@ -131,7 +131,13 @@ internal fun ExportDialog(
                         )
                     is ExportState.Running -> RunningBody(state, context)
                     is ExportState.Succeeded -> {
-                        Text(ExportText.successLine(state.fileName, state.bytes), fontSize = 13.sp)
+                        val line =
+                            if (state.sectionView) {
+                                ExportText.sectionSuccessLine(state.fileName)
+                            } else {
+                                ExportText.successLine(state.fileName, state.bytes)
+                            }
+                        Text(line, fontSize = 13.sp)
                         state.note?.let { Text(ErrorParser.sanitize(it), fontSize = 12.sp, color = DIM) }
                     }
                 }
@@ -172,12 +178,20 @@ private fun ConfiguringBody(
     // The focus starts on the chosen format (if it can be chosen); there is no Enter default that would export.
     val formatFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        if (formatReason(state.format, context) == null) runCatching { formatFocus.requestFocus() }
+        if (!state.sectionView && formatReason(state.format, context) == null) {
+            runCatching { formatFocus.requestFocus() }
+        }
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         ScriptTargetsRow(state, onScriptTarget)
-        Text("Format", fontSize = 12.sp, color = DIM)
-        ExportFormat.ALL.forEach { format ->
+        // a section view is always a STEP file: there is nothing to choose
+        if (state.sectionView) {
+            Text("Section view as STEP AP242", fontSize = 13.sp)
+            formatReason(state.format, context)?.let { Text(it, fontSize = 12.sp, color = WARN) }
+        } else {
+            Text("Format", fontSize = 12.sp, color = DIM)
+        }
+        (if (state.sectionView) emptyList() else ExportFormat.ALL).forEach { format ->
             if (format.kind == FormatKind.SKETCH && format == ExportFormat.ALL.first { it.kind == FormatKind.SKETCH }) {
                 Text("Sketch (2D)", fontSize = 12.sp, color = DIM, modifier = Modifier.padding(top = 4.dp))
             }
@@ -349,7 +363,11 @@ private fun ConfiguringActions(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(onClick = onClose) { Text("Cancel") }
+        val cancelFocus = remember { FocusRequester() }
+        LaunchedEffect(state.sectionView) {
+            if (state.sectionView) runCatching { cancelFocus.requestFocus() }
+        }
+        TextButton(onClick = onClose, modifier = Modifier.focusRequester(cancelFocus)) { Text("Cancel") }
         if (context.dirty) {
             OutlinedButton(onClick = { onExport(false) }, enabled = ready) { Text("Export Saved Version") }
         }

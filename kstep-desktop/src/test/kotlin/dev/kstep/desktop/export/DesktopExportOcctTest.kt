@@ -1,10 +1,14 @@
 package dev.kstep.desktop.export
 
+import dev.kstep.cli.SectionViewCamera
+import dev.kstep.cli.SectionViewPlane
+import dev.kstep.cli.SectionViewRequest
 import dev.kstep.cli.WorkerOutcome
 import dev.kstep.desktop.TestSupport
 import dev.kstep.desktop.run.DesktopErrorCodes
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
+import dev.kstep.shape.Ap242SavedViews
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -52,6 +56,57 @@ class DesktopExportOcctTest :
                         Files.readString(produced.file) shouldContain "MANIFOLD_SOLID_BREP"
                     }
                 }
+            }
+        }
+
+        val request =
+            SectionViewRequest(
+                "kSTEP section X 40 %",
+                listOf(SectionViewPlane(4.0, 0.0, 0.0, -1.0, 0.0, 0.0)),
+                SectionViewCamera(50.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 40.0, 30.0),
+            )
+
+        "a real single box and a real assembly get a saved view that reads back".config(
+            enabled = available,
+            timeout = 600.seconds,
+        ) {
+            for (fixture in listOf("sized", "export-colour-assembly-two-parts.kstep.kts")) {
+                val dir = TestSupport.newDir()
+                try {
+                    // the sized box reads its edge length from a file next to the script
+                    val script =
+                        if (fixture == "sized") {
+                            Files.writeString(dir.resolve("size.txt"), "10")
+                            TestSupport.copyFixture(dir, "sized-box.kstep.kts", "model.kstep.kts")
+                        } else {
+                            TestSupport.copyFixture(dir, fixture, "model.kstep.kts")
+                        }
+                    val runner = ExportWorkerRunner(dir, sectionView = { request })
+                    val produced =
+                        runner
+                            .run(script, ExportFormat.STEP, 1) { }
+                            .shouldBeInstanceOf<ExportWorkerResult.Produced>()
+                    val view = Ap242SavedViews.read(Files.readString(produced.file)).single()
+                    view.name shouldBe request.viewName
+                    view.planes.size shouldBe 1
+                } finally {
+                    dir.toFile().deleteRecursively()
+                }
+            }
+        }
+
+        "a section view of a script without geometry is refused by the worker and leaves nothing behind".config(
+            timeout = 600.seconds,
+        ) {
+            val dir = TestSupport.newDir()
+            try {
+                val script = TestSupport.copyFixture(dir, "hello-assembly.kstep.kts", "model.kstep.kts")
+                val result = ExportWorkerRunner(dir, sectionView = { request }).run(script, ExportFormat.STEP, 1) { }
+                result.shouldBeInstanceOf<ExportWorkerResult.Failure>().error.message shouldContain
+                    Ap242SavedViews.NO_GEOMETRY
+                dir.toFile().listFiles()!!.none { it.name.startsWith("export-") } shouldBe true
+            } finally {
+                dir.toFile().deleteRecursively()
             }
         }
 

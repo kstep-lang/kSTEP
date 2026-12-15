@@ -1,5 +1,9 @@
 package dev.kstep.desktop.export
 
+import dev.kstep.cli.SectionViewArg
+import dev.kstep.cli.SectionViewCamera
+import dev.kstep.cli.SectionViewPlane
+import dev.kstep.cli.SectionViewRequest
 import dev.kstep.desktop.TestSupport
 import dev.kstep.desktop.run.DesktopError
 import dev.kstep.desktop.run.DesktopErrorCodes
@@ -8,8 +12,10 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 
 /** The controller with a fake worker: the pipeline, the target handling and the cancel rules, without a process. */
@@ -60,6 +66,94 @@ class ExportControllerTest :
                 state.target shouldBe h.out.resolve("bracket.glb")
             } finally {
                 h.cleanup()
+            }
+        }
+
+        "a section view is a STEP file of its own name; a later normal export has no section any more" {
+            val view = AtomicReference<SectionViewRequest?>(null)
+            val dir = TestSupport.newDir()
+            val out = Files.createDirectory(dir.resolve("out"))
+            val script = TestSupport.script(dir, "bracket", "// x\n")
+            val seen = CopyOnWriteArrayList<SectionViewRequest?>()
+            val controller =
+                ExportController(
+                    worker = { _, _, gen, _ ->
+                        seen += view.get()
+                        ExportWorkerResult.Produced(
+                            Files.write(dir.resolve("w-$gen.step"), "ISO-10303-21;\nDATA;".toByteArray()),
+                        )
+                    },
+                    sectionViewRef = view,
+                )
+            val request =
+                SectionViewRequest(
+                    "v",
+                    listOf(SectionViewPlane(0.0, 0.0, 0.0, 1.0, 0.0, 0.0)),
+                    SectionViewCamera(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+                )
+            try {
+                controller.begin(script, ExportFormat.GLB, out, sectionView = request)
+                val configuring = controller.state.value.shouldBeInstanceOf<ExportState.Configuring>()
+                configuring.format shouldBe ExportFormat.STEP
+                configuring.sectionView shouldBe true
+                configuring.target shouldBe out.resolve("bracket-section.step")
+                controller.chooseFormat(ExportFormat.STL)
+                controller.state.value shouldBe configuring
+                controller.start()
+                check(TestSupport.await(20_000) { controller.state.value is ExportState.Succeeded })
+                controller.state.value
+                    .shouldBeInstanceOf<ExportState.Succeeded>()
+                    .sectionView shouldBe true
+
+                // an existing file needs the usual confirmation
+                controller.closeDialog()
+                controller.begin(script, ExportFormat.STEP, out, sectionView = request)
+                controller.state.value
+                    .shouldBeInstanceOf<ExportState.Configuring>()
+                    .overwrite
+                    .shouldBeInstanceOf<Overwrite.NeedsConfirm>()
+                controller.start()
+                seen.size shouldBe 1
+
+                controller.begin(script, ExportFormat.STEP, out)
+                controller.state.value
+                    .shouldBeInstanceOf<ExportState.Configuring>()
+                    .sectionView shouldBe false
+                view.get() shouldBe null
+            } finally {
+                controller.close()
+                dir.toFile().deleteRecursively()
+            }
+        }
+
+        "the worker arguments are unchanged without a section view; with one they carry it for STEP only" {
+            val dir = TestSupport.newDir()
+            val script = dir.resolve("a.kstep.kts")
+            val out = dir.resolve("o.step")
+            val request =
+                SectionViewRequest(
+                    "v",
+                    listOf(SectionViewPlane(0.0, 0.0, 0.0, 1.0, 0.0, 0.0)),
+                    SectionViewCamera(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+                )
+            val plain =
+                listOf(
+                    script.toAbsolutePath().normalize().toString(),
+                    "--format",
+                    "step",
+                    "--out",
+                    out.toString(),
+                    "--output",
+                    "json",
+                )
+            try {
+                ExportWorkerRunner(dir).workerArguments(script, ExportFormat.STEP, out) shouldBe plain
+                val runner = ExportWorkerRunner(dir, sectionView = { request }, validateModel = { true })
+                runner.workerArguments(script, ExportFormat.STEP, out) shouldBe
+                    plain + listOf("--section-view", SectionViewArg.format(request), "--validate")
+                (SectionViewArg.FLAG in runner.workerArguments(script, ExportFormat.GLB, out)) shouldBe false
+            } finally {
+                dir.toFile().deleteRecursively()
             }
         }
 

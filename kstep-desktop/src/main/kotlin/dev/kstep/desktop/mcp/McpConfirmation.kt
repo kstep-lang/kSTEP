@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /** What an agent asks the user to allow (ADR-0098). */
-enum class McpFileAction { SAVE, OPEN_RECENT, EXPORT }
+enum class McpFileAction { SAVE, OPEN_RECENT, EXPORT, EXPORT_SECTION_VIEW }
 
 /**
  * What the confirmation dialog shows. All texts are already cleaned and clipped by [McpDisplayText]: they come from an

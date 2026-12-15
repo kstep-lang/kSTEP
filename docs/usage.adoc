@@ -916,6 +916,11 @@ It is a view setting only: the script, the inspector, the tree and export keep t
 without a section. Cut faces are darkened, hatched and outlined. A part whose surface is not closed (or non-manifold)
 is clipped without a cap; the status bar says how many parts are affected.
 
+*File > Export Section View (STEP AP242)…* writes a STEP file that holds the whole geometry and the section as an AP242
+saved view with clipping planes (ADR-0156). It works for a plane across x, y or z and for a box over at most two axes,
+while the preview shows the saved script. Contour cuts, hidden parts, the exploded view and transparency are not
+written. The files were not checked with other CAD systems.
+
 === Contour cut
 
 *Section Contour* cuts with a polygon drawn on the face across x, y or z (chosen with *X*, *Y*, *Z* in the toolbar; z at
@@ -1342,7 +1347,7 @@ claude mcp add --transport http kstep-desktop http://127.0.0.1:7391/mcp --header
 
 If the port is busy the server takes the next free one (up to nine further) and the dialog says so; "Use ... from now on" stores
 that port. "Regenerate Token..." replaces the token at once; agents that use the old one lose access. While the server runs, the
-status bar at the bottom right shows an "MCP" indicator: a dot that pulses while an agent call runs, flashes when one ends and turns red when the last call failed (a denied or unanswered confirmation is not a failure); its tooltip lists the last five calls, a click opens this dialog. There are nineteen tools: eight only read (the next list), seven change the app and four work with files (both described below):
+status bar at the bottom right shows an "MCP" indicator: a dot that pulses while an agent call runs, flashes when one ends and turns red when the last call failed (a denied or unanswered confirmation is not a failure); its tooltip lists the last five calls, a click opens this dialog. There are twenty tools: eight only read (the next list), seven change the app and five work with files (both described below):
 
 * `kstep_desktop_get_status`: file, unsaved changes, state of the preview, size of the model.
 * `kstep_desktop_get_script`: the editor text including unsaved changes, with a revision hash; more than 1 MiB is cut and marked.
@@ -1430,6 +1435,11 @@ folder of notes is open.
 |Exports the open, saved script as `step`, `glb`, `stl` or `3mf` into the folder you last exported to, as a new file: an existing file is never
 replaced (a free name like `part-2.step` is chosen). Without such a folder: `NOT_AVAILABLE`, export once by hand first. An optional `name`
 must be a plain file name. The answer has the name, never a path. Your remembered export format and folder stay as they are.
+
+|`kstep_desktop_export_section_view`
+|Like `kstep_desktop_export`, always STEP, with the active section (a plane across x, y or z, or a box over at most two axes) stored as an
+AP242 saved view; the default name is `<script>-section.step`. Contour cuts, boxes over all three axes and a preview that is not the saved
+script give `NOT_AVAILABLE`. Hidden parts, explode and transparency are not part of the view.
 |===
 
 The agent never gives a path or a folder, and no answer of these tools contains one. Further codes: `FILES_DISABLED`, `DENIED`,

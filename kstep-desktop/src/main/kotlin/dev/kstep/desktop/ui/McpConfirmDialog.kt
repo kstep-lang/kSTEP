@@ -59,6 +59,7 @@ internal object McpConfirmLogic {
             McpFileAction.SAVE -> "An agent wants to save this file"
             McpFileAction.OPEN_RECENT -> "An agent wants to open a recent file"
             McpFileAction.EXPORT -> "An agent wants to export this script"
+            McpFileAction.EXPORT_SECTION_VIEW -> "An agent wants to export this section view"
         }
 
     private const val MS_PER_S = 1000L

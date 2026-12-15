@@ -153,6 +153,8 @@ class DesktopArchitectureTest :
                     "planExport",
                     "startExport",
                     "awaitExport",
+                    "planSectionView",
+                    "startSectionView",
                 )
             val methods = dev.kstep.desktop.mcp.McpFilePort::class.java.methods
             methods.map { it.name }.toSet() shouldBe expected

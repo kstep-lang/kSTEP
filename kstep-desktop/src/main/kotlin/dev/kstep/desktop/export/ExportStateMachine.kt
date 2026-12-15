@@ -31,6 +31,8 @@ sealed interface ExportState {
         val scriptTargets: List<ScriptExportTarget> = emptyList(),
         /** Index into [scriptTargets] while the chosen format and file name are still the declared ones, else `null`. */
         val selectedScriptTarget: Int? = null,
+        /** A section view export (ADR-0156): always STEP, no other format and no names of the script. */
+        val sectionView: Boolean = false,
     ) : ExportState
 
     data class Running(
@@ -46,6 +48,7 @@ sealed interface ExportState {
         /** Bytes written so far and the size of the file being written; only while [phase] is WRITING (else `null`). */
         val writtenBytes: Long? = null,
         val totalBytes: Long? = null,
+        val sectionView: Boolean = false,
     ) : ExportState
 
     data class Succeeded(
@@ -55,6 +58,7 @@ sealed interface ExportState {
         override val generation: Long,
         /** One plain extra line of the success message (sketch count, mesh hint; ADR-0133). */
         val note: String? = null,
+        val sectionView: Boolean = false,
     ) : ExportState
 }
 
@@ -220,17 +224,21 @@ object ExportStateMachine {
     ): ExportTransition =
         when (event) {
             is ExportEvent.ChooseFormat ->
-                ExportTransition(
-                    state.copy(
-                        format = event.format,
-                        selectedScriptTarget = null,
-                        target = state.target?.let { retarget(it, event.format) },
-                        // the extension changed, so the old existing-file check is void; Start re-checks
-                        overwrite = Overwrite.None,
-                        notice = null,
-                        error = null,
-                    ),
-                )
+                if (state.sectionView) {
+                    ExportTransition(state)
+                } else {
+                    ExportTransition(
+                        state.copy(
+                            format = event.format,
+                            selectedScriptTarget = null,
+                            target = state.target?.let { retarget(it, event.format) },
+                            // the extension changed, so the old existing-file check is void; Start re-checks
+                            overwrite = Overwrite.None,
+                            notice = null,
+                            error = null,
+                        ),
+                    )
+                }
             is ExportEvent.ChooseScriptTarget -> chooseScriptTarget(state, event.index)
             is ExportEvent.ChooseTarget ->
                 ExportTransition(
@@ -311,6 +319,7 @@ object ExportStateMachine {
                 generation,
                 state.scriptTargets,
                 state.selectedScriptTarget,
+                sectionView = state.sectionView,
             ),
             listOf(ExportEffect.StartPipeline(generation, state.format, target, confirmed && !exclusive, exclusive)),
         )
@@ -350,6 +359,7 @@ object ExportStateMachine {
                             state.generation,
                             state.scriptTargets,
                             state.selectedScriptTarget,
+                            state.sectionView,
                         ),
                         listOf(ExportEffect.CancelRun(state.generation)),
                     )
@@ -386,12 +396,20 @@ object ExportStateMachine {
                 state.generation,
                 state.scriptTargets,
                 state.selectedScriptTarget,
+                state.sectionView,
             ),
         )
         return when (outcome) {
             is PipelineOutcome.Success ->
                 ExportTransition(
-                    ExportState.Succeeded(outcome.fileName, outcome.bytes, outcome.dir, state.generation, outcome.note),
+                    ExportState.Succeeded(
+                        outcome.fileName,
+                        outcome.bytes,
+                        outcome.dir,
+                        state.generation,
+                        outcome.note,
+                        state.sectionView,
+                    ),
                 )
             is PipelineOutcome.Failed -> back(Overwrite.None, null, outcome.error)
             is PipelineOutcome.NeedsReplace -> back(Overwrite.NeedsConfirm(outcome.bytes), null, null)

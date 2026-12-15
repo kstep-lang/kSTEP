@@ -53,7 +53,7 @@ class McpActionToolsHttpTest :
                             .getValue("tools")
                             .jsonArray
                             .map { it.jsonObject }
-                    tools.size shouldBe 19
+                    tools.size shouldBe 20
                     for (t in tools) {
                         val name = t.getValue("name").jsonPrimitive.content
                         val schema = t.getValue("inputSchema").jsonObject
@@ -74,6 +74,7 @@ class McpActionToolsHttpTest :
                                     "kstep_desktop_list_recent",
                                     "kstep_desktop_open_recent",
                                     "kstep_desktop_export",
+                                    "kstep_desktop_export_section_view",
                                 )
                         if (acting) {
                             val files =
@@ -83,6 +84,7 @@ class McpActionToolsHttpTest :
                                         "kstep_desktop_list_recent",
                                         "kstep_desktop_open_recent",
                                         "kstep_desktop_export",
+                                        "kstep_desktop_export_section_view",
                                     )
                             description shouldStartWith
                                 if (files) {
