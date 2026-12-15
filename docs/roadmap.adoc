@@ -428,7 +428,7 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   distance between two parallel planar faces with a plus/minus tolerance, see ADR-0164; open: 6b persistent names as PMI targets, 6c sizes,
   6d form tolerances, 6e datum systems and position tolerances, 6f import, 6g schema validation (needs the AP242 long form), 6h MCP access.
   **(Planned next, decided 2026-12-14)** MCP gaps (camera, explosion, menu parity); interference and clearance checks;
-  kinematics with video export; AP242 PMI (waves 6b to 6h); electrics and electronics (AP210, harnesses, AP212); buildings via IFC (license
+  kinematics with video export; AP242 PMI (waves 6b to 6h); electrics and electronics (AP210, harnesses, AP212; later possibly circuit value simulation through an external SPICE solver, only after AP210 and once the exchange with KiCad is settled); buildings via IFC (license
   question first); simulation with external solvers (linear statics, fluid flow, thermodynamics including thermoacoustics and
   Stirling engines); assemblies spread over several STEP files; manufacturing beyond today's STL, 3MF and sketch DXF export
   (DXF outlines of flat parts, later STEP-NC); a link to kUML (requirements to parts and analysis results).
