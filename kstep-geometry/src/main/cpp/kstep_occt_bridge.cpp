@@ -56,7 +56,6 @@
 #include <GeomAbs_CurveType.hxx>
 #include <GeomAbs_SurfaceType.hxx>
 #include <Geom_TrimmedCurve.hxx>
-#include <TopTools_ListIteratorOfListOfShape.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Cylinder.hxx>
 #include <limits>
@@ -818,7 +817,7 @@ bool appendFaceFates(
             int status = kFateLost;
             try {
                 const TopTools_ListOfShape& modified = maker.Modified(face);
-                for (TopTools_ListIteratorOfListOfShape it(modified); it.More(); it.Next()) {
+                for (TopTools_ListOfShape::Iterator it(modified); it.More(); it.Next()) {
                     if (it.Value().ShapeType() != TopAbs_FACE) continue;
                     int idx = resultFaces.FindIndex(it.Value());
                     if (idx > 0) {
@@ -883,7 +882,7 @@ bool encodeEdgeHistory(
             // 8 of 12 edges were "deleted" although 7 of them survive), so IsDeleted() is consulted
             // only when the edge has neither a recorded successor nor survives by identity.
             const TopTools_ListOfShape& modified = maker.Modified(edge);
-            for (TopTools_ListIteratorOfListOfShape it(modified); it.More(); it.Next()) {
+            for (TopTools_ListOfShape::Iterator it(modified); it.More(); it.Next()) {
                 if (it.Value().ShapeType() != TopAbs_EDGE) continue;
                 int idx = resultEdges.FindIndex(it.Value());
                 if (idx > 0) {
@@ -1040,7 +1039,7 @@ bool encodeDerivedGeneration(
         const TopoDS_Shape& sub = d.kind == kDerivedKindEdge ? operandEdges[d.slot](d.index + 1) : operandFaces[d.slot](d.index + 1);
         std::vector<jint> edgeImages, faceImages;
         const TopTools_ListOfShape& generated = maker.Generated(sub);
-        for (TopTools_ListIteratorOfListOfShape it(generated); it.More(); it.Next()) {
+        for (TopTools_ListOfShape::Iterator it(generated); it.More(); it.Next()) {
             const TopoDS_Shape& g = it.Value();
             std::vector<jint>* target = nullptr;
             int idx = 0;
@@ -1131,7 +1130,7 @@ bool encodePocketGeneration(
     auto addImages = [&](const TopoDS_Shape& edge, std::vector<jint>& images) {
         addResultEdge(resultEdges, edge, images);
         const TopTools_ListOfShape& modified = cut.Modified(edge);
-        for (TopTools_ListIteratorOfListOfShape it(modified); it.More(); it.Next()) addResultEdge(resultEdges, it.Value(), images);
+        for (TopTools_ListOfShape::Iterator it(modified); it.More(); it.Next()) addResultEdge(resultEdges, it.Value(), images);
     };
     out.clear();
     out.push_back(static_cast<jint>(queries.size()));
@@ -1145,12 +1144,12 @@ bool encodePocketGeneration(
             const bool corner = d.kind != kPocketKindWall;  // floor was handled above
             // Copied: the maker may reuse the list it returns for the next query.
             const TopTools_ListOfShape swept = prism.Generated(corner ? profileVertices.at(index) : profileEdges.at(index));
-            for (TopTools_ListIteratorOfListOfShape it(swept); it.More(); it.Next()) {
+            for (TopTools_ListOfShape::Iterator it(swept); it.More(); it.Next()) {
                 if (corner) {
                     if (it.Value().ShapeType() == TopAbs_EDGE) addImages(it.Value(), images);
                 } else if (it.Value().ShapeType() == TopAbs_FACE) {
                     const TopTools_ListOfShape& section = cut.Generated(it.Value());
-                    for (TopTools_ListIteratorOfListOfShape s(section); s.More(); s.Next()) addResultEdge(resultEdges, s.Value(), images);
+                    for (TopTools_ListOfShape::Iterator s(section); s.More(); s.Next()) addResultEdge(resultEdges, s.Value(), images);
                 }
             }
         }
@@ -1498,7 +1497,7 @@ void collectAncestorFaces(
     for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More(); ex.Next()) {
         int a = ancestors.FindIndex(ex.Current());
         if (a <= 0) continue;
-        for (TopTools_ListIteratorOfListOfShape it(ancestors.FindFromIndex(a)); it.More(); it.Next()) {
+        for (TopTools_ListOfShape::Iterator it(ancestors.FindFromIndex(a)); it.More(); it.Next()) {
             int idx = resultFaces.FindIndex(it.Value());
             if (idx <= 0) continue;
             jint image = static_cast<jint>(idx - 1);
@@ -1584,7 +1583,7 @@ void collectCapImages(
     std::vector<jint>& ends) {
     std::vector<jint> lateral;
     const TopTools_ListOfShape& generated = maker.Generated(edge);
-    for (TopTools_ListIteratorOfListOfShape it(generated); it.More(); it.Next()) {
+    for (TopTools_ListOfShape::Iterator it(generated); it.More(); it.Next()) {
         collectResultEdges(it.Value(), resultEdges, lateral);
     }
     std::vector<jint> first;
@@ -1637,7 +1636,7 @@ int encodeGeneration(
         }
         std::vector<jint> images;
         const TopTools_ListOfShape& generated = maker.Generated(faceVerts(vi));
-        for (TopTools_ListIteratorOfListOfShape it(generated); it.More(); it.Next()) {
+        for (TopTools_ListOfShape::Iterator it(generated); it.More(); it.Next()) {
             if (it.Value().ShapeType() != TopAbs_EDGE) continue;
             collectResultEdges(it.Value(), resultEdges, images);
         }
@@ -1671,7 +1670,7 @@ int encodeGeneration(
         // A face that carries BOTH copies (an edge on a revolve axis) is no cap of one end and is dropped (ADR-0134, G3b).
         std::vector<jint> sideFaces;
         const TopTools_ListOfShape& generatedFaces = maker.Generated(matched);
-        for (TopTools_ListIteratorOfListOfShape it(generatedFaces); it.More(); it.Next()) {
+        for (TopTools_ListOfShape::Iterator it(generatedFaces); it.More(); it.Next()) {
             collectResultFaces(it.Value(), resultFaces, sideFaces);
         }
         std::vector<jint> startFaces;
@@ -4358,7 +4357,7 @@ static bool anyFaceSurvives(BRepAlgoAPI_BooleanOperation& algo, const TopoDS_Sha
         if (resultFaces.Contains(face)) {
             return true;
         }
-        for (TopTools_ListIteratorOfListOfShape it(algo.Modified(face)); it.More(); it.Next()) {
+        for (TopTools_ListOfShape::Iterator it(algo.Modified(face)); it.More(); it.Next()) {
             if (resultFaces.Contains(it.Value())) {
                 return true;
             }
@@ -6349,7 +6348,7 @@ static int encodeLoftGeneration(
         }
         std::vector<jint> images;
         const TopTools_ListOfShape& generated = maker.Generated(verts[k](vi));
-        for (TopTools_ListIteratorOfListOfShape it(generated); it.More(); it.Next()) {
+        for (TopTools_ListOfShape::Iterator it(generated); it.More(); it.Next()) {
             if (it.Value().ShapeType() != TopAbs_EDGE) continue;
             collectResultEdges(it.Value(), resultEdges, images);
         }
@@ -6371,7 +6370,7 @@ static int encodeLoftGeneration(
         if (matchProfileSegment(verts[k], edges[k], d + 1, zs[k], i, matched, error) != 0) return 2;
         std::vector<jint> lateral;
         const TopTools_ListOfShape& generated = maker.Generated(matched);
-        for (TopTools_ListIteratorOfListOfShape it(generated); it.More(); it.Next()) {
+        for (TopTools_ListOfShape::Iterator it(generated); it.More(); it.Next()) {
             collectResultEdges(it.Value(), resultEdges, lateral);
         }
         std::vector<jint> cap;
@@ -7187,7 +7186,7 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeVertexEdges(JNIEnv* env, jobj
                 for (int v = 1; v <= vertices.Extent(); ++v) {
                     std::vector<jint> local;
                     if (ancestors.Contains(vertices(v))) {
-                        for (TopTools_ListIteratorOfListOfShape it(ancestors.FindFromKey(vertices(v))); it.More(); it.Next()) {
+                        for (TopTools_ListOfShape::Iterator it(ancestors.FindFromKey(vertices(v))); it.More(); it.Next()) {
                             const int idx = edges.FindIndex(it.Value());
                             if (idx > 0) local.push_back(static_cast<jint>(idx - 1));
                         }
@@ -8642,7 +8641,7 @@ static std::vector<int> g5bMissingTangentFaces(const TopoDS_Shape& shape, const 
         for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
             const TopoDS_Edge edge = TopoDS::Edge(ex.Current());
             if (BRep_Tool::Degenerated(edge) || !edgeFaces.Contains(edge)) continue;
-            for (TopTools_ListIteratorOfListOfShape it(edgeFaces.FindFromKey(edge)); it.More(); it.Next()) {
+            for (TopTools_ListOfShape::Iterator it(edgeFaces.FindFromKey(edge)); it.More(); it.Next()) {
                 const int other = faces.FindIndex(it.Value()) - 1;
                 if (other < 0 || other == queue[head] || inChain[other]) continue;
                 if (g5bTangentAlong(edge, face, TopoDS::Face(faces(other + 1)))) {
@@ -8738,7 +8737,7 @@ static std::vector<int> m8Component(
         for (int e = 1; e <= es.Extent(); ++e) {
             const int at = edgeFaces.FindIndex(es(e));
             if (at <= 0) continue;
-            for (TopTools_ListIteratorOfListOfShape it(edgeFaces.FindFromIndex(at)); it.More(); it.Next()) {
+            for (TopTools_ListOfShape::Iterator it(edgeFaces.FindFromIndex(at)); it.More(); it.Next()) {
                 const int f = faces.FindIndex(it.Value()) - 1;
                 if (f >= 0 && !seen[static_cast<size_t>(f)]) {
                     seen[static_cast<size_t>(f)] = true;
@@ -8856,7 +8855,7 @@ static std::string m8ParallelWalls(
         for (int e = 1; e <= es.Extent(); ++e) {
             const int at = edgeFaces.FindIndex(es(e));
             if (at <= 0) continue;
-            for (TopTools_ListIteratorOfListOfShape it(edgeFaces.FindFromIndex(at)); it.More(); it.Next()) {
+            for (TopTools_ListOfShape::Iterator it(edgeFaces.FindFromIndex(at)); it.More(); it.Next()) {
                 if (faces.FindIndex(it.Value()) - 1 == faceIndex) continue;
                 BRepAdaptor_Surface s(TopoDS::Face(it.Value()));
                 bool ok = false;
@@ -9117,7 +9116,7 @@ static void m8RecessByCut(
         shape, result,
         [&](const TopoDS_Shape& edge, const TopTools_IndexedMapOfShape& out, std::vector<jint>& images) {
             addResultEdge(out, edge, images);
-            for (TopTools_ListIteratorOfListOfShape it(cut.Modified(edge)); it.More(); it.Next()) addResultEdge(out, it.Value(), images);
+            for (TopTools_ListOfShape::Iterator it(cut.Modified(edge)); it.More(); it.Next()) addResultEdge(out, it.Value(), images);
             for (const auto& prism : prisms) {
                 TopoDS_Shape last;
                 try {
@@ -9127,7 +9126,7 @@ static void m8RecessByCut(
                 }
                 if (last.IsNull() || last.ShapeType() != TopAbs_EDGE) continue;
                 addResultEdge(out, last, images);
-                for (TopTools_ListIteratorOfListOfShape it(cut.Modified(last)); it.More(); it.Next()) addResultEdge(out, it.Value(), images);
+                for (TopTools_ListOfShape::Iterator it(cut.Modified(last)); it.More(); it.Next()) addResultEdge(out, it.Value(), images);
             }
         },
         [&](const TopoDS_Shape& edge) { return static_cast<bool>(cut.IsDeleted(edge)); }, history);
@@ -9142,12 +9141,12 @@ static void m8RecessByCut(
             TopAbs_FACE, shape, result,
             [&](const TopoDS_Shape& face, const TopTools_IndexedMapOfShape& out, std::vector<jint>& images) {
                 addResultFace(out, face, images);
-                for (TopTools_ListIteratorOfListOfShape it(cut.Modified(face)); it.More(); it.Next()) addResultFace(out, it.Value(), images);
+                for (TopTools_ListOfShape::Iterator it(cut.Modified(face)); it.More(); it.Next()) addResultFace(out, it.Value(), images);
                 for (size_t k = 0; k < idx.size(); ++k) {
                     if (!face.IsSame(allFaces(idx[k] + 1))) continue;
                     const TopoDS_Shape last = prisms[k]->LastShape();
                     addResultFace(out, last, images);
-                    for (TopTools_ListIteratorOfListOfShape it(cut.Modified(last)); it.More(); it.Next()) addResultFace(out, it.Value(), images);
+                    for (TopTools_ListOfShape::Iterator it(cut.Modified(last)); it.More(); it.Next()) addResultFace(out, it.Value(), images);
                 }
             },
             [&](const TopoDS_Shape& face) { return static_cast<bool>(cut.IsDeleted(face)); }, kMaxHistoryInts, history);
@@ -9860,8 +9859,8 @@ static jlong offsetFacesImpl(
                                     [&](const TopoDS_Shape& edge, const TopTools_IndexedMapOfShape& out, std::vector<jint>& images) {
                                         addResultEdge(out, edge, images);
                                         // Each list is consumed before the next query: the maker may reuse it.
-                                        for (TopTools_ListIteratorOfListOfShape it(offset.Modified(edge)); it.More(); it.Next()) addResultEdge(out, it.Value(), images);
-                                        for (TopTools_ListIteratorOfListOfShape it(offset.Generated(edge)); it.More(); it.Next()) addResultEdge(out, it.Value(), images);
+                                        for (TopTools_ListOfShape::Iterator it(offset.Modified(edge)); it.More(); it.Next()) addResultEdge(out, it.Value(), images);
+                                        for (TopTools_ListOfShape::Iterator it(offset.Generated(edge)); it.More(); it.Next()) addResultEdge(out, it.Value(), images);
                                     },
                                     [&](const TopoDS_Shape& edge) { return static_cast<bool>(offset.IsDeleted(edge)); }, history);
                                 if (!encoded) {
@@ -9877,8 +9876,8 @@ static jlong offsetFacesImpl(
                                             TopAbs_FACE, *shape, result,
                                             [&](const TopoDS_Shape& face, const TopTools_IndexedMapOfShape& out, std::vector<jint>& images) {
                                                 addResultFace(out, face, images);
-                                                for (TopTools_ListIteratorOfListOfShape it(offset.Modified(face)); it.More(); it.Next()) addResultFace(out, it.Value(), images);
-                                                for (TopTools_ListIteratorOfListOfShape it(offset.Generated(face)); it.More(); it.Next()) addResultFace(out, it.Value(), images);
+                                                for (TopTools_ListOfShape::Iterator it(offset.Modified(face)); it.More(); it.Next()) addResultFace(out, it.Value(), images);
+                                                for (TopTools_ListOfShape::Iterator it(offset.Generated(face)); it.More(); it.Next()) addResultFace(out, it.Value(), images);
                                             },
                                             [&](const TopoDS_Shape& face) { return static_cast<bool>(offset.IsDeleted(face)); }, kMaxHistoryInts, history);
                                     } catch (const Standard_Failure&) {
