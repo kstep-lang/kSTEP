@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, waves 6a to 6e implemented (unreleased). Related: ADR-0009 (Part 21 merge), ADR-0027, ADR-0039 (face styles by face
+Accepted, waves 6a to 6f implemented (unreleased). Related: ADR-0009 (Part 21 merge), ADR-0027, ADR-0039 (face styles by face
 index), ADR-0134 (generated faces), ADR-0156 (saved views, the model for extra entities), ADR-0159 (merged faces are
 refused), ADR-0160.
 
@@ -133,8 +133,12 @@ Each wave about two hours including reviews; the order is the dependency order.
 * *6e (done, unreleased):* datum systems and position/orientation tolerances: `parallelism`, `perpendicularity` and
   `position` with one to three datums on a planar or cylindrical face, by selector or by persistent name, no modifiers.
   Needs no native change. Depends on 6a and 6d.
-* *6f:* import of PMI from foreign STEP files, shown in `kstep import --json`, face mapping back to indices, check with
-  OCCT's GD&T reader. Depends on 6a to 6e.
+* *6f (done, unreleased):* import of the PMI layout kSTEP writes, shown in `kstep import` (JSON key `pmi`, text block),
+  see "Wave 6f" below. Pure Kotlin on the Part 21 reader, no native change. Depends on 6a to 6e.
+* *6f-2 (open):* mapping of the `ADVANCED_FACE` entity numbers to face indices of the imported shape (needs the native
+  entity-to-shape lookup of the transfer process, to be checked against OCCT 7.9 and 8.0 before use), assignment of the items to
+  parts of an assembly (`of_shape` to `PRODUCT_DEFINITION_SHAPE` to `PRODUCT`), conversion of other length units, and a
+  cross-check with OCCT's GD&T reader (`STEPCAFControl_Reader`, `XCAFDoc_DimTolTool`).
 * *6g:* schema validation with a verbatim PMI excerpt of the AP242 edition 2 long form (NOTICE entry, provenance per
   declaration). Needs the user's approval for the download.
 * *6h:* MCP access (list the PMI of a script result, imported PMI). May come any time after 6a.
@@ -362,11 +366,49 @@ classDiagram(name = "PMI entities written for datums, a distance, sizes and tole
 
 The kSTEP documentation does not render the `[kuml]` macro at build time yet; the block was not rendered here.
 
+== Wave 6f: import
+
+`kstep import` and `StepImporter` read back the PMI of the layout of this ADR. Decisions:
+
+* *One parse.* The file is parsed once (`Part21Reader`, TOLERANT, `Part21ReadLimits.DEFAULT`, the parse that already reads the
+  product identifiers). A file over the limit, or one that does not parse, gives status `not_read` with a fixed reason.
+  The reading runs in the existing import worker (heap and time bound, orphan bound); nothing in the supervision changed.
+* *Roots and "not recognised".* A PMI root is a simple `DATUM`, `DIMENSIONAL_LOCATION`, `DIMENSIONAL_LOCATION_WITH_PATH`,
+  `ANGULAR_LOCATION`, `DIMENSIONAL_SIZE`, `DIMENSIONAL_SIZE_WITH_PATH`, `ANGULAR_SIZE`, `GEOMETRIC_TOLERANCE` or one of the
+  subtype names listed in `Ap242Pmi`, or a complex instance with a `GEOMETRIC_TOLERANCE` part (so a position counts once).
+  `DATUM_FEATURE`, shape aspects, `DATUM_SYSTEM` and `PLUS_MINUS_TOLERANCE` are not roots. `unrecognised` is the number of
+  roots that yielded no item (other layout, other unit, kind not supported, beyond the cap). It is a warning, never an error.
+* *Millimetres only.* Every measure must point at an SI millimetre length unit; others are not read (counted as not
+  recognised). Conversion is 6f-2. The export self-check reads without this requirement.
+* *Face ids are entity numbers.* The `stepFaces` of an item are the `#n` of `ADVANCED_FACE` instances in the file, not OCCT
+  face indices; the JSON key is named so on purpose. `partIndex` is set only when the file has exactly one part.
+* *Reuse.* `PmiRead` and the enums `PmiSizeKind`, `PmiFormKind` and `PmiDatumToleranceKind` are used as they are; `PartPmi` and
+  the `Pmi*` input types carry face indices and plus/minus values and stay untouched until 6f-2.
+* *Limits.* At most 10000 items (`truncated`), a deadline checkpoint every 256 steps in every pass, labels sanitised
+  (control characters, 256 characters), one lookup per dimension instead of a linear search (the read was quadratic), no
+  recursion, at most three datums per system and two components per width. The cap of `Ap242Pmi.readInstances` is exact now.
+* *Prescan.* `ignored.pmi` stays the keyword count of the text (a position counts three); the warning "ignored (not
+  imported): pmi" is dropped when the PMI was read.
+* TBC-25: the root list of foreign PMI entities is from memory of the AP242 schema, not checked against the schema.
+* TBC-26: the sign convention of foreign `tolerance_value` limits is not normalised: `lower` and `upper` are reported as
+  written. Files from other systems may use positive magnitudes for both.
+
+OCCT 8.0.2 headers (`/opt/homebrew/opt/opencascade/include/opencascade`, `OCC_VERSION_COMPLETE "8.0.2"`) compared against the
+attribute order of the entities this ADR writes: `StepDimTol_DatumSystem::Init` (name, description, ofShape,
+productDefinitional, constituents), `StepDimTol_GeneralDatumReference::Init` (the shape aspect attributes, base,
+hasModifiers, modifiers; the compartment has the same layout), `StepDimTol_GeometricToleranceWithDatumReference::Init` (the four
+tolerance attributes plus the datum system), `StepDimTol_GeoTolAndGeoTolWthDatRef` (a tolerance together with the datum
+reference part), `StepShape_DimensionalSize::Init` (appliesTo, name), `StepShape_PlusMinusTolerance::Init` (range,
+toleranced dimension) and `StepDimTol_Datum::Init` (shape aspect attributes plus identification) match what is written. So
+for TBC-17, TBC-18, TBC-20 and TBC-21 the attribute order matches the OCCT 8.0.2 headers; this says nothing about the
+standard, and which datum reference form other systems expect (TBC-23) is still open. The names `linear distance`,
+`diameter` and `thickness`, the precedence order and the unit qualifiers stay from memory (TBC).
+
 == Out of scope
 
 Presentation of PMI, datums and axes on cylinders, straightness on planes and axes, sizes of spheres, cones and tori, a width between faces that are not
 opposite parallel planes, sizes on edges, non-parallel planes, angular dimensions and angularity, modifiers, a position
-without datums, composite tolerances, units other than millimetre, import of PMI, MCP and desktop access.
+without datums, composite tolerances, units other than millimetre, import of PMI beyond the kSTEP layout, the mapping of imported PMI to face indices (6f-2), MCP and desktop access.
 
 == Verification
 
@@ -398,10 +440,18 @@ without datums, composite tolerances, units other than millimetre, import of PMI
   `CliExportOcctPmiIntegrationTest`: two fixtures. `StepInputValidationTest`: the prescan counts keyword occurrences, so
   one position instance counts three. The local run used macOS arm64 with OCCT 8.0.2; CI was not run (not pushed), so
   OCCT 7.9 was not exercised for this wave.
+* Wave 6f: `Ap242PmiReadDetailedTest` (no OCCT): all five kinds against `readInstances`, foreign roots counted, the
+  millimetre requirement, the exact cap, a read of 40000 unresolved dimensions (a regression guard for the quadratic search,
+  timeout 30 s, no timing assertion), the checkpoint. `ImportedPmiReaderTest`: part index, sanitised labels, the deadline
+  (`LimitExceeded`), `not_read` with a fixed reason, the cap. `ImportJsonSchemaTest`: the key sets and the text block.
+  `OcctPmiImportRoundtripTest` (real OCCT): export, import and compare with `Ap242Pmi.read`, a file without PMI, two foreign
+  instances added, an assembly, and `kstep import` through the worker in JSON and text. `OcctStepImportHostileInputTest`: 50000
+  unresolvable dimensions. The local run used macOS arm64 with OCCT 8.0.2 (`-Pkstep.occt.require=true`); CI was not run (not
+  pushed), so OCCT 7.9 was not exercised for this wave.
 * Not done: reading the PMI with OCCT's GD&T reader (`STEPCAFControl_Reader` with GD&T mode), checking with FreeCAD or any
   foreign CAD, and schema validation (see above).
 
 == Not covered
 
-Everything listed under "Out of scope" and the unconfirmed points TBC-1 to TBC-24 above. The files are not known to be
+Everything listed under "Out of scope" and the unconfirmed points TBC-1 to TBC-26 above. The files are not known to be
 accepted by third-party PMI tools.

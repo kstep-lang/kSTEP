@@ -56,6 +56,16 @@ sealed interface PmiRead {
     ) : PmiRead
 }
 
+/** Result of reading PMI for import (ADR-0164 wave 6f). */
+class PmiReadReport(
+    val items: List<PmiRead>,
+    /** PMI root instances in the file (see `Ap242Pmi.isPmiRoot`). */
+    val rootCount: Int,
+    /** Root instances that did not yield an item (foreign layout, other unit, unsupported kind, beyond the cap). */
+    val unrecognised: Int,
+    val truncated: Boolean,
+)
+
 /** Entity numbers the writer needs from the part it annotates. */
 internal class PmiContext(
     val pdsId: Int,
@@ -274,19 +284,127 @@ object Ap242Pmi {
      * that [instances] describe. Items that do not have the exact shape this
      * wave writes are skipped (never guessed). Iterative, no recursion; bounded by [MAX_READ_ITEMS].
      */
-    internal fun readInstances(instances: List<Part21EntityInstance>): List<PmiRead> {
+    internal fun readInstances(instances: List<Part21EntityInstance>): List<PmiRead> = readDetailed(instances).items
+
+    private val FIXED_ROOT_NAMES =
+        setOf(
+            "DATUM",
+            "DIMENSIONAL_LOCATION",
+            "DIMENSIONAL_LOCATION_WITH_PATH",
+            "ANGULAR_LOCATION",
+            "DIMENSIONAL_SIZE",
+            "DIMENSIONAL_SIZE_WITH_PATH",
+            "ANGULAR_SIZE",
+        )
+
+    // Geometric tolerance entities (AP242 `geometric_tolerance` and its subtypes) that count as PMI roots.
+    private val TOLERANCE_ROOT_NAMES =
+        setOf(
+            "GEOMETRIC_TOLERANCE",
+            "FLATNESS_TOLERANCE",
+            "CYLINDRICITY_TOLERANCE",
+            "STRAIGHTNESS_TOLERANCE",
+            "ROUNDNESS_TOLERANCE",
+            "PARALLELISM_TOLERANCE",
+            "PERPENDICULARITY_TOLERANCE",
+            "ANGULARITY_TOLERANCE",
+            "CIRCULAR_RUNOUT_TOLERANCE",
+            "TOTAL_RUNOUT_TOLERANCE",
+            "SYMMETRY_TOLERANCE",
+            "COAXIALITY_TOLERANCE",
+            "CONCENTRICITY_TOLERANCE",
+            "LINE_PROFILE_TOLERANCE",
+            "SURFACE_PROFILE_TOLERANCE",
+            "POSITION_TOLERANCE",
+            "GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE",
+            "GEOMETRIC_TOLERANCE_WITH_MODIFIERS",
+        )
+
+    /**
+     * Whether [instance] is a PMI root for the "recognised against foreign" count of [readDetailed] (ADR-0164 wave 6f):
+     * a simple `DATUM`, `DIMENSIONAL_LOCATION`(`_WITH_PATH`), `ANGULAR_LOCATION`, `DIMENSIONAL_SIZE`(`_WITH_PATH`),
+     * `ANGULAR_SIZE` or one of the geometric tolerance entities (`GEOMETRIC_TOLERANCE` and its subtypes, see
+     * `TOLERANCE_ROOT_NAMES`), or a complex instance with a `GEOMETRIC_TOLERANCE` part. `DATUM_FEATURE`, shape aspects,
+     * `DATUM_SYSTEM` and `PLUS_MINUS_TOLERANCE` are not roots.
+     */
+    internal fun isPmiRoot(instance: Part21EntityInstance): Boolean =
+        when (instance) {
+            is Part21SimpleInstance ->
+                instance.entityName in FIXED_ROOT_NAMES ||
+                    instance.entityName in TOLERANCE_ROOT_NAMES
+            is Part21ComplexInstance -> instance.parts.any { it.entityName == "GEOMETRIC_TOLERANCE" }
+        }
+
+    /**
+     * Like [readInstances], with the count of PMI roots that were not read (ADR-0164 wave 6f). [maxItems] caps the items
+     * exactly (more are dropped and [PmiReadReport.truncated] is set); [requireMillimetre] drops measures whose unit is
+     * not the SI millimetre; [checkpoint] runs every 256 steps of every pass and may throw to abort.
+     */
+    internal fun readDetailed(
+        instances: List<Part21EntityInstance>,
+        maxItems: Int = MAX_READ_ITEMS,
+        requireMillimetre: Boolean = false,
+        checkpoint: () -> Unit = {},
+    ): PmiReadReport {
+        var ticks = 0
+
+        fun tick() {
+            if ((++ticks and 255) == 0) checkpoint()
+        }
+
         val byId = HashMap<Int, Part21EntityInstance>(instances.size * 2)
-        for (i in instances) byId[i.id] = i
-        val named = instances.filterIsInstance<Part21SimpleInstance>().groupBy { it.entityName }
+        val named = HashMap<String, MutableList<Part21SimpleInstance>>()
+        val complexes = ArrayList<Part21ComplexInstance>()
+        var rootCount = 0
+        for (i in instances) {
+            tick()
+            byId[i.id] = i
+            if (isPmiRoot(i)) rootCount++
+            when (i) {
+                is Part21SimpleInstance -> named.getOrPut(i.entityName) { ArrayList() } += i
+                is Part21ComplexInstance -> complexes += i
+            }
+        }
         val result = ArrayList<PmiRead>()
+        val recognisedRoots = HashSet<Int>()
+        var truncated = false
+
+        // Items beyond the cap are cut: they are neither read nor "unrecognised" (they were valid), see [truncated].
+        val cutRoots = HashSet<Int>()
+
+        fun add(
+            root: Int,
+            item: PmiRead,
+        ) {
+            if (result.size >= maxItems) {
+                truncated = true
+                cutRoots += root
+                return
+            }
+            result += item
+            recognisedRoots += root
+        }
 
         fun refId(v: Part21Value?): Int? = (v as? Part21Value.Ref)?.id
 
         fun simple(id: Int?): Part21SimpleInstance? = id?.let { byId[it] as? Part21SimpleInstance }
 
+        // Each dimension has at most one nominal value and one tolerance (the first one wins), found by one lookup.
+        val dcrByDimension = HashMap<Int, Part21SimpleInstance>()
+        for (dcr in named["DIMENSIONAL_CHARACTERISTIC_REPRESENTATION"].orEmpty()) {
+            tick()
+            refId(dcr.args.getOrNull(0))?.let { dcrByDimension.putIfAbsent(it, dcr) }
+        }
+        val pmtByDimension = HashMap<Int, Part21SimpleInstance>()
+        for (pm in named["PLUS_MINUS_TOLERANCE"].orEmpty()) {
+            tick()
+            refId(pm.args.getOrNull(1))?.let { pmtByDimension.putIfAbsent(it, pm) }
+        }
+
         // aspect id -> the ADVANCED_FACE its GEOMETRIC_ITEM_SPECIFIC_USAGE points at (exactly one item)
         val faceOfAspect = HashMap<Int, Int>()
         for (g in named["GEOMETRIC_ITEM_SPECIFIC_USAGE"].orEmpty()) {
+            tick()
             if (g.args.size != 5) continue
             val aspect = refId(g.args[2]) ?: continue
             val items = (g.args[4] as? Part21Value.ListValue)?.items ?: continue
@@ -296,6 +414,7 @@ object Ap242Pmi {
         }
 
         for (rel in named["SHAPE_ASPECT_RELATIONSHIP"].orEmpty()) {
+            tick()
             if (rel.args.size != 4) continue
             val a = simple(refId(rel.args[2])) ?: continue
             val b = simple(refId(rel.args[3])) ?: continue
@@ -307,13 +426,13 @@ object Ap242Pmi {
                 }
             val label = (datum.args.getOrNull(4) as? Part21Value.Str)?.text ?: continue
             val face = faceOfAspect[feature.id] ?: continue
-            result += PmiRead.Datum(label, face)
-            if (result.size > MAX_READ_ITEMS) break
+            add(datum.id, PmiRead.Datum(label, face))
         }
 
         // composite aspect id -> the aspects related to it (bounded: more than two components are never read)
         val componentsOf = HashMap<Int, MutableList<Int>>()
         for (rel in named["SHAPE_ASPECT_RELATIONSHIP"].orEmpty()) {
+            tick()
             if (rel.args.size != 4) continue
             val composite = simple(refId(rel.args[2]))?.takeIf { it.entityName == "COMPOSITE_SHAPE_ASPECT" } ?: continue
             val component = refId(rel.args[3]) ?: continue
@@ -322,17 +441,17 @@ object Ap242Pmi {
         }
 
         for (loc in named["DIMENSIONAL_LOCATION"].orEmpty()) {
-            if (result.size > MAX_READ_ITEMS) break
+            tick()
             if (loc.args.size != 4 || (loc.args[0] as? Part21Value.Str)?.text != LINEAR_DISTANCE_NAME) continue
             val from = faceOfAspect[refId(loc.args[2]) ?: continue] ?: continue
             val to = faceOfAspect[refId(loc.args[3]) ?: continue] ?: continue
-            val nominal = nominalOf(byId, named, loc.id) ?: continue
-            val (lower, upper) = toleranceOf(byId, named, loc.id) ?: continue
-            result += PmiRead.LinearDistance(from, to, nominal, lower, upper)
+            val nominal = nominalOf(byId, dcrByDimension, loc.id, requireMillimetre) ?: continue
+            val (lower, upper) = toleranceOf(byId, pmtByDimension, loc.id, requireMillimetre) ?: continue
+            add(loc.id, PmiRead.LinearDistance(from, to, nominal, lower, upper))
         }
 
         for (size in named["DIMENSIONAL_SIZE"].orEmpty()) {
-            if (result.size > MAX_READ_ITEMS) break
+            tick()
             if (size.args.size != 2) continue
             val name = (size.args[1] as? Part21Value.Str)?.text ?: continue
             val kind = PmiSizeKind.entries.firstOrNull { it.stepName == name } ?: continue
@@ -347,52 +466,59 @@ object Ap242Pmi {
                 } else {
                     listOf(faceOfAspect[appliesTo] ?: continue)
                 }
-            val nominal = nominalOf(byId, named, size.id) ?: continue
-            val (lower, upper) = toleranceOf(byId, named, size.id) ?: continue
-            result += PmiRead.Size(kind, faces.sorted(), nominal, lower, upper)
+            val nominal = nominalOf(byId, dcrByDimension, size.id, requireMillimetre) ?: continue
+            val (lower, upper) = toleranceOf(byId, pmtByDimension, size.id, requireMillimetre) ?: continue
+            add(size.id, PmiRead.Size(kind, faces.sorted(), nominal, lower, upper))
         }
 
         for (kind in PmiFormKind.entries) {
             for (tolerance in named[kind.entityName].orEmpty()) {
-                if (result.size > MAX_READ_ITEMS) break
+                tick()
                 if (tolerance.args.size != 4) continue
                 val face = faceOfAspect[refId(tolerance.args[3]) ?: continue] ?: continue
-                val zone = measure(byId, refId(tolerance.args[2]))?.takeIf { it > 0.0 } ?: continue
-                result += PmiRead.FormTolerance(kind, face, zone)
+                val zone =
+                    measure(byId, refId(tolerance.args[2]), requireMillimetre)?.takeIf { it > 0.0 } ?: continue
+                add(tolerance.id, PmiRead.FormTolerance(kind, face, zone))
             }
         }
 
         // One tolerance from its parts; anything that is not exactly as written is skipped.
         fun addDatumTolerance(
+            root: Int,
             kind: PmiDatumToleranceKind,
             magnitude: Part21Value,
             aspect: Part21Value,
             systems: Part21Value,
         ) {
             val face = faceOfAspect[refId(aspect) ?: return] ?: return
-            val zone = measure(byId, refId(magnitude))?.takeIf { it > 0.0 } ?: return
+            val zone = measure(byId, refId(magnitude), requireMillimetre)?.takeIf { it > 0.0 } ?: return
             val labels = datumLabelsOf(byId, systems) ?: return
-            result += PmiRead.DatumTolerance(kind, face, zone, labels)
+            add(root, PmiRead.DatumTolerance(kind, face, zone, labels))
         }
 
         for (kind in listOf(PmiDatumToleranceKind.PARALLELISM, PmiDatumToleranceKind.PERPENDICULARITY)) {
             for (tolerance in named[kind.entityName].orEmpty()) {
-                if (result.size > MAX_READ_ITEMS) break
+                tick()
                 if (tolerance.args.size != 5) continue
-                addDatumTolerance(kind, tolerance.args[2], tolerance.args[3], tolerance.args[4])
+                addDatumTolerance(tolerance.id, kind, tolerance.args[2], tolerance.args[3], tolerance.args[4])
             }
         }
-        for (complex in instances.filterIsInstance<Part21ComplexInstance>()) {
-            if (result.size > MAX_READ_ITEMS) break
+        for (complex in complexes) {
+            tick()
             if (complex.parts.size != 3) continue
             val parts = complex.parts.associateBy { it.entityName }
             val base = parts["GEOMETRIC_TOLERANCE"]?.args?.takeIf { it.size == 4 } ?: continue
             val systems =
                 parts["GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE"]?.args?.singleOrNull() ?: continue
             if (parts[PmiDatumToleranceKind.POSITION.entityName]?.args?.isEmpty() != true) continue
-            addDatumTolerance(PmiDatumToleranceKind.POSITION, base[2], base[3], systems)
+            addDatumTolerance(complex.id, PmiDatumToleranceKind.POSITION, base[2], base[3], systems)
         }
-        return result
+        return PmiReadReport(
+            result,
+            rootCount,
+            (rootCount - recognisedRoots.size - cutRoots.size).coerceAtLeast(0),
+            truncated,
+        )
     }
 
     // The datum labels, in order, of the one DATUM_SYSTEM in [systems], or null if it is not exactly as written here.
@@ -426,6 +552,7 @@ object Ap242Pmi {
     private fun measure(
         byId: Map<Int, Part21EntityInstance>,
         id: Int?,
+        requireMillimetre: Boolean = false,
     ): Double? {
         val args =
             when (val instance = id?.let { byId[it] }) {
@@ -441,37 +568,37 @@ object Ap242Pmi {
             } ?: return null
         val typed = args.getOrNull(0) as? Part21Value.Typed ?: return null
         if (typed.keyword != "LENGTH_MEASURE") return null
+        if (requireMillimetre) {
+            val unit = (args.getOrNull(1) as? Part21Value.Ref)?.id ?: return null
+            if (!Ap242Units.isMillimetreUnit(byId, unit)) return null
+        }
         return (typed.args.singleOrNull() as? Part21Value.Num)?.lexeme?.toDoubleOrNull()?.takeIf { it.isFinite() }
     }
 
     private fun nominalOf(
         byId: Map<Int, Part21EntityInstance>,
-        named: Map<String, List<Part21SimpleInstance>>,
+        dcrByDimension: Map<Int, Part21SimpleInstance>,
         dimensionId: Int,
+        requireMillimetre: Boolean,
     ): Double? {
-        val dcr =
-            named["DIMENSIONAL_CHARACTERISTIC_REPRESENTATION"].orEmpty().firstOrNull {
-                (it.args.getOrNull(0) as? Part21Value.Ref)?.id == dimensionId
-            } ?: return null
+        val dcr = dcrByDimension[dimensionId] ?: return null
         val sdr = byId[(dcr.args.getOrNull(1) as? Part21Value.Ref)?.id] as? Part21SimpleInstance ?: return null
         if (sdr.entityName != "SHAPE_DIMENSION_REPRESENTATION") return null
         val items = (sdr.args.getOrNull(1) as? Part21Value.ListValue)?.items ?: return null
-        return measure(byId, (items.singleOrNull() as? Part21Value.Ref)?.id)
+        return measure(byId, (items.singleOrNull() as? Part21Value.Ref)?.id, requireMillimetre)
     }
 
     private fun toleranceOf(
         byId: Map<Int, Part21EntityInstance>,
-        named: Map<String, List<Part21SimpleInstance>>,
+        pmtByDimension: Map<Int, Part21SimpleInstance>,
         dimensionId: Int,
+        requireMillimetre: Boolean,
     ): Pair<Double, Double>? {
-        val pm =
-            named["PLUS_MINUS_TOLERANCE"].orEmpty().firstOrNull {
-                (it.args.getOrNull(1) as? Part21Value.Ref)?.id == dimensionId
-            } ?: return null
+        val pm = pmtByDimension[dimensionId] ?: return null
         val value = byId[(pm.args.getOrNull(0) as? Part21Value.Ref)?.id] as? Part21SimpleInstance ?: return null
         if (value.entityName != "TOLERANCE_VALUE") return null
-        val lower = measure(byId, (value.args.getOrNull(0) as? Part21Value.Ref)?.id) ?: return null
-        val upper = measure(byId, (value.args.getOrNull(1) as? Part21Value.Ref)?.id) ?: return null
+        val lower = measure(byId, (value.args.getOrNull(0) as? Part21Value.Ref)?.id, requireMillimetre) ?: return null
+        val upper = measure(byId, (value.args.getOrNull(1) as? Part21Value.Ref)?.id, requireMillimetre) ?: return null
         return lower to upper
     }
 

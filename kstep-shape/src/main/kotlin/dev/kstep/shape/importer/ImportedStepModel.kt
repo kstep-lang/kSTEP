@@ -149,6 +149,8 @@ class ImportedStepModel(
     /** The length unit the file declares; the geometry itself is always in [lengthUnit]. */
     val sourceLengthUnit: StepLengthUnitInfo? = null,
     val presentation: ImportPresentation? = null,
+    /** PMI read back (ADR-0164 wave 6f); `null` when the model was not built by [StepImporter]. */
+    val pmi: ImportedPmi? = null,
 ) : AutoCloseable {
     override fun close() {
         parts.forEach { it.shape?.close() }

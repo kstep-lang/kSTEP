@@ -11,6 +11,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Hostile and malformed STEP input against `kstep import` (ADR-0030). Files are fed through a
@@ -52,6 +53,32 @@ class OcctStepImportHostileInputTest :
             json["command"]!!.jsonPrimitive.content shouldBe "import"
             json["status"]!!.jsonPrimitive.content shouldBe "error"
             json["errorKind"]!!.jsonPrimitive.content shouldBe "read_failed"
+        }
+
+        "many unresolvable PMI dimensions are counted as not recognised, within the time limit".config(
+            enabled = available,
+            timeout = 120.seconds,
+        ) {
+            val text = String(fixture("box-20x30x40.step").readBytes(), Charsets.ISO_8859_1)
+            val used = Regex("(?m)^#(\\d+)\\s*=").findAll(text).maxOf { it.groupValues[1].toInt() }
+            val count = 50_000
+            val extra =
+                buildString {
+                    for (i in 0 until count) {
+                        val id = used + 1 + i * 2
+                        append("#$id=DIMENSIONAL_SIZE(#1,'diameter');\n")
+                        append("#${id + 1}=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#$id,#1);\n")
+                    }
+                }
+            val cut = text.lastIndexOf("ENDSEC;")
+            File(workDir, "many-dimensions.step").writeBytes(
+                (text.substring(0, cut) + extra + text.substring(cut)).toByteArray(Charsets.ISO_8859_1),
+            )
+            val result = runner.run("import", "many-dimensions.step", "--output", "json")
+            result.exitCode shouldBe 0
+            val pmi = Json.parseToJsonElement(result.stdout.trim()).jsonObject["pmi"]!!.jsonObject
+            pmi["status"]!!.jsonPrimitive.content shouldBe "read"
+            pmi["unrecognised"]!!.jsonPrimitive.content shouldBe count.toString()
         }
 
         "native hardening: a wrong limits array and unknown handles are IllegalArgument/IllegalState".config(

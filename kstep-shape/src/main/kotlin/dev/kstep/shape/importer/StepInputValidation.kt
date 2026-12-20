@@ -46,7 +46,7 @@ class StepInputException(
  *
  * @property ignoredCategories counts of entity instances per category (`colours`, `layers`, `pmi`); only
  *   non-zero entries are present. These count OCCURRENCES IN THE FILE text, not what was imported: since
- *   ADR-0038 colours and layers are imported, only `pmi` is still ignored.
+ *   ADR-0038 colours and layers are imported, PMI of the kSTEP layout is read since ADR-0164 wave 6f, the counter stays an occurrence count of the text.
  */
 data class StepPrescan(
     val schemas: List<String>,

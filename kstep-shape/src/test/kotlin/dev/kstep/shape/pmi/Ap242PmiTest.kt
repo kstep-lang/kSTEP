@@ -14,11 +14,11 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 
-private fun num(v: Double) = Part21Value.Num(v.toString())
+internal fun num(v: Double) = Part21Value.Num(v.toString())
 
-private fun ref(id: Int) = Part21Value.Ref(id)
+internal fun ref(id: Int) = Part21Value.Ref(id)
 
-private fun point(
+internal fun point(
     id: Int,
     x: Double,
     y: Double,
@@ -29,7 +29,7 @@ private fun point(
     listOf(Part21Value.Str(""), Part21Value.ListValue(listOf(num(x), num(y), num(z)))),
 )
 
-private fun direction(
+internal fun direction(
     id: Int,
     x: Double,
     y: Double,
@@ -40,7 +40,7 @@ private fun direction(
     listOf(Part21Value.Str(""), Part21Value.ListValue(listOf(num(x), num(y), num(z)))),
 )
 
-private fun millimetreContext(
+internal fun millimetreContext(
     id: Int,
     unit: Int,
     prefix: String = "MILLI",
@@ -64,7 +64,7 @@ private fun millimetreContext(
 )
 
 /** A plane at height [z] with an ADVANCED_FACE on it; ids start at [base]. */
-private fun planarFace(
+internal fun planarFace(
     base: Int,
     z: Double,
     axisZ: Double = 1.0,
@@ -99,7 +99,7 @@ private fun planarFace(
     )
 
 /** A cylinder of [radius] with its axis through ([x], [y], [z]) along ([ax], [ay], [az]); ids start at [base]. */
-private fun cylindricalFace(
+internal fun cylindricalFace(
     base: Int,
     radius: Double,
     x: Double = 0.0,
@@ -135,10 +135,10 @@ private fun cylindricalFace(
         ),
     )
 
-private val PROBE_CYL = CylinderProbe(doubleArrayOf(0.0, 0.0, 3.0), doubleArrayOf(0.0, 0.0, 1.0), 5.0)
+internal val PROBE_CYL = CylinderProbe(doubleArrayOf(0.0, 0.0, 3.0), doubleArrayOf(0.0, 0.0, 1.0), 5.0)
 
-private val PROBE_Z0 = PlaneProbe(doubleArrayOf(5.0, 5.0, 0.0), doubleArrayOf(0.0, 0.0, -1.0))
-private val PROBE_Z10 = PlaneProbe(doubleArrayOf(5.0, 5.0, 10.0), doubleArrayOf(0.0, 0.0, 1.0))
+internal val PROBE_Z0 = PlaneProbe(doubleArrayOf(5.0, 5.0, 0.0), doubleArrayOf(0.0, 0.0, -1.0))
+internal val PROBE_Z10 = PlaneProbe(doubleArrayOf(5.0, 5.0, 10.0), doubleArrayOf(0.0, 0.0, 1.0))
 
 class Ap242PmiTest :
     StringSpec({

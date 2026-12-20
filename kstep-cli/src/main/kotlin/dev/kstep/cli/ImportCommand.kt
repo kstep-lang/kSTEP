@@ -25,6 +25,8 @@ import dev.kstep.shape.importer.ImportedEdgeStyle
 import dev.kstep.shape.importer.ImportedFaceStyle
 import dev.kstep.shape.importer.ImportedPart
 import dev.kstep.shape.importer.ImportedPlacement
+import dev.kstep.shape.importer.ImportedPmi
+import dev.kstep.shape.importer.ImportedPmiStatus
 import dev.kstep.shape.importer.ImportedStepModel
 import dev.kstep.shape.importer.StepImportErrorKind
 import dev.kstep.shape.importer.StepImportResult
@@ -32,6 +34,10 @@ import dev.kstep.shape.importer.StepImportValidation
 import dev.kstep.shape.importer.StepImporter
 import dev.kstep.shape.importer.StepInputException
 import dev.kstep.shape.importer.StepInputValidation
+import dev.kstep.shape.pmi.PmiDatumToleranceKind
+import dev.kstep.shape.pmi.PmiFormKind
+import dev.kstep.shape.pmi.PmiRead
+import dev.kstep.shape.pmi.PmiSizeKind
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -537,6 +543,7 @@ internal fun importText(
         val colour = o.color?.let { "  colour ${colourText(it)}" }.orEmpty()
         sb.appendLine("  $label  ${model.parts[o.partIndex].name}  bbox ${box(o.boundingBox)}$colour")
     }
+    pmiText(model.pmi, model.prescan.ignoredCategories["pmi"] ?: 0)?.let { sb.appendLine(it) }
     val volume = model.totals.volume?.let { "volume ${fixed3(it)} mm3, " } ?: ""
     sb.append("Total: ${model.totals.occurrenceCount} occurrences, ${volume}bbox ${box(model.totals.boundingBox)}")
     if (validation != null) {
@@ -560,7 +567,135 @@ internal fun importText(
     return sb.toString()
 }
 
+/** The PMI block of the text report (ADR-0164 wave 6f), or `null` when there is nothing to say. Labels are sanitised. */
+private fun pmiText(
+    pmi: ImportedPmi?,
+    prescanCount: Int,
+): String? {
+    if (pmi == null) return null
+    if (pmi.status == ImportedPmiStatus.NOT_READ) {
+        return if (prescanCount > 0) "PMI: not read (${pmi.reason})" else null
+    }
+    if (pmi.items.isEmpty() && pmi.unrecognised == 0) return null
+    val lines = mutableListOf<String>()
+    val rest = if (pmi.unrecognised > 0) ", ${pmi.unrecognised} not recognised" else ""
+    val cut = if (pmi.truncated) " (truncated)" else ""
+    lines += "PMI: ${pmi.items.size} items$rest$cut"
+
+    fun tol(
+        lower: Double,
+        upper: Double,
+    ) = "${fixed3(lower)}/+${fixed3(upper)}".replace("+-", "-")
+    for (entry in pmi.items) {
+        lines +=
+            when (val it = entry.item) {
+                is PmiRead.Datum -> "  datum ${it.label}  face #${it.faceId}"
+                is PmiRead.LinearDistance ->
+                    "  distance #${it.fromFaceId} -> #${it.toFaceId}  ${fixed3(it.nominal)} mm  " +
+                        tol(it.lower, it.upper)
+                is PmiRead.Size ->
+                    "  ${pmiSizeKind(it.kind)} ${it.faceIds.joinToString(" ") { f -> "#$f" }}  " +
+                        "${fixed3(it.nominal)} mm  ${tol(it.lower, it.upper)}"
+                is PmiRead.FormTolerance -> "  ${pmiFormKind(it.kind)} #${it.faceId}  zone ${fixed3(it.zone)} mm"
+                is PmiRead.DatumTolerance ->
+                    "  ${pmiDatumKind(it.kind)} #${it.faceId}  zone ${fixed3(it.zone)} mm  " +
+                        "datums ${it.datums.joinToString("|")}"
+            }
+    }
+    return lines.joinToString("\n")
+}
+
+// Fixed strings, not `name.lowercase()`: a later enum rename must not change the JSON schema silently.
+private fun pmiSizeKind(kind: PmiSizeKind): String =
+    when (kind) {
+        PmiSizeKind.DIAMETER -> "diameter"
+        PmiSizeKind.RADIUS -> "radius"
+        PmiSizeKind.WIDTH -> "width"
+    }
+
+private fun pmiFormKind(kind: PmiFormKind): String =
+    when (kind) {
+        PmiFormKind.FLATNESS -> "flatness"
+        PmiFormKind.CYLINDRICITY -> "cylindricity"
+        PmiFormKind.STRAIGHTNESS -> "straightness"
+    }
+
+private fun pmiDatumKind(kind: PmiDatumToleranceKind): String =
+    when (kind) {
+        PmiDatumToleranceKind.PARALLELISM -> "parallelism"
+        PmiDatumToleranceKind.PERPENDICULARITY -> "perpendicularity"
+        PmiDatumToleranceKind.POSITION -> "position"
+    }
+
 // ---- JSON report ----------------------------------------------------------------------------
+
+/** `stepFaces` are STEP entity numbers of ADVANCED_FACE instances, not OCCT face indices (ADR-0164 wave 6f). */
+private fun jsonPmi(p: ImportedPmi?): JsonObject =
+    buildJsonObject {
+        if (p == null) {
+            put("status", "not_read")
+            put("items", buildJsonArray { })
+            put("unrecognised", 0)
+            put("truncated", false)
+            put("reason", "not available")
+            return@buildJsonObject
+        }
+        put("status", if (p.status == ImportedPmiStatus.READ) "read" else "not_read")
+        put(
+            "items",
+            buildJsonArray {
+                for (entry in p.items) {
+                    add(
+                        buildJsonObject {
+                            val faces = { ids: List<Int> -> JsonArray(ids.map { JsonPrimitive(it) }) }
+                            when (val it = entry.item) {
+                                is PmiRead.Datum -> {
+                                    put("kind", "datum")
+                                    put("label", it.label)
+                                    put("stepFaces", faces(listOf(it.faceId)))
+                                }
+                                is PmiRead.LinearDistance -> {
+                                    put("kind", "linearDistance")
+                                    put("stepFaces", faces(listOf(it.fromFaceId, it.toFaceId)))
+                                    put("nominal", jsonNum(it.nominal))
+                                    put("lower", jsonNum(it.lower))
+                                    put("upper", jsonNum(it.upper))
+                                }
+                                is PmiRead.Size -> {
+                                    put("kind", pmiSizeKind(it.kind))
+                                    put("stepFaces", faces(it.faceIds))
+                                    put("nominal", jsonNum(it.nominal))
+                                    put("lower", jsonNum(it.lower))
+                                    put("upper", jsonNum(it.upper))
+                                }
+                                is PmiRead.FormTolerance -> {
+                                    put("kind", pmiFormKind(it.kind))
+                                    put("stepFaces", faces(listOf(it.faceId)))
+                                    put("zone", jsonNum(it.zone))
+                                }
+                                is PmiRead.DatumTolerance -> {
+                                    put("kind", pmiDatumKind(it.kind))
+                                    put("stepFaces", faces(listOf(it.faceId)))
+                                    put("zone", jsonNum(it.zone))
+                                    put("datums", buildJsonArray { it.datums.forEach { d -> add(JsonPrimitive(d)) } })
+                                }
+                            }
+                            if (entry.partIndex !=
+                                null
+                            ) {
+                                put("partIndex", entry.partIndex!!)
+                            } else {
+                                put("partIndex", JsonNull)
+                            }
+                        },
+                    )
+                }
+            },
+        )
+        put("unrecognised", p.unrecognised)
+        put("truncated", p.truncated)
+        if (p.reason != null) put("reason", p.reason!!)
+    }
 
 private fun jsonNum(value: Double?): JsonElement =
     if (value == null ||
@@ -721,6 +856,7 @@ internal fun importJson(
                 put("pmi", model.prescan.ignoredCategories["pmi"] ?: 0)
             },
         )
+        put("pmi", jsonPmi(model.pmi))
         put(
             "parts",
             buildJsonArray {

@@ -17,6 +17,7 @@ import dev.kstep.geometry.StepImportLimits
 import dev.kstep.geometry.XcafNode
 import dev.kstep.geometry.XcafNodeKind
 import dev.kstep.geometry.XcafStyleTarget
+import dev.kstep.step21.Part21EntityInstance
 import dev.kstep.step21.Part21ReadLimits
 import dev.kstep.step21.Part21ReadMode
 import dev.kstep.step21.Part21Reader
@@ -243,7 +244,8 @@ object StepImporter {
             )
         }
         deadline?.check()
-        val enrichment = enrich(content, warnings)
+        val parsed = enrich(content, warnings)
+        val enrichment = parsed.enrichment
 
         val denseIndex = denseIndices(nodes)
         val componentsByParent = nodes.filter { it.kind == XcafNodeKind.COMPONENT }.groupBy { it.parentIndex }
@@ -357,13 +359,34 @@ object StepImporter {
                     "${doc.stats.unknownEntityTypes.joinToString(", ")}, ignored",
             )
         }
-        // Colours and layers are imported since ADR-0038; only categories still ignored are named here.
-        val notImported = prescan.ignoredCategories.filterKeys { it != "colours" && it != "layers" }
+        deadline?.check()
+        val pmi =
+            parsed.instances?.let { ImportedPmiReader.read(it, parts.size, deadline) }
+                ?: ImportedPmiReader.notRead(parsed.skipReason ?: "the file could not be parsed for PMI")
+        // Colours and layers are imported since ADR-0038, PMI of the kSTEP layout since ADR-0164 wave 6f; only categories
+        // still ignored are named here.
+        val readPmi = pmi.status == ImportedPmiStatus.READ
+        // PMI the reader neither read nor counted as unrecognised (e.g. simple DIMENSIONAL_* subtypes the prescan counts but
+        // the reader does not treat as roots) must still be reported, never dropped silently.
+        val prescanPmi = prescan.ignoredCategories["pmi"] ?: 0
+        val pmiSilentlyDropped = pmi.droppedSilently(prescanPmi)
+        val notImported =
+            prescan.ignoredCategories.filterKeys {
+                it != "colours" && it != "layers" && !(readPmi && it == "pmi" && !pmiSilentlyDropped)
+            }
         if (notImported.isNotEmpty()) {
             warnings.add(
                 "ignored (not imported): " + notImported.entries.joinToString(", ") { "${it.key} (${it.value})" },
             )
         }
+        if (!readPmi && prescanPmi > 0) warnings.add("PMI not read: ${pmi.reason}")
+        if (pmi.unrecognised > 0) {
+            warnings.add(
+                "${pmi.unrecognised} PMI items not recognised " +
+                    "(only the AP242 layout kSTEP writes, in millimetres, is read), ignored",
+            )
+        }
+        if (pmi.truncated) warnings.add("PMI truncated after ${ImportedPmiReader.MAX_IMPORT_PMI_ITEMS} items")
 
         val unit = doc.lengthUnitInfo
         when (unit.state) {
@@ -409,6 +432,7 @@ object StepImporter {
                 warnings = warnings,
                 sourceLengthUnit = unit,
                 presentation = presentation,
+                pmi = pmi,
             )
         return StepImportResult.Success(model)
     }
@@ -562,6 +586,13 @@ object StepImporter {
         }
     }
 
+    /** The Part 21 text parsed once: identifier enrichment plus the instances for the PMI reader (ADR-0164 wave 6f). */
+    private class ParsedText(
+        val enrichment: Enrichment,
+        val instances: List<Part21EntityInstance>?,
+        val skipReason: String?,
+    )
+
     private class Enrichment(
         private val productIds: Map<String, String>,
         private val usageIds: Map<String, String>,
@@ -579,11 +610,15 @@ object StepImporter {
     private fun enrich(
         content: ByteArray,
         warnings: MutableList<String>,
-    ): Enrichment {
+    ): ParsedText {
         // ISO-8859-1 decoding: one byte is one character, so the reader's length limit is a byte limit here.
         if (content.size > Part21ReadLimits.DEFAULT.maxSourceLength) {
             warnings.add("product identifiers not read: file exceeds the Part 21 reader size limit")
-            return Enrichment(emptyMap(), emptyMap())
+            return ParsedText(
+                Enrichment(emptyMap(), emptyMap()),
+                null,
+                "file exceeds the Part 21 reader size limit",
+            )
         }
         return try {
             val doc =
@@ -605,13 +640,19 @@ object StepImporter {
                 val name = (instance.args.getOrNull(1) as? Part21Value.Str)?.text
                 if (id != null && name != null) target.getOrPut(name) { mutableListOf() }.add(id)
             }
-            Enrichment(
-                products.filterValues { it.size == 1 }.mapValues { StepInputValidation.sanitize(it.value[0]) },
-                usages.filterValues { it.size == 1 }.mapValues { StepInputValidation.sanitize(it.value[0]) },
+            ParsedText(
+                Enrichment(
+                    products.filterValues { it.size == 1 }.mapValues { StepInputValidation.sanitize(it.value[0]) },
+                    usages.filterValues { it.size == 1 }.mapValues { StepInputValidation.sanitize(it.value[0]) },
+                ),
+                doc.instances,
+                null,
             )
+        } catch (e: LimitExceeded) {
+            throw e
         } catch (e: Exception) {
             warnings.add("product identifiers not read: ${e.javaClass.simpleName}")
-            Enrichment(emptyMap(), emptyMap())
+            ParsedText(Enrichment(emptyMap(), emptyMap()), null, "the file could not be parsed for PMI")
         }
     }
 }

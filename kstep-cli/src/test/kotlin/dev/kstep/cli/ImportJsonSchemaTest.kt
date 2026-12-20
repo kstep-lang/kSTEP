@@ -12,14 +12,22 @@ import dev.kstep.shape.importer.ImportedFaceStyle
 import dev.kstep.shape.importer.ImportedOccurrence
 import dev.kstep.shape.importer.ImportedPart
 import dev.kstep.shape.importer.ImportedPlacement
+import dev.kstep.shape.importer.ImportedPmi
+import dev.kstep.shape.importer.ImportedPmiItem
+import dev.kstep.shape.importer.ImportedPmiStatus
 import dev.kstep.shape.importer.ImportedRoot
 import dev.kstep.shape.importer.ImportedStepModel
 import dev.kstep.shape.importer.ImportedTotals
 import dev.kstep.shape.importer.StepPrescan
 import dev.kstep.shape.importer.StructureSource
+import dev.kstep.shape.pmi.PmiDatumToleranceKind
+import dev.kstep.shape.pmi.PmiFormKind
+import dev.kstep.shape.pmi.PmiRead
+import dev.kstep.shape.pmi.PmiSizeKind
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -42,6 +50,7 @@ class ImportJsonSchemaTest :
             part: ImportedPart,
             presentation: ImportPresentation? = null,
             unit: StepLengthUnitInfo? = null,
+            pmi: ImportedPmi? = null,
         ) = ImportedStepModel(
             prescan = StepPrescan(listOf("AUTOMOTIVE_DESIGN"), null, null, mapOf("pmi" to 1)),
             stats = StepReadStats(10, 0, emptyList(), 1),
@@ -55,6 +64,7 @@ class ImportJsonSchemaTest :
             warnings = emptyList(),
             sourceLengthUnit = unit,
             presentation = presentation,
+            pmi = pmi,
         )
 
         fun json(m: ImportedStepModel): JsonObject = importJson(command, m, null, null, validationFailed = false)
@@ -82,7 +92,55 @@ class ImportJsonSchemaTest :
                     "warnings",
                     "sourceLengthUnit",
                     "presentation",
+                    "pmi",
                 )
+        }
+
+        "without PMI data the pmi block says not_read with no items" {
+            val pmi = json(model(plain))["pmi"]!!.jsonObject
+            pmi["status"]!!.jsonPrimitive.content shouldBe "not_read"
+            pmi["items"] shouldBe JsonArray(emptyList())
+            pmi.keys shouldBe setOf("status", "items", "unrecognised", "truncated", "reason")
+        }
+
+        val allKinds =
+            ImportedPmi(
+                ImportedPmiStatus.READ,
+                listOf<PmiRead>(
+                    PmiRead.Datum("A", 123),
+                    PmiRead.LinearDistance(12, 34, 10.0, -0.1, 0.1),
+                    PmiRead.Size(PmiSizeKind.DIAMETER, listOf(56), 20.0, -0.05, 0.05),
+                    PmiRead.Size(PmiSizeKind.WIDTH, listOf(7, 9), 8.0, -0.1, 0.1),
+                    PmiRead.FormTolerance(PmiFormKind.FLATNESS, 12, 0.05),
+                    PmiRead.DatumTolerance(PmiDatumToleranceKind.PARALLELISM, 12, 0.05, listOf("A", "B")),
+                ).map { ImportedPmiItem(it, 0) },
+                unrecognised = 1,
+                truncated = false,
+            )
+
+        "PMI items come out with fixed kind names and the keys of their kind" {
+            val pmi = json(model(plain, pmi = allKinds))["pmi"]!!.jsonObject
+            pmi["status"]!!.jsonPrimitive.content shouldBe "read"
+            pmi["unrecognised"]!!.jsonPrimitive.content shouldBe "1"
+            val items = pmi["items"]!!.jsonArray.map { it.jsonObject }
+            items.map { it["kind"]!!.jsonPrimitive.content } shouldBe
+                listOf("datum", "linearDistance", "diameter", "width", "flatness", "parallelism")
+            items[0].keys shouldBe setOf("kind", "label", "stepFaces", "partIndex")
+            items[1].keys shouldBe setOf("kind", "stepFaces", "nominal", "lower", "upper", "partIndex")
+            items[2].keys shouldBe setOf("kind", "stepFaces", "nominal", "lower", "upper", "partIndex")
+            items[4].keys shouldBe setOf("kind", "stepFaces", "zone", "partIndex")
+            items[5].keys shouldBe setOf("kind", "stepFaces", "zone", "datums", "partIndex")
+            items[5]["datums"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe listOf("A", "B")
+            items[3]["stepFaces"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe listOf("7", "9")
+            items[0]["partIndex"]!!.jsonPrimitive.content shouldBe "0"
+        }
+
+        "the text report has a PMI block with entity numbers" {
+            val text = importText(command, model(plain, pmi = allKinds), null, null)
+            text shouldContain "PMI: 6 items, 1 not recognised"
+            text shouldContain "datum A  face #123"
+            text shouldContain "distance #12 -> #34  10.000 mm  -0.100/+0.100"
+            text shouldContain "parallelism #12  zone 0.050 mm  datums A|B"
         }
 
         "the occurrence key set includes colour (ADR-0045), null without a colour" {

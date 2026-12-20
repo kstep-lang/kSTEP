@@ -38,13 +38,19 @@ internal object Ap242Units {
         // lazy on purpose: the first millimetre unit wins, a malformed entry behind it is never looked at
         for (item in list) {
             val unitId = (item as? Part21Value.Ref)?.id ?: return MillimetreLookup.BadContext
-            val unit = byId[unitId] as? Part21ComplexInstance ?: continue
-            if (unit.parts.none { it.entityName == "LENGTH_UNIT" }) continue
-            val si = unit.parts.firstOrNull { it.entityName == "SI_UNIT" } ?: continue
-            if (si.args == listOf(Part21Value.Enumeration("MILLI"), Part21Value.Enumeration("METRE"))) {
-                return MillimetreLookup.Millimetre(unitId)
-            }
+            if (isMillimetreUnit(byId, unitId)) return MillimetreLookup.Millimetre(unitId)
         }
         return MillimetreLookup.NotMillimetre
+    }
+
+    /** Whether [unitId] is a complex length unit that is the SI millimetre. */
+    fun isMillimetreUnit(
+        byId: Map<Int, Part21EntityInstance>,
+        unitId: Int,
+    ): Boolean {
+        val unit = byId[unitId] as? Part21ComplexInstance ?: return false
+        if (unit.parts.none { it.entityName == "LENGTH_UNIT" }) return false
+        val si = unit.parts.firstOrNull { it.entityName == "SI_UNIT" } ?: return false
+        return si.args == listOf(Part21Value.Enumeration("MILLI"), Part21Value.Enumeration("METRE"))
     }
 }

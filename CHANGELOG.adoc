@@ -9,6 +9,18 @@ minor versions may contain breaking changes.
 
 === Added
 
+* PMI import (ADR-0164, wave 6f): `kstep import` and `StepImporter` now read back the semantic PMI of the AP242 layout kSTEP
+  writes (datums, a linear distance, diameter, radius and width, flatness, cylindricity and straightness, parallelism,
+  perpendicularity and position with a datum system), in millimetres only. The JSON report has a new top-level key `pmi`
+  (`status`, `items`, `unrecognised`, `truncated`, and `reason` when not read; items carry `kind`, `stepFaces` and the values),
+  the text report a `PMI:` block. `stepFaces` are the STEP entity numbers (`#n`) of the `ADVANCED_FACE` instances in the file,
+  not OCCT face indices (that mapping is wave 6f-2); `partIndex` is set only when the file has exactly one part. PMI items
+  that are not in this layout or in another length unit are counted and reported as a warning ("n PMI items not recognised"),
+  never imported and never fatal; `ignored.pmi` stays the keyword count of the prescan and the warning
+  "ignored (not imported): pmi" is gone when the PMI was read. At most 10000 items are imported (`truncated`), labels are
+  sanitised, and the read honours the import deadline. New API: `ImportedPmi`, `ImportedPmiItem`, `ImportedPmiStatus`,
+  `ImportedStepModel.pmi`, `PmiReadReport`. No MCP access (wave 6h) and no native change. Not verified with PMI written by
+  other CAD systems or with OCCT's GD&T reader.
 * Builds against OpenCASCADE 8.0 (the removed header `TopTools_ListIteratorOfListOfShape.hxx` is no longer used); 7.x keeps working.
 * PMI, datum systems (ADR-0164, wave 6e): `parallelism(face, zone, datums)`, `perpendicularity(face, zone, datums)` and `position(face, zone, datums)` on a planar or cylindrical face, each with a selector or, with `of = features`, a persistent face name. `datums` lists one to three datum labels, primary first; they must be defined in the same or an earlier `pmi` block of the part. Written as `datum_reference_compartment` and `datum_system` plus `parallelism_tolerance`, `perpendicularity_tolerance` or, for position, a complex instance with `geometric_tolerance_with_datum_reference` and `position_tolerance`; a file without these items is unchanged. Refused with `KSTEP-S-019`: a face that is neither planar nor cylindrical, an unknown, invalid or repeated datum reference, none or more than three, the face's own datum, a parallelism or perpendicularity that does not match the orientation of the primary datum (checked to 1e-9; secondary and tertiary datums and positions are not checked geometrically), a bad zone, the same kind twice on one face. Selector and face name failures stay `KSTEP-S-011`. The items count towards the PMI limits. The import prescan now counts the three tolerance entities as `pmi`. No native change. New API: `PmiDatumToleranceKind`, `PmiDatumTolerance`, `PartPmi.datumTolerances`, `PmiRead.DatumTolerance`. Modifiers are not supported, and a position is written without basic dimensions. Parts of the entity layout are from memory (TBC-18 to TBC-24); nothing is verified against the standard, by schema validation or with foreign CAD.
 * PMI, form tolerances (ADR-0164, wave 6d): `flatness(face, zone)` on a planar face, `cylindricity(face, zone)` and `straightness(face, zone)` on a cylindrical face, each with a selector or, with `of = features`, a persistent face name. `zone` is the width of the tolerance zone in millimetres, given by the author. Written as `flatness_tolerance`, `cylindricity_tolerance` and `straightness_tolerance` without datums. Refused with `KSTEP-S-019`: the wrong kind of face (straightness on planes included), a zone that is not finite, positive and at most 1e6 mm, the same kind twice on one face. Form tolerances count towards the PMI limits. The import prescan now counts the three entities as `pmi`. No native change. New API: `PmiFormKind`, `PmiFormTolerance`, `PartPmi.forms`, `PmiRead.FormTolerance`. The entity layout has open points from memory (TBC-12 to TBC-17); nothing is verified against the standard, by schema validation or with foreign CAD.
@@ -47,6 +59,9 @@ minor versions may contain breaking changes.
 
 === Fixed
 
+* `Ap242Pmi` reading: the nominal value and the tolerance of a dimension are found by one lookup instead of a linear search
+  per dimension (the read was quadratic in the number of dimensions, a denial of service for imported files), and the item
+  limit is exact (100000 items, no longer 100001) with a flag when it cut the result.
 * `kstep export` and the MCP export tool now write a second-precise `FILE_NAME` time stamp (`2026-12-15T07:14:05Z`, no fractional seconds) and the AP242 edition in the default `FILE_SCHEMA` identifier (`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }`, as the geometry export already did). The NIST STEP File Analyzer 5.56 flagged both; it no longer does for an exported assembly.
 * `GeneratedFaces`: a named face that a boolean merges with a coplanar or co-cylindrical face of the other operand is refused with KSTEP-S-011 instead of resolving silently to the larger merged face (ADR-0159). Scripts that relied on this now fail with a message.
 * kSTEP Desktop: after an invalid drag, delete or point insert the contour editor says so and draws the outline dashed; *Esc* restores the applied contour.

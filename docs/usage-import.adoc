@@ -15,7 +15,7 @@ kstep import build/placed.step --render build/placed.svg   # also render (svg, p
 The text report lists the product structure, each part's exact volume, face count and bounding box, the
 placed occurrences (the assembly is expanded, a part used twice is two occurrences) and totals, in
 millimetres. For `export-placed-assembly.kstep.kts` that is 4 occurrences, volume 17384 mm3 and bounding box
-`[0,0,0]..[40,40,22]`. Warnings (unknown entity types, ignored PMI, missing units) go to stderr.
+`[0,0,0]..[40,40,22]`. Warnings (unknown entity types, ignored or unrecognised PMI, missing units) go to stderr.
 
 === Colours, layers and units
 
@@ -57,6 +57,48 @@ non-regular files, files above 50 MB and files that reference other files (`DOCU
 limits are in ADR-0030. Errors are `KSTEP-I-001`..`KSTEP-I-013` (`--output json` carries `errorKind`, `code`
 and `message`). It needs the OCCT bridge; without it the command reports `geometry_unavailable`.
 See docs/adr/ADR-0030-read-geometry.adoc for what is and is not covered.
+
+=== PMI
+
+Since ADR-0164 wave 6f the semantic PMI of the AP242 layout kSTEP writes is read back: datums, a linear distance, diameter,
+radius and width, flatness, cylindricity and straightness, and parallelism, perpendicularity and position with a datum
+system. Only values in millimetres are read. The text report adds a block (the numbers are STEP entity numbers, `#n` of an
+`ADVANCED_FACE` in the file, not face indices of the imported shape):
+
+----
+PMI: 5 items, 1 not recognised
+  datum A  face #123
+  distance #12 -> #34  10.000 mm  -0.100/+0.100
+  diameter #56  20.000 mm  -0.050/+0.050
+  flatness #12  zone 0.050 mm
+  parallelism #12  zone 0.050 mm  datums A|B
+----
+
+The JSON document has a top-level key `pmi`, always present:
+
+[source,json]
+----
+"pmi": {
+  "status": "read",
+  "items": [
+    {"kind": "datum", "label": "A", "stepFaces": [123], "partIndex": 0},
+    {"kind": "linearDistance", "stepFaces": [12, 34], "nominal": 10.0, "lower": -0.1, "upper": 0.1, "partIndex": 0},
+    {"kind": "parallelism", "stepFaces": [12], "zone": 0.05, "datums": ["A", "B"], "partIndex": 0}
+  ],
+  "unrecognised": 1,
+  "truncated": false
+}
+----
+
+`kind` is one of `datum`, `linearDistance`, `diameter`, `radius`, `width`, `flatness`, `cylindricity`, `straightness`,
+`parallelism`, `perpendicularity`, `position`. `partIndex` is the index in `parts` when the file has exactly one part, else
+`null` (the assignment to parts of an assembly is wave 6f-2). `status` is `not_read` (with a fixed `reason`) when the file is
+over the Part 21 reader size limit or could not be parsed.
+
+PMI that is not in this layout, in another unit or of a kind not supported yet is not imported: it is counted in
+`unrecognised` and reported as a warning. `ignored.pmi` remains the number of PMI keyword occurrences found in the file text
+(a position counts three, one per part of its complex instance), so it is not the number of items. At most 10000 items are
+imported; `truncated` says that more were left out. The PMI was not verified against files from other CAD systems.
 
 === Error codes
 
