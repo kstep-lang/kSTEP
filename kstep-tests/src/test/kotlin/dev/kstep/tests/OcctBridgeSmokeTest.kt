@@ -55,10 +55,10 @@ class OcctBridgeSmokeTest :
             }
         }
 
-        "OCCT reports a 7.x version".config(enabled = available) {
+        "OCCT reports a 7.x or 8.x version".config(enabled = available) {
             val version = OcctKernel.occtVersion()
             version shouldNotBe ""
-            Regex("^7\\.\\d+\\.\\d+").containsMatchIn(version) shouldBe true
+            Regex("^[78]\\.\\d+\\.\\d+").containsMatchIn(version) shouldBe true
         }
 
         "a 20x30x40 box has the expected unique B-Rep topology".config(enabled = available) {
