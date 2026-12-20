@@ -575,4 +575,255 @@ class Ap242PmiTest :
             val withForm = Ap242Pmi.build(datums, distances, emptyList(), listOf(form()), context, 100)
             withForm.take(before.size) shouldBe before
         }
+
+        // datum systems (wave 6e): datums A (face 0, z = 0), B (face 1) and C (face 3); faces 4 to 6 are targets
+        val dsGeometry =
+            geometry + cylindricalFace(30, 5.0) + planarFace(40, 20.0) + planarFace(60, 30.0)
+        val dsContext = PmiContext(50, 51, 1, 2, mapOf(0 to 15, 1 to 25, 2 to 35, 3 to 45, 4 to 65))
+        // the normals are what the orientation check reads: A looks down z, B along x, C along y
+        val dsDatums =
+            listOf(
+                PmiDatum("A", 0, PROBE_Z0),
+                PmiDatum("B", 1, PlaneProbe(doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(1.0, 0.0, 0.0))),
+                PmiDatum("C", 3, PlaneProbe(doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 1.0, 0.0))),
+            )
+
+        fun plane(
+            x: Double,
+            y: Double,
+            z: Double,
+        ) = PlaneProbe(doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(x, y, z))
+
+        fun cylinderAlong(
+            x: Double,
+            y: Double,
+            z: Double,
+        ) = CylinderProbe(doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(x, y, z), 5.0)
+
+        fun tolerance(
+            kind: PmiDatumToleranceKind = PmiDatumToleranceKind.PARALLELISM,
+            face: Int = 4,
+            zone: Double = 0.05,
+            datums: List<String> = listOf("A"),
+            probe: FaceProbe = plane(0.0, 0.0, 1.0),
+        ) = PmiDatumTolerance(kind, face, zone, datums, probe)
+
+        val allTolerances =
+            listOf(
+                tolerance(),
+                tolerance(
+                    PmiDatumToleranceKind.PERPENDICULARITY,
+                    2,
+                    0.02,
+                    listOf("A", "B"),
+                    cylinderAlong(0.0, 0.0, 1.0),
+                ),
+                tolerance(PmiDatumToleranceKind.POSITION, 2, 0.1, listOf("C", "A", "B"), cylinderAlong(0.0, 0.0, 1.0)),
+            )
+
+        fun buildSystems(tolerances: List<PmiDatumTolerance>) =
+            Ap242Pmi.build(dsDatums, emptyList(), emptyList(), emptyList(), tolerances, dsContext, 100)
+
+        fun simpleNamed(
+            built: List<Part21EntityInstance>,
+            name: String,
+        ) = built.filterIsInstance<Part21SimpleInstance>().filter { it.entityName == name }
+
+        val expectedSystems =
+            listOf(
+                PmiRead.DatumTolerance(PmiDatumToleranceKind.PARALLELISM, 65, 0.05, listOf("A")),
+                PmiRead.DatumTolerance(PmiDatumToleranceKind.PERPENDICULARITY, 35, 0.02, listOf("A", "B")),
+                PmiRead.DatumTolerance(PmiDatumToleranceKind.POSITION, 35, 0.1, listOf("C", "A", "B")),
+            )
+
+        "datum systems are written with the expected entities, attribute counts and precedence order" {
+            val built = buildSystems(allTolerances)
+            built.map { it.id } shouldContainExactly (100 until 100 + built.size).toList()
+            val datumId =
+                simpleNamed(built, "DATUM").associate { (it.args[4] as Part21Value.Str).text to it.id }
+            val compartments = simpleNamed(built, "DATUM_REFERENCE_COMPARTMENT")
+            compartments shouldHaveSize 6
+            compartments.forEach {
+                it.args.size shouldBe 6
+                it.args[3] shouldBe Part21Value.Enumeration("F")
+                it.args[5] shouldBe Part21Value.Unset
+            }
+            compartments.map { it.args[4] } shouldContainExactly
+                listOf("A", "A", "B", "C", "A", "B").map { ref(datumId.getValue(it)) }
+            val systems = simpleNamed(built, "DATUM_SYSTEM")
+            systems.map { it.args.size } shouldContainExactly listOf(5, 5, 5)
+            (systems[2].args[4] as Part21Value.ListValue).items shouldContainExactly
+                compartments.takeLast(3).map { ref(it.id) }
+            simpleNamed(built, "PARALLELISM_TOLERANCE").single().args.size shouldBe 5
+            simpleNamed(built, "PERPENDICULARITY_TOLERANCE").single().args.size shouldBe 5
+            simpleNamed(built, "POSITION_TOLERANCE") shouldHaveSize 0
+            val position = built.filterIsInstance<Part21ComplexInstance>().single()
+            position.parts.map { it.entityName } shouldContainExactly
+                listOf("GEOMETRIC_TOLERANCE", "GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE", "POSITION_TOLERANCE")
+            position.parts.map { it.entityName } shouldContainExactly position.parts.map { it.entityName }.sorted()
+            position.parts.map { it.args.size } shouldContainExactly listOf(4, 1, 0)
+        }
+
+        "datum tolerances read back from instances and from the written text with the labels in order" {
+            val built = buildSystems(allTolerances)
+            Ap242Pmi.readInstances(dsGeometry + built).filterIsInstance<PmiRead.DatumTolerance>() shouldContainExactly
+                expectedSystems
+            val text = Part21Document(Part21Header("x", "x", listOf("x")), dsGeometry + built).render()
+            text shouldContain "POSITION_TOLERANCE()"
+            Ap242Pmi.read(text).filterIsInstance<PmiRead.DatumTolerance>() shouldContainExactly expectedSystems
+        }
+
+        "without datum tolerances the built instances are unchanged and they come last" {
+            val before = Ap242Pmi.build(datums, distances, emptyList(), listOf(form()), context, 100)
+            Ap242Pmi.build(datums, distances, emptyList(), listOf(form()), emptyList(), context, 100) shouldBe before
+            val parallel = tolerance(face = 1)
+            val with =
+                Ap242Pmi.build(datums, distances, emptyList(), listOf(form()), listOf(parallel), context, 100)
+            with.take(before.size) shouldBe before
+        }
+
+        "the reader skips datum systems that do not have the exact shape" {
+            val parallel = listOf(tolerance(datums = listOf("A", "B", "C")))
+            val built = buildSystems(parallel)
+
+            fun read(instances: List<Part21EntityInstance>) =
+                Ap242Pmi.readInstances(dsGeometry + instances).filterIsInstance<PmiRead.DatumTolerance>()
+
+            fun edit(
+                name: String,
+                change: (List<Part21Value>) -> List<Part21Value>,
+            ): List<Part21EntityInstance> {
+                var done = false
+                return built.map {
+                    if (!done && it is Part21SimpleInstance && it.entityName == name) {
+                        done = true
+                        it.copy(args = change(it.args))
+                    } else {
+                        it
+                    }
+                }
+            }
+            read(built) shouldHaveSize 1
+            val compartment = simpleNamed(built, "DATUM_REFERENCE_COMPARTMENT").first()
+            val system = simpleNamed(built, "DATUM_SYSTEM").single()
+            val secondDatum = simpleNamed(built, "DATUM")[1]
+            for (
+            broken in
+            listOf(
+                edit("DATUM_REFERENCE_COMPARTMENT") { it.dropLast(1) + Part21Value.ListValue(emptyList()) },
+                edit("DATUM_REFERENCE_COMPARTMENT") { it.dropLast(1) },
+                edit("DATUM_REFERENCE_COMPARTMENT") { it.take(4) + ref(15) + it[5] },
+                // the same label twice
+                edit("DATUM_REFERENCE_COMPARTMENT") { it.take(4) + ref(secondDatum.id) + it[5] },
+                edit("DATUM_SYSTEM") {
+                    it.take(4) + Part21Value.ListValue((it[4] as Part21Value.ListValue).items + ref(compartment.id))
+                },
+                edit("DATUM_SYSTEM") { it.take(4) + Part21Value.ListValue(emptyList()) },
+                edit("PARALLELISM_TOLERANCE") {
+                    it.take(4) + Part21Value.ListValue(listOf(ref(system.id), ref(system.id)))
+                },
+                edit("PARALLELISM_TOLERANCE") { it.dropLast(1) },
+            )
+            ) {
+                read(broken) shouldHaveSize 0
+            }
+        }
+
+        "a position complex instance with an extra or a missing part is skipped" {
+            val position =
+                listOf(tolerance(PmiDatumToleranceKind.POSITION, datums = listOf("A")))
+            val built = buildSystems(position)
+
+            fun edit(change: (List<Part21InstancePart>) -> List<Part21InstancePart>) =
+                built.map { if (it is Part21ComplexInstance) it.copy(parts = change(it.parts)) else it }
+            Ap242Pmi.readInstances(dsGeometry + built).filterIsInstance<PmiRead.DatumTolerance>() shouldHaveSize 1
+            for (
+            broken in
+            listOf(
+                edit { it + Part21InstancePart("MODIFIED_GEOMETRIC_TOLERANCE", emptyList()) },
+                edit { it.dropLast(1) },
+                edit { it.drop(1) },
+                edit { it.dropLast(1) + Part21InstancePart("POSITION_TOLERANCE", listOf(Part21Value.Unset)) },
+            )
+            ) {
+                Ap242Pmi
+                    .readInstances(dsGeometry + broken)
+                    .filterIsInstance<PmiRead.DatumTolerance>() shouldHaveSize 0
+            }
+        }
+
+        fun checkSystems(tolerances: List<PmiDatumTolerance>) =
+            PmiValidation.check(dsDatums, emptyList(), emptyList(), emptyList(), tolerances)
+
+        fun refusal(vararg tolerances: PmiDatumTolerance) =
+            shouldThrow<PmiException> { checkSystems(tolerances.toList()) }.message!!
+
+        "datum references and zones are validated and an invalid label is never echoed" {
+            checkSystems(allTolerances)
+            refusal(tolerance(datums = listOf("Z"))) shouldBe "datum 'Z' is not defined for this part"
+            val invalid = refusal(tolerance(datums = listOf("<secret>")))
+            invalid shouldBe "a datum reference is not a valid label"
+            for (bad in listOf(emptyList(), listOf("A", "B", "C", "A"))) {
+                refusal(tolerance(datums = bad)) shouldContain "1 to 3 datum references"
+            }
+            refusal(tolerance(datums = listOf("A", "A"))) shouldContain "referenced twice"
+            refusal(tolerance(face = 0)) shouldBe "the parallelism of face 0 references its own datum 'A'"
+            refusal(tolerance(face = 1, datums = listOf("A", "B"))) shouldContain "references its own datum 'B'"
+            for (zone in listOf(Double.NaN, Double.POSITIVE_INFINITY, 0.0, -1.0, 1e6 + 1)) {
+                refusal(tolerance(zone = zone)) shouldContain "tolerance zone"
+            }
+            refusal(tolerance(face = -1)) shouldContain "face index"
+            refusal(tolerance(), tolerance(zone = 0.2)) shouldBe "the parallelism of face 4 is defined twice"
+            checkSystems(listOf(tolerance(), tolerance(PmiDatumToleranceKind.POSITION)))
+        }
+
+        "the orientation is checked against the primary datum only, and never for a position" {
+            val par = PmiDatumToleranceKind.PARALLELISM
+            val perp = PmiDatumToleranceKind.PERPENDICULARITY
+
+            fun accepted(
+                kind: PmiDatumToleranceKind,
+                probe: FaceProbe,
+                datums: List<String> = listOf("A"),
+            ) = checkSystems(listOf(tolerance(kind, probe = probe, datums = datums)))
+
+            fun refused(
+                kind: PmiDatumToleranceKind,
+                probe: FaceProbe,
+            ) = refusal(tolerance(kind, probe = probe)) shouldContain "to datum 'A' (ADR-0164)"
+            // plane: the datum normal is -z
+            accepted(par, plane(0.0, 0.0, 1.0))
+            accepted(par, plane(0.0, 0.0, -2.0))
+            refused(par, plane(0.0, 0.6, 0.8))
+            refused(par, plane(1.0, 0.0, 0.0))
+            accepted(perp, plane(1.0, 0.0, 0.0))
+            refused(perp, plane(0.0, 0.0, 1.0))
+            refused(perp, plane(0.0, 0.6, 0.8))
+            // cylinder: parallel means the axis lies in the datum plane, perpendicular means it stands on it
+            accepted(par, cylinderAlong(1.0, 0.0, 0.0))
+            refused(par, cylinderAlong(0.0, 0.0, 1.0))
+            accepted(perp, cylinderAlong(0.0, 0.0, -1.0))
+            refused(perp, cylinderAlong(1.0, 0.0, 0.0))
+            refused(par, plane(0.0, 0.0, 0.0))
+            // a tilted position and a secondary datum that does not fit are accepted
+            accepted(PmiDatumToleranceKind.POSITION, plane(0.0, 0.6, 0.8))
+            accepted(PmiDatumToleranceKind.POSITION, cylinderAlong(0.0, 0.6, 0.8), listOf("A", "B", "C"))
+            accepted(par, plane(0.0, 0.0, 1.0), listOf("A", "B"))
+        }
+
+        "datum tolerances count towards the item limit of a part" {
+            val forms = (10 until 10 + PartPmi.MAX_ITEMS_PER_PART - 5).map { form(face = it) }
+            val two = listOf(tolerance(), tolerance(PmiDatumToleranceKind.POSITION))
+            // 3 datums + 251 forms + 2 = 256
+            PmiValidation.check(dsDatums, emptyList(), emptyList(), forms, two)
+            shouldThrow<PmiException> {
+                PmiValidation.check(
+                    dsDatums,
+                    emptyList(),
+                    emptyList(),
+                    forms,
+                    two + tolerance(face = 5),
+                )
+            }.message!! shouldContain "too many PMI items"
+        }
     })

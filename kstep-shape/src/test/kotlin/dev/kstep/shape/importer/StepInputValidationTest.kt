@@ -118,6 +118,17 @@ class StepInputValidationTest :
             StepInputValidation.prescan(step(data)).ignoredCategories shouldBe mapOf("pmi" to 3)
         }
 
+        "the datum system tolerances are counted as PMI, one per keyword occurrence" {
+            val simple =
+                "#1=PARALLELISM_TOLERANCE('','',#2,#3,(#4));\n#5=PERPENDICULARITY_TOLERANCE('','',#2,#3,(#4));\n"
+            StepInputValidation.prescan(step(simple)).ignoredCategories shouldBe mapOf("pmi" to 2)
+            // a position is one complex instance of three keywords, so it counts 3
+            val position =
+                "#1=(GEOMETRIC_TOLERANCE('','',#2,#3) GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE((#4)) " +
+                    "POSITION_TOLERANCE());\n"
+            StepInputValidation.prescan(step(position)).ignoredCategories shouldBe mapOf("pmi" to 3)
+        }
+
         "error messages name only the given path" {
             val e = shouldThrow<StepInputException> { StepInputValidation.readValidated("does/not/exist.step") }
             e.message shouldBe "file not found: does/not/exist.step"

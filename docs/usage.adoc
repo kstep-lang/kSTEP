@@ -1015,6 +1015,38 @@ pmi(plate) {
 * The file was not checked with foreign CAD or a schema validator, and parts of the entity layout are from memory
   (ADR-0164, TBC-12 to TBC-17).
 
+=== Datum systems and orientation/position tolerances (wave 6e)
+
+[source,kotlin]
+----
+// export-pmi-datum-tolerances.kstep.kts (excerpt)
+shape(plate, OcctKernel.cut(OcctKernel.makeBox(40.0, 30.0, 10.0), OcctKernel.makeCylinder(4.0, 20.0, 20.0, 15.0, -5.0)))
+pmi(plate) {
+    datum("A", Faces.atMin(Direction3.Z))
+    datum("B", Faces.atMin(Direction3.X))
+    datum("C", Faces.atMin(Direction3.Y))
+    parallelism(Faces.atMax(Direction3.Z), zone = 0.05, datums = listOf("A"))
+    perpendicularity(Faces.atMax(Direction3.X), zone = 0.04, datums = listOf("A"))
+    position(Faces.ofType(FaceKind.CYLINDER), zone = 0.1, datums = listOf("A", "B", "C"))
+}
+----
+
+* The face must be planar or cylindrical. `zone` is given by you and must be finite, positive and at most 1e6 mm.
+* `datums` holds one to three labels in precedence order (primary first). Each must be a datum of the same part, defined
+  in the same `pmi` block (before or after its use) or in an earlier one; a datum from a later block is refused. A label
+  must not appear twice, and a face must not refer to its own datum.
+* Parallelism and perpendicularity are checked against the primary datum only: a plane must be parallel (or
+  perpendicular) to the datum plane, the axis of a cylinder must lie parallel to it (or stand on it). Secondary and
+  tertiary datums are not checked geometrically.
+* A position is not checked geometrically, and no basic (theoretically exact) dimensions are written: the model geometry
+  is taken as the true position. A position without datums is not supported, and neither are modifiers.
+* Each call also takes a persistent face name with `of = features`, for example
+  `parallelism(GeneratedFaces(...), of = features, zone = 0.05, datums = listOf("A"))`.
+* The same kind twice on one face is `KSTEP-S-019`, as are all the refusals above; a selector or name that does not match
+  exactly one face is `KSTEP-S-011`.
+* The file was not checked with foreign CAD or a schema validator, and parts of the entity layout are from memory
+  (ADR-0164, TBC-18 to TBC-24).
+
 == Section view (Desktop)
 
 The section control in the toolbar, right of the exploded view, or the View menu (*Section Off*, *Cut X*, *Cut Y*,

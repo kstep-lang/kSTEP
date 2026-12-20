@@ -46,6 +46,14 @@ sealed interface PmiRead {
         val faceId: Int,
         val zone: Double,
     ) : PmiRead
+
+    /** A tolerance with a datum system (wave 6e); [datums] are the labels in precedence order. */
+    data class DatumTolerance(
+        val kind: PmiDatumToleranceKind,
+        val faceId: Int,
+        val zone: Double,
+        val datums: List<String>,
+    ) : PmiRead
 }
 
 /** Entity numbers the writer needs from the part it annotates. */
@@ -59,9 +67,10 @@ internal class PmiContext(
 )
 
 /**
- * Writes and reads semantic AP242 PMI (ADR-0164, waves 6a to 6d): datums on planar faces, the linear distance between
+ * Writes and reads semantic AP242 PMI (ADR-0164, waves 6a to 6e): datums on planar faces, the linear distance between
  * two parallel planar faces and diameter, radius and width with a plus/minus tolerance, and the form tolerances
- * flatness, cylindricity and straightness. The entity layout follows the CAx-IF PMI recommended practice as
+ * flatness, cylindricity and straightness, and parallelism, perpendicularity and position with a datum system. The
+ * entity layout follows the CAx-IF PMI recommended practice as
  * far as it is documented in ADR-0164; the points marked "to be confirmed" there are not checked against the standard.
  */
 object Ap242Pmi {
@@ -82,7 +91,8 @@ object Ap242Pmi {
         pmi: PartPmi,
         ctx: PmiContext,
         startId: Int,
-    ): List<Part21EntityInstance> = build(pmi.datums, pmi.distances, pmi.sizes, pmi.forms, ctx, startId)
+    ): List<Part21EntityInstance> =
+        build(pmi.datums, pmi.distances, pmi.sizes, pmi.forms, pmi.datumTolerances, ctx, startId)
 
     /** [build] from the plain items, so it can be exercised without a shape. */
     internal fun build(
@@ -109,8 +119,19 @@ object Ap242Pmi {
         forms: List<PmiFormTolerance>,
         ctx: PmiContext,
         startId: Int,
+    ): List<Part21EntityInstance> = build(datums, distances, sizes, forms, emptyList(), ctx, startId)
+
+    /** [build] with tolerances that refer to a datum system (ADR-0164 wave 6e). */
+    internal fun build(
+        datums: List<PmiDatum>,
+        distances: List<PmiLinearDistance>,
+        sizes: List<PmiSize>,
+        forms: List<PmiFormTolerance>,
+        datumTolerances: List<PmiDatumTolerance>,
+        ctx: PmiContext,
+        startId: Int,
     ): List<Part21EntityInstance> {
-        PmiValidation.check(datums, distances, sizes, forms)
+        PmiValidation.check(datums, distances, sizes, forms, datumTolerances)
         val out = Block(startId)
         val rep = ref(ctx.shapeRepresentationId)
         val pds = ref(ctx.pdsId)
@@ -148,6 +169,7 @@ object Ap242Pmi {
             out.add("PLUS_MINUS_TOLERANCE", ref(value), ref(dimension))
         }
 
+        val datumIdOf = HashMap<String, Int>()
         for (d in datums) {
             val feature = out.add("DATUM_FEATURE", str(""), str(""), pds, bool(true))
             out.add(
@@ -159,6 +181,7 @@ object Ap242Pmi {
                 list(ref(faceOf(d.faceIndex))),
             )
             val datum = out.add("DATUM", str(""), str(""), pds, bool(false), str(d.label))
+            datumIdOf[d.label] = datum
             out.add("SHAPE_ASPECT_RELATIONSHIP", str(""), str(""), ref(feature), ref(datum))
         }
         for (dist in distances) {
@@ -194,6 +217,42 @@ object Ap242Pmi {
             val magnitude = out.add("LENGTH_MEASURE_WITH_UNIT", length(f.zoneMm), ref(ctx.lengthUnitId))
             out.add(f.kind.entityName, str(""), str(""), ref(magnitude), ref(aspect))
         }
+        // Behind the form tolerances, so a file without datum tolerances is unchanged.
+        for (t in datumTolerances) {
+            val aspect = aspectOn(t.face)
+            val compartments =
+                t.datums.map {
+                    out.add(
+                        "DATUM_REFERENCE_COMPARTMENT",
+                        str(""),
+                        str(""),
+                        pds,
+                        bool(false),
+                        ref(datumIdOf.getValue(it)),
+                        unset(),
+                    )
+                }
+            val system =
+                out.add(
+                    "DATUM_SYSTEM",
+                    str(""),
+                    str(""),
+                    pds,
+                    bool(false),
+                    list(*compartments.map(::ref).toTypedArray()),
+                )
+            val magnitude = out.add("LENGTH_MEASURE_WITH_UNIT", length(t.zoneMm), ref(ctx.lengthUnitId))
+            if (t.kind == PmiDatumToleranceKind.POSITION) {
+                // Not a subtype of geometric_tolerance_with_datum_reference: an external mapping, parts sorted by name.
+                out.addComplex(
+                    Part21InstancePart("GEOMETRIC_TOLERANCE", listOf(str(""), str(""), ref(magnitude), ref(aspect))),
+                    Part21InstancePart("GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE", listOf(list(ref(system)))),
+                    Part21InstancePart(t.kind.entityName, emptyList()),
+                )
+            } else {
+                out.add(t.kind.entityName, str(""), str(""), ref(magnitude), ref(aspect), list(ref(system)))
+            }
+        }
         return out.instances
     }
 
@@ -211,7 +270,8 @@ object Ap242Pmi {
     }
 
     /**
-     * Reads the datums, linear distances, sizes and form tolerances that [instances] describe. Items that do not have the exact shape this
+     * Reads the datums, linear distances, sizes, form tolerances and tolerances with a datum system (waves 6a to 6e)
+     * that [instances] describe. Items that do not have the exact shape this
      * wave writes are skipped (never guessed). Iterative, no recursion; bounded by [MAX_READ_ITEMS].
      */
     internal fun readInstances(instances: List<Part21EntityInstance>): List<PmiRead> {
@@ -301,7 +361,66 @@ object Ap242Pmi {
                 result += PmiRead.FormTolerance(kind, face, zone)
             }
         }
+
+        // One tolerance from its parts; anything that is not exactly as written is skipped.
+        fun addDatumTolerance(
+            kind: PmiDatumToleranceKind,
+            magnitude: Part21Value,
+            aspect: Part21Value,
+            systems: Part21Value,
+        ) {
+            val face = faceOfAspect[refId(aspect) ?: return] ?: return
+            val zone = measure(byId, refId(magnitude))?.takeIf { it > 0.0 } ?: return
+            val labels = datumLabelsOf(byId, systems) ?: return
+            result += PmiRead.DatumTolerance(kind, face, zone, labels)
+        }
+
+        for (kind in listOf(PmiDatumToleranceKind.PARALLELISM, PmiDatumToleranceKind.PERPENDICULARITY)) {
+            for (tolerance in named[kind.entityName].orEmpty()) {
+                if (result.size > MAX_READ_ITEMS) break
+                if (tolerance.args.size != 5) continue
+                addDatumTolerance(kind, tolerance.args[2], tolerance.args[3], tolerance.args[4])
+            }
+        }
+        for (complex in instances.filterIsInstance<Part21ComplexInstance>()) {
+            if (result.size > MAX_READ_ITEMS) break
+            if (complex.parts.size != 3) continue
+            val parts = complex.parts.associateBy { it.entityName }
+            val base = parts["GEOMETRIC_TOLERANCE"]?.args?.takeIf { it.size == 4 } ?: continue
+            val systems =
+                parts["GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE"]?.args?.singleOrNull() ?: continue
+            if (parts[PmiDatumToleranceKind.POSITION.entityName]?.args?.isEmpty() != true) continue
+            addDatumTolerance(PmiDatumToleranceKind.POSITION, base[2], base[3], systems)
+        }
         return result
+    }
+
+    // The datum labels, in order, of the one DATUM_SYSTEM in [systems], or null if it is not exactly as written here.
+    private fun datumLabelsOf(
+        byId: Map<Int, Part21EntityInstance>,
+        systems: Part21Value,
+    ): List<String>? {
+        fun simple(
+            value: Part21Value?,
+            name: String,
+            size: Int,
+        ): Part21SimpleInstance? =
+            (byId[(value as? Part21Value.Ref)?.id] as? Part21SimpleInstance)
+                ?.takeIf { it.entityName == name && it.args.size == size }
+
+        val refs = (systems as? Part21Value.ListValue)?.items ?: return null
+        val system = simple(refs.singleOrNull(), "DATUM_SYSTEM", 5) ?: return null
+        val items = (system.args[4] as? Part21Value.ListValue)?.items ?: return null
+        if (items.size !in 1..PmiValidation.MAX_DATUMS_PER_SYSTEM) return null
+        val labels = ArrayList<String>(items.size)
+        for (item in items) {
+            val compartment = simple(item, "DATUM_REFERENCE_COMPARTMENT", 6) ?: return null
+            // modifiers are not read; a compartment that carries any is never taken as one without
+            if (compartment.args[5] != Part21Value.Unset) return null
+            val datum = simple(compartment.args[4], "DATUM", 5) ?: return null
+            labels += (datum.args[4] as? Part21Value.Str)?.text ?: return null
+        }
+        return labels.takeIf { it.distinct().size == it.size }
     }
 
     private fun measure(
@@ -506,6 +625,8 @@ object Ap242Pmi {
     private fun str(text: String) = Part21Value.Str(text)
 
     private fun list(vararg items: Part21Value) = Part21Value.ListValue(items.toList())
+
+    private fun unset(): Part21Value = Part21Value.Unset
 
     private fun bool(value: Boolean) = Part21Value.Enumeration(if (value) "T" else "F")
 

@@ -15,8 +15,11 @@ import dev.kstep.geometry.select.FaceSelector
 import dev.kstep.geometry.select.SelectionTolerance
 import dev.kstep.geometry.select.TopologySelectionException
 import dev.kstep.shape.pmi.CylinderProbe
+import dev.kstep.shape.pmi.FaceProbe
 import dev.kstep.shape.pmi.PlaneProbe
 import dev.kstep.shape.pmi.PmiDatum
+import dev.kstep.shape.pmi.PmiDatumTolerance
+import dev.kstep.shape.pmi.PmiDatumToleranceKind
 import dev.kstep.shape.pmi.PmiErrorKind
 import dev.kstep.shape.pmi.PmiException
 import dev.kstep.shape.pmi.PmiFormKind
@@ -28,11 +31,13 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
- * The receiver of `pmi(part) { ... }` (ADR-0164, waves 6a to 6d). Every face is resolved right away against the shape of the part
+ * The receiver of `pmi(part) { ... }` (ADR-0164, waves 6a to 6e). Every face is resolved right away against the shape of the part
  * with a selector that must match exactly one face (`KSTEP-S-011` otherwise); a face that is not planar, or two faces that are
  * not parallel, a diameter or radius on a face that is not a cylinder, a width between faces that are not opposite, or a
  * form tolerance on the wrong kind of face (flatness needs a plane, cylindricity and straightness need a cylinder), are
- * refused with `KSTEP-S-019` instead of being written wrongly.
+ * refused with `KSTEP-S-019` instead of being written wrongly. Parallelism, perpendicularity and position take a plane or
+ * a cylinder and a list of datum labels (primary first); the labels must be defined in this or an earlier `pmi` block of
+ * the part.
  */
 class PmiScope internal constructor(
     private val shape: OcctShape,
@@ -41,6 +46,7 @@ class PmiScope internal constructor(
     internal val distances = mutableListOf<PmiLinearDistance>()
     internal val sizes = mutableListOf<PmiSize>()
     internal val forms = mutableListOf<PmiFormTolerance>()
+    internal val datumTolerances = mutableListOf<PmiDatumTolerance>()
     private var namedResolutions = 0
 
     /** A datum [label] (1 to 3 capital letters, without I, O and Q) on the planar face [face] selects. */
@@ -287,6 +293,109 @@ class PmiScope internal constructor(
     ) {
         val (index, info) = resolveNamed(of, listOf(face), ::straightLined).single()
         addCylinderForm(PmiFormKind.STRAIGHTNESS, index, info, zone)
+    }
+
+    /**
+     * The parallelism of the planar or cylindrical face [face] selects to the datum system [datums] (labels, primary
+     * first, 1 to 3), with a tolerance zone [zone] mm wide (wave 6e, ADR-0164). The face must be parallel to the primary
+     * datum (the axis of a cylinder lies parallel to the datum plane).
+     */
+    fun parallelism(
+        face: FaceSelector,
+        zone: Double,
+        datums: List<String>,
+        tolerance: SelectionTolerance = SelectionTolerance(),
+    ) {
+        val (index, info) = resolve(face, tolerance, ::planeOrCylinder)
+        addDatumTolerance(PmiDatumToleranceKind.PARALLELISM, index, info, zone, datums)
+    }
+
+    /** [parallelism] of a face named in the END shape of the feature sequence [of] (wave 6e). */
+    fun parallelism(
+        face: FaceReference,
+        of: FeatureSequence,
+        zone: Double,
+        datums: List<String>,
+    ) {
+        val (index, info) = resolveNamed(of, listOf(face), ::planeOrCylinder).single()
+        addDatumTolerance(PmiDatumToleranceKind.PARALLELISM, index, info, zone, datums)
+    }
+
+    /**
+     * The perpendicularity of the planar or cylindrical face [face] selects to the datum system [datums]; as
+     * [parallelism]. The face must be perpendicular to the primary datum (the axis of a cylinder stands on the datum plane).
+     */
+    fun perpendicularity(
+        face: FaceSelector,
+        zone: Double,
+        datums: List<String>,
+        tolerance: SelectionTolerance = SelectionTolerance(),
+    ) {
+        val (index, info) = resolve(face, tolerance, ::planeOrCylinder)
+        addDatumTolerance(PmiDatumToleranceKind.PERPENDICULARITY, index, info, zone, datums)
+    }
+
+    /** [perpendicularity] of a face named in the END shape of the feature sequence [of] (wave 6e). */
+    fun perpendicularity(
+        face: FaceReference,
+        of: FeatureSequence,
+        zone: Double,
+        datums: List<String>,
+    ) {
+        val (index, info) = resolveNamed(of, listOf(face), ::planeOrCylinder).single()
+        addDatumTolerance(PmiDatumToleranceKind.PERPENDICULARITY, index, info, zone, datums)
+    }
+
+    /**
+     * The position of the planar or cylindrical face [face] selects relative to the datum system [datums]; as
+     * [parallelism]. The orientation is not checked and no basic dimensions are written: the model geometry is taken as
+     * the true position (ADR-0164).
+     */
+    fun position(
+        face: FaceSelector,
+        zone: Double,
+        datums: List<String>,
+        tolerance: SelectionTolerance = SelectionTolerance(),
+    ) {
+        val (index, info) = resolve(face, tolerance, ::planeOrCylinder)
+        addDatumTolerance(PmiDatumToleranceKind.POSITION, index, info, zone, datums)
+    }
+
+    /** [position] of a face named in the END shape of the feature sequence [of] (wave 6e). */
+    fun position(
+        face: FaceReference,
+        of: FeatureSequence,
+        zone: Double,
+        datums: List<String>,
+    ) {
+        val (index, info) = resolveNamed(of, listOf(face), ::planeOrCylinder).single()
+        addDatumTolerance(PmiDatumToleranceKind.POSITION, index, info, zone, datums)
+    }
+
+    private fun addDatumTolerance(
+        kind: PmiDatumToleranceKind,
+        index: Int,
+        info: FaceInfo,
+        zone: Double,
+        labels: List<String>,
+    ) {
+        datumTolerances += PmiDatumTolerance(kind, index, zone, labels.toList(), probeOf(index, info))
+    }
+
+    private fun probeOf(
+        index: Int,
+        info: FaceInfo,
+    ): FaceProbe = if (info.kind == FaceKind.CYLINDER) cylinderProbe(info) else probe(index, info)
+
+    private fun planeOrCylinder(index: Int): Pair<Int, FaceInfo> {
+        val info = shape.faces[index]
+        if (info.kind == FaceKind.PLANE && info.normal != null) return index to info
+        val need = "parallelism, perpendicularity and position need a plane or a cylinder"
+        if (info.kind == FaceKind.CYLINDER) return requireCylinder(index, need)
+        throw PmiException(
+            PmiErrorKind.UNSUPPORTED_FACE,
+            "face $index is neither planar nor cylindrical (${info.kind}); $need (ADR-0164)",
+        )
     }
 
     private fun addCylinderForm(

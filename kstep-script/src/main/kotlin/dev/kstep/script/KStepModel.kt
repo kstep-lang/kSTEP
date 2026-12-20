@@ -286,9 +286,10 @@ class KStepModelBuilder internal constructor() {
     }
 
     /**
-     * Attaches semantic AP242 PMI to the part of [productDefinition] (ADR-0164, waves 6a to 6d): datum letters on planar
+     * Attaches semantic AP242 PMI to the part of [productDefinition] (ADR-0164, waves 6a to 6e): datum letters on planar
      * faces, the linear distance between two parallel planar faces, diameter, radius and width with a plus/minus tolerance,
-     * and the form tolerances flatness, cylindricity and straightness. Faces are selected geometrically
+     * the form tolerances flatness, cylindricity and straightness, and parallelism, perpendicularity and position with a
+     * datum system (whose datums must be defined in this or an earlier block of the part). Faces are selected geometrically
      * against the shape registered last for the part and never guessed: no match or more than one match fails with
      * `KSTEP-S-011`. The nominal distance is computed from the geometry. The block is an annotation on the result, no shape
      * operation; call it after the final `shape(...)` of the part. A second block for the same part is merged.
@@ -321,6 +322,7 @@ class KStepModelBuilder internal constructor() {
                 previous?.distances.orEmpty() + scope.distances,
                 previous?.sizes.orEmpty() + scope.sizes,
                 previous?.forms.orEmpty() + scope.forms,
+                previous?.datumTolerances.orEmpty() + scope.datumTolerances,
             )
         if (old >= 0) registeredPmi[old] = merged else registeredPmi += merged
     }

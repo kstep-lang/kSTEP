@@ -3,6 +3,7 @@ package dev.kstep.tests
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.shape.pmi.Ap242Pmi
+import dev.kstep.shape.pmi.PmiDatumToleranceKind
 import dev.kstep.shape.pmi.PmiFormKind
 import dev.kstep.shape.pmi.PmiRead
 import dev.kstep.shape.pmi.PmiSizeKind
@@ -108,6 +109,30 @@ class CliExportOcctPmiIntegrationTest :
             val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
             (result.exitCode != 0) shouldBe true
             (result.stdout + result.stderr) shouldContain "KSTEP-S-019"
+            out.exists() shouldBe false
+        }
+
+        "kstep export writes datum tolerances that read back from the file".config(enabled = available) {
+            val script = copyFixture("export-pmi-datum-tolerances.kstep.kts")
+            val out = File(workDir, "pmi-systems.step").apply { delete() }
+            runner.run("export", script.name, "--out", out.name).exitCode shouldBe 0
+            val read = Ap242Pmi.read(out.readText())
+            read.filterIsInstance<PmiRead.Datum>().map { it.label }.sorted() shouldBe listOf("A", "B", "C")
+            val systems = read.filterIsInstance<PmiRead.DatumTolerance>().associateBy { it.kind }
+            systems.size shouldBe 3
+            systems.getValue(PmiDatumToleranceKind.PARALLELISM).zone shouldBe (0.05 plusOrMinus 1e-12)
+            systems.getValue(PmiDatumToleranceKind.PERPENDICULARITY).datums shouldBe listOf("A")
+            systems.getValue(PmiDatumToleranceKind.POSITION).datums shouldBe listOf("A", "B", "C")
+        }
+
+        "an unknown datum fails the script with KSTEP-S-019 and writes no file".config(enabled = available) {
+            val script = copyFixture("export-pmi-unknown-datum.kstep.kts")
+            val out = File(workDir, "unknown-datum.step").apply { delete() }
+            val result = runner.run("export", script.name, "--out", out.name, "--output", "json")
+            (result.exitCode != 0) shouldBe true
+            (result.stdout + result.stderr) shouldContain "KSTEP-S-019"
+            // refused while the script is evaluated, so it is a runtime error and not a failed geometry merge
+            (result.stdout + result.stderr) shouldContain "runtime_error"
             out.exists() shouldBe false
         }
     })

@@ -2,6 +2,8 @@ package dev.kstep.shape.pmi
 
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.geometry.OcctShape
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 /** Why a PMI request was refused (ADR-0164). */
 enum class PmiErrorKind {
@@ -143,6 +145,28 @@ data class PmiFormTolerance(
     val probe: FaceProbe,
 )
 
+/** A tolerance that refers to a datum system (ADR-0164 wave 6e). */
+enum class PmiDatumToleranceKind(
+    internal val entityName: String,
+) {
+    PARALLELISM("PARALLELISM_TOLERANCE"),
+    PERPENDICULARITY("PERPENDICULARITY_TOLERANCE"),
+    POSITION("POSITION_TOLERANCE"),
+}
+
+/**
+ * A tolerance on one face with a datum system (ADR-0164 wave 6e). [datums] are the datum labels in precedence order
+ * (primary first), one to three of them. [zoneMm] is given by the author. [probe] is a [PlaneProbe] or a
+ * [CylinderProbe].
+ */
+data class PmiDatumTolerance(
+    val kind: PmiDatumToleranceKind,
+    val face: Int,
+    val zoneMm: Double,
+    val datums: List<String>,
+    val probe: FaceProbe,
+)
+
 /** All PMI of one part (ADR-0164 D7); bound to the part's [shape] by identity. */
 class PartPmi(
     val productDefinition: ProductDefinition,
@@ -151,18 +175,21 @@ class PartPmi(
     val distances: List<PmiLinearDistance>,
     val sizes: List<PmiSize> = emptyList(),
     val forms: List<PmiFormTolerance> = emptyList(),
+    val datumTolerances: List<PmiDatumTolerance> = emptyList(),
 ) {
     init {
-        PmiValidation.check(datums, distances, sizes, forms)
+        PmiValidation.check(datums, distances, sizes, forms, datumTolerances)
     }
 
-    val isEmpty: Boolean get() = datums.isEmpty() && distances.isEmpty() && sizes.isEmpty() && forms.isEmpty()
+    val isEmpty: Boolean
+        get() =
+            datums.isEmpty() && distances.isEmpty() && sizes.isEmpty() && forms.isEmpty() && datumTolerances.isEmpty()
 
     /** Face indices this part's PMI points at, ascending and distinct. */
     fun faceIndices(): List<Int> =
         (
             datums.map { it.faceIndex } + distances.flatMap { listOf(it.fromFace, it.toFace) } +
-                sizes.flatMap { it.faces } + forms.map { it.face }
+                sizes.flatMap { it.faces } + forms.map { it.face } + datumTolerances.map { it.face }
         ).distinct().sorted()
 
     companion object {
@@ -175,6 +202,10 @@ class PartPmi(
 internal object PmiValidation {
     const val MAX_ITEMS_PER_PART: Int = 256
     const val MAX_NOMINAL_MM: Double = 1e6
+    const val MAX_DATUMS_PER_SYSTEM: Int = 3
+
+    /** The same bound as the script's parallel check: two face directions from one shape. */
+    const val ORIENTATION_TOLERANCE: Double = 1e-9
     private val LABEL = Regex("^[A-Z]{1,3}$")
     private val FORBIDDEN_LETTERS = setOf('I', 'O', 'Q')
 
@@ -183,14 +214,15 @@ internal object PmiValidation {
         distances: List<PmiLinearDistance>,
         sizes: List<PmiSize> = emptyList(),
         forms: List<PmiFormTolerance> = emptyList(),
+        datumTolerances: List<PmiDatumTolerance> = emptyList(),
     ) {
-        if (datums.size + distances.size + sizes.size + forms.size > MAX_ITEMS_PER_PART) {
+        if (datums.size + distances.size + sizes.size + forms.size + datumTolerances.size > MAX_ITEMS_PER_PART) {
             throw PmiException(PmiErrorKind.INVALID, "too many PMI items for one part (limit $MAX_ITEMS_PER_PART)")
         }
         val labels = HashSet<String>()
         val faces = HashSet<Int>()
         for (d in datums) {
-            if (!LABEL.matches(d.label) || d.label.any { it in FORBIDDEN_LETTERS }) {
+            if (!isLabel(d.label)) {
                 throw PmiException(
                     PmiErrorKind.INVALID,
                     "a datum label is 1 to 3 capital letters A-Z without I, O and Q",
@@ -226,6 +258,115 @@ internal object PmiValidation {
         }
         checkSizes(sizes)
         checkForms(forms)
+        checkDatumTolerances(datums, datumTolerances)
+    }
+
+    private fun isLabel(label: String): Boolean = LABEL.matches(label) && label.none { it in FORBIDDEN_LETTERS }
+
+    // The order of the checks is fixed: a label is validated before it may appear in a message.
+    private fun checkDatumTolerances(
+        datums: List<PmiDatum>,
+        tolerances: List<PmiDatumTolerance>,
+    ) {
+        val byLabel = datums.associateBy { it.label }
+        val seen = HashSet<Pair<PmiDatumToleranceKind, Int>>()
+        for (t in tolerances) {
+            val name = t.kind.name.lowercase()
+            if (t.face < 0) throw PmiException(PmiErrorKind.TARGET, "a face index must not be negative")
+            if (t.probe !is PlaneProbe && t.probe !is CylinderProbe) {
+                throw PmiException(PmiErrorKind.INVALID, "a $name tolerance needs a plane or cylinder probe")
+            }
+            if (!t.zoneMm.isFinite() || t.zoneMm <= 0.0 || t.zoneMm > MAX_NOMINAL_MM) {
+                throw PmiException(
+                    PmiErrorKind.INVALID,
+                    "a tolerance zone must be finite, positive and at most $MAX_NOMINAL_MM mm",
+                )
+            }
+            val primary = checkDatumReferences(t, name, byLabel)
+            checkOrientation(t, name, primary)
+            if (!seen.add(t.kind to t.face)) {
+                throw PmiException(PmiErrorKind.INVALID, "the $name of face ${t.face} is defined twice")
+            }
+        }
+    }
+
+    // Returns the primary datum of [t].
+    private fun checkDatumReferences(
+        t: PmiDatumTolerance,
+        name: String,
+        byLabel: Map<String, PmiDatum>,
+    ): PmiDatum {
+        if (t.datums.size !in 1..MAX_DATUMS_PER_SYSTEM) {
+            throw PmiException(
+                PmiErrorKind.INVALID,
+                "a $name tolerance needs 1 to $MAX_DATUMS_PER_SYSTEM datum references",
+            )
+        }
+        if (!t.datums.all(::isLabel)) {
+            throw PmiException(PmiErrorKind.INVALID, "a datum reference is not a valid label")
+        }
+        val referenced =
+            t.datums.map {
+                byLabel[it] ?: throw PmiException(PmiErrorKind.INVALID, "datum '$it' is not defined for this part")
+            }
+        val labels = HashSet<String>()
+        for (label in t.datums) {
+            if (!labels.add(label)) {
+                throw PmiException(PmiErrorKind.INVALID, "datum '$label' is referenced twice in one datum system")
+            }
+        }
+        referenced.firstOrNull { it.faceIndex == t.face }?.let {
+            throw PmiException(
+                PmiErrorKind.INVALID,
+                "the $name of face ${t.face} references its own datum '${it.label}'",
+            )
+        }
+        return referenced.first()
+    }
+
+    // ADR-0164 wave 6e: orientation against the primary datum only; a position has no geometric check.
+    private fun checkOrientation(
+        t: PmiDatumTolerance,
+        name: String,
+        primary: PmiDatum,
+    ) {
+        if (t.kind == PmiDatumToleranceKind.POSITION) return
+        val parallel = t.kind == PmiDatumToleranceKind.PARALLELISM
+        val n = unit(primary.expected.normal)
+        val probe = t.probe
+        val direction = unit(if (probe is CylinderProbe) probe.axis else (probe as PlaneProbe).normal)
+        // A plane is compared by its normal, a cylinder by its axis, which lies the other way round to the datum normal.
+        val expectParallel = if (probe is CylinderProbe) !parallel else parallel
+        val ok =
+            n != null &&
+                direction != null &&
+                (if (expectParallel) crossLength(n, direction) else abs(dot(n, direction))) <= ORIENTATION_TOLERANCE
+        if (!ok) {
+            val relation = if (parallel) "parallel" else "perpendicular"
+            throw PmiException(
+                PmiErrorKind.INVALID,
+                "$name: face ${t.face} is not $relation to datum '${primary.label}' (ADR-0164)",
+            )
+        }
+    }
+
+    private fun unit(v: DoubleArray): DoubleArray? {
+        val length = sqrt(dot(v, v))
+        if (!length.isFinite() || length <= 0.0) return null
+        return DoubleArray(3) { v[it] / length }
+    }
+
+    private fun dot(
+        a: DoubleArray,
+        b: DoubleArray,
+    ) = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+    private fun crossLength(
+        a: DoubleArray,
+        b: DoubleArray,
+    ): Double {
+        val c = doubleArrayOf(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+        return sqrt(dot(c, c))
     }
 
     private fun checkForms(forms: List<PmiFormTolerance>) {

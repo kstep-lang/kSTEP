@@ -88,8 +88,8 @@ object Ap242ShapeExporter {
      *   of the instance colours (curve styles). Sketch products not reachable from [roots] are emitted as
      *   extra roots after them. Their ids come after those of the shapes; without sketches nothing changes.
      *
-     * @param pmi semantic PMI (ADR-0164): datums, linear distances, sizes and form tolerances on the planar and
-     *   cylindrical faces of the parts. At most one [PartPmi]
+     * @param pmi semantic PMI (ADR-0164): datums, linear distances, sizes, form tolerances and tolerances with a
+     *   datum system on the planar and cylindrical faces of the parts. At most one [PartPmi]
      *   per product definition, bound to that part's exact shape. It is written as the last block of the file (ids after
      *   every other entity), so a file without PMI is byte-identical to one written before PMI existed, and every written
      *   item is read back and compared before the text is returned.
@@ -413,7 +413,11 @@ object Ap242ShapeExporter {
                     "more than one PMI block for product definition '${p.productDefinition.id}'",
                 )
             }
-            total = addExactCount(total, p.datums.size + p.distances.size + p.sizes.size + p.forms.size)
+            total =
+                addExactCount(
+                    total,
+                    p.datums.size + p.distances.size + p.sizes.size + p.forms.size + p.datumTolerances.size,
+                )
             if (total > MAX_PMI_ITEMS_TOTAL) {
                 throw PmiException(PmiErrorKind.INVALID, "too many PMI items in total (limit $MAX_PMI_ITEMS_TOTAL)")
             }
@@ -444,6 +448,7 @@ object Ap242ShapeExporter {
             }
             part.pmi.sizes.forEach { s -> s.faces.forEachIndexed { i, f -> probes[f] = s.probes[i] } }
             part.pmi.forms.forEach { probes[it.face] = it.probe }
+            part.pmi.datumTolerances.forEach { probes[it.face] = it.probe }
             for (index in part.pmi.faceIndices()) {
                 val id =
                     part.faceIds[index]
@@ -488,6 +493,10 @@ object Ap242ShapeExporter {
             }
             part.pmi.forms.forEach {
                 expected += PmiRead.FormTolerance(it.kind, part.faceIds.getValue(it.face), it.zoneMm)
+            }
+            part.pmi.datumTolerances.forEach {
+                expected +=
+                    PmiRead.DatumTolerance(it.kind, part.faceIds.getValue(it.face), it.zoneMm, it.datums)
             }
         }
         // Read back what was built, from the same in-memory instances (a text round trip is covered by the tests).
@@ -602,7 +611,7 @@ object Ap242ShapeExporter {
     /** Upper bound on shapes per export (DoS guard, ADR-0027). */
     const val MAX_SHAPES: Int = 256
 
-    /** Upper bound on PMI items (datums, distances, sizes and form tolerances) over all parts of one export (DoS guard, ADR-0164). */
+    /** Upper bound on PMI items (datums, distances, sizes and tolerances) over all parts of one export (DoS guard, ADR-0164). */
     const val MAX_PMI_ITEMS_TOTAL: Int = 4096
 
     /** Upper bound on the summed geometry instance count over all shapes (DoS guard, ADR-0027). */

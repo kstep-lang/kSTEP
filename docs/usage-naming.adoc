@@ -307,7 +307,7 @@ edges (for example by offsetting the other body), or select the edge geometrical
 
 == Naming faces (`GeneratedFaces`)
 
-`GeneratedFaces` is also accepted as a PMI target (ADR-0164, waves 6b to 6d: `datum`, `distance`, `diameter`, `radius`, `width`, `flatness`, `cylindricity`, `straightness`): `pmi(part) { datum("A", GeneratedFaces(0, listOf(ProfileEdge(0)), GeneratedRole.START), of = features) }` resolves the name against the end shape of `features`, with the same refusals (`KSTEP-S-011`, merged faces included). See docs/usage.adoc.
+`GeneratedFaces` is also accepted as a PMI target (ADR-0164, waves 6b to 6e: `datum`, `distance`, `diameter`, `radius`, `width`, `flatness`, `cylindricity`, `straightness`, `parallelism`, `perpendicularity`, `position`): `pmi(part) { datum("A", GeneratedFaces(0, listOf(ProfileEdge(0)), GeneratedRole.START), of = features) }` resolves the name against the end shape of `features`, with the same refusals (`KSTEP-S-011`, merged faces included). See docs/usage.adoc.
 
 
 An extrude, revolve or sweep also generates FACES: the lateral face of every profile edge (`SIDE`) and the two caps (`START`,

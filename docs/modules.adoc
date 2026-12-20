@@ -253,7 +253,8 @@
   structure with `kstep-geometry` B-Rep solids (`dev.kstep.shape`)
 | Working: semantic PMI (`dev.kstep.shape.pmi`, ADR-0164): `Ap242ShapeExporter.export(..., pmi = listOf(PartPmi(...)))` writes datums on
   planar faces, a linear distance and sizes with a plus/minus tolerance and form tolerances (flatness, cylindricity,
-  straightness) as the last block of the file and reads them back
+  straightness) and parallelism, perpendicularity and position with a datum system (wave 6e) as the last block of the
+  file and reads them back
   (`Ap242Pmi`); sketch export (Welle G9, ADR-0116): `Ap242SketchExporter.export(header, productDefinition, solved)` writes the
   curves of a solved sketch as AP242 wireframe geometry (depends on `kstep-sketch`, `api`; pure Kotlin, no native
   code); since ADR-0027 also `Ap242ShapeExporter.export(header, roots,

@@ -70,7 +70,7 @@ object KStepScriptOutcomeCodes {
     /** A saved section view could not be written or does not read back (ADR-0156). Used by `kstep export --section-view`. */
     const val SECTION_VIEW_FAILED = "KSTEP-S-018"
 
-    /** A `pmi(...)` request cannot be written: a datum or distance targets a non-planar or non-parallel face, a diameter or radius a non-cylindrical face, a width faces that are not opposite parallel planes, a label or tolerance is invalid, the nominal value disagrees with the geometry, or a face could not be verified against its STEP entity (ADR-0164). Wrong or ambiguous face selections keep `KSTEP-S-011`. */
+    /** A `pmi(...)` request cannot be written: a datum or distance targets a non-planar or non-parallel face, a diameter or radius a non-cylindrical face, a width faces that are not opposite parallel planes, a datum reference is unknown, duplicate or the toleranced face itself, a parallelism or perpendicularity does not match the orientation of the primary datum, a label or tolerance is invalid, the nominal value disagrees with the geometry, or a face could not be verified against its STEP entity (ADR-0164). Wrong or ambiguous face selections keep `KSTEP-S-011`. */
     const val PMI_INVALID = "KSTEP-S-019"
 }
 

@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, waves 6a, 6b, 6c and 6d implemented (unreleased). Related: ADR-0009 (Part 21 merge), ADR-0027, ADR-0039 (face styles by face
+Accepted, waves 6a to 6e implemented (unreleased). Related: ADR-0009 (Part 21 merge), ADR-0027, ADR-0039 (face styles by face
 index), ADR-0134 (generated faces), ADR-0156 (saved views, the model for extra entities), ADR-0159 (merged faces are
 refused), ADR-0160.
 
@@ -91,7 +91,8 @@ To be confirmed against S1 to S3 (not done: no copy in the repository, and downl
 . *D5: the nominal value is computed.* It is the distance of the two parallel planes (a distance), 2r (a diameter), r (a radius) or
   the distance of two opposite parallel planes (a width, wave 6c). A given `nominal` is only compared (1e-6 mm); a
   mismatch is `KSTEP-S-019`. PMI cannot contradict the geometry. The zone of a form tolerance (wave 6d) is different: it
-  is an input of the author and is not computed; it must be finite, positive and at most 1e6 mm.
+  is an input of the author and is not computed; it must be finite, positive and at most 1e6 mm. The zone of a wave 6e
+  tolerance is an author input in the same way.
 . *D6: millimetres only* (as ADR-0156); another unit is refused.
 . *D7: PMI belongs to the part definition*, written once per product definition, not per instance. It is bound to the
   exact shape object of the part; a later `shape(...)` for the same part makes an earlier `pmi(...)` stale and is refused.
@@ -103,7 +104,16 @@ To be confirmed against S1 to S3 (not done: no copy in the repository, and downl
   one face is refused (cylindricity plus straightness on one face, flatness on a datum face or a form tolerance next to
   a diameter are allowed; the values are not compared with each other). Wave 6b adds: at most 64 sequence-based resolutions per part (every call rebuilds the whole sequence)
   and at most 8 final face references per rebuild. Sizes (6c) count towards the per-part and per-export limits; a
-  diameter and a radius on the same face, or the same width twice, are refused.
+  diameter and a radius on the same face, or the same width twice, are refused. Wave 6e: one to three datums per datum
+  system; datum tolerances count towards 256 items per part and 4096 per export; the same kind twice on one face is
+  refused.
+. *D10 (wave 6e): plausibility against the primary datum.* Orientation is compared with the normal of the primary datum
+  face at 1e-9: parallelism needs a plane parallel to it or a cylinder axis at right angles to its normal;
+  perpendicularity a plane at right angles or a cylinder axis along the normal. Secondary and tertiary datums are checked
+  for existence and distinctness only, not geometrically (a degenerate reference frame is not detected). A position has
+  no geometric check: a position zone is meaningful for any plane or cylinder relative to the datum reference frame, and
+  the locating dimensions are not written (TBC-22). A face must not refer to its own datum. A datum must be defined in
+  the same or an earlier `pmi` block of the part.
 
 == Wave plan
 
@@ -120,8 +130,9 @@ Each wave about two hours including reviews; the order is the dependency order.
 * *6d (done, unreleased):* form tolerances without a datum: `flatness` on a planar face, `cylindricity` and
   `straightness` on a cylindrical face, by selector or by persistent name. Needs no native change. Depends on 6a (and
   6b for names).
-* *6e:* datum systems and position/orientation tolerances (parallelism, perpendicularity, position), no modifiers.
-  Depends on 6a and 6d.
+* *6e (done, unreleased):* datum systems and position/orientation tolerances: `parallelism`, `perpendicularity` and
+  `position` with one to three datums on a planar or cylindrical face, by selector or by persistent name, no modifiers.
+  Needs no native change. Depends on 6a and 6d.
 * *6f:* import of PMI from foreign STEP files, shown in `kstep import --json`, face mapping back to indices, check with
   OCCT's GD&T reader. Depends on 6a to 6e.
 * *6g:* schema validation with a verbatim PMI excerpt of the AP242 edition 2 long form (NOTICE entry, provenance per
@@ -167,6 +178,25 @@ The value parameter is named `zone` (the width of the tolerance zone in millimet
 SelectionTolerance` is already part of the selector signatures. Straightness is refused on planes because the direction of
 the lines would be ambiguous; axes and edges are not PMI targets.
 
+Datum systems, orientation and position (wave 6e):
+
+[source,kotlin]
+----
+pmi(plate) {
+    datum("A", Faces.atMin(Direction3.Z))
+    datum("B", Faces.atMin(Direction3.X))
+    datum("C", Faces.atMin(Direction3.Y))
+    parallelism(Faces.atMax(Direction3.Z), zone = 0.05, datums = listOf("A"))
+    perpendicularity(Faces.atMax(Direction3.X), zone = 0.05, datums = listOf("A"))
+    position(Faces.ofType(FaceKind.CYLINDER), zone = 0.1, datums = listOf("A", "B", "C"))
+    parallelism(GeneratedFaces(0, listOf(ProfileEdge(0)), GeneratedRole.END), of = features, zone = 0.05,
+        datums = listOf("A"))
+}
+----
+
+The order of `datums` is the precedence order (primary first). There is no `vararg` form, it would be ambiguous next to
+the named trailing parameters.
+
 A width needs two opposite faces (normals pointing away from each other, as the sides of a plate do); faces that look
 the same way are a `distance`. Datums on cylinders stay refused.
 
@@ -182,7 +212,34 @@ the same way are a `distance`. Datums on cylinders stay refused.
 * Refusals are stored, not thrown, inside `FeatureRebuilder.rebuild(sequence, finalFaces)` (`FinalFaceOutcome`), and
   thrown by the caller after the shape binding was checked.
 
-== Remaining after 6d
+== Remaining after 6e
+
+Entities per tolerance: `shape_aspect` plus `geometric_item_specific_usage` on the face, one
+`datum_reference_compartment('', '', pds, .F., datum, $)` per datum, `datum_system('', '', pds, .F., (compartments))`,
+a `length_measure_with_unit` and then `parallelism_tolerance` or `perpendicularity_tolerance('', '', magnitude, aspect,
+(system))`, or for a position the complex instance `(geometric_tolerance('', '', magnitude, aspect)
+geometric_tolerance_with_datum_reference((system)) position_tolerance())`. The attribute order of the new classes is read
+from S5, here the OCCT *8.0.2* headers (`StepDimTol_DatumSystem`, `StepDimTol_GeneralDatumReference`,
+`StepDimTol_GeometricToleranceWithDatumReference`, `StepDimTol_PositionTolerance`). Open points:
+
+* TBC-18: layout and values of `datum_system` and `datum_reference_compartment`. The attribute order is from S5; from
+  memory only: empty names, `product_definitional` `.F.` (as for the `datum` of 6a), the compartment `base` pointing
+  directly at the `datum` (not through `datum_reference_element`), and unset modifiers.
+* TBC-19: one datum system per tolerance, not shared between tolerances with the same datums.
+* TBC-20: parallelism and perpendicularity as simple instances with five attributes. The order is from S5; that no
+  further supertype is required is memory.
+* TBC-21: a position with datums as a complex instance of the three parts. That `position_tolerance` is not a subtype of
+  `geometric_tolerance_with_datum_reference` follows from the OCCT inheritance and its class
+  `StepDimTol_GeoTolAndGeoTolWthDatRef`; the exact part list is memory.
+* TBC-22: a position without basic (theoretically exact) locating dimensions; the nominal model geometry is taken as the
+  true position (model-based definition, memory).
+* TBC-23: only the AP242 `datum_system` form of the datum reference is written, not the AP214 `datum_reference` form.
+  OCCT knows both; which one readers expect is open.
+* TBC-24: the order of the constituents is the datum precedence (primary first), from memory. OCCT's array does not tell
+  a list from a set.
+* TBC-12 to TBC-17 (6d) and the points below are unchanged. No schema validation (6g); not checked with foreign CAD.
+
+== Remaining after 6d (superseded by the section above, kept for 6d)
 
 Each form tolerance is written as `shape_aspect` plus `geometric_item_specific_usage`, a `length_measure_with_unit` and
 `flatness_tolerance` / `cylindricity_tolerance` / `straightness_tolerance('', '', magnitude, aspect)`. The attribute
@@ -241,7 +298,7 @@ order (`name`, `description`, `magnitude`, `toleranced_shape_aspect`) is read fr
 
 [kuml, adr-0164-pmi-entities, svg]
 ----
-classDiagram(name = "PMI entities written for datums, a distance, sizes and form tolerances") {
+classDiagram(name = "PMI entities written for datums, a distance, sizes and tolerances") {
     val feature = classOf(name = "datum_feature") {}
     val datum = classOf(name = "datum (identification A)") {}
     val rel = classOf(name = "shape_aspect_relationship") {}
@@ -261,6 +318,23 @@ classDiagram(name = "PMI entities written for datums, a distance, sizes and form
     val straightness = classOf(name = "straightness_tolerance") {}
     val magnitude = classOf(name = "length_measure_with_unit (tolerance zone)") {}
 
+    val system = classOf(name = "datum_system") {}
+    val compartment = classOf(name = "datum_reference_compartment") {}
+    val parallelism = classOf(name = "parallelism_tolerance") {}
+    val perpendicularity = classOf(name = "perpendicularity_tolerance") {}
+    val position = classOf(name = "position_tolerance (complex with geometric_tolerance_with_datum_reference)") {}
+
+    association(compartment, datum)
+    association(system, compartment)
+    association(parallelism, system)
+    association(parallelism, aspect)
+    association(parallelism, magnitude)
+    association(perpendicularity, system)
+    association(perpendicularity, aspect)
+    association(perpendicularity, magnitude)
+    association(position, system)
+    association(position, aspect)
+    association(position, magnitude)
     association(rel, feature)
     association(rel, datum)
     association(gisu, feature)
@@ -291,8 +365,8 @@ The kSTEP documentation does not render the `[kuml]` macro at build time yet; th
 == Out of scope
 
 Presentation of PMI, datums and axes on cylinders, straightness on planes and axes, sizes of spheres, cones and tori, a width between faces that are not
-opposite parallel planes, sizes on edges, non-parallel planes, angular dimensions, tolerances with datum references,
-modifiers, units other than millimetre, import of PMI, MCP and desktop access.
+opposite parallel planes, sizes on edges, non-parallel planes, angular dimensions and angularity, modifiers, a position
+without datums, composite tolerances, units other than millimetre, import of PMI, MCP and desktop access.
 
 == Verification
 
@@ -316,10 +390,18 @@ modifiers, units other than millimetre, import of PMI, MCP and desktop access.
   prescan counts the three entities as PMI. CI was not run for this wave (not pushed). The local run used macOS arm64
   with Homebrew OCCT 8.0.2, which the bridge does not compile against as it is (a removed alias header was supplied by a
   temporary shim outside the repository); OCCT 7.9 was not exercised for this wave.
+* Wave 6e: `OcctPmiDatumSystemsTest` (real OCCT): parallelism and perpendicularity of box faces to datums with the
+  surface normals checked, position and perpendicularity of a bore, persistent names across a parameter change, datums
+  of earlier and later `pmi` blocks, the prefix property, the styled write path, an assembly, and the refusals.
+  `Ap242PmiTest`: entities, attribute counts, precedence order, the sorted complex instance, read back, skipped malformed
+  systems, validation and orientation cases, limits, unchanged output without datum tolerances.
+  `CliExportOcctPmiIntegrationTest`: two fixtures. `StepInputValidationTest`: the prescan counts keyword occurrences, so
+  one position instance counts three. The local run used macOS arm64 with OCCT 8.0.2; CI was not run (not pushed), so
+  OCCT 7.9 was not exercised for this wave.
 * Not done: reading the PMI with OCCT's GD&T reader (`STEPCAFControl_Reader` with GD&T mode), checking with FreeCAD or any
   foreign CAD, and schema validation (see above).
 
 == Not covered
 
-Everything listed under "Out of scope" and the unconfirmed points TBC-1 to TBC-17 above. The files are not known to be
+Everything listed under "Out of scope" and the unconfirmed points TBC-1 to TBC-24 above. The files are not known to be
 accepted by third-party PMI tools.

@@ -66,8 +66,15 @@ object StepInputValidation {
     private const val MAX_TEXT_CHARS = 256
     private const val DEADLINE_CHECK_INTERVAL = 64 * 1024
 
-    private val FORM_TOLERANCE_KEYWORDS =
-        setOf("FLATNESS_TOLERANCE", "CYLINDRICITY_TOLERANCE", "STRAIGHTNESS_TOLERANCE")
+    private val TOLERANCE_KEYWORDS =
+        setOf(
+            "FLATNESS_TOLERANCE",
+            "CYLINDRICITY_TOLERANCE",
+            "STRAIGHTNESS_TOLERANCE",
+            "PARALLELISM_TOLERANCE",
+            "PERPENDICULARITY_TOLERANCE",
+            "POSITION_TOLERANCE",
+        )
 
     /**
      * Keywords whose presence means the file references other files. `DOCUMENT_FILE` and
@@ -264,7 +271,7 @@ object StepInputValidation {
                         keyword.startsWith("GEOMETRIC_TOLERANCE") ||
                             // DIMENSIONAL_EXPONENTS belongs to unit definitions (ADR-0038), not to PMI
                             (keyword.startsWith("DIMENSIONAL_") && keyword != "DIMENSIONAL_EXPONENTS") ||
-                            keyword in FORM_TOLERANCE_KEYWORDS ||
+                            keyword in TOLERANCE_KEYWORDS ||
                             keyword.startsWith("DATUM") -> pmi++
                     }
                 }
