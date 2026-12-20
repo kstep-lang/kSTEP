@@ -931,8 +931,8 @@ pmi(plate) {
   given `nominal` that disagrees with the geometry is `KSTEP-S-019`. So is a face whose STEP entity could not be verified
   against the geometry; in that case nothing is written.
 * The values are millimetres. A file without `pmi(...)` is byte-identical to one written before PMI existed.
-* Not covered yet: form and position tolerances, datum
-  references, reading PMI of foreign files, MCP access (waves 6d to 6h, see ADR-0164). The entity layout is not confirmed
+* Not covered yet: position and orientation tolerances, datum
+  references, reading PMI of foreign files, MCP access (waves 6e to 6h, see ADR-0164). The entity layout is not confirmed
   against the standard in every detail and the file was not checked with foreign CAD or a schema validator.
 
 === Sizes: diameter, radius, width (wave 6c)
@@ -990,6 +990,30 @@ pmi(plate) {
 
 `FaceIndices` and `SelectFaces` are accepted too. `FaceIndices` are not persistent: a parameter change shifts them. Every
 sequence-based call rebuilds the whole sequence, which is why the number per part is capped.
+
+=== Form tolerances (wave 6d)
+
+[source,kotlin]
+----
+// export-pmi-forms.kstep.kts (excerpt)
+shape(plate, OcctKernel.cut(OcctKernel.makeBox(40.0, 30.0, 10.0), OcctKernel.makeCylinder(4.0, 20.0, 20.0, 15.0, -5.0)))
+pmi(plate) {
+    flatness(Faces.atMin(Direction3.Z), zone = 0.05)
+    cylindricity(Faces.ofType(FaceKind.CYLINDER), zone = 0.02)
+    straightness(Faces.ofType(FaceKind.CYLINDER), zone = 0.01)
+}
+----
+
+* `zone` is the width of the tolerance zone in millimetres. You give it; it is not computed from the geometry. It must be
+  finite, positive and at most 1e6 mm. No datum is involved.
+* `flatness` needs a planar face, `cylindricity` and `straightness` need a cylindrical face. Straightness means the
+  surface lines of the cylinder and is not offered for planes, edges or axes. The wrong kind of face is `KSTEP-S-019`.
+* Each call also takes a persistent face name with `of = features`, for example
+  `flatness(GeneratedFaces(...), of = features, zone = 0.03)`.
+* The same kind twice on one face is `KSTEP-S-019`. Different kinds on one face, and a form tolerance next to a datum
+  or a size, are allowed; the values are not compared with each other.
+* The file was not checked with foreign CAD or a schema validator, and parts of the entity layout are from memory
+  (ADR-0164, TBC-12 to TBC-17).
 
 == Section view (Desktop)
 

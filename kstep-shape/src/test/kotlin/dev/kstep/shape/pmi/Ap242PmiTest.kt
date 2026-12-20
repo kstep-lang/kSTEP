@@ -465,4 +465,114 @@ class Ap242PmiTest :
             shouldThrow<PmiException> { CylinderProbe(up, up, 0.0) }
             shouldThrow<PmiException> { CylinderProbe(up, up, Double.NaN) }
         }
+
+        // forms: face index 0 and 1 are the planes, 2 is a cylinder (face #35)
+        val formGeometry = geometry + cylindricalFace(30, 5.0)
+        val formContext = PmiContext(50, 51, 1, 2, mapOf(0 to 15, 1 to 25, 2 to 35))
+
+        fun form(
+            kind: PmiFormKind = PmiFormKind.FLATNESS,
+            face: Int = 0,
+            zone: Double = 0.05,
+            probe: FaceProbe = if (kind == PmiFormKind.FLATNESS) PROBE_Z0 else PROBE_CYL,
+        ) = PmiFormTolerance(kind, face, zone, probe)
+        val allForms =
+            listOf(
+                form(),
+                form(PmiFormKind.CYLINDRICITY, 2, 0.02),
+                form(PmiFormKind.STRAIGHTNESS, 2, 0.01),
+            )
+
+        fun buildForms(forms: List<PmiFormTolerance>) =
+            Ap242Pmi.build(emptyList(), emptyList(), emptyList(), forms, formContext, 100)
+
+        "the three form tolerances are written with consecutive ids and read back exactly" {
+            val built = buildForms(allForms)
+            built.map { it.id } shouldContainExactly (100 until 100 + built.size).toList()
+            val text = Part21Document(Part21Header("x", "x", listOf("x")), formGeometry + built).render()
+            text shouldContain "FLATNESS_TOLERANCE('','',#"
+            text shouldContain "CYLINDRICITY_TOLERANCE('','',#"
+            text shouldContain "STRAIGHTNESS_TOLERANCE('','',#"
+            Ap242Pmi.read(text) shouldContainExactly
+                listOf(
+                    PmiRead.FormTolerance(PmiFormKind.FLATNESS, 15, 0.05),
+                    PmiRead.FormTolerance(PmiFormKind.CYLINDRICITY, 35, 0.02),
+                    PmiRead.FormTolerance(PmiFormKind.STRAIGHTNESS, 35, 0.01),
+                )
+        }
+
+        "a form tolerance that does not have the exact shape is skipped without an exception" {
+            val built = buildForms(listOf(form()))
+
+            fun edited(change: (List<Part21Value>) -> List<Part21Value>) =
+                built.map {
+                    if (it is Part21SimpleInstance && it.entityName == "FLATNESS_TOLERANCE") {
+                        it.copy(args = change(it.args))
+                    } else {
+                        it
+                    }
+                }
+
+            fun magnitude(value: Double) =
+                built.map {
+                    if (it is Part21SimpleInstance && it.entityName == "LENGTH_MEASURE_WITH_UNIT") {
+                        it.copy(
+                            args =
+                                listOf(Part21Value.Typed("LENGTH_MEASURE", listOf(num(value))), it.args[1]),
+                        )
+                    } else {
+                        it
+                    }
+                }
+            for (
+            broken in
+            listOf(
+                edited { it.dropLast(1) },
+                edited { it + Part21Value.Unset },
+                edited { listOf(it[0], it[1], it[2], ref(15)) },
+                edited { listOf(it[0], it[1], Part21Value.Unset, it[3]) },
+                edited { listOf(it[0], it[1], ref(999), it[3]) },
+                magnitude(0.0),
+                magnitude(-0.1),
+            )
+            ) {
+                Ap242Pmi.readInstances(formGeometry + broken) shouldHaveSize 0
+            }
+            Ap242Pmi.readInstances(formGeometry + built) shouldHaveSize 1
+        }
+
+        "form tolerances are validated" {
+            fun check(forms: List<PmiFormTolerance>) = PmiValidation.check(emptyList(), emptyList(), emptyList(), forms)
+            check(allForms)
+            for (
+            bad in
+            listOf(
+                form(zone = Double.NaN),
+                form(zone = Double.POSITIVE_INFINITY),
+                form(zone = 0.0),
+                form(zone = -1.0),
+                form(zone = 2e6),
+                form(face = -1),
+                form(PmiFormKind.FLATNESS, probe = PROBE_CYL),
+                form(PmiFormKind.CYLINDRICITY, probe = PROBE_Z0),
+                form(PmiFormKind.STRAIGHTNESS, probe = PROBE_Z0),
+            )
+            ) {
+                shouldThrow<PmiException> { check(listOf(bad)) }
+            }
+            shouldThrow<PmiException> { check(listOf(form(), form(zone = 0.2))) }
+            val many = (0..PartPmi.MAX_ITEMS_PER_PART).map { form(face = it) }
+            check(many.take(PartPmi.MAX_ITEMS_PER_PART))
+            shouldThrow<PmiException> { check(many) }
+            shouldThrow<PmiException> {
+                PmiValidation.check(datums, emptyList(), emptyList(), many.take(PartPmi.MAX_ITEMS_PER_PART))
+            }
+        }
+
+        "without form tolerances the built instances are unchanged" {
+            val before = Ap242Pmi.build(datums, distances, context, 100)
+            Ap242Pmi.build(datums, distances, emptyList(), emptyList(), context, 100) shouldBe before
+            val withForm = Ap242Pmi.build(datums, distances, emptyList(), listOf(form()), context, 100)
+            withForm.take(before.size) shouldBe before
+        }
     })

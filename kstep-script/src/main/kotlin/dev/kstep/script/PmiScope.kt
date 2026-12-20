@@ -19,6 +19,8 @@ import dev.kstep.shape.pmi.PlaneProbe
 import dev.kstep.shape.pmi.PmiDatum
 import dev.kstep.shape.pmi.PmiErrorKind
 import dev.kstep.shape.pmi.PmiException
+import dev.kstep.shape.pmi.PmiFormKind
+import dev.kstep.shape.pmi.PmiFormTolerance
 import dev.kstep.shape.pmi.PmiLinearDistance
 import dev.kstep.shape.pmi.PmiSize
 import dev.kstep.shape.pmi.PmiSizeKind
@@ -26,9 +28,10 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
- * The receiver of `pmi(part) { ... }` (ADR-0164, waves 6a to 6c). Every face is resolved right away against the shape of the part
+ * The receiver of `pmi(part) { ... }` (ADR-0164, waves 6a to 6d). Every face is resolved right away against the shape of the part
  * with a selector that must match exactly one face (`KSTEP-S-011` otherwise); a face that is not planar, or two faces that are
- * not parallel, a diameter or radius on a face that is not a cylinder, or a width between faces that are not opposite, are
+ * not parallel, a diameter or radius on a face that is not a cylinder, a width between faces that are not opposite, or a
+ * form tolerance on the wrong kind of face (flatness needs a plane, cylindricity and straightness need a cylinder), are
  * refused with `KSTEP-S-019` instead of being written wrongly.
  */
 class PmiScope internal constructor(
@@ -37,6 +40,7 @@ class PmiScope internal constructor(
     internal val datums = mutableListOf<PmiDatum>()
     internal val distances = mutableListOf<PmiLinearDistance>()
     internal val sizes = mutableListOf<PmiSize>()
+    internal val forms = mutableListOf<PmiFormTolerance>()
     private var namedResolutions = 0
 
     /** A datum [label] (1 to 3 capital letters, without I, O and Q) on the planar face [face] selects. */
@@ -219,6 +223,87 @@ class PmiScope internal constructor(
         addWidth(f.first, f.second, t.first, t.second, plus, minus, nominal)
     }
 
+    /**
+     * The flatness of the planar face [face] selects: a tolerance zone [zone] millimetres wide, given by the author (wave
+     * 6d, ADR-0164).
+     */
+    fun flatness(
+        face: FaceSelector,
+        zone: Double,
+        tolerance: SelectionTolerance = SelectionTolerance(),
+    ) {
+        val (index, info) = resolve(face, tolerance)
+        forms += PmiFormTolerance(PmiFormKind.FLATNESS, index, zone, probe(index, info))
+    }
+
+    /** [flatness] of a planar face named in the END shape of the feature sequence [of] (wave 6d). */
+    fun flatness(
+        face: FaceReference,
+        of: FeatureSequence,
+        zone: Double,
+    ) {
+        val (index, info) = resolveNamed(of, listOf(face)).single()
+        forms += PmiFormTolerance(PmiFormKind.FLATNESS, index, zone, probe(index, info))
+    }
+
+    /** The cylindricity of the cylindrical face [face] selects, with a tolerance zone [zone] mm wide (wave 6d). */
+    fun cylindricity(
+        face: FaceSelector,
+        zone: Double,
+        tolerance: SelectionTolerance = SelectionTolerance(),
+    ) {
+        val (index, info) = resolve(face, tolerance, ::cylindrical)
+        addCylinderForm(PmiFormKind.CYLINDRICITY, index, info, zone)
+    }
+
+    /** [cylindricity] of a cylindrical face named in the END shape of the feature sequence [of] (wave 6d). */
+    fun cylindricity(
+        face: FaceReference,
+        of: FeatureSequence,
+        zone: Double,
+    ) {
+        val (index, info) = resolveNamed(of, listOf(face), ::cylindrical).single()
+        addCylinderForm(PmiFormKind.CYLINDRICITY, index, info, zone)
+    }
+
+    /**
+     * The straightness of the surface lines of the cylindrical face [face] selects, with a tolerance zone [zone] mm wide
+     * (wave 6d). Planes are refused, because the direction of the lines would be ambiguous.
+     */
+    fun straightness(
+        face: FaceSelector,
+        zone: Double,
+        tolerance: SelectionTolerance = SelectionTolerance(),
+    ) {
+        val (index, info) = resolve(face, tolerance, ::straightLined)
+        addCylinderForm(PmiFormKind.STRAIGHTNESS, index, info, zone)
+    }
+
+    /** [straightness] of a cylindrical face named in the END shape of the feature sequence [of] (wave 6d). */
+    fun straightness(
+        face: FaceReference,
+        of: FeatureSequence,
+        zone: Double,
+    ) {
+        val (index, info) = resolveNamed(of, listOf(face), ::straightLined).single()
+        addCylinderForm(PmiFormKind.STRAIGHTNESS, index, info, zone)
+    }
+
+    private fun addCylinderForm(
+        kind: PmiFormKind,
+        index: Int,
+        info: FaceInfo,
+        zone: Double,
+    ) {
+        forms += PmiFormTolerance(kind, index, zone, cylinderProbe(info))
+    }
+
+    private fun cylinderProbe(info: FaceInfo): CylinderProbe {
+        val a = info.axis!!
+        val p = info.axisPoint!!
+        return CylinderProbe(doubleArrayOf(p.x, p.y, p.z), doubleArrayOf(a.x, a.y, a.z), info.radius!!)
+    }
+
     private fun addRound(
         kind: PmiSizeKind,
         index: Int,
@@ -231,17 +316,7 @@ class PmiScope internal constructor(
         val computed = if (kind == PmiSizeKind.DIAMETER) 2.0 * r else r
         val label = kind.name.lowercase()
         checkNominal(label, nominal, computed)
-        val a = info.axis!!
-        val p = info.axisPoint!!
-        sizes +=
-            PmiSize(
-                kind,
-                listOf(index),
-                computed,
-                plus,
-                minus,
-                listOf(CylinderProbe(doubleArrayOf(p.x, p.y, p.z), doubleArrayOf(a.x, a.y, a.z), r)),
-            )
+        sizes += PmiSize(kind, listOf(index), computed, plus, minus, listOf(cylinderProbe(info)))
     }
 
     private fun addWidth(
@@ -301,7 +376,16 @@ class PmiScope internal constructor(
         }
     }
 
-    private fun cylindrical(index: Int): Pair<Int, FaceInfo> {
+    private fun cylindrical(index: Int): Pair<Int, FaceInfo> =
+        requireCylinder(index, "a diameter, radius or cylindricity needs a cylinder face")
+
+    private fun straightLined(index: Int): Pair<Int, FaceInfo> =
+        requireCylinder(index, "straightness is covered only on cylinder faces")
+
+    private fun requireCylinder(
+        index: Int,
+        need: String,
+    ): Pair<Int, FaceInfo> {
         val info = shape.faces[index]
         val r = info.radius
         if (info.kind != FaceKind.CYLINDER ||
@@ -313,7 +397,7 @@ class PmiScope internal constructor(
         ) {
             throw PmiException(
                 PmiErrorKind.UNSUPPORTED_FACE,
-                "face $index is not cylindrical (${info.kind}); a diameter or radius needs a cylinder face (wave 6c, ADR-0164)",
+                "face $index is not cylindrical (${info.kind}); $need (ADR-0164)",
             )
         }
         return index to info
@@ -381,7 +465,7 @@ class PmiScope internal constructor(
         if (info.kind != FaceKind.PLANE || info.normal == null) {
             throw PmiException(
                 PmiErrorKind.UNSUPPORTED_FACE,
-                "face $index is not planar (${info.kind}); only planar faces are covered in wave 6a (ADR-0164)",
+                "face $index is not planar (${info.kind}); a datum, distance, width or flatness needs a planar face (ADR-0164)",
             )
         }
         return index to info

@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, waves 6a, 6b and 6c implemented (unreleased). Related: ADR-0009 (Part 21 merge), ADR-0027, ADR-0039 (face styles by face
+Accepted, waves 6a, 6b, 6c and 6d implemented (unreleased). Related: ADR-0009 (Part 21 merge), ADR-0027, ADR-0039 (face styles by face
 index), ADR-0134 (generated faces), ADR-0156 (saved views, the model for extra entities), ADR-0159 (merged faces are
 refused), ADR-0160.
 
@@ -90,7 +90,8 @@ To be confirmed against S1 to S3 (not done: no copy in the repository, and downl
   change shifts the indices.
 . *D5: the nominal value is computed.* It is the distance of the two parallel planes (a distance), 2r (a diameter), r (a radius) or
   the distance of two opposite parallel planes (a width, wave 6c). A given `nominal` is only compared (1e-6 mm); a
-  mismatch is `KSTEP-S-019`. PMI cannot contradict the geometry.
+  mismatch is `KSTEP-S-019`. PMI cannot contradict the geometry. The zone of a form tolerance (wave 6d) is different: it
+  is an input of the author and is not computed; it must be finite, positive and at most 1e6 mm.
 . *D6: millimetres only* (as ADR-0156); another unit is refused.
 . *D7: PMI belongs to the part definition*, written once per product definition, not per instance. It is bound to the
   exact shape object of the part; a later `shape(...)` for the same part makes an earlier `pmi(...)` stale and is refused.
@@ -98,7 +99,9 @@ To be confirmed against S1 to S3 (not done: no copy in the repository, and downl
   (labels, face ids, nominal and limits bit for bit). Any difference aborts the export.
 . *D9: limits.* At most 256 items per part, 4096 per export, 1024 faces per write, nominal and tolerances at most 1e6 mm.
   Datum labels are 1 to 3 capital letters A-Z without I, O, Q; the reader skips anything that is not exactly the shape
-  written here. Wave 6b adds: at most 64 sequence-based resolutions per part (every call rebuilds the whole sequence)
+  written here. Wave 6d adds: form tolerances count towards the per-part and per-export limits; the same kind twice on
+  one face is refused (cylindricity plus straightness on one face, flatness on a datum face or a form tolerance next to
+  a diameter are allowed; the values are not compared with each other). Wave 6b adds: at most 64 sequence-based resolutions per part (every call rebuilds the whole sequence)
   and at most 8 final face references per rebuild. Sizes (6c) count towards the per-part and per-export limits; a
   diameter and a radius on the same face, or the same width twice, are refused.
 
@@ -114,7 +117,9 @@ Each wave about two hours including reviews; the order is the dependency order.
 * *6c (done, unreleased):* sizes: `diameter` and `radius` of one cylinder face and `width` between two opposite
   parallel planar faces (`dimensional_size`, a width on a `composite_shape_aspect`), by selector or by persistent name.
   Needs no native change: the face query already returned a point on the cylinder axis. Depends on 6a (and 6b for names).
-* *6d:* form tolerances without a datum (flatness, cylindricity, straightness). Depends on 6a.
+* *6d (done, unreleased):* form tolerances without a datum: `flatness` on a planar face, `cylindricity` and
+  `straightness` on a cylindrical face, by selector or by persistent name. Needs no native change. Depends on 6a (and
+  6b for names).
 * *6e:* datum systems and position/orientation tolerances (parallelism, perpendicularity, position), no modifiers.
   Depends on 6a and 6d.
 * *6f:* import of PMI from foreign STEP files, shown in `kstep import --json`, face mapping back to indices, check with
@@ -146,6 +151,22 @@ pmi(plate) {                                                                    
 }
 ----
 
+Form tolerances (wave 6d):
+
+[source,kotlin]
+----
+pmi(plate) {
+    flatness(Faces.atMin(Direction3.Z), zone = 0.05)                     // planar faces only
+    cylindricity(Faces.ofType(FaceKind.CYLINDER), zone = 0.02)           // cylinder faces only
+    straightness(Faces.ofType(FaceKind.CYLINDER), zone = 0.01)           // cylinder faces only (surface lines)
+    flatness(GeneratedFaces(0, listOf(ProfileEdge(0)), GeneratedRole.START), of = features, zone = 0.03)
+}
+----
+
+The value parameter is named `zone` (the width of the tolerance zone in millimetres), because `tolerance:
+SelectionTolerance` is already part of the selector signatures. Straightness is refused on planes because the direction of
+the lines would be ambiguous; axes and edges are not PMI targets.
+
 A width needs two opposite faces (normals pointing away from each other, as the sides of a plate do); faces that look
 the same way are a `distance`. Datums on cylinders stay refused.
 
@@ -160,6 +181,25 @@ the same way are a `distance`. Datums on cylinders stay refused.
 * The virtual consumer index is `features.size + k`; messages name it "PMI target #k" instead of a nonexistent feature.
 * Refusals are stored, not thrown, inside `FeatureRebuilder.rebuild(sequence, finalFaces)` (`FinalFaceOutcome`), and
   thrown by the caller after the shape binding was checked.
+
+== Remaining after 6d
+
+Each form tolerance is written as `shape_aspect` plus `geometric_item_specific_usage`, a `length_measure_with_unit` and
+`flatness_tolerance` / `cylindricity_tolerance` / `straightness_tolerance('', '', magnitude, aspect)`. The attribute
+order (`name`, `description`, `magnitude`, `toleranced_shape_aspect`) is read from S5
+(`StepDimTol_GeometricTolerance::Init`). New open points, all from memory:
+
+* TBC-12: the magnitude is a plain `length_measure_with_unit`; the practice may require a complex instance with
+  `measure_representation_item`.
+* TBC-13: `name` and `description` of the tolerance are empty.
+* TBC-14: every tolerance has its own `shape_aspect` (`product_definitional` `.T.`) plus usage, not shared with a datum or
+  a dimension, and no further representation entities.
+* TBC-15: a straightness on the aspect of a cylinder means its surface lines; the file cannot be told apart from other
+  readings.
+* TBC-16: partial cylinders are accepted for cylindricity and straightness, without an arc check.
+* TBC-17: the three subtypes have no attributes of their own and are written as simple instances (the OCCT classes add
+  nothing; not checked against the standard).
+* The points below (6c) are unchanged. No schema validation (6g); not checked with foreign CAD.
 
 == Remaining after 6c
 
@@ -201,7 +241,7 @@ the same way are a `distance`. Datums on cylinders stay refused.
 
 [kuml, adr-0164-pmi-entities, svg]
 ----
-classDiagram(name = "PMI entities written for datums, a distance and sizes") {
+classDiagram(name = "PMI entities written for datums, a distance, sizes and form tolerances") {
     val feature = classOf(name = "datum_feature") {}
     val datum = classOf(name = "datum (identification A)") {}
     val rel = classOf(name = "shape_aspect_relationship") {}
@@ -216,6 +256,10 @@ classDiagram(name = "PMI entities written for datums, a distance and sizes") {
     val tv = classOf(name = "tolerance_value") {}
     val size = classOf(name = "dimensional_size 'diameter' | 'radius' | width") {}
     val composite = classOf(name = "composite_shape_aspect (width only)") {}
+    val flatness = classOf(name = "flatness_tolerance") {}
+    val cylindricity = classOf(name = "cylindricity_tolerance") {}
+    val straightness = classOf(name = "straightness_tolerance") {}
+    val magnitude = classOf(name = "length_measure_with_unit (tolerance zone)") {}
 
     association(rel, feature)
     association(rel, datum)
@@ -233,6 +277,12 @@ classDiagram(name = "PMI entities written for datums, a distance and sizes") {
     association(composite, aspect)
     association(dcr, size)
     association(pm, size)
+    association(flatness, aspect)
+    association(flatness, magnitude)
+    association(cylindricity, aspect)
+    association(cylindricity, magnitude)
+    association(straightness, aspect)
+    association(straightness, magnitude)
 }
 ----
 
@@ -240,7 +290,7 @@ The kSTEP documentation does not render the `[kuml]` macro at build time yet; th
 
 == Out of scope
 
-Presentation of PMI, datums and axes on cylinders, sizes of spheres, cones and tori, a width between faces that are not
+Presentation of PMI, datums and axes on cylinders, straightness on planes and axes, sizes of spheres, cones and tori, a width between faces that are not
 opposite parallel planes, sizes on edges, non-parallel planes, angular dimensions, tolerances with datum references,
 modifiers, units other than millimetre, import of PMI, MCP and desktop access.
 
@@ -259,10 +309,17 @@ modifiers, units other than millimetre, import of PMI, MCP and desktop access.
   and the refusals (plane for a diameter, wrong nominal, non-parallel or same-facing faces for a width, cylinder for a
   width, duplicate, ambiguous selector). `Ap242PmiTest`: entities, read back with sorted face ids, composite handling,
   the cylinder face check, validation. `EdgeInfoDecodeTest`: the cylinder axis point.
+* Wave 6d: `OcctPmiFormsTest` (real OCCT): flatness of a box face, cylindricity and straightness of a pin and a bore,
+  persistent names, the prefix property, the styled write path, an assembly, a second `pmi` block, and the refusals.
+  `Ap242PmiTest`: the three entities, read back, skipped malformed entities, validation, limits and unchanged output
+  without form tolerances. `CliExportOcctPmiIntegrationTest`: two fixtures. `StepInputValidationTest`: the import
+  prescan counts the three entities as PMI. CI was not run for this wave (not pushed). The local run used macOS arm64
+  with Homebrew OCCT 8.0.2, which the bridge does not compile against as it is (a removed alias header was supplied by a
+  temporary shim outside the repository); OCCT 7.9 was not exercised for this wave.
 * Not done: reading the PMI with OCCT's GD&T reader (`STEPCAFControl_Reader` with GD&T mode), checking with FreeCAD or any
   foreign CAD, and schema validation (see above).
 
 == Not covered
 
-Everything listed under "Out of scope" and the unconfirmed points TBC-1 to TBC-11 above. The files are not known to be
+Everything listed under "Out of scope" and the unconfirmed points TBC-1 to TBC-17 above. The files are not known to be
 accepted by third-party PMI tools.

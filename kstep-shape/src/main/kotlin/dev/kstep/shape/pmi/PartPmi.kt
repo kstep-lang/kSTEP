@@ -122,6 +122,27 @@ data class PmiSize(
     val probes: List<FaceProbe>,
 )
 
+/** A form tolerance without datum (ADR-0164 wave 6d). */
+enum class PmiFormKind(
+    internal val entityName: String,
+) {
+    FLATNESS("FLATNESS_TOLERANCE"),
+    CYLINDRICITY("CYLINDRICITY_TOLERANCE"),
+    STRAIGHTNESS("STRAIGHTNESS_TOLERANCE"),
+}
+
+/**
+ * A form tolerance on one face. [zoneMm], the width of the tolerance zone in millimetres, is given by the author (it is
+ * not computed from the geometry). [probe] is a [PlaneProbe] for flatness and a [CylinderProbe] for cylindricity and
+ * straightness.
+ */
+data class PmiFormTolerance(
+    val kind: PmiFormKind,
+    val face: Int,
+    val zoneMm: Double,
+    val probe: FaceProbe,
+)
+
 /** All PMI of one part (ADR-0164 D7); bound to the part's [shape] by identity. */
 class PartPmi(
     val productDefinition: ProductDefinition,
@@ -129,18 +150,19 @@ class PartPmi(
     val datums: List<PmiDatum>,
     val distances: List<PmiLinearDistance>,
     val sizes: List<PmiSize> = emptyList(),
+    val forms: List<PmiFormTolerance> = emptyList(),
 ) {
     init {
-        PmiValidation.check(datums, distances, sizes)
+        PmiValidation.check(datums, distances, sizes, forms)
     }
 
-    val isEmpty: Boolean get() = datums.isEmpty() && distances.isEmpty() && sizes.isEmpty()
+    val isEmpty: Boolean get() = datums.isEmpty() && distances.isEmpty() && sizes.isEmpty() && forms.isEmpty()
 
     /** Face indices this part's PMI points at, ascending and distinct. */
     fun faceIndices(): List<Int> =
         (
             datums.map { it.faceIndex } + distances.flatMap { listOf(it.fromFace, it.toFace) } +
-                sizes.flatMap { it.faces }
+                sizes.flatMap { it.faces } + forms.map { it.face }
         ).distinct().sorted()
 
     companion object {
@@ -160,8 +182,9 @@ internal object PmiValidation {
         datums: List<PmiDatum>,
         distances: List<PmiLinearDistance>,
         sizes: List<PmiSize> = emptyList(),
+        forms: List<PmiFormTolerance> = emptyList(),
     ) {
-        if (datums.size + distances.size + sizes.size > MAX_ITEMS_PER_PART) {
+        if (datums.size + distances.size + sizes.size + forms.size > MAX_ITEMS_PER_PART) {
             throw PmiException(PmiErrorKind.INVALID, "too many PMI items for one part (limit $MAX_ITEMS_PER_PART)")
         }
         val labels = HashSet<String>()
@@ -202,6 +225,32 @@ internal object PmiValidation {
             checkTolerance(d.plusMm, d.minusMm)
         }
         checkSizes(sizes)
+        checkForms(forms)
+    }
+
+    private fun checkForms(forms: List<PmiFormTolerance>) {
+        val seen = HashSet<Pair<PmiFormKind, Int>>()
+        for (f in forms) {
+            val label = f.kind.name.lowercase()
+            if (f.face < 0) throw PmiException(PmiErrorKind.TARGET, "a face index must not be negative")
+            val planar = f.kind == PmiFormKind.FLATNESS
+            val probeOk = if (planar) f.probe is PlaneProbe else f.probe is CylinderProbe
+            if (!probeOk) {
+                throw PmiException(
+                    PmiErrorKind.INVALID,
+                    "a $label tolerance needs " + (if (planar) "a plane probe" else "a cylinder probe"),
+                )
+            }
+            if (!f.zoneMm.isFinite() || f.zoneMm <= 0.0 || f.zoneMm > MAX_NOMINAL_MM) {
+                throw PmiException(
+                    PmiErrorKind.INVALID,
+                    "a tolerance zone must be finite, positive and at most $MAX_NOMINAL_MM mm",
+                )
+            }
+            if (!seen.add(f.kind to f.face)) {
+                throw PmiException(PmiErrorKind.INVALID, "the $label of face ${f.face} is defined twice")
+            }
+        }
     }
 
     private fun checkTolerance(

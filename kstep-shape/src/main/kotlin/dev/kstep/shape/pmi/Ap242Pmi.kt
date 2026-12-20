@@ -39,6 +39,13 @@ sealed interface PmiRead {
         val lower: Double,
         val upper: Double,
     ) : PmiRead
+
+    /** A form tolerance without datum (wave 6d); [zone] is the width of the tolerance zone. */
+    data class FormTolerance(
+        val kind: PmiFormKind,
+        val faceId: Int,
+        val zone: Double,
+    ) : PmiRead
 }
 
 /** Entity numbers the writer needs from the part it annotates. */
@@ -52,8 +59,9 @@ internal class PmiContext(
 )
 
 /**
- * Writes and reads semantic AP242 PMI (ADR-0164, wave 6a): datums on planar faces and a linear distance between two
- * parallel planar faces with a plus/minus tolerance. The entity layout follows the CAx-IF PMI recommended practice as
+ * Writes and reads semantic AP242 PMI (ADR-0164, waves 6a to 6d): datums on planar faces, the linear distance between
+ * two parallel planar faces and diameter, radius and width with a plus/minus tolerance, and the form tolerances
+ * flatness, cylindricity and straightness. The entity layout follows the CAx-IF PMI recommended practice as
  * far as it is documented in ADR-0164; the points marked "to be confirmed" there are not checked against the standard.
  */
 object Ap242Pmi {
@@ -74,7 +82,7 @@ object Ap242Pmi {
         pmi: PartPmi,
         ctx: PmiContext,
         startId: Int,
-    ): List<Part21EntityInstance> = build(pmi.datums, pmi.distances, pmi.sizes, ctx, startId)
+    ): List<Part21EntityInstance> = build(pmi.datums, pmi.distances, pmi.sizes, pmi.forms, ctx, startId)
 
     /** [build] from the plain items, so it can be exercised without a shape. */
     internal fun build(
@@ -91,8 +99,18 @@ object Ap242Pmi {
         sizes: List<PmiSize>,
         ctx: PmiContext,
         startId: Int,
+    ): List<Part21EntityInstance> = build(datums, distances, sizes, emptyList(), ctx, startId)
+
+    /** [build] with sizes and form tolerances (ADR-0164 wave 6d). */
+    internal fun build(
+        datums: List<PmiDatum>,
+        distances: List<PmiLinearDistance>,
+        sizes: List<PmiSize>,
+        forms: List<PmiFormTolerance>,
+        ctx: PmiContext,
+        startId: Int,
     ): List<Part21EntityInstance> {
-        PmiValidation.check(datums, distances, sizes)
+        PmiValidation.check(datums, distances, sizes, forms)
         val out = Block(startId)
         val rep = ref(ctx.shapeRepresentationId)
         val pds = ref(ctx.pdsId)
@@ -170,6 +188,12 @@ object Ap242Pmi {
             val dimension = out.add("DIMENSIONAL_SIZE", ref(appliesTo), str(size.kind.stepName))
             dimensionValues(dimension, size.nominalMm, size.plusMm, size.minusMm)
         }
+        // Behind the sizes, so a file without form tolerances is unchanged.
+        for (f in forms) {
+            val aspect = aspectOn(f.face)
+            val magnitude = out.add("LENGTH_MEASURE_WITH_UNIT", length(f.zoneMm), ref(ctx.lengthUnitId))
+            out.add(f.kind.entityName, str(""), str(""), ref(magnitude), ref(aspect))
+        }
         return out.instances
     }
 
@@ -187,7 +211,7 @@ object Ap242Pmi {
     }
 
     /**
-     * Reads the datums and linear distances that [instances] describe. Items that do not have the exact shape this
+     * Reads the datums, linear distances, sizes and form tolerances that [instances] describe. Items that do not have the exact shape this
      * wave writes are skipped (never guessed). Iterative, no recursion; bounded by [MAX_READ_ITEMS].
      */
     internal fun readInstances(instances: List<Part21EntityInstance>): List<PmiRead> {
@@ -266,6 +290,16 @@ object Ap242Pmi {
             val nominal = nominalOf(byId, named, size.id) ?: continue
             val (lower, upper) = toleranceOf(byId, named, size.id) ?: continue
             result += PmiRead.Size(kind, faces.sorted(), nominal, lower, upper)
+        }
+
+        for (kind in PmiFormKind.entries) {
+            for (tolerance in named[kind.entityName].orEmpty()) {
+                if (result.size > MAX_READ_ITEMS) break
+                if (tolerance.args.size != 4) continue
+                val face = faceOfAspect[refId(tolerance.args[3]) ?: continue] ?: continue
+                val zone = measure(byId, refId(tolerance.args[2]))?.takeIf { it > 0.0 } ?: continue
+                result += PmiRead.FormTolerance(kind, face, zone)
+            }
         }
         return result
     }

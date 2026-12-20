@@ -111,6 +111,13 @@ class StepInputValidationTest :
             size.ignoredCategories shouldBe mapOf("pmi" to 1)
         }
 
+        "the form tolerance entities are counted as PMI" {
+            val data =
+                "#1=FLATNESS_TOLERANCE('','',#2,#3);\n#4=CYLINDRICITY_TOLERANCE('','',#2,#3);\n" +
+                    "#5=STRAIGHTNESS_TOLERANCE('','',#2,#3);\n"
+            StepInputValidation.prescan(step(data)).ignoredCategories shouldBe mapOf("pmi" to 3)
+        }
+
         "error messages name only the given path" {
             val e = shouldThrow<StepInputException> { StepInputValidation.readValidated("does/not/exist.step") }
             e.message shouldBe "file not found: does/not/exist.step"

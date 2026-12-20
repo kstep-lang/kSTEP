@@ -66,6 +66,9 @@ object StepInputValidation {
     private const val MAX_TEXT_CHARS = 256
     private const val DEADLINE_CHECK_INTERVAL = 64 * 1024
 
+    private val FORM_TOLERANCE_KEYWORDS =
+        setOf("FLATNESS_TOLERANCE", "CYLINDRICITY_TOLERANCE", "STRAIGHTNESS_TOLERANCE")
+
     /**
      * Keywords whose presence means the file references other files. `DOCUMENT_FILE` and
      * `APPLIED_DOCUMENT_REFERENCE` are the entities OCCT's `STEPConstruct_ExternRefs` loads extern
@@ -261,6 +264,7 @@ object StepInputValidation {
                         keyword.startsWith("GEOMETRIC_TOLERANCE") ||
                             // DIMENSIONAL_EXPONENTS belongs to unit definitions (ADR-0038), not to PMI
                             (keyword.startsWith("DIMENSIONAL_") && keyword != "DIMENSIONAL_EXPONENTS") ||
+                            keyword in FORM_TOLERANCE_KEYWORDS ||
                             keyword.startsWith("DATUM") -> pmi++
                     }
                 }
