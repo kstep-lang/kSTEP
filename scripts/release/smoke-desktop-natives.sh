@@ -32,14 +32,14 @@ trap cleanup EXIT
 if [ "$REPLACE" -eq 1 ]; then
   ditto "$APP" "$TMP/kSTEP.app"
   APP="$TMP/kSTEP.app"
-  lib="$APP/Contents/Frameworks/libTKernel.7.9.dylib"
-  [ -f "$lib" ] || fail "no libTKernel.7.9.dylib to replace"
+  lib="$(ls "$APP"/Contents/Frameworks/libTKernel.*.dylib 2>/dev/null | head -n 1)"
+  [ -f "$lib" ] || fail "no libTKernel.*.dylib to replace"
   cp "$lib" "$lib.new"
   mv "$lib.new" "$lib"
   # exactly the documented steps (docs/building.adoc, "Replacing a bundled library")
   xattr -cr "$APP"
   codesign --force --deep --sign - "$APP" 2>"$TMP/resign.err" || { cat "$TMP/resign.err" >&2; fail "re-signing failed"; }
-  echo "replacement test: libTKernel.7.9.dylib replaced, app re-signed ad hoc"
+  echo "replacement test: $(basename "$lib") replaced, app re-signed ad hoc"
 fi
 
 if [ "${CI:-}" = "true" ] && [ "${GITHUB_ACTIONS:-}" = "true" ]; then
@@ -85,7 +85,9 @@ while IFS= read -r p; do
   esac
 done < "$TMP/mapped"
 [ -z "$FOREIGN" ] || fail "libraries loaded from outside the app:$FOREIGN"
-for lib in libkstep_occt_bridge.dylib libkstep_planegcs_bridge.dylib libTKernel.7.9.dylib; do
+TKERNEL="$(basename "$(ls "$APP"/Contents/Frameworks/libTKernel.*.dylib 2>/dev/null | head -n 1)")"
+[ "$TKERNEL" != "." ] && [ -n "$TKERNEL" ] || fail "no libTKernel.*.dylib in the app"
+for lib in libkstep_occt_bridge.dylib libkstep_planegcs_bridge.dylib "$TKERNEL"; do
   grep -qxF "$APP/Contents/Frameworks/$lib" "$TMP/mapped" || fail "$lib is not mapped from the app (lsof)"
 done
 echo "mapped from the app: $(grep -c "^$APP/Contents/Frameworks/" "$TMP/mapped") libraries of Contents/Frameworks"
