@@ -13,4 +13,10 @@ object DrawingLimits {
 
     /** Maximum views per drawing. */
     const val MAX_DRAWING_VIEWS: Int = 4
+
+    /**
+     * Maximum placed instances (shapes) of one drawing (ADR-0167). Below the native 1024-handle bound; a caller may only
+     * lower it. The face cap limits realistic assemblies more strongly.
+     */
+    const val MAX_DRAWING_INSTANCES: Int = 512
 }

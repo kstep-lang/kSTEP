@@ -1,9 +1,13 @@
 package dev.kstep.preview.drawing
 
+import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctGeometryException
 import dev.kstep.geometry.OcctKernel
+import dev.kstep.geometry.OcctShape
 import dev.kstep.geometry.OcctUnavailableException
+import dev.kstep.geometry.Placement
+import dev.kstep.geometry.drawing.DrawingLimits
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectedView
 import dev.kstep.geometry.drawing.ProjectionMethod
@@ -14,6 +18,12 @@ import dev.kstep.script.KStepModel
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.RecordedEvaluation
+import dev.kstep.shape.AssemblyInstanceExpander
+import dev.kstep.shape.ShapeAssignment
+import dev.kstep.shape.ShapeExportException
+import dev.kstep.shape.importer.ImportedStepModel
+import dev.kstep.shape.toGeometryPlacement
+import java.util.IdentityHashMap
 
 /**
  * A request for the 2D drawing views of a script's shape (ADR-0166). [projection] and [views] override the script's
@@ -52,6 +62,8 @@ sealed interface DrawingOutcome {
         val projection: ProjectionMethod,
         val stats: List<DrawingViewStats>,
         val warnings: List<String>,
+        /** Number of placed instances drawn in the one hidden-line pass (ADR-0167). */
+        val instances: Int = 1,
     ) : DrawingOutcome
 
     data class ScriptFailed(
@@ -64,6 +76,13 @@ sealed interface DrawingOutcome {
     ) : DrawingOutcome
 }
 
+/** One drawn instance: [shape] (owned by the caller, never closed by the renderer) moved by [placement]. [label] is for messages only. */
+class DrawingInstance(
+    val shape: OcctShape,
+    val placement: Placement,
+    val label: String,
+)
+
 private const val OCCT_UNAVAILABLE_EXCEPTION_CLASS = "dev.kstep.geometry.OcctUnavailableException"
 
 /**
@@ -72,11 +91,7 @@ private const val OCCT_UNAVAILABLE_EXCEPTION_CLASS = "dev.kstep.geometry.OcctUna
  */
 object DrawingRenderer {
     fun render(request: DrawingRequest): DrawingOutcome {
-        request.views?.let { v ->
-            if (v.isEmpty() || v.toSet().size != v.size) {
-                return DrawingOutcome.Failed(DrawingErrorKind.INVALID_REQUEST, "views must be non-empty and distinct")
-            }
-        }
+        checkViews(request.views)?.let { return it }
         val evaluation = evalSource(request.source)
         return when (val outcome = evaluation.outcome) {
             is KStepScriptOutcome.Success -> renderModel(request, outcome.model)
@@ -109,62 +124,233 @@ object DrawingRenderer {
                 )
         }
 
+    private fun checkViews(views: List<DrawingView>?): DrawingOutcome.Failed? =
+        if (views != null && (views.isEmpty() || views.toSet().size != views.size)) {
+            DrawingOutcome.Failed(DrawingErrorKind.INVALID_REQUEST, "views must be non-empty and distinct")
+        } else {
+            null
+        }
+
+    private fun resolveViews(
+        projection: ProjectionMethod?,
+        views: List<DrawingView>?,
+        addIsometric: Boolean,
+        spec: dev.kstep.script.DrawingSpec?,
+    ): Pair<ProjectionMethod, List<DrawingView>> {
+        val method = projection ?: spec?.projection ?: ProjectionMethod.FIRST_ANGLE
+        val baseViews = views ?: spec?.views ?: dev.kstep.script.DrawingSpec.DEFAULT_VIEWS
+        val all =
+            if (addIsometric &&
+                DrawingView.ISOMETRIC !in baseViews
+            ) {
+                baseViews + DrawingView.ISOMETRIC
+            } else {
+                baseViews
+            }
+        return method to all
+    }
+
+    /**
+     * Draws a STEP file's placed geometry (ADR-0167): every occurrence of [model] with geometry, placed by its global
+     * placement, in one hidden-line pass. Does NOT close [model]; the caller owns it. An occurrence with a non-rigid
+     * placement (scaling, reflection) fails the drawing (fail closed); a part without geometry is skipped with a warning.
+     */
+    fun renderImported(
+        model: ImportedStepModel,
+        projection: ProjectionMethod?,
+        views: List<DrawingView>?,
+        addIsometric: Boolean,
+    ): DrawingOutcome {
+        checkViews(views)?.let { return it }
+        val (method, resolved) = resolveViews(projection, views, addIsometric, null)
+        val warnings = mutableListOf<String>()
+        val instances = mutableListOf<DrawingInstance>()
+        var withoutGeometry = 0
+        for (occurrence in model.occurrences) {
+            val part = model.parts.getOrNull(occurrence.partIndex)
+            val shape = part?.shape
+            if (shape == null) {
+                withoutGeometry++
+                continue
+            }
+            val label = clean(occurrence.path.joinToString("/")).take(MAX_LABEL_CHARS)
+            val placement =
+                occurrence.global.placement
+                    ?: return DrawingOutcome.Failed(
+                        DrawingErrorKind.FAILED,
+                        "occurrence '$label' has a non-rigid placement (scaling, reflection or numeric noise); " +
+                            "the drawing cannot place it",
+                    )
+            instances += DrawingInstance(shape, placement, label)
+        }
+        if (withoutGeometry > 0) {
+            warnings += "kstep drawing: $withoutGeometry occurrence(s) have no geometry and are not drawn."
+        }
+        if (instances.isEmpty()) {
+            return DrawingOutcome.Failed(DrawingErrorKind.NO_SHAPE, "the STEP file has no placed geometry")
+        }
+        return renderInstances(instances, method, resolved, warnings)
+    }
+
     private fun renderModel(
         request: DrawingRequest,
         model: KStepModel,
     ): DrawingOutcome {
         try {
             val spec = model.drawing
-            val method = request.projection ?: spec?.projection ?: ProjectionMethod.FIRST_ANGLE
-            val baseViews = request.views ?: spec?.views ?: dev.kstep.script.DrawingSpec.DEFAULT_VIEWS
-            val views =
-                if (request.addIsometric &&
-                    DrawingView.ISOMETRIC !in baseViews
-                ) {
-                    baseViews + DrawingView.ISOMETRIC
-                } else {
-                    baseViews
-                }
+            val (method, views) = resolveViews(request.projection, request.views, request.addIsometric, spec)
             val warnings = mutableListOf<String>()
-
-            val assignment =
-                when {
-                    model.shapes.isEmpty() ->
-                        return DrawingOutcome.Failed(
-                            DrawingErrorKind.NO_SHAPE,
-                            "the script registers no shape; a drawing needs a solid (sketches are drawn with svg(...) in export { })",
-                        )
-                    spec?.part != null -> model.shapes.firstOrNull { it.productDefinition === spec.part }
-                    else -> model.shapes.first()
-                }
-                    ?: return DrawingOutcome.Failed(
-                        DrawingErrorKind.NO_SHAPE,
-                        "the part named in drawing(of = ...) has no shape",
-                    )
-            if (spec?.part == null && model.shapes.size > 1) {
-                warnings +=
-                    "kstep drawing: the model has ${model.shapes.size} shapes; drawing shape 1 only (use drawing(of = ...))."
-            }
-            if (model.placements.isNotEmpty()) {
-                warnings +=
-                    "kstep drawing: assembly placements are not applied yet; the part is drawn at its own origin."
-            }
-            if (OcctKernel.availability() !is OcctAvailability.Available) {
+            if (model.shapes.isEmpty()) {
                 return DrawingOutcome.Failed(
-                    DrawingErrorKind.GEOMETRY_UNAVAILABLE,
-                    "the native geometry kernel is unavailable; a drawing needs OpenCascade",
+                    DrawingErrorKind.NO_SHAPE,
+                    "the script registers no shape; a drawing needs a solid (sketches are drawn with svg(...) in export { })",
                 )
             }
+            val instances: List<DrawingInstance>
+            if (spec?.part != null) {
+                val assignment =
+                    model.shapes.firstOrNull { it.productDefinition === spec.part }
+                        ?: return DrawingOutcome.Failed(
+                            DrawingErrorKind.NO_SHAPE,
+                            "the part named in drawing(of = ...) has no shape",
+                        )
+                instances = listOf(DrawingInstance(assignment.shape, Placement.IDENTITY, "part"))
+            } else {
+                val expansion =
+                    try {
+                        AssemblyInstanceExpander.expand(
+                            model.roots,
+                            model.shapes.map { it.productDefinition },
+                            // sketch products are not drawn (ADR-0144): their placements are not an error here
+                            model.placements.filter { p ->
+                                model.sketches.none { it.productDefinition === p.usage.relatedProductDefinition }
+                            },
+                        )
+                    } catch (e: ShapeExportException) {
+                        return DrawingOutcome.Failed(
+                            DrawingErrorKind.FAILED,
+                            "invalid assembly placement: ${clean(e.message)}",
+                        )
+                    }
+                if (expansion.instances.isEmpty()) {
+                    if (model.shapes.size > 1) {
+                        warnings +=
+                            "kstep drawing: the model has ${model.shapes.size} shapes; drawing shape 1 only (use drawing(of = ...))."
+                    }
+                    instances = listOf(DrawingInstance(model.shapes.first().shape, Placement.IDENTITY, "shape 1"))
+                } else {
+                    val shapeOf =
+                        IdentityHashMap<ProductDefinition, ShapeAssignment>()
+                    for (assignment in model.shapes) {
+                        if (shapeOf.put(assignment.productDefinition, assignment) != null) {
+                            return DrawingOutcome.Failed(
+                                DrawingErrorKind.FAILED,
+                                "more than one shape is bound to product definition " +
+                                    "'${assignment.productDefinition.id}'; combine several bodies with OcctKernel.compound(...) (ADR-0036)",
+                            )
+                        }
+                    }
+                    val drawn = IdentityHashMap<ProductDefinition, Boolean>()
+                    expansion.instances.forEach { drawn[it.productDefinition] = true }
+                    val notDrawn = model.shapes.size - drawn.size
+                    if (notDrawn > 0) {
+                        warnings +=
+                            "kstep drawing: $notDrawn shape(s) are not part of the assembly structure and are not drawn."
+                    }
+                    instances =
+                        expansion.instances.map { i ->
+                            DrawingInstance(
+                                shapeOf.getValue(i.productDefinition).shape,
+                                i.placement.toGeometryPlacement(),
+                                clean(i.path.joinToString("/")).ifEmpty { "root" }.take(MAX_LABEL_CHARS),
+                            )
+                        }
+                }
+            }
+            return renderInstances(instances, method, views, warnings)
+        } finally {
+            model.shapes.forEach { runCatching { it.shape.close() } }
+        }
+    }
 
-            val directions = views.map { it.direction(method) }
+    /**
+     * The shared core (ADR-0167): limits, placement copies, one hidden-line pass, layout, SVG. The shapes of
+     * [instances] belong to the caller and are never closed; the placed copies made here are always closed.
+     */
+    fun renderInstances(
+        instances: List<DrawingInstance>,
+        method: ProjectionMethod,
+        views: List<DrawingView>,
+        warnings: List<String>,
+    ): DrawingOutcome {
+        if (instances.size > DrawingLimits.MAX_DRAWING_INSTANCES) {
+            return DrawingOutcome.Failed(
+                DrawingErrorKind.LIMIT_EXCEEDED,
+                "the drawing has ${instances.size} instances; the limit is ${DrawingLimits.MAX_DRAWING_INSTANCES}",
+            )
+        }
+        if (OcctKernel.availability() !is OcctAvailability.Available) {
+            return DrawingOutcome.Failed(
+                DrawingErrorKind.GEOMETRY_UNAVAILABLE,
+                "the native geometry kernel is unavailable; a drawing needs OpenCascade",
+            )
+        }
+        val directions = views.map { it.direction(method) }
+        val copies = mutableListOf<OcctShape>()
+        try {
+            // Face pre-check over the whole assembly, before any copy: faces per distinct shape times its instances.
+            val facesOf = IdentityHashMap<OcctShape, Int>()
+            var totalFaces = 0L
+            for (inst in instances) {
+                val faces =
+                    try {
+                        facesOf.getOrPut(inst.shape) { inst.shape.topology.faces }
+                    } catch (e: IllegalStateException) {
+                        return DrawingOutcome.Failed(DrawingErrorKind.FAILED, "a shape is already closed")
+                    } catch (e: OcctUnavailableException) {
+                        return unavailable()
+                    }
+                totalFaces += faces
+                if (totalFaces > DrawingLimits.MAX_DRAWING_INPUT_FACES) {
+                    return DrawingOutcome.Failed(
+                        DrawingErrorKind.LIMIT_EXCEEDED,
+                        "the drawing has more than ${DrawingLimits.MAX_DRAWING_INPUT_FACES} faces over all instances",
+                    )
+                }
+            }
+            val identity = Placement.IDENTITY.rowMajor3x4()
+            val originalUsed = IdentityHashMap<OcctShape, Boolean>()
+            val placed = ArrayList<OcctShape>(instances.size)
+            for (inst in instances) {
+                if (inst.placement.rowMajor3x4().contentEquals(identity) &&
+                    originalUsed.put(inst.shape, true) == null
+                ) {
+                    placed += inst.shape
+                } else {
+                    val copy =
+                        try {
+                            OcctKernel.transformed(inst.shape, inst.placement)
+                        } catch (e: OcctUnavailableException) {
+                            return unavailable()
+                        } catch (e: IllegalArgumentException) {
+                            return DrawingOutcome.Failed(
+                                DrawingErrorKind.LIMIT_EXCEEDED,
+                                "placement out of range for '${inst.label}'",
+                            )
+                        } catch (e: OcctGeometryException) {
+                            return DrawingOutcome.Failed(DrawingErrorKind.FAILED, "placing '${inst.label}' failed")
+                        } catch (e: IllegalStateException) {
+                            return DrawingOutcome.Failed(DrawingErrorKind.FAILED, "a shape is already closed")
+                        }
+                    copies += copy
+                    placed += copy
+                }
+            }
             val projected: List<ProjectedView> =
                 try {
-                    assignment.shape.projectHiddenLines(directions)
+                    OcctKernel.projectHiddenLines(placed, directions)
                 } catch (e: OcctUnavailableException) {
-                    return DrawingOutcome.Failed(
-                        DrawingErrorKind.GEOMETRY_UNAVAILABLE,
-                        "the native geometry kernel is unavailable",
-                    )
+                    return unavailable()
                 } catch (e: IllegalArgumentException) {
                     return DrawingOutcome.Failed(DrawingErrorKind.LIMIT_EXCEEDED, clean(e.message))
                 } catch (e: OcctGeometryException) {
@@ -195,11 +381,16 @@ object DrawingRenderer {
                 byView.map { (v, p) ->
                     DrawingViewStats(v, p.direction.name.lowercase(), p.visibleCount, p.hiddenCount)
                 }
-            return DrawingOutcome.Rendered(svg.toByteArray(Charsets.UTF_8), method, stats, warnings)
+            return DrawingOutcome.Rendered(svg.toByteArray(Charsets.UTF_8), method, stats, warnings, instances.size)
         } finally {
-            model.shapes.forEach { runCatching { it.shape.close() } }
+            copies.forEach { runCatching { it.close() } }
         }
     }
+
+    private fun unavailable() =
+        DrawingOutcome.Failed(DrawingErrorKind.GEOMETRY_UNAVAILABLE, "the native geometry kernel is unavailable")
+
+    private const val MAX_LABEL_CHARS = 200
 
     private fun clean(message: String?): String = message.orEmpty().take(300).filter { it.code >= 0x20 }
 }

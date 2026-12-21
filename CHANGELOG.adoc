@@ -15,10 +15,21 @@ minor versions may contain breaking changes.
   views(...), isometric() }` and `drawing(of = part)` in `stepFile { }`; flags `--projection first|third`, `--views`,
   `--isometric`, `--output json`. New API: `OcctShape.projectHiddenLines`, `ProjectionMethod`, `DrawingView`,
   `ViewDirection`, `ProjectedView` (kstep-geometry), `DrawingLayout`, `DrawingSvgWriter` (kstep-render),
-  `DrawingRenderer` (kstep-preview). Limits: 2 000 faces, 400 000 points, 4 views, 16 MiB SVG; one part per drawing, no
+  `DrawingRenderer` (kstep-preview). Limits: 2 000 faces, 400 000 points, 4 views, 16 MiB SVG; one part per drawing (assemblies: see wave 7a-2), no
   tangent edges, no frame, text or dimensions. Not the sketch drawing of `export { svg(...) }`. Needs OCCT; native
-  change: the bridge now links `TKHLR`. Not in this wave: STEP input, assemblies, MCP, Desktop, PDF. Verified on macOS
+  change: the bridge now links `TKHLR`. Not in this wave: STEP input and assemblies (7a-2), MCP, Desktop, PDF. Verified on macOS
   arm64 with OCCT 8.0.2 only; OCCT 7.9 and Linux only after the CI run.
+* Drawing from STEP files and assemblies (ADR-0167, wave 7a-2): `kstep drawing <file.step|file.stp> --out <file.svg>` reads
+  the STEP file in the supervised import worker (60 s, 2 GiB heap, orphan bound, same path policy and hostile-input
+  limits as `kstep import`; never in the CLI process) and draws every placed occurrence with geometry. Assemblies of a
+  script (product structure with `place(...)`) and of a STEP file are drawn in one hidden-line pass, so instances hide
+  each other; the placement warning of 7a is gone. New limit: 512 instances per drawing (`DrawingLimits.MAX_DRAWING_INSTANCES`);
+  the face, point, view and size limits now apply to the whole assembly. A STEP occurrence with a non-rigid placement
+  fails the drawing. JSON report: new field `instances`; STEP inputs can also report the error kinds of `kstep import`
+  (`file_not_found`, `not_step`, `external_reference`, `limit_exceeded`, ...). New API: `OcctKernel.projectHiddenLines(shapes, views)`,
+  `DrawingRenderer.renderImported` / `renderInstances`. Not included: MCP, Desktop, PDF, title block, dimensions, section
+  views, PMI, DXF, `drawing(of = <sub-assembly>)`. Verified on macOS arm64 with OCCT 8.0.2 only; OCCT 7.9, Linux and
+  Windows only after the CI run.
 * PMI over MCP (ADR-0164, wave 6h): `kstep mcp --allow-scripts` offers the tool `read_pmi` and `run_script` takes the new
   argument `include_pmi`. `read_pmi` takes `path` (a `.step` or `.stp` file in the server's working folder, with the same
   boundary as `run_script`: no file outside it, no symbolic link on the way) and returns the semantic PMI of the AP242

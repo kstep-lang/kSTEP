@@ -655,6 +655,12 @@ class CliMainTest :
                     true,
                     true,
                 )
+            // A STEP input is recognised by its ending (ADR-0167), in any case; a script is never read as STEP.
+            listOf("a.step", "a.STP", "dir/part.Step").forEach {
+                (resolveCommand(arrayOf("drawing", it, "-o", "a.svg")) as CliCommand.Drawing).stepInput shouldBe true
+            }
+            (resolveCommand(arrayOf("drawing", "a.kstep.kts", "-o", "a.svg")) as CliCommand.Drawing).stepInput shouldBe
+                false
             (resolveCommand(arrayOf("drawing", "a.kts", "-o", "a.svg", "--projection", "1")) as CliCommand.Drawing)
                 .projection shouldBe dev.kstep.geometry.drawing.ProjectionMethod.FIRST_ANGLE
             val bad =

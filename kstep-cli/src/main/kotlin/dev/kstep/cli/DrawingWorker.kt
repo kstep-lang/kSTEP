@@ -1,0 +1,316 @@
+package dev.kstep.cli
+
+import dev.kstep.geometry.drawing.DrawingView
+import dev.kstep.geometry.drawing.ProjectionMethod
+import dev.kstep.preview.drawing.DrawingOutcome
+import dev.kstep.preview.drawing.DrawingRenderer
+import dev.kstep.render.RenderLimits
+import dev.kstep.shape.importer.StepImportErrorKind
+import dev.kstep.shape.importer.StepImportOptions
+import dev.kstep.shape.importer.StepImportResult
+import dev.kstep.shape.importer.StepImporter
+import dev.kstep.shape.importer.StepInputException
+import dev.kstep.shape.importer.StepInputValidation
+import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import java.time.Duration
+import java.util.Base64
+import kotlin.system.exitProcess
+
+/**
+ * Entry point of the drawing worker subprocess of `kstep drawing <file.step>` (ADR-0167). Not a user command: only
+ * `runStepDrawing` starts this class, as a separate JVM with its own main class, supervised exactly like the
+ * `kstep import` worker ([ImportWorkerSupervisor]: heap bound, wall-clock kill, orphan bound, private temp directory,
+ * headless). The STEP file can be hostile, so it is never read inside the CLI process; import and hidden-line removal
+ * share the one wall-clock timeout.
+ *
+ * The arguments are rebuilt by [drawingWorkerArgs] from an already validated command. The worker writes no user path:
+ * it prints exactly one JSON line (`command` is `drawing`) that carries the SVG as base64; the supervisor process
+ * decodes it ([decodeDrawingWorkerResult]) and writes the file atomically.
+ */
+object DrawingWorker {
+    const val MAIN_CLASS: String = "dev.kstep.cli.DrawingWorker"
+
+    /** Exit code of a worker started with arguments that are not valid (never happens via the CLI). */
+    const val USAGE_EXIT_CODE: Int = 2
+
+    /** What the worker may print: base64 of a 16 MiB SVG is about 22.4 MiB, plus the statistics. */
+    const val MAX_STDOUT_BYTES: Int = 24 * 1024 * 1024
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        // Same reason as in MainKt.main: kotlin-logging's start-up banner would go to stdout.
+        KotlinLoggingConfiguration.logStartupMessage = false
+        val parsed = parseDrawingWorkerArgs(args.toList())
+        if (parsed == null) {
+            errLine("kstep drawing worker: invalid arguments")
+            exitProcess(USAGE_EXIT_CODE)
+        }
+        startOrphanBound()
+        val code = runDrawingWorker(parsed)
+        if (code != 0) exitProcess(code)
+    }
+
+    private fun runDrawingWorker(args: DrawingWorkerArgs): Int {
+        val bytes =
+            try {
+                StepInputValidation.readValidated(args.path)
+            } catch (e: StepInputException) {
+                return importFailure(e.kind, e.message.orEmpty())
+            }
+        val options = StepImportOptions(timeout = Duration.ofMillis(ImportWatchdog.resolveTimeoutMillis()))
+        val model =
+            when (val result = StepImporter.read(bytes, options)) {
+                is StepImportResult.Failure -> return importFailure(result.kind, result.message)
+                is StepImportResult.Success -> result.model
+            }
+        try {
+            when (val outcome = DrawingRenderer.renderImported(model, args.projection, args.views, args.isometric)) {
+                is DrawingOutcome.Rendered -> {
+                    outLine(
+                        buildJsonObject {
+                            put("status", "success")
+                            put("command", "drawing")
+                            put("projection", outcome.projection.id)
+                            put("isoMethod", outcome.projection.isoMethodNumber)
+                            put("instances", outcome.instances)
+                            putJsonArray("views") {
+                                outcome.stats.forEach { s ->
+                                    add(
+                                        buildJsonObject {
+                                            put("view", s.view.id)
+                                            put("direction", s.directionId)
+                                            put("visible", s.visible)
+                                            put("hidden", s.hidden)
+                                        },
+                                    )
+                                }
+                            }
+                            put("warnings", buildJsonArray { outcome.warnings.forEach { add(JsonPrimitive(it)) } })
+                            put("svgBase64", Base64.getEncoder().encodeToString(outcome.svg))
+                        }.toString(),
+                    )
+                    return 0
+                }
+                is DrawingOutcome.Failed -> return drawingFailure(outcome.kind.id, outcome.message)
+                is DrawingOutcome.ScriptFailed -> return drawingFailure(
+                    "drawing_failed",
+                    "the drawing could not be derived",
+                )
+            }
+        } finally {
+            model.close()
+        }
+    }
+
+    private fun importFailure(
+        kind: StepImportErrorKind,
+        message: String,
+    ): Int {
+        outLine(importErrorReport(true, kind, message, command = "drawing"))
+        return 1
+    }
+
+    private fun drawingFailure(
+        kind: String,
+        message: String,
+    ): Int {
+        outLine(
+            buildJsonObject {
+                put("status", "error")
+                put("command", "drawing")
+                put("errorKind", kind)
+                put("message", message)
+            }.toString(),
+        )
+        return 1
+    }
+}
+
+/** The validated arguments of the worker. */
+internal data class DrawingWorkerArgs(
+    val path: String,
+    val projection: ProjectionMethod?,
+    val views: List<DrawingView>?,
+    val isometric: Boolean,
+)
+
+/**
+ * Strict parser of the worker command line: exactly one path (no leading `-`, no control character), then optionally
+ * `--projection first|third`, `--views a,b` and `--isometric`, each at most once. Anything else is `null`.
+ */
+internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
+    val path = args.firstOrNull() ?: return null
+    if (path.isEmpty() || path.startsWith("-") || path.any { it.isISOControl() }) return null
+    var projection: ProjectionMethod? = null
+    var views: List<DrawingView>? = null
+    var isometric = false
+    var i = 1
+    while (i < args.size) {
+        when (args[i]) {
+            "--projection" -> {
+                if (projection != null) return null
+                projection =
+                    when (args.getOrNull(i + 1)) {
+                        "first" -> ProjectionMethod.FIRST_ANGLE
+                        "third" -> ProjectionMethod.THIRD_ANGLE
+                        else -> return null
+                    }
+                i += 2
+            }
+            "--views" -> {
+                if (views != null) return null
+                val value = args.getOrNull(i + 1) ?: return null
+                val parsed = value.split(',').map { DrawingView.parse(it) ?: return null }
+                if (parsed.isEmpty() ||
+                    parsed.toSet().size != parsed.size ||
+                    parsed.size > MAX_WORKER_VIEWS
+                ) {
+                    return null
+                }
+                views = parsed
+                i += 2
+            }
+            "--isometric" -> {
+                if (isometric) return null
+                isometric = true
+                i += 1
+            }
+            else -> return null
+        }
+    }
+    return DrawingWorkerArgs(path, projection, views, isometric)
+}
+
+private const val MAX_WORKER_VIEWS = 4
+
+/** The worker's arguments, rebuilt from the already validated command (never the raw command line). */
+internal fun drawingWorkerArgs(command: CliCommand.Drawing): List<String> =
+    buildList {
+        add(command.inputPath)
+        command.projection?.let {
+            add("--projection")
+            add(if (it == ProjectionMethod.THIRD_ANGLE) "third" else "first")
+        }
+        command.views?.let {
+            add("--views")
+            add(it.joinToString(",") { v -> v.id })
+        }
+        if (command.addIsometric) add("--isometric")
+    }
+
+/** Line counts of one drawn view, as the worker reports them. */
+internal data class ViewStatLine(
+    val view: String,
+    val direction: String,
+    val visible: Int,
+    val hidden: Int,
+)
+
+internal sealed interface DrawingWorkerResult {
+    class Success(
+        val svg: ByteArray,
+        val projection: ProjectionMethod,
+        val stats: List<ViewStatLine>,
+        val instances: Int,
+        val warnings: List<String>,
+    ) : DrawingWorkerResult
+
+    data class Error(
+        val kind: String,
+        val message: String,
+    ) : DrawingWorkerResult
+}
+
+private const val MAX_RESULT_TEXT_CHARS = 300
+private const val MAX_RESULT_WARNINGS = 100
+private const val MAX_RESULT_VIEWS = 8
+
+private val INVALID_RESULT = DrawingWorkerResult.Error("read_failed", "the drawing worker returned an invalid result")
+private val KIND_SHAPE = Regex("[a-z][a-z_]{0,39}")
+
+private fun safeText(raw: String): String =
+    raw
+        .filter { it.code >= 0x20 && it.code != 0x7f }
+        .take(MAX_RESULT_TEXT_CHARS)
+
+/**
+ * Decodes the worker's one JSON line. Everything is checked: the worker is a separate process that read a hostile file,
+ * so a malformed or oversized answer is `read_failed`, never an exception, and every text is stripped of control
+ * characters and shortened. The SVG must be plain ASCII starting with `<?xml` or `<svg` (the writer emits only numbers
+ * and fixed ids) and at most [RenderLimits.DRAWING_MAX_SVG_BYTES] bytes.
+ */
+internal fun decodeDrawingWorkerResult(stdout: ByteArray): DrawingWorkerResult {
+    val json =
+        try {
+            Json.parseToJsonElement(String(stdout, ImportWorkerLaunch.stdoutCharset())) as? JsonObject
+        } catch (_: Exception) {
+            null
+        } ?: return INVALID_RESULT
+
+    fun str(
+        o: JsonObject,
+        key: String,
+    ): String? = (o[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+    fun int(
+        o: JsonObject,
+        key: String,
+    ): Int? = (o[key] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+    if (str(json, "command") != "drawing") return INVALID_RESULT
+    when (str(json, "status")) {
+        "error" -> {
+            val kind = str(json, "errorKind") ?: return INVALID_RESULT
+            val message = str(json, "message") ?: return INVALID_RESULT
+            return DrawingWorkerResult.Error(
+                if (KIND_SHAPE.matches(kind)) kind else "read_failed",
+                safeText(message),
+            )
+        }
+        "success" -> Unit
+        else -> return INVALID_RESULT
+    }
+    val projectionId = str(json, "projection") ?: return INVALID_RESULT
+    val projection = ProjectionMethod.entries.firstOrNull { it.id == projectionId } ?: return INVALID_RESULT
+    val instances = int(json, "instances")?.takeIf { it >= 1 } ?: return INVALID_RESULT
+    val viewsJson = json["views"] as? JsonArray ?: return INVALID_RESULT
+    if (viewsJson.isEmpty() || viewsJson.size > MAX_RESULT_VIEWS) return INVALID_RESULT
+    val stats =
+        viewsJson.map { element ->
+            val o = element as? JsonObject ?: return INVALID_RESULT
+            val view = str(o, "view") ?: return INVALID_RESULT
+            val direction = str(o, "direction") ?: return INVALID_RESULT
+            val visible = int(o, "visible")?.takeIf { it >= 0 } ?: return INVALID_RESULT
+            val hidden = int(o, "hidden")?.takeIf { it >= 0 } ?: return INVALID_RESULT
+            if (DrawingView.parse(view) == null || !KIND_SHAPE.matches(direction)) return INVALID_RESULT
+            ViewStatLine(view, direction, visible, hidden)
+        }
+    val warningsJson = json["warnings"] as? JsonArray ?: return INVALID_RESULT
+    val warnings =
+        warningsJson.take(MAX_RESULT_WARNINGS).map { w ->
+            safeText((w as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: return INVALID_RESULT)
+        }
+    val encoded = str(json, "svgBase64") ?: return INVALID_RESULT
+    val maxEncoded = ((RenderLimits.DRAWING_MAX_SVG_BYTES + 2) / 3) * 4
+    if (encoded.isEmpty() || encoded.length > maxEncoded) return INVALID_RESULT
+    val svg =
+        try {
+            Base64.getDecoder().decode(encoded)
+        } catch (_: IllegalArgumentException) {
+            return INVALID_RESULT
+        }
+    if (svg.isEmpty() || svg.size > RenderLimits.DRAWING_MAX_SVG_BYTES) return INVALID_RESULT
+    if (svg.any { it < 0 }) return INVALID_RESULT
+    val head = String(svg, 0, minOf(svg.size, 5), Charsets.US_ASCII)
+    if (!head.startsWith("<?xml") && !head.startsWith("<svg")) return INVALID_RESULT
+    return DrawingWorkerResult.Success(svg, projection, stats, instances, warnings)
+}

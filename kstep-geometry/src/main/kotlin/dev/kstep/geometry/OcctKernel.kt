@@ -1,5 +1,9 @@
 package dev.kstep.geometry
 
+import dev.kstep.geometry.drawing.DrawingLimits
+import dev.kstep.geometry.drawing.ProjectedView
+import dev.kstep.geometry.drawing.ViewDirection
+import dev.kstep.geometry.drawing.decodeHiddenLineViews
 import dev.kstep.geometry.occt.OcctBridge
 import dev.kstep.geometry.occt.OcctNativeLibrary
 import dev.kstep.geometry.select.Direction3
@@ -680,6 +684,106 @@ object OcctKernel {
                 }
             }
         return OcctShape(handle)
+    }
+
+    /**
+     * Projects all [shapes] together into the given [views] with exact hidden-line removal (ADR-0166, ADR-0167): one
+     * hidden-line pass per view over every shape, so the shapes hide each other. Sharp edges and outlines, visible and
+     * hidden; tangent edges and iso lines are omitted. Coordinates are view-local mm. The shapes are only read.
+     *
+     * @param toleranceMm sampling chord for curved edges; `null` = diagonal of the union bounding box / 2000, clamped
+     *   to `[0.001, 1.0]`.
+     * @param maxInstances caller cap on the number of shapes; [DrawingLimits.MAX_DRAWING_INSTANCES] is the upper bound.
+     * @throws IllegalArgumentException if [shapes] is empty, longer than the cap or holds the same object twice, if
+     *   [views] is empty, has duplicates or more than [DrawingLimits.MAX_DRAWING_VIEWS] entries, [toleranceMm] is not
+     *   finite and > 0, or the face/point caps are exceeded.
+     * @throws IllegalStateException if a shape is closed.
+     * @throws OcctGeometryException if OCCT fails.
+     */
+    fun projectHiddenLines(
+        shapes: List<OcctShape>,
+        views: List<ViewDirection>,
+        toleranceMm: Double? = null,
+        maxInputFaces: Int = DrawingLimits.MAX_DRAWING_INPUT_FACES,
+        maxPoints: Int = DrawingLimits.MAX_DRAWING_POINTS,
+        maxInstances: Int = DrawingLimits.MAX_DRAWING_INSTANCES,
+    ): List<ProjectedView> {
+        val instanceCap = minOf(maxInstances, DrawingLimits.MAX_DRAWING_INSTANCES)
+        require(shapes.isNotEmpty() && shapes.size <= instanceCap) {
+            "shapes must hold 1..$instanceCap entries, got ${shapes.size}"
+        }
+        val distinct = java.util.IdentityHashMap<OcctShape, Boolean>()
+        for (s in shapes) require(distinct.put(s, true) == null) { "shapes must be distinct objects" }
+        require(views.isNotEmpty() && views.size <= DrawingLimits.MAX_DRAWING_VIEWS) {
+            "views must hold 1..${DrawingLimits.MAX_DRAWING_VIEWS} entries, got ${views.size}"
+        }
+        require(views.toSet().size == views.size) { "views must be distinct" }
+        require(toleranceMm == null || (toleranceMm.isFinite() && toleranceMm > 0.0)) {
+            "toleranceMm must be finite and > 0, got $toleranceMm"
+        }
+        val chord =
+            toleranceMm ?: run {
+                var union: BoundingBox? = null
+                for (s in shapes) {
+                    val b = s.boundingBox
+                    if (b != null) union = union?.union(b) ?: b
+                }
+                union?.let {
+                    val dx = it.maxX - it.minX
+                    val dy = it.maxY - it.minY
+                    val dz = it.maxZ - it.minZ
+                    Math.sqrt(dx * dx + dy * dy + dz * dz) / 2000.0
+                } ?: 0.1
+            }
+        val axes = DoubleArray(views.size * 6)
+        views.forEachIndexed { i, v ->
+            v.normal.copyInto(axes, i * 6)
+            v.xAxis.copyInto(axes, i * 6 + 3)
+        }
+        return withAllHandles(shapes) { handles ->
+            val raw =
+                try {
+                    OcctBridge.nativeHiddenLineViews(
+                        handles,
+                        axes,
+                        chord.coerceIn(1e-3, 1.0),
+                        maxInputFaces,
+                        maxPoints,
+                    )
+                } catch (e: IllegalArgumentException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to compute hidden-line views", e)
+                }
+            try {
+                decodeHiddenLineViews(raw, views)
+            } catch (e: IllegalStateException) {
+                throw OcctGeometryException("OCCT returned an inconsistent hidden-line payload", e)
+            }
+        }
+    }
+
+    /**
+     * Runs [block] with the native handles of all [shapes]: every shape is checked open first and stays reachable
+     * (so the cleaner cannot free it) until [block] returns. Nesting [OcctShape.withHandle] keeps each shape's own
+     * invariants; the depth is bounded by [DrawingLimits.MAX_DRAWING_INSTANCES].
+     */
+    private fun <T> withAllHandles(
+        shapes: List<OcctShape>,
+        block: (LongArray) -> T,
+    ): T {
+        val handles = LongArray(shapes.size)
+
+        fun enter(i: Int): T =
+            if (i == shapes.size) {
+                block(handles)
+            } else {
+                shapes[i].withHandle { h ->
+                    handles[i] = h
+                    enter(i + 1)
+                }
+            }
+        return enter(0)
     }
 
     // ---------------------------------------------------------------------------------------------

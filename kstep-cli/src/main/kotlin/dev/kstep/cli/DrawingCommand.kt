@@ -2,10 +2,12 @@ package dev.kstep.cli
 
 import dev.kstep.cli.okf.ConvertFiles
 import dev.kstep.cli.okf.DisplayName
+import dev.kstep.geometry.drawing.ProjectionMethod
 import dev.kstep.preview.PreviewSource
 import dev.kstep.preview.drawing.DrawingOutcome
 import dev.kstep.preview.drawing.DrawingRenderer
 import dev.kstep.preview.drawing.DrawingRequest
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -16,16 +18,21 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * `kstep drawing <script> --out <file.svg>` (ADR-0166): projects the script's shape into 2D views with hidden lines and
- * writes one SVG in millimetres, scale 1:1. Distinct from the sketch drawing of `export { svg(...) }` (ADR-0136).
+ * `kstep drawing <script|file.step> --out <file.svg>` (ADR-0166, ADR-0167): projects the script's shape or assembly,
+ * or the placed geometry of a STEP file, into 2D views with hidden lines and writes one SVG in millimetres, scale 1:1.
+ * Distinct from the sketch drawing of `export { svg(...) }` (ADR-0136). A STEP file is never read in this process:
+ * [runStepDrawing] starts the supervised [DrawingWorker].
  */
 internal fun runDrawing(command: CliCommand.Drawing) {
-    val shownOut = DisplayName.escaped(command.outPath)
     if (!checkOutputPath(command)) return
+    if (command.stepInput) {
+        runStepDrawing(command)
+        return
+    }
     val outcome =
         DrawingRenderer.render(
             DrawingRequest(
-                source = PreviewSource.ScriptFile(File(command.scriptPath)),
+                source = PreviewSource.ScriptFile(File(command.inputPath)),
                 projection = command.projection,
                 views = command.views,
                 addIsometric = command.addIsometric,
@@ -37,79 +44,132 @@ internal fun runDrawing(command: CliCommand.Drawing) {
         is DrawingOutcome.Failed -> reportDrawingError(command, outcome.kind.id, outcome.message)
         is DrawingOutcome.Rendered -> {
             outcome.warnings.forEach { errLine(it) }
-            val out = Path.of(command.outPath).toAbsolutePath().normalize()
-            val parent = out.parent
-            val written =
-                try {
-                    if (parent == null || !Files.isDirectory(parent)) {
-                        ConvertFiles.WriteResult.Failed("the output folder does not exist")
-                    } else {
-                        ConvertFiles.writeAtomic(
-                            parent,
-                            out.fileName.toString(),
-                            outcome.svg,
-                            replace = true,
-                            tempPrefix = ".kstep-drawing-",
-                        )
-                    }
-                } catch (e: IOException) {
-                    ConvertFiles.WriteResult.Failed("the file cannot be written")
-                }
-            when (written) {
-                ConvertFiles.WriteResult.Written -> Unit
-                ConvertFiles.WriteResult.AlreadyExists -> {
-                    reportDrawingError(command, "io_error", "failed to write '$shownOut': the file appeared meanwhile")
-                    return
-                }
-                is ConvertFiles.WriteResult.Failed -> {
-                    reportDrawingError(command, "io_error", "failed to write '$shownOut': ${written.message}")
-                    return
+            writeAndReport(
+                command,
+                outcome.svg,
+                outcome.projection,
+                outcome.stats.map { ViewStatLine(it.view.id, it.directionId, it.visible, it.hidden) },
+                outcome.instances,
+                outcome.warnings,
+            )
+        }
+    }
+}
+
+/** The STEP input: import and hidden-line removal in the supervised worker (60 s, 2 GiB, orphan bound; ADR-0167). */
+private fun runStepDrawing(command: CliCommand.Drawing) {
+    val timeoutMillis = ImportWatchdog.resolveTimeoutMillis()
+    val outcome =
+        try {
+            val workerArgs = drawingWorkerArgs(command)
+            ImportWorkerSupervisor(timeoutMillis, maxStdoutBytes = DrawingWorker.MAX_STDOUT_BYTES).runWith { dir ->
+                ImportWorkerLaunch.command(
+                    workerArgs,
+                    timeoutMillis,
+                    mainClass = DrawingWorker.MAIN_CLASS,
+                    tmpDir = dir,
+                    extraJvmOptions = listOf("-Djava.awt.headless=true"),
+                )
+            }
+        } catch (e: IllegalStateException) {
+            WorkerOutcome.StartFailed(e.message.orEmpty())
+        }
+    when (val verdict = judgeWorkerOutcome(true, timeoutMillis, outcome, command = "drawing")) {
+        is WorkerVerdict.Failure -> {
+            verdict.detail?.let { errLine("kstep drawing: $it") }
+            reportDrawingError(command, verdict.kind.jsonKind, verdict.message)
+        }
+        is WorkerVerdict.PassThrough ->
+            when (val result = decodeDrawingWorkerResult(verdict.stdout)) {
+                is DrawingWorkerResult.Error -> reportDrawingError(command, result.kind, result.message)
+                is DrawingWorkerResult.Success -> {
+                    result.warnings.forEach { errLine(it) }
+                    writeAndReport(
+                        command,
+                        result.svg,
+                        result.projection,
+                        result.stats,
+                        result.instances,
+                        result.warnings,
+                    )
                 }
             }
-            if (command.jsonOutput) {
-                outLine(
-                    buildJsonObject {
-                        put("status", "ok")
-                        put("out", shownOut)
-                        put("projection", outcome.projection.id)
-                        putJsonArray("views") {
-                            outcome.stats.forEach { s ->
-                                add(
-                                    buildJsonObject {
-                                        put("view", s.view.id)
-                                        put("direction", s.directionId)
-                                        put("visible", s.visible)
-                                        put("hidden", s.hidden)
-                                    },
-                                )
-                            }
-                        }
-                        put("bytes", outcome.svg.size)
-                        put(
-                            "warnings",
-                            buildJsonArray {
-                                outcome.warnings.forEach {
-                                    add(
-                                        kotlinx.serialization.json.JsonPrimitive(it),
-                                    )
-                                }
+    }
+}
+
+private fun writeAndReport(
+    command: CliCommand.Drawing,
+    svg: ByteArray,
+    projection: ProjectionMethod,
+    stats: List<ViewStatLine>,
+    instances: Int,
+    warnings: List<String>,
+) {
+    val shownOut = DisplayName.escaped(command.outPath)
+    val out = Path.of(command.outPath).toAbsolutePath().normalize()
+    val parent = out.parent
+    val written =
+        try {
+            if (parent == null || !Files.isDirectory(parent)) {
+                ConvertFiles.WriteResult.Failed("the output folder does not exist")
+            } else {
+                ConvertFiles.writeAtomic(
+                    parent,
+                    out.fileName.toString(),
+                    svg,
+                    replace = true,
+                    tempPrefix = ".kstep-drawing-",
+                )
+            }
+        } catch (e: IOException) {
+            ConvertFiles.WriteResult.Failed("the file cannot be written")
+        }
+    when (written) {
+        ConvertFiles.WriteResult.Written -> Unit
+        ConvertFiles.WriteResult.AlreadyExists -> {
+            reportDrawingError(command, "io_error", "failed to write '$shownOut': the file appeared meanwhile")
+            return
+        }
+        is ConvertFiles.WriteResult.Failed -> {
+            reportDrawingError(command, "io_error", "failed to write '$shownOut': ${written.message}")
+            return
+        }
+    }
+    if (command.jsonOutput) {
+        outLine(
+            buildJsonObject {
+                put("status", "ok")
+                put("out", shownOut)
+                put("projection", projection.id)
+                put("instances", instances)
+                putJsonArray("views") {
+                    stats.forEach { s ->
+                        add(
+                            buildJsonObject {
+                                put("view", s.view)
+                                put("direction", s.direction)
+                                put("visible", s.visible)
+                                put("hidden", s.hidden)
                             },
                         )
-                    }.toString(),
-                )
-            } else {
-                outLine("Wrote $shownOut")
-                outLine("  projection: method ${outcome.projection.isoMethodNumber} (${outcome.projection.id})")
-                outcome.stats.forEach { outLine("  ${it.view.id}: ${it.visible} visible, ${it.hidden} hidden line(s)") }
-            }
-        }
+                    }
+                }
+                put("bytes", svg.size)
+                put("warnings", buildJsonArray { warnings.forEach { add(JsonPrimitive(it)) } })
+            }.toString(),
+        )
+    } else {
+        outLine("Wrote $shownOut")
+        outLine("  projection: method ${projection.isoMethodNumber} (${projection.id})")
+        outLine("  instances: $instances")
+        stats.forEach { outLine("  ${it.view}: ${it.visible} visible, ${it.hidden} hidden line(s)") }
     }
 }
 
 /** Rejects the input as output, links and directories; `false` after reporting. */
 private fun checkOutputPath(command: CliCommand.Drawing): Boolean {
     val out = Path.of(command.outPath)
-    val input = Path.of(command.scriptPath)
+    val input = Path.of(command.inputPath)
     try {
         val same =
             out.toAbsolutePath().normalize() == input.toAbsolutePath().normalize() ||

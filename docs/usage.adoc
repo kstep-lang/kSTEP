@@ -1694,17 +1694,29 @@ stepFile(fileName = "bracket.step") {
 ----
 kstep drawing bracket.kstep.kts --out bracket.svg
 kstep drawing bracket.kstep.kts --out bracket.svg --projection third --views front,top --isometric --output json
+kstep drawing supplier-part.step --out supplier-part.svg     # a STEP file (ADR-0167)
 ----
 
 The flags beat the block, the block beats the defaults. With `--output json` the report is
-`{"status":"ok","out":"bracket.svg","projection":"first_angle","views":[{"view":"front","direction":"front","visible":4,"hidden":4}],"bytes":1234,"warnings":[]}`;
+`{"status":"ok","out":"bracket.svg","projection":"first_angle","instances":1,"views":[{"view":"front","direction":"front","visible":4,"hidden":4}],"bytes":1234,"warnings":[]}`;
 errors are `{"status":"error","kind":"drawing_no_shape|geometry_unavailable|drawing_limit_exceeded|drawing_failed|drawing_empty|invalid_request|io_error","command":"drawing","message":...}` with exit 1.
 Hidden lines are dashed and drawn under the visible ones; a line that lies exactly behind a visible edge is therefore
 counted as hidden but not seen. Tangent edges are not drawn.
 
-Limits: at most 2 000 faces and 400 000 projected points, 4 views, 16 MiB of SVG. One part per drawing (the first shape,
-or `drawing(of = part)`); assembly placements are not applied yet. STEP input, MCP, the Desktop and PDF come in later
-waves.
+Limits: at most 2 000 faces (over all instances) and 400 000 projected points, 4 views, 512 instances, 16 MiB of SVG.
+
+*Assemblies (ADR-0167).* If the product structure of the script places instances (`place(...)`), the whole assembly is
+drawn in one hidden-line pass, so parts hide each other; shapes outside the structure are reported and not drawn.
+Without a structure the first shape is drawn; `drawing(of = part)` draws just that part at its own origin (a
+sub-assembly cannot be selected yet).
+
+*STEP files.* An input ending in `.step` or `.stp` is read in a separate, supervised worker process (60 s, 2 GiB, the
+bounds of `kstep import`; external references, links and non-STEP files are rejected) and every placed occurrence with
+geometry is drawn. An occurrence with a non-rigid placement (scaling, reflection) makes the drawing fail instead of
+being skipped. The error `kind` can then also be one of `kstep import` (`file_not_found`, `not_step`, `external_reference`,
+`limit_exceeded`, ...). A script file must not end in `.step`.
+
+MCP, the Desktop and PDF come in later waves.
 
 == Sweep and loft (ADR-0108)
 

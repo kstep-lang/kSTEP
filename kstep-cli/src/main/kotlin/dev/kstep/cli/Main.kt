@@ -106,9 +106,10 @@ Usage:
       --tag <tag>                          Extra note tag, repeatable (--to okf only; "kstep" is always set)
                                             A folder converts every matching file in it (one level unless --recursive, no links).
                                             Never runs a script. Exit 1 on any error; nothing is written then.
-  kstep drawing <script.kstep.kts> --out <file.svg> [opts]
+  kstep drawing <script.kstep.kts|file.step> --out <file.svg> [opts]
                                             Derive a 2D drawing (SVG, millimetres, scale 1:1) from the script's
-                                            shape: orthographic views with hidden lines (dashed), not the sketch
+                                            shape or assembly, or from a STEP file (.step/.stp, read in a supervised
+                                            worker): orthographic views with hidden lines (dashed), not the sketch
                                             drawing of export { svg(...) }; needs OpenCascade
       --projection <first|third|1|3>       ISO 5456-2 method (default: the script's drawing { } block, else first)
       --views <front,top,side,isometric>   Views, at most 4 (default: the script's block, else front,top,side)
@@ -174,9 +175,12 @@ sealed interface CliCommand {
         val validate: Boolean = false,
     ) : CliCommand
 
-    /** `kstep drawing <script> --out <file.svg>` (ADR-0166): 2D views with hidden lines from the script's shape. */
+    /**
+     * `kstep drawing <script|file.step> --out <file.svg>` (ADR-0166, ADR-0167): 2D views with hidden lines from the
+     * script's shape or assembly, or from the placed geometry of a STEP file ([stepInput], by the `.step`/`.stp` ending).
+     */
     data class Drawing(
-        val scriptPath: String,
+        val inputPath: String,
         val outPath: String,
         /** `null` = the script's `drawing { }` block, then first angle. */
         val projection: dev.kstep.geometry.drawing.ProjectionMethod?,
@@ -185,6 +189,8 @@ sealed interface CliCommand {
         /** `--isometric`: add the isometric view to whatever views result from flag, block or default. */
         val addIsometric: Boolean,
         val jsonOutput: Boolean,
+        /** The input is a STEP file (ending `.step` or `.stp`, any case), read in the supervised drawing worker. */
+        val stepInput: Boolean = false,
     ) : CliCommand
 
     data class Import(
@@ -530,7 +536,8 @@ private fun resolveDrawingCommand(rest: List<String>): CliCommand {
     val script = scriptPath ?: return CliCommand.ShowUsage(1)
     val out = outPath ?: return CliCommand.ShowUsage(1)
     if (!out.endsWith(".svg", ignoreCase = true)) return CliCommand.ShowUsage(1)
-    return CliCommand.Drawing(script, out, projection, views, isometric, jsonOutput)
+    val stepInput = script.endsWith(".step", ignoreCase = true) || script.endsWith(".stp", ignoreCase = true)
+    return CliCommand.Drawing(script, out, projection, views, isometric, jsonOutput, stepInput)
 }
 
 private const val DEFAULT_RENDER_WIDTH = 1024

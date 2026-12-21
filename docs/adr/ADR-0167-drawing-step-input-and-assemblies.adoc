@@ -1,0 +1,109 @@
+= ADR-0167: Drawing from STEP files and assemblies (wave 7a-2)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Related: ADR-0166 (drawing views), ADR-0038 (import worker), ADR-0035
+(placement-aware render), ADR-0030 (import model).
+
+== Context
+
+Wave 7a (ADR-0166) draws one part of a script. This wave adds the two cases it left open: a STEP file as input, and
+assemblies, with every placed instance in one hidden-line pass so that instances hide each other. A STEP file can be
+hostile, so it must never be read in the CLI process (ADR-0166, consequences).
+
+== Decision
+
+* *D1: input by file ending.* `kstep drawing <input> --out x.svg`: an input ending in `.step` or `.stp` (any case) is a
+  STEP file, everything else is a script. There is no `kstep import --drawing` (this replaces the open point of
+  ADR-0166). A script file that happens to end in `.step` is read as STEP and rejected with `not_step`.
+* *D2: worker model.* A STEP input is never read in the CLI process. The new main class `dev.kstep.cli.DrawingWorker`
+  runs under `ImportWorkerSupervisor` with the limits of `kstep import`: heap 2g, `ExitOnOutOfMemoryError`, 60 s wall
+  clock kill (`-Dkstep.import.timeoutMillis` may only lower it), orphan bound, private temp directory,
+  `-Djava.awt.headless=true`. Import and hidden-line removal share this one timeout.
+* *D3: result transport.* The worker writes no user path. It prints one JSON line (`command` is `drawing`) with the
+  statistics and the SVG as `svgBase64`. The supervisor process validates it (`decodeDrawingWorkerResult`: base64
+  length before decoding, at most 16 MiB decoded, plain ASCII starting with `<?xml` or `<svg`, texts stripped of
+  control characters and cut to 300 characters, at most 100 warnings) and writes the file atomically with the existing
+  `ConvertFiles.writeAtomic`; an aborted worker therefore never leaves a partial file. stdout cap of the worker:
+  `DrawingWorker.MAX_STDOUT_BYTES` = 24 MiB (base64 of 16 MiB is about 22.4 MiB).
+* *D4: STEP placement.* Each occurrence of the imported model is drawn with `parts[partIndex].shape` moved by its global
+  placement. An occurrence whose placement is not rigid (scaling, reflection, numeric noise) fails the whole drawing
+  (`drawing_failed`, naming the sanitised occurrence path): fail closed. This differs on purpose from
+  `kstep import --render`, which skips such occurrences. A part without geometry is skipped with a warning; if nothing
+  is left the result is `drawing_no_shape` ("the STEP file has no placed geometry").
+* *D5: script assemblies.* As for the render (ADR-0035): if the product structure places instances
+  (`AssemblyInstanceExpander`), the whole assembly is drawn; placements of sketch products are ignored. Shapes outside
+  the structure get a warning and are not drawn. Without usages and with several shapes the old warning "drawing shape 1
+  only" stays. `drawing(of = part)` still draws only that part at its own origin (a sub-assembly is not selectable yet:
+  it has no shape of its own and reports "has no shape"). An invalid structure (cycle, placement on a usage without
+  geometry, too deep) is `drawing_failed` with "invalid assembly placement". The ADR-0166 warning "placements are not
+  applied yet" is gone.
+* *D6: one hidden-line pass.* All placed instances go into one `OcctKernel.projectHiddenLines(shapes, views)` call (the
+  native entry point already took up to 1024 handles; no bridge change). An instance at the identity uses the original
+  shape; every other instance is a copy from `OcctKernel.transformed`. The copies are closed in a `finally`; the
+  shapes of the caller or of the model are never closed by the renderer (`renderImported` does not close the model).
+  The same shape twice at the identity gets a copy for the second use, so the handle list never has duplicates.
+* *D7: limits for the whole assembly.* New `DrawingLimits.MAX_DRAWING_INSTANCES` = 512 (below the native 1024; a caller
+  may only lower it). Before any copy is made, Kotlin sums the faces (faces of each distinct shape times its
+  instances) against `MAX_DRAWING_INPUT_FACES` (2 000), so a large assembly costs no copies; the native check stays
+  authoritative. Unchanged: 400 000 points, 4 views, extent 1e7 mm, 16 MiB SVG. The sampling chord is the diagonal of
+  the union bounding box / 2000, clamped to [0.001, 1.0] mm.
+* *D8: error vocabulary.* The report keeps the drawing format (`status: error`, `kind`, `command: "drawing"`,
+  `message`). For a STEP input `kind` can also be an import kind: `file_not_found`, `invalid_path`, `symlink_rejected`,
+  `not_a_regular_file`, `empty_file`, `file_too_large`, `not_step`, `external_reference`, `read_failed`,
+  `limit_exceeded` (also a worker timeout, out-of-memory end or output overflow), `geometry_unavailable`, `io_error`,
+  `unit_unresolved`, as well as the drawing kinds of ADR-0166. A worker that ends abnormally or answers with anything
+  else than one valid drawing document is `read_failed`.
+* *D9: no OpenCascade.* The worker reports `geometry_unavailable` (as the script path does); a bridge that cannot be
+  loaded does the same, without a crash.
+* *D10: JSON additions.* The success report has a new field `instances` (number of drawn instances); the text report
+  has the line `instances: n`.
+
+== Consequences
+
+* `CliCommand.Drawing.scriptPath` is now `inputPath` and has `stepInput`.
+* `DrawingOutcome.Rendered` has the new field `instances` (default 1). `DrawingRenderer` has `renderImported` and
+  `renderInstances`; `DrawingInstance` is new public API of kstep-preview (not published: kstep-cli is not either).
+* `OcctShape.projectHiddenLines` now delegates to `OcctKernel.projectHiddenLines(listOf(this), ...)`; the behaviour of
+  the single-shape call is unchanged.
+* No data format change, no new export target, no schema.
+
+== Security
+
+[cols="1,3"]
+|===
+| Paths | The worker reads with `StepInputValidation.readValidated` (no link on the last component, regular file, size, not empty); external references are rejected by the importer; `--out` is checked before the worker starts (not the input, no link, no folder); the worker writes nothing to the file system.
+| DoS | 60 s wall clock, 2 GiB heap, orphan bound; stdout cap 24 MiB, stderr 4 MiB; base64 length and SVG size checked before and after decoding; at most 512 instances, a face pre-check before copying, native face/point/view caps, extent and SVG byte caps; the importer's own occurrence and depth limits stay in force.
+| Injection | The worker's JSON is parsed with kotlinx; every text from the worker is stripped of control characters and cut; the error kind must match `[a-z_]+`; the SVG holds numbers and fixed ids only (checked: ASCII, `<?xml`/`<svg` start).
+| Resources | Placed copies are closed in `finally`; the model is closed in the worker; the supervisor removes the temp directory on every path.
+| Logging | No file content in messages or logs; the worker's stderr is dropped, diagnostics pass through `diagnosticLine`.
+| Crypto, SSRF | Not affected. No new dependency.
+|===
+
+== Measurements
+
+macOS arm64, OCCT 8.0.2 (Homebrew), JDK 21, four views (front, top, left, isometric), time of
+`OcctKernel.projectHiddenLines` only. Parts: 127-gon prisms with 129 faces, placed side by side (30 mm apart, not
+overlapping, a favourable case).
+
+[cols="1,1,1,1"]
+|===
+| Instances | Faces | 4 views | Polylines
+| 1 | 129 | 27 ms | 1395
+| 5 | 645 | 139 ms | 6975
+| 10 | 1290 | 308 ms | 13950
+| 15 | 1935 | 500 ms | 20925
+|===
+
+ADR-0166 asked to re-measure above 502 faces: at 1 935 faces the favourable case takes half a second, close to linear.
+Overlapping, many-edge parts (the `star` case of ADR-0166) were not measured at this size, so the 2 000 face cap stays a
+heuristic ceiling for them.
+
+== Open points
+
+* 7b: MCP and Desktop export (MCP would reuse the worker). 7c: PDF. Later: sheet formats, title block, scales, DXF,
+  section views, dimensions and PMI.
+* `drawing(of = <sub-assembly>)` is not supported.
+* Not verified: OCCT 7.9, Linux, Windows (only macOS arm64 with OCCT 8.0.2 locally; the CI run decides). The symlink
+  tests are skipped where links cannot be created.

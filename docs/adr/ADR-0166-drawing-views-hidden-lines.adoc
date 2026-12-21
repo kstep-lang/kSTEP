@@ -4,7 +4,7 @@
 == Status
 
 Accepted, implemented (unreleased). Related: ADR-0011 (headless preview), ADR-0136 (sketch drawings), ADR-0157
-(view presets), ADR-0164 (PMI), ADR-0165 (smooth 2D preview).
+(view presets), ADR-0164 (PMI), ADR-0165 (smooth 2D preview), ADR-0167 (STEP input and assemblies).
 
 == Context
 
@@ -66,6 +66,7 @@ only seen from the front) pin the convention. It holds on OCCT 8.0.2 locally.
   across platforms; only the pure-Kotlin writer has a byte-exact golden.
 * *D12: one part per drawing.* The first shape, or the one named by `drawing(of = ...)`. Assembly placements are not
   applied (a warning is printed). The native call already takes several handles, so assemblies need no bridge change.
+  _Superseded for assemblies by ADR-0167_ (all placed instances in one pass).
 
 == Consequences
 
@@ -73,7 +74,7 @@ only seen from the front) pin the convention. It holds on OCCT 8.0.2 locally.
   `libTKOffset`, the release job too.
 * No data format changes (no schema, no history, no new export target).
 * The CLI evaluates the script in-process like `kstep render`; a script is executable code anyway. A hostile STEP file
-  must never reach this path directly: the later STEP input goes through the import worker.
+  must never reach this path directly: the STEP input goes through the import worker (ADR-0167).
 
 == Security
 
@@ -106,7 +107,7 @@ operands are capped at 200 faces).
 
 The worst case grows roughly with faces^1.8. Extrapolated to the cap of 2 000 faces that is about 5 s for four views of
 an unfavourable part (not measured, no such part can be built yet); the target was under about 10 s, so 2 000 stays.
-It is a heuristic ceiling, not a measured one: re-measure when assemblies or large imports (7a-2) can exceed 502 faces.
+It is a heuristic ceiling, not a measured one. ADR-0167 re-measured assemblies up to 1 935 faces (favourable case).
 
 == Norm references to verify before later waves
 
@@ -124,8 +125,8 @@ purchased texts before a sheet wave.
 
 == Open points
 
-* 7a-2: STEP input (`kstep import x.step --drawing out.svg`) through the import worker (60 s limit, orphan bound), and
-  assemblies (several placed instances in one HLR).
+* 7a-2 (done, ADR-0167): STEP input (`kstep drawing x.step --out out.svg`) through the import worker (60 s limit,
+  orphan bound), and assemblies (several placed instances in one HLR).
 * 7b: MCP (`run_script` already means the sketch drawing for `out=*.svg`, so a new argument or tool is needed) and a
   Desktop export.
 * 7c: PDF. Later: sheet formats, title block, scales, DXF, projection symbol, tangent edges, section views, dimensions.

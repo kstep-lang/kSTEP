@@ -430,6 +430,37 @@ class ImportWorkerSupervisorTest :
             verdict.shouldBeInstanceOf<WorkerVerdict.Failure>().kind shouldBe StepImportErrorKind.READ_FAILED
         }
 
+        "the drawing worker's document is a regular end only with command drawing (ADR-0167)" {
+            val drawing = """{"status":"success","command":"drawing"}""".plus("\n").toByteArray()
+            val imp = """{"status":"success","command":"import"}""".plus("\n").toByteArray()
+            judgeWorkerOutcome(true, 60_000, WorkerOutcome.Exited(1L, 0, drawing, ByteArray(0)), "drawing")
+                .shouldBeInstanceOf<WorkerVerdict.PassThrough>()
+            judgeWorkerOutcome(true, 60_000, WorkerOutcome.Exited(1L, 0, imp, ByteArray(0)), "drawing")
+                .shouldBeInstanceOf<WorkerVerdict.Failure>()
+                .kind shouldBe StepImportErrorKind.READ_FAILED
+            judgeWorkerOutcome(
+                true,
+                60_000,
+                WorkerOutcome.Exited(1L, 0, "not json\n".toByteArray(), ByteArray(0)),
+                "drawing",
+            ).shouldBeInstanceOf<WorkerVerdict.Failure>()
+                .kind shouldBe StepImportErrorKind.READ_FAILED
+            judgeWorkerOutcome(true, 1_000, WorkerOutcome.TimedOut(1L), "drawing")
+                .shouldBeInstanceOf<WorkerVerdict.Failure>()
+                .kind shouldBe StepImportErrorKind.LIMIT_EXCEEDED
+            judgeWorkerOutcome(true, 1_000, WorkerOutcome.OutputOverflow(1L, 1), "drawing")
+                .shouldBeInstanceOf<WorkerVerdict.Failure>()
+                .kind shouldBe StepImportErrorKind.LIMIT_EXCEEDED
+        }
+
+        "a drawing document of 200 KB passes through under the drawing worker's stdout cap" {
+            val doc = """{"status":"success","command":"drawing","pad":"${"x".repeat(200_000)}"}""" + "\n"
+            val outcome = supervise("print-exit-b64", "0", b64(doc), maxStdout = DrawingWorker.MAX_STDOUT_BYTES)
+            judgeWorkerOutcome(true, 60_000, outcome, "drawing")
+                .shouldBeInstanceOf<WorkerVerdict.PassThrough>()
+                .stdout.size shouldBe doc.length
+        }
+
         "the worker command uses the running JVM, a heap bound and no fatal-error banner" {
             val command = ImportWorkerLaunch.command(listOf("a.step", "--output", "json"), 1234)
             command.first() shouldBe ImportWorkerLaunch.javaExecutable()
