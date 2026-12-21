@@ -23,6 +23,7 @@ object KStepDslNames {
             "pmi",
             "sketchShape",
             "export",
+            "drawing",
             "step",
             "glb",
             "stl",

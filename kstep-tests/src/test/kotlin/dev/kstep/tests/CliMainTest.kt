@@ -628,4 +628,52 @@ class CliMainTest :
             val asciidocPart = USAGE_TEXT.substringAfter("kstep asciidoc").substringBefore("kstep convert")
             asciidocPart shouldContain "--validate"
         }
+
+        "drawing resolves its flags, and any malformed combination is a usage error" {
+            resolveCommand(arrayOf("drawing", "a.kstep.kts", "--out", "a.svg")) shouldBe
+                CliCommand.Drawing("a.kstep.kts", "a.svg", null, null, false, false)
+            resolveCommand(
+                arrayOf(
+                    "drawing",
+                    "a.kstep.kts",
+                    "--out",
+                    "a.SVG",
+                    "--projection",
+                    "third",
+                    "--views",
+                    "front,Top",
+                    "--isometric",
+                    "--output",
+                    "json",
+                ),
+            ) shouldBe
+                CliCommand.Drawing(
+                    "a.kstep.kts",
+                    "a.SVG",
+                    dev.kstep.geometry.drawing.ProjectionMethod.THIRD_ANGLE,
+                    listOf(dev.kstep.geometry.drawing.DrawingView.FRONT, dev.kstep.geometry.drawing.DrawingView.TOP),
+                    true,
+                    true,
+                )
+            (resolveCommand(arrayOf("drawing", "a.kts", "-o", "a.svg", "--projection", "1")) as CliCommand.Drawing)
+                .projection shouldBe dev.kstep.geometry.drawing.ProjectionMethod.FIRST_ANGLE
+            val bad =
+                listOf(
+                    arrayOf("drawing"),
+                    arrayOf("drawing", "a.kts"),
+                    arrayOf("drawing", "--out", "a.svg"),
+                    arrayOf("drawing", "a.kts", "--out", "a.png"),
+                    arrayOf("drawing", "a.kts", "--out"),
+                    arrayOf("drawing", "a.kts", "--out", "a.svg", "--projection", "second"),
+                    arrayOf("drawing", "a.kts", "--out", "a.svg", "--projection"),
+                    arrayOf("drawing", "a.kts", "--out", "a.svg", "--views", "front,bottom"),
+                    arrayOf("drawing", "a.kts", "--out", "a.svg", "--views", "front,front"),
+                    arrayOf("drawing", "a.kts", "--out", "a.svg", "--views", ""),
+                    arrayOf("drawing", "a.kts", "--out", "a.svg", "--output", "xml"),
+                    arrayOf("drawing", "a.kts", "b.kts", "--out", "a.svg"),
+                    arrayOf("drawing", "a.kts", "--out", "a.svg", "--out", "b.svg"),
+                    arrayOf("drawing", "a.kts", "--out", "a.svg", "--bogus"),
+                )
+            bad.forEach { resolveCommand(it) shouldBe CliCommand.ShowUsage(1) }
+        }
     })

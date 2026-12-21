@@ -132,6 +132,15 @@
 #include <TopExp.hxx>
 #include <TopoDS_Iterator.hxx>
 #include <TopExp_Explorer.hxx>
+#include <HLRBRep_Algo.hxx>
+#include <HLRBRep_HLRToShape.hxx>
+#include <HLRAlgo_Projector.hxx>
+#include <GCPnts_TangentialDeflection.hxx>
+#include <BRepLib.hxx>
+#include <BRep_Tool.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Edge.hxx>
+#include <stdexcept>
 #include <TopLoc_Location.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
@@ -5530,6 +5539,234 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeTrianglesPreviewWithFaceCount
     }
     std::vector<double> faceCounts;
     return shapeTrianglesImpl(env, handle, toleranceMm, &faceCounts, kPreviewMeshAngularDeflection);
+}
+
+// ------------------------------------------------------------------------------------------
+// ADR-0166 (wave 7a): 2D drawing views with hidden lines. Exact HLR (HLRBRep_Algo + HLRBRep_HLRToShape), one projection
+// per requested view axis, sampled into polylines in projector coordinates (x/y of the view plane, z dropped).
+//
+// Return layout: [viewCount, per view: polylineCount, per polyline: kind (0 = visible, 1 = hidden), pointCount,
+// x0, y0, x1, y1, ...]. Every count is exact as a double.
+//
+// DoS: HLRBRep_Algo::Hide() has no progress callback and no cancellation, so the cost is bounded BEFORE it runs by
+// the total face count of all input shapes (min(caller, kMaxDrawingInputFaces)); the output is bounded by the point
+// cap, enforced while sampling (early abort). The caller may only lower the native caps.
+// ------------------------------------------------------------------------------------------
+namespace {
+constexpr int kMaxDrawingInputFaces = 2000;
+constexpr int kMaxDrawingPoints = 400000;
+constexpr int kMaxDrawingViews = 4;
+constexpr double kDrawingAxisTolerance = 1e-9;
+
+struct DrawingLimitError {
+    std::string message;
+};
+
+// Appends all edges of `compound` to `out` as polylines of `kind`. Throws DrawingLimitError past `maxPoints`.
+void sampleDrawingEdges(
+    const TopoDS_Shape& compound, double kind, double chord, long long maxPoints, long long& pointCount,
+    std::vector<double>& out, long long& polylineCount) {
+    if (compound.IsNull()) {
+        return;
+    }
+    BRepLib::BuildCurves3d(compound);
+    for (TopExp_Explorer ex(compound, TopAbs_EDGE); ex.More(); ex.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(ex.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        BRepAdaptor_Curve curve(edge);
+        std::vector<double> pts;
+        if (curve.GetType() == GeomAbs_Line) {
+            gp_Pnt a = curve.Value(curve.FirstParameter());
+            gp_Pnt b = curve.Value(curve.LastParameter());
+            pts = {a.X(), a.Y(), b.X(), b.Y()};
+        } else {
+            GCPnts_TangentialDeflection td(curve, 0.1, chord);
+            const int n = td.NbPoints();
+            if (n < 2) {
+                continue;
+            }
+            if (pointCount + n > maxPoints) {
+                throw DrawingLimitError{"drawing exceeds " + std::to_string(maxPoints) + " projected points"};
+            }
+            pts.reserve(static_cast<size_t>(n) * 2);
+            for (int i = 1; i <= n; ++i) {
+                gp_Pnt p = td.Value(i);
+                pts.push_back(p.X());
+                pts.push_back(p.Y());
+            }
+        }
+        const long long n = static_cast<long long>(pts.size() / 2);
+        if (pointCount + n > maxPoints) {
+            throw DrawingLimitError{"drawing exceeds " + std::to_string(maxPoints) + " projected points"};
+        }
+        for (double v : pts) {
+            if (!std::isfinite(v)) {
+                throw std::runtime_error("non-finite coordinate in projected edge");
+            }
+        }
+        pointCount += n;
+        ++polylineCount;
+        out.push_back(kind);
+        out.push_back(static_cast<double>(n));
+        out.insert(out.end(), pts.begin(), pts.end());
+    }
+}
+}  // namespace
+
+JNIEXPORT jdoubleArray JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeHiddenLineViews(
+    JNIEnv* env, jobject /*self*/, jlongArray handles, jdoubleArray viewAxes, jdouble chordToleranceMm,
+    jint maxInputFaces, jint maxPoints) {
+    if (handles == nullptr || viewAxes == nullptr) {
+        throwJava(env, "java/lang/NullPointerException", "nativeHiddenLineViews: handles and viewAxes must not be null");
+        return nullptr;
+    }
+    const jsize handleCount = env->GetArrayLength(handles);
+    const jsize axisLen = env->GetArrayLength(viewAxes);
+    if (handleCount < 1 || handleCount > 1024) {
+        throwJava(env, "java/lang/IllegalArgumentException", "nativeHiddenLineViews: need 1..1024 shape handles");
+        return nullptr;
+    }
+    if (axisLen < 6 || axisLen % 6 != 0 || axisLen / 6 > kMaxDrawingViews) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            "nativeHiddenLineViews: viewAxes must hold 6 doubles per view, 1.." + std::to_string(kMaxDrawingViews) +
+                " views");
+        return nullptr;
+    }
+    if (!std::isfinite(chordToleranceMm) || chordToleranceMm <= 0.0) {
+        throwJava(env, "java/lang/IllegalArgumentException", "nativeHiddenLineViews: chord tolerance must be finite and > 0");
+        return nullptr;
+    }
+    if (maxInputFaces < 1 || maxPoints < 1) {
+        throwJava(env, "java/lang/IllegalArgumentException", "nativeHiddenLineViews: caps must be >= 1");
+        return nullptr;
+    }
+    const double chord = std::min(1.0, std::max(1e-3, static_cast<double>(chordToleranceMm)));
+    const int faceCap = std::min(static_cast<int>(maxInputFaces), kMaxDrawingInputFaces);
+    const long long pointCap = std::min(static_cast<int>(maxPoints), kMaxDrawingPoints);
+    const int viewCount = axisLen / 6;
+
+    std::vector<jlong> handleValues(static_cast<size_t>(handleCount));
+    env->GetLongArrayRegion(handles, 0, handleCount, handleValues.data());
+    std::vector<double> axes(static_cast<size_t>(axisLen));
+    env->GetDoubleArrayRegion(viewAxes, 0, axisLen, axes.data());
+    if (env->ExceptionCheck()) {
+        return nullptr;
+    }
+    for (int v = 0; v < viewCount; ++v) {
+        const double* a = axes.data() + v * 6;
+        for (int i = 0; i < 6; ++i) {
+            if (!std::isfinite(a[i])) {
+                throwJava(env, "java/lang/IllegalArgumentException", "nativeHiddenLineViews: view axes must be finite");
+                return nullptr;
+            }
+        }
+        const double nl = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+        const double xl = std::sqrt(a[3] * a[3] + a[4] * a[4] + a[5] * a[5]);
+        const double dot = a[0] * a[3] + a[1] * a[4] + a[2] * a[5];
+        if (std::abs(nl - 1.0) > 1e-6 || std::abs(xl - 1.0) > 1e-6 || std::abs(dot) > 1e-6) {
+            throwJava(
+                env, "java/lang/IllegalArgumentException",
+                "nativeHiddenLineViews: view normal and x axis must be unit length and orthogonal");
+            return nullptr;
+        }
+    }
+    (void)kDrawingAxisTolerance;
+
+    bool found = true;
+    bool tooManyFaces = false;
+    long long totalFaces = 0;
+    std::string limitMessage;
+    std::vector<double> result;
+    try {
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            std::vector<TopoDS_Shape*> shapes;
+            for (jlong h : handleValues) {
+                TopoDS_Shape* s = findShapeLocked(h);
+                if (s == nullptr) {
+                    found = false;
+                    break;
+                }
+                shapes.push_back(s);
+            }
+            if (found) {
+                for (TopoDS_Shape* s : shapes) {
+                    for (TopExp_Explorer ex(*s, TopAbs_FACE); ex.More(); ex.Next()) {
+                        ++totalFaces;
+                    }
+                }
+                tooManyFaces = totalFaces > faceCap;
+            }
+            if (found && !tooManyFaces) {
+                result.push_back(static_cast<double>(viewCount));
+                long long pointCount = 0;
+                for (int v = 0; v < viewCount; ++v) {
+                    const double* a = axes.data() + v * 6;
+                    Handle(HLRBRep_Algo) algo = new HLRBRep_Algo();
+                    for (TopoDS_Shape* s : shapes) {
+                        algo->Add(*s, 0);
+                    }
+                    gp_Ax2 cs(gp_Pnt(0, 0, 0), gp_Dir(a[0], a[1], a[2]), gp_Dir(a[3], a[4], a[5]));
+                    algo->Projector(HLRAlgo_Projector(cs));
+                    algo->Update();
+                    algo->Hide();
+                    HLRBRep_HLRToShape toShape(algo);
+                    std::vector<double> polylines;
+                    long long polylineCount = 0;
+                    try {
+                        sampleDrawingEdges(toShape.VCompound(), 0.0, chord, pointCap, pointCount, polylines, polylineCount);
+                        sampleDrawingEdges(toShape.OutLineVCompound(), 0.0, chord, pointCap, pointCount, polylines, polylineCount);
+                        sampleDrawingEdges(toShape.HCompound(), 1.0, chord, pointCap, pointCount, polylines, polylineCount);
+                        sampleDrawingEdges(toShape.OutLineHCompound(), 1.0, chord, pointCap, pointCount, polylines, polylineCount);
+                    } catch (const DrawingLimitError& e) {
+                        limitMessage = e.message;
+                        break;
+                    }
+                    result.push_back(static_cast<double>(polylineCount));
+                    result.insert(result.end(), polylines.begin(), polylines.end());
+                }
+            }
+        }  // g_mutex released
+        if (!found) {
+            throwJava(env, "java/lang/IllegalStateException", "nativeHiddenLineViews: unknown native shape handle");
+            return nullptr;
+        }
+        if (tooManyFaces) {
+            throwJava(
+                env, "java/lang/IllegalArgumentException",
+                "nativeHiddenLineViews: input has " + std::to_string(totalFaces) + " faces, limit is " +
+                    std::to_string(faceCap));
+            return nullptr;
+        }
+        if (!limitMessage.empty()) {
+            throwJava(env, "java/lang/IllegalArgumentException", "nativeHiddenLineViews: " + limitMessage);
+            return nullptr;
+        }
+        if (result.size() > static_cast<size_t>(std::numeric_limits<jint>::max() / 2)) {
+            throwJava(env, "java/lang/IllegalArgumentException", "nativeHiddenLineViews: result too large");
+            return nullptr;
+        }
+        jdoubleArray out = env->NewDoubleArray(static_cast<jsize>(result.size()));
+        if (out == nullptr) {
+            return nullptr;
+        }
+        env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(result.size()), result.data());
+        return out;
+    } catch (const Standard_Failure& e) {
+        throwJava(
+            env, "java/lang/IllegalStateException",
+            std::string("OCCT error computing hidden-line views: ") + e.GetMessageString());
+    } catch (const std::exception& e) {
+        throwJava(
+            env, "java/lang/IllegalStateException", std::string("Native error computing hidden-line views: ") + e.what());
+    } catch (...) {
+        throwJava(env, "java/lang/IllegalStateException", "Unknown native error computing hidden-line views");
+    }
+    return nullptr;
 }
 
 // ------------------------------------------------------------------------------------------

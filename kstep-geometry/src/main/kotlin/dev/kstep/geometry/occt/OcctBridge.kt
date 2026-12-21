@@ -944,6 +944,26 @@ object OcctBridge {
         outMap: Array<IntArray?>,
     ): Long
 
+    /**
+     * Exact hidden-line removal (HLRBRep_Algo) for 1..4 views of one or more shapes, ADR-0166.
+     *
+     * [viewAxes] holds 6 doubles per view: the unit normal (towards the viewer) and the unit x axis, orthogonal.
+     * Return layout: `[viewCount, per view: polylineCount, per polyline: kind (0 visible / 1 hidden), pointCount,
+     * x0, y0, ...]` in projector coordinates (view x/y, mm).
+     *
+     * @param chordToleranceMm sampling chord for curved edges, clamped natively to `[0.001, 1.0]`.
+     * @param maxInputFaces / [maxPoints] caller caps; the native constants are the upper bound.
+     * @throws IllegalArgumentException if the face cap or point cap is exceeded or an argument is invalid.
+     * @throws IllegalStateException for an unknown handle or an OCCT failure.
+     */
+    external fun nativeHiddenLineViews(
+        handles: LongArray,
+        viewAxes: DoubleArray,
+        chordToleranceMm: Double,
+        maxInputFaces: Int,
+        maxPoints: Int,
+    ): DoubleArray
+
     /** Number of shapes currently registered in the native handle registry (test-only handle hygiene). */
     external fun nativeLiveShapeCount(): Int
 }

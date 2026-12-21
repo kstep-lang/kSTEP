@@ -1671,6 +1671,41 @@ The profile must stay on one side of it (points on the line are fine). Only full
 and a sphere radius is at most 5e6.
 See ADR-0107.
 
+== 2D drawings from the 3D model (ADR-0166)
+
+`kstep drawing` derives orthographic views with hidden lines from the shape of a script and writes one SVG in
+millimetres, scale 1:1. It needs OpenCascade. Do not confuse it with `svg(...)` in an `export { }` block: that one still
+draws the registered *sketches* (ADR-0136).
+
+[source,kotlin]
+----
+stepFile(fileName = "bracket.step") {
+    root(definition)
+    shape(definition, solid)
+    drawing {
+        projection = ProjectionMethod.THIRD_ANGLE   // default FIRST_ANGLE (ISO 5456-2 method 1)
+        views(DrawingView.FRONT, DrawingView.TOP, DrawingView.SIDE)   // the default
+        isometric()                                  // adds the isometric view (at most 4 views)
+    }
+}
+----
+
+[source,shell]
+----
+kstep drawing bracket.kstep.kts --out bracket.svg
+kstep drawing bracket.kstep.kts --out bracket.svg --projection third --views front,top --isometric --output json
+----
+
+The flags beat the block, the block beats the defaults. With `--output json` the report is
+`{"status":"ok","out":"bracket.svg","projection":"first_angle","views":[{"view":"front","direction":"front","visible":4,"hidden":4}],"bytes":1234,"warnings":[]}`;
+errors are `{"status":"error","kind":"drawing_no_shape|geometry_unavailable|drawing_limit_exceeded|drawing_failed|drawing_empty|invalid_request|io_error","command":"drawing","message":...}` with exit 1.
+Hidden lines are dashed and drawn under the visible ones; a line that lies exactly behind a visible edge is therefore
+counted as hidden but not seen. Tangent edges are not drawn.
+
+Limits: at most 2 000 faces and 400 000 projected points, 4 views, 16 MiB of SVG. One part per drawing (the first shape,
+or `drawing(of = part)`); assembly placements are not applied yet. STEP input, MCP, the Desktop and PDF come in later
+waves.
+
 == Sweep and loft (ADR-0108)
 
 An arc of a sweep path has to continue the previous tangent exactly (to 1e-7), so compute its points instead of

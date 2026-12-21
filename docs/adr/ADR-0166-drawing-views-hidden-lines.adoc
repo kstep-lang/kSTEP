@@ -1,0 +1,135 @@
+= ADR-0166: 2D drawing views with hidden lines (wave 7a)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Related: ADR-0011 (headless preview), ADR-0136 (sketch drawings), ADR-0157
+(view presets), ADR-0164 (PMI), ADR-0165 (smooth 2D preview).
+
+== Context
+
+kSTEP draws 2D only in two ways: the sketch drawing (`export { svg(...) }`, ADR-0136, flat sketch geometry) and the
+shaded 3D preview (ADR-0011). Neither is an engineering drawing. Wave 7a derives orthographic views of a solid with
+hidden lines and writes them as one SVG. The task was cut: this wave covers the geometry, a script block and a CLI
+command; STEP input, assemblies, MCP, PDF, sheet formats and dimensions are later waves (see open points).
+
+== Decision
+
+* *D1: exact HLR.* `HLRBRep_Algo` plus `HLRBRep_HLRToShape` (one projection per view), not `HLRBRep_PolyAlgo`. Only API
+  present in OCCT 7.9 and 8.0: `HLRAlgo_Projector(gp_Ax2)`, `Add`, `Projector`, `Update`, `Hide`, and the compounds
+  `VCompound`, `OutLineVCompound`, `HCompound`, `OutLineHCompound`. Not used: `OutLineVCompound3d`, the
+  `HLRBRep_TypeOfResultingEdge` family, `occ::handle`. New link dependency `TKHLR` (package
+  `libocct-modeling-algorithms-dev` on Ubuntu, so no new package; the `.deb` dependency name is unchanged, to be
+  re-checked with `dpkg -S` on the release image). PolyAlgo stays a fall-back if a measurement ever fails.
+* *D2: line classes.* Visible = sharp edges and outlines; hidden = sharp edges and outlines. Tangent edges (`Rg1`,
+  `RgN`) and iso lines are not drawn. HLR reports the hidden duplicates of edges that lie exactly behind a visible edge
+  (a box has four hidden lines in its front view); the writer draws hidden lines first and visible lines on top, so
+  the duplicates are covered. Counts in the JSON report include them.
+* *D3: view axes.* Z up, front seen from -Y (as `ViewPreset.FRONT`, ADR-0157). The sheet's vertical axis is
+  `normal x xAxis`.
++
+[cols="1,2,2,1"]
+|===
+| View | Normal (to the viewer) | Sheet x axis | Sheet y axis
+| FRONT | (0,-1,0) | (1,0,0) | +Z
+| TOP | (0,0,1) | (1,0,0) | +Y
+| RIGHT | (1,0,0) | (0,1,0) | +Z
+| LEFT | (-1,0,0) | (0,-1,0) | +Z
+| ISOMETRIC | (1,-1,1)/sqrt(3) | (1,1,0)/sqrt(2) | up
+|===
++
+Whether `HLRAlgo_Projector(gp_Ax2(O, N, Vx))` looks from the side `N` points to was NOT assumed: the test
+`OcctDrawingProjectionTest` (pin on the +X/+Y corner, all four orthographic views) and the blind-hole test (hidden
+only seen from the front) pin the convention. It holds on OCCT 8.0.2 locally.
+* *D4: projection methods (ISO 5456-2).* Method 1 (first angle, default): top below front, the SIDE view is the view
+  from the LEFT and sits right of the front view. Method 3 (third angle): top above front, SIDE is the view from the
+  RIGHT, right of the front view. The top and front views share the x origin, the side and front views share the y
+  origin, so projection lines stay aligned. The projection symbol is not drawn (no text in the output).
+* *D5: isometric view.* Direction (1,-1,1), a true orthogonal projection (no isometric scale factor). It takes the
+  free quadrant: below-right for method 1, above-right for method 3. This differs from the desktop `Camera.ISOMETRIC`
+  (seen from behind); not changed, only documented.
+* *D6: units and size.* Millimetres, scale 1:1, independent of any sheet. No frame, no title block, no text.
+* *D7: line style.* Visible 0.5, hidden 0.25 with dash 3 / gap 0.75 (mm, user units). Values are provisional (TBC-D1,
+  see below); the dash/width ratio follows the idea of ISO 128 line group 0.5, not a quoted table.
+* *D8: sampling.* Lines: end points only. Curves: `GCPnts_TangentialDeflection(0.1 rad, chord)`, chord =
+  bounding-box diagonal / 2000, clamped to [0.001, 1.0] mm (native clamp as well).
+* *D9: limits.* Checked natively before `Hide()` (HLR has no progress callback and cannot be cancelled): faces of all
+  input shapes <= 2 000 (`kMaxDrawingInputFaces`, see Measurements); while sampling: points of all views <= 400 000
+  (early abort); at most 4 views; unit-length, orthogonal axes; finite chord. The caller may only lower the caps.
+  Layout: extent <= 1e7 mm; SVG <= 16 MiB (`RenderLimits.DRAWING_MAX_SVG_BYTES`, counted while writing).
+* *D10: entry points.* `drawing { }` in `stepFile { }` (projection, views, `isometric()`, `drawing(of = ...)`) and the
+  command `kstep drawing <script> --out <file.svg>` (`--projection`, `--views`, `--isometric`, `--output json`). No
+  new `ScriptExportFormat`: `export { svg(...) }` already means the sketch drawing (ADR-0136), a new format would clash
+  with it, would need desktop parity (`ExportNaming`) and touches `MAX_TARGETS`. CLI flags beat the script block, which
+  beats the defaults (method 1, front/top/side).
+* *D11: determinism.* Deterministic per OCCT version and platform. Tests check structure and tolerances, never bytes
+  across platforms; only the pure-Kotlin writer has a byte-exact golden.
+* *D12: one part per drawing.* The first shape, or the one named by `drawing(of = ...)`. Assembly placements are not
+  applied (a warning is printed). The native call already takes several handles, so assemblies need no bridge change.
+
+== Consequences
+
+* New native entry point `nativeHiddenLineViews`; the native library now links `TKHLR`. CI checks `libTKHLR` next to
+  `libTKOffset`, the release job too.
+* No data format changes (no schema, no history, no new export target).
+* The CLI evaluates the script in-process like `kstep render`; a script is executable code anyway. A hostile STEP file
+  must never reach this path directly: the later STEP input goes through the import worker.
+
+== Security
+
+[cols="1,3"]
+|===
+| DoS | Face cap before `Hide()`, point cap with early abort, 4 views, chord clamp, extent and SVG byte caps.
+| Injection | The SVG holds numbers and fixed ASCII ids only; the file name appears escaped in reports only.
+| Paths | `--out` may not be the input, a link or a folder; the file is written atomically.
+| Resources | Shapes closed in `finally`; OCCT handles are RAII in the native function; JNI arrays are copied once, no local reference per element.
+| Crypto, SSRF | Not affected.
+|===
+
+== Measurements
+
+macOS arm64, OCCT 8.0.2 (Homebrew), JDK 21, four views (front, top, left, isometric), time of `projectHiddenLines` only.
+Parts: n-gon prisms (`gon`) and alternating-radius star prisms (`star`, many overlapping hidden edges), extruded from
+the maximum profile (512 points); this is the largest face count the DSL can produce in one solid today (boolean
+operands are capped at 200 faces).
+
+[cols="1,1,1,1,1"]
+|===
+| Part | Faces | 4 views | Polylines | Growth
+| gon | 127 | 22 ms | 1373 |
+| gon | 252 | 47 ms | 2746 | x2.1
+| gon | 502 | 109 ms | 5500 | x2.3
+| star | 127 | 39 ms | 1541 |
+| star | 252 | 115 ms | 3106 | x2.9
+| star | 502 | 400 ms | 6228 | x3.5
+|===
+
+The worst case grows roughly with faces^1.8. Extrapolated to the cap of 2 000 faces that is about 5 s for four views of
+an unfavourable part (not measured, no such part can be built yet); the target was under about 10 s, so 2 000 stays.
+It is a heuristic ceiling, not a measured one: re-measure when assemblies or large imports (7a-2) can exceed 502 faces.
+
+== Norm references to verify before later waves
+
+No normative text is quoted. Numbers are from memory of the standards' structure and must be checked against the
+purchased texts before a sheet wave.
+
+* TBC-D1: ISO 128-1/-2/-3:2020 (whether they replaced the older 128-20/-21/-24/-30/-34/-40/-44/-50 series; line types
+  and widths, dash lengths).
+* TBC-D2: ISO 5456-2:1996 (projection methods and the projection symbol).
+* TBC-D3: ISO 5456-3 (axonometric representation; isometric scale).
+* TBC-D4: ISO 5457 (sheet sizes and frames).
+* TBC-D5: ISO 7200 (title block).
+* TBC-D6: ISO 5455 (scales).
+* TBC-D7: ISO 129-1 (dimensioning; mapping of PMI from ADR-0164).
+
+== Open points
+
+* 7a-2: STEP input (`kstep import x.step --drawing out.svg`) through the import worker (60 s limit, orphan bound), and
+  assemblies (several placed instances in one HLR).
+* 7b: MCP (`run_script` already means the sketch drawing for `out=*.svg`, so a new argument or tool is needed) and a
+  Desktop export.
+* 7c: PDF. Later: sheet formats, title block, scales, DXF, projection symbol, tangent edges, section views, dimensions.
+* Dash phase at corners is not aligned (each polyline starts its own pattern).
+* `Hide()` cannot be cancelled; the face cap is the only protection against long runs.
+* Not verified: OCCT 7.9 (only 8.0.2 locally; the CI run decides), Linux, the `.deb` dependency of `libTKHLR` and the
+  macOS DMG bundling (no release run in this wave).

@@ -8,7 +8,7 @@ openjdk-21-jre-headless | java-runtime-headless (>= 21)
 libocct-foundation-7.9 (>= 7.9.2+dfsg)
 # TKBRep, TKG2d, TKG3d, TKGeomBase
 libocct-modeling-data-7.9 (>= 7.9.2+dfsg)
-# TKBO, TKFillet, TKGeomAlgo, TKMesh, TKPrim, TKTopAlgo, TKOffset
+# TKBO, TKFillet, TKGeomAlgo, TKMesh, TKPrim, TKTopAlgo, TKOffset, TKHLR (ADR-0166)
 libocct-modeling-algorithms-7.9 (>= 7.9.2+dfsg)
 # TKDE, TKDESTEP, TKXCAF, TKXSBase
 libocct-data-exchange-7.9 (>= 7.9.2+dfsg)

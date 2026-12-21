@@ -86,6 +86,11 @@ data class KStepModel(
      * STEP export when geometry is merged. Every entry is bound to the exact shape registered for its part.
      */
     val pmi: List<PartPmi> = emptyList(),
+    /**
+     * The `drawing { }` declaration (ADR-0166): projection method and views of the 2D drawing `kstep drawing` derives
+     * from the model's shape. `null` when the script declares none. Pure declaration, like [exportTargets].
+     */
+    val drawing: DrawingSpec? = null,
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -131,6 +136,7 @@ class KStepModelBuilder internal constructor() {
     // Read once at construction, inside the host's evaluation on the calling thread (ADR-0091); null elsewhere.
     private val scriptSourceName: String? = KStepScriptHost.currentSourceName()
     private var declaredExportTargets: List<ScriptExportTarget>? = null
+    private var declaredDrawing: DrawingSpec? = null
     private val styles = java.util.IdentityHashMap<ProductDefinition, StyleAccumulator>()
 
     // Colours and layers of one part (ADR-0039), collected in any call order and applied in build().
@@ -466,6 +472,18 @@ class KStepModelBuilder internal constructor() {
         declaredExportTargets = ExportBlockBuilder().apply(block).build()
     }
 
+    /**
+     * Declares the 2D drawing views `kstep drawing` derives from the shape (ADR-0166). At most one call per script.
+     * [of] names the part to draw; it must have a registered shape by the time the model is built.
+     */
+    fun drawing(
+        of: ProductDefinition? = null,
+        block: DrawingBlockBuilder.() -> Unit = {},
+    ) {
+        require(declaredDrawing == null) { "drawing { } may be declared only once" }
+        declaredDrawing = DrawingBlockBuilder().apply(block).build(of)
+    }
+
     private fun styledShapes(): List<ShapeAssignment> {
         for (productDefinition in styles.keys) {
             if (registeredShapes.none { it.productDefinition === productDefinition }) {
@@ -489,8 +507,14 @@ class KStepModelBuilder internal constructor() {
         }
     }
 
-    internal fun build(header: Part21Header): KStepModel =
-        KStepModel(
+    internal fun build(header: Part21Header): KStepModel {
+        val part = declaredDrawing?.part
+        if (part != null) {
+            require(registeredShapes.any { it.productDefinition === part }) {
+                "drawing(of = ...) names a product definition that has no shape"
+            }
+        }
+        return KStepModel(
             header = header,
             roots = validRoots.toList(),
             violations = collectedViolations.toList(),
@@ -503,7 +527,9 @@ class KStepModelBuilder internal constructor() {
             sketches = registeredSketches.toList(),
             sketchSourceLines = sketchLines.toList(),
             pmi = registeredPmi.toList(),
+            drawing = declaredDrawing,
         )
+    }
 }
 
 /**

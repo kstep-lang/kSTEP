@@ -269,6 +269,11 @@ val compileOcctBridge =
                     // already linked. TKOffset ships with TKFillet (libocct-modeling-algorithms-dev on Ubuntu);
                     // `-Wl,--no-undefined` re-verifies the set at every Linux build.
                     "-lTKOffset",
+                    // ADR-0166 (wave 7a): HLRBRep_Algo / HLRBRep_HLRToShape / HLRAlgo_Projector live in TKHLR -- verify with
+                    // `nm -gU libTKHLR.dylib | grep HLRBRep_Algo` (macOS; `nm -D --defined-only libTKHLR.so` on Linux).
+                    // TKHLR ships in ModelingAlgorithms (libocct-modeling-algorithms-dev on Ubuntu, already installed by CI).
+                    // GCPnts_TangentialDeflection is in TKGeomAlgo, BRepLib::BuildCurves3d in TKTopAlgo -- already linked.
+                    "-lTKHLR",
                     // Ubuntu's g++ defaults to --enable-new-dtags, which makes -Wl,-rpath below
                     // emit DT_RUNPATH instead of DT_RPATH. ld.so does NOT consult DT_RUNPATH when
                     // resolving a shared object's own *transitive* dependencies (only DT_NEEDED

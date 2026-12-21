@@ -393,7 +393,7 @@ jobs:
           fi
           sudo timeout 300 apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${PKGS[@]}"
           sudo chown -R "$(id -u):$(id -g)" "$APT_DIR"
-          for lib in libTKDESTEP libTKXCAF libTKOffset; do
+          for lib in libTKDESTEP libTKXCAF libTKOffset libTKHLR; do
             if [ ! -f "/usr/lib/x86_64-linux-gnu/$lib.so" ]; then
               echo "::error::No $lib.so; kstep-geometry links it (see ci.yml build-native)."
               exit 1

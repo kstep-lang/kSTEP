@@ -103,6 +103,8 @@ object KStepScriptCompilationConfiguration : ScriptCompilationConfiguration({
         // generated AP242 types or any other default import.
         // Welle G2 (ADR-0108) adds SweepPath, PathSegment and LoftSection; checked by grep, no collision.
         "dev.kstep.geometry.*",
+        // ADR-0166: ProjectionMethod, DrawingView for `drawing { }`; checked by grep, no collision.
+        "dev.kstep.geometry.drawing.*",
         // Welle L (ADR-0031): Edges, Faces, Direction3, Point3, EdgeKind, FaceKind, EdgeSelector,
         // SelectionTolerance, EdgeSelectionException -- geometric edge selection for fillet/chamfer.
         // No name collides with the generated AP242 types, dev.kstep.geometry or kotlin.* (checked by grep).

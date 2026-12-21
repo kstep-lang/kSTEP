@@ -1,5 +1,9 @@
 package dev.kstep.geometry
 
+import dev.kstep.geometry.drawing.DrawingLimits
+import dev.kstep.geometry.drawing.ProjectedView
+import dev.kstep.geometry.drawing.ViewDirection
+import dev.kstep.geometry.drawing.decodeHiddenLineViews
 import dev.kstep.geometry.occt.OcctBridge
 import dev.kstep.geometry.select.DistanceOracle
 import dev.kstep.geometry.select.EdgeInfo
@@ -550,6 +554,75 @@ class OcctShape internal constructor(
                 "falling back to the export mesh with ${coarse.mesh.triangleCount} triangles."
         }
         return coarse
+    }
+
+    /**
+     * Projects this shape into the given [views] with exact hidden-line removal (ADR-0166): sharp edges and outlines,
+     * visible and hidden; tangent edges and iso lines are omitted. Coordinates are view-local mm.
+     *
+     * @param toleranceMm sampling chord for curved edges; `null` = diagonal / 2000, clamped to `[0.001, 1.0]`.
+     * @throws IllegalArgumentException if [views] is empty, has duplicates or more than
+     *   [dev.kstep.geometry.drawing.DrawingLimits.MAX_DRAWING_VIEWS] entries, [toleranceMm] is not finite and > 0, or
+     *   the face/point caps are exceeded.
+     * @throws IllegalStateException if this shape is closed.
+     * @throws OcctGeometryException if OCCT fails.
+     */
+    fun projectHiddenLines(
+        views: List<ViewDirection>,
+        toleranceMm: Double? = null,
+    ): List<ProjectedView> =
+        projectHiddenLines(views, toleranceMm, DrawingLimits.MAX_DRAWING_INPUT_FACES, DrawingLimits.MAX_DRAWING_POINTS)
+
+    /**
+     * Like the overload above with caller caps; the native constants in [DrawingLimits] remain the upper bound, so a
+     * caller can only lower them.
+     */
+    fun projectHiddenLines(
+        views: List<ViewDirection>,
+        toleranceMm: Double?,
+        maxInputFaces: Int,
+        maxPoints: Int,
+    ): List<ProjectedView> {
+        require(views.isNotEmpty() && views.size <= DrawingLimits.MAX_DRAWING_VIEWS) {
+            "views must hold 1..${DrawingLimits.MAX_DRAWING_VIEWS} entries, got ${views.size}"
+        }
+        require(views.toSet().size == views.size) { "views must be distinct" }
+        require(toleranceMm == null || (toleranceMm.isFinite() && toleranceMm > 0.0)) {
+            "toleranceMm must be finite and > 0, got $toleranceMm"
+        }
+        val chord =
+            toleranceMm ?: boundingBox?.let {
+                val dx = it.maxX - it.minX
+                val dy = it.maxY - it.minY
+                val dz = it.maxZ - it.minZ
+                Math.sqrt(dx * dx + dy * dy + dz * dz) / 2000.0
+            } ?: 0.1
+        val axes = DoubleArray(views.size * 6)
+        views.forEachIndexed { i, v ->
+            v.normal.copyInto(axes, i * 6)
+            v.xAxis.copyInto(axes, i * 6 + 3)
+        }
+        return withHandle { h ->
+            val raw =
+                try {
+                    OcctBridge.nativeHiddenLineViews(
+                        longArrayOf(h),
+                        axes,
+                        chord.coerceIn(1e-3, 1.0),
+                        maxInputFaces,
+                        maxPoints,
+                    )
+                } catch (e: IllegalArgumentException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to compute hidden-line views (handle=$handle)", e)
+                }
+            try {
+                decodeHiddenLineViews(raw, views)
+            } catch (e: IllegalStateException) {
+                throw OcctGeometryException("OCCT returned an inconsistent hidden-line payload", e)
+            }
+        }
     }
 
     /**

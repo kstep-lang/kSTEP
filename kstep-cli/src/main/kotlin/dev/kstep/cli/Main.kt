@@ -106,6 +106,15 @@ Usage:
       --tag <tag>                          Extra note tag, repeatable (--to okf only; "kstep" is always set)
                                             A folder converts every matching file in it (one level unless --recursive, no links).
                                             Never runs a script. Exit 1 on any error; nothing is written then.
+  kstep drawing <script.kstep.kts> --out <file.svg> [opts]
+                                            Derive a 2D drawing (SVG, millimetres, scale 1:1) from the script's
+                                            shape: orthographic views with hidden lines (dashed), not the sketch
+                                            drawing of export { svg(...) }; needs OpenCascade
+      --projection <first|third|1|3>       ISO 5456-2 method (default: the script's drawing { } block, else first)
+      --views <front,top,side,isometric>   Views, at most 4 (default: the script's block, else front,top,side)
+      --isometric                          Add the isometric view to the views
+      --output json                        Emit the result as a JSON document instead of text
+                                            Exit 1 on any error; --out must be a new or regular .svg file.
   kstep desktop [<script.kstep.kts|note.md|folder>]
                                             Start the packaged kSTEP Desktop app (macOS) and open the path;
                                             exit 1 if the app is not found
@@ -163,6 +172,19 @@ sealed interface CliCommand {
         val toleranceMm: Double? = null,
         val requireWatertight: Boolean = false,
         val validate: Boolean = false,
+    ) : CliCommand
+
+    /** `kstep drawing <script> --out <file.svg>` (ADR-0166): 2D views with hidden lines from the script's shape. */
+    data class Drawing(
+        val scriptPath: String,
+        val outPath: String,
+        /** `null` = the script's `drawing { }` block, then first angle. */
+        val projection: dev.kstep.geometry.drawing.ProjectionMethod?,
+        /** `null` = the script's `drawing { }` block, then front/top/side. */
+        val views: List<dev.kstep.geometry.drawing.DrawingView>?,
+        /** `--isometric`: add the isometric view to whatever views result from flag, block or default. */
+        val addIsometric: Boolean,
+        val jsonOutput: Boolean,
     ) : CliCommand
 
     data class Import(
@@ -250,6 +272,7 @@ fun resolveCommand(args: Array<String>): CliCommand =
         args.size == 1 && (args[0] == "help" || args[0] == "--help") -> CliCommand.ShowUsage(exitCode = 0)
         args[0] == "export" -> resolveExportCommand(args.drop(1))
         args[0] == "render" -> resolveRenderCommand(args.drop(1))
+        args[0] == "drawing" -> resolveDrawingCommand(args.drop(1))
         args[0] == "asciidoc" -> resolveAsciidocCommand(args.drop(1))
         args[0] == "import" -> resolveImportCommand(args.drop(1))
         args[0] == "convert" -> resolveConvertCommand(args.drop(1))
@@ -441,6 +464,74 @@ private fun resolveDesktopCommand(rest: List<String>): CliCommand =
         rest.size == 1 && !rest[0].startsWith("-") -> CliCommand.Desktop(rest[0])
         else -> CliCommand.ShowUsage(1)
     }
+
+// `drawing <script> --out <file.svg> [--projection first|third|1|3] [--views a,b,c] [--isometric] [--output json]`;
+// any malformed combination -> ShowUsage(1).
+private fun resolveDrawingCommand(rest: List<String>): CliCommand {
+    var scriptPath: String? = null
+    var outPath: String? = null
+    var projection: dev.kstep.geometry.drawing.ProjectionMethod? = null
+    var views: List<dev.kstep.geometry.drawing.DrawingView>? = null
+    var isometric = false
+    var jsonOutput = false
+    var i = 0
+    while (i < rest.size) {
+        when (rest[i]) {
+            "-o", "--out" -> {
+                if (outPath != null) return CliCommand.ShowUsage(1)
+                outPath = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                i += 2
+            }
+            "--projection" -> {
+                if (projection != null) return CliCommand.ShowUsage(1)
+                projection =
+                    when (rest.getOrNull(i + 1)?.lowercase()) {
+                        "first", "1" -> dev.kstep.geometry.drawing.ProjectionMethod.FIRST_ANGLE
+                        "third", "3" -> dev.kstep.geometry.drawing.ProjectionMethod.THIRD_ANGLE
+                        else -> return CliCommand.ShowUsage(1)
+                    }
+                i += 2
+            }
+            "--views" -> {
+                if (views != null) return CliCommand.ShowUsage(1)
+                val value = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                val parsed =
+                    value.split(',').map {
+                        dev.kstep.geometry.drawing.DrawingView
+                            .parse(it)
+                            ?: return CliCommand.ShowUsage(1)
+                    }
+                if (parsed.isEmpty() ||
+                    parsed.toSet().size != parsed.size ||
+                    parsed.size > 4
+                ) {
+                    return CliCommand.ShowUsage(1)
+                }
+                views = parsed
+                i += 2
+            }
+            "--isometric" -> {
+                isometric = true
+                i += 1
+            }
+            "--output" -> {
+                if (rest.getOrNull(i + 1) != "json") return CliCommand.ShowUsage(1)
+                jsonOutput = true
+                i += 2
+            }
+            else -> {
+                val arg = rest[i]
+                if (arg.startsWith("-") || scriptPath != null) return CliCommand.ShowUsage(1)
+                scriptPath = arg
+                i += 1
+            }
+        }
+    }
+    val script = scriptPath ?: return CliCommand.ShowUsage(1)
+    val out = outPath ?: return CliCommand.ShowUsage(1)
+    if (!out.endsWith(".svg", ignoreCase = true)) return CliCommand.ShowUsage(1)
+    return CliCommand.Drawing(script, out, projection, views, isometric, jsonOutput)
+}
 
 private const val DEFAULT_RENDER_WIDTH = 1024
 private const val DEFAULT_RENDER_HEIGHT = 768
@@ -665,6 +756,7 @@ fun main(args: Array<String>) {
             command is CliCommand.Export ||
                 command is CliCommand.ExportTargets ||
                 command is CliCommand.Render ||
+                command is CliCommand.Drawing ||
                 command is CliCommand.Import
         )
     ) {
@@ -683,6 +775,7 @@ fun main(args: Array<String>) {
         is CliCommand.ExportTargets -> runExportTargets(command)
         is CliCommand.ExportSketch -> exitProcess(DesktopExportWorker.USAGE_EXIT_CODE)
         is CliCommand.Render -> runRender(command)
+        is CliCommand.Drawing -> runDrawing(command)
         is CliCommand.Asciidoc -> runAsciidoc(command)
         is CliCommand.Import -> runImport(command)
         is CliCommand.Convert -> {

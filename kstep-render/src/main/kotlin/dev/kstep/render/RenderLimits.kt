@@ -59,4 +59,7 @@ object RenderLimits {
 
     /** Supersampling per axis of PNG output (ADR-0105). */
     const val RASTER_PNG_SAMPLES_PER_AXIS: Int = 3
+
+    /** Maximum size of a drawing SVG (ADR-0166); the writer counts while it builds and aborts past this. */
+    const val DRAWING_MAX_SVG_BYTES: Int = 16 * 1024 * 1024
 }

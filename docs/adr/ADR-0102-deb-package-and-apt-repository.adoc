@@ -39,7 +39,7 @@ The runtime packages were derived on `ubuntu:26.04` by installing them and runni
 
 | `libocct-foundation-7.9` | TKernel, TKMath
 | `libocct-modeling-data-7.9` | TKBRep, TKG2d, TKG3d, TKGeomBase
-| `libocct-modeling-algorithms-7.9` | TKBO, TKFillet, TKGeomAlgo, TKMesh, TKPrim, TKTopAlgo, TKOffset
+| `libocct-modeling-algorithms-7.9` | TKBO, TKFillet, TKGeomAlgo, TKMesh, TKPrim, TKTopAlgo, TKOffset, TKHLR (ADR-0166)
 | `libocct-data-exchange-7.9` | TKDE, TKDESTEP, TKXCAF, TKXSBase
 | `libocct-ocaf-7.9` | TKCAF, TKCDF, TKLCAF
 | `libc6` | libc.so.6, libm.so.6, ld-linux-x86-64.so.2

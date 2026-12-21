@@ -1,0 +1,166 @@
+package dev.kstep.tests
+
+import dev.kstep.geometry.OcctAvailability
+import dev.kstep.geometry.OcctKernel
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+import java.nio.file.Files
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.time.Duration.Companion.seconds
+
+/** Subprocess coverage of `kstep drawing` (ADR-0166). The class name carries `Occt` for the CI skip gate. */
+class CliDrawingOcctIntegrationTest :
+    StringSpec({
+        val workDir = File("build/cli-drawing-test").apply { mkdirs() }
+        val runner = CliProcessRunner(workDir)
+        val available = OcctKernel.availability() is OcctAvailability.Available
+        val timeout = 120.seconds
+
+        fun fixture(name: String): File {
+            val target = File(workDir, name)
+            requireNotNull(CliDrawingOcctIntegrationTest::class.java.getResourceAsStream("/$name")).use { i ->
+                target.outputStream().use { o -> i.copyTo(o) }
+            }
+            return target
+        }
+
+        fun json(text: String) = Json.parseToJsonElement(text.trim()).jsonObject
+
+        fun parse(file: File): org.w3c.dom.Document {
+            val f = DocumentBuilderFactory.newInstance()
+            f.isNamespaceAware = true
+            f.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+            f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            return f.newDocumentBuilder().parse(file)
+        }
+
+        fun groupIds(doc: org.w3c.dom.Document): List<String> {
+            val gs = doc.getElementsByTagName("g")
+            return (0 until gs.length).mapNotNull {
+                (gs.item(it) as org.w3c.dom.Element).getAttribute("id").takeIf { id ->
+                    id.isNotEmpty()
+                }
+            }
+        }
+
+        // The smallest sheet y of the first path of a view group (y grows downwards).
+        fun firstY(
+            doc: org.w3c.dom.Document,
+            id: String,
+        ): Double {
+            val gs = doc.getElementsByTagName("g")
+            val g = (0 until gs.length).map { gs.item(it) as org.w3c.dom.Element }.first { it.getAttribute("id") == id }
+            val paths = g.getElementsByTagName("path")
+            val ys = mutableListOf<Double>()
+            for (i in 0 until paths.length) {
+                Regex("[ML]([-0-9.]+) ([-0-9.]+)")
+                    .findAll((paths.item(i) as org.w3c.dom.Element).getAttribute("d"))
+                    .forEach { ys += it.groupValues[2].toDouble() }
+            }
+            return ys.average()
+        }
+
+        "a blind-hole block yields three views plus the declared isometric view, with a dashed path".config(
+            enabled = available,
+            timeout = timeout,
+        ) {
+            val script = fixture("drawing-blind-hole.kstep.kts")
+            val out = File(workDir, "hole.svg").apply { delete() }
+            val r = runner.run("drawing", "--output", "json", script.name, "--out", out.name)
+            r.exitCode shouldBe 0
+            val j = json(r.stdout)
+            j["status"]?.jsonPrimitive?.content shouldBe "ok"
+            j["projection"]?.jsonPrimitive?.content shouldBe "first_angle"
+            val views = j["views"]!!.jsonArray.map { it.jsonObject }
+            views.map { it["view"]?.jsonPrimitive?.content } shouldBe listOf("front", "top", "side", "isometric")
+            (views.first { it["view"]?.jsonPrimitive?.content == "front" }["hidden"]!!.jsonPrimitive.int > 0) shouldBe
+                true
+            j["bytes"]?.jsonPrimitive?.int shouldBe out.length().toInt()
+            val doc = parse(out)
+            groupIds(doc) shouldBe listOf("view-front", "view-top", "view-side", "view-isometric")
+            out.readText() shouldContain "stroke-dasharray"
+        }
+
+        "--projection third puts the top view above the front view".config(enabled = available, timeout = timeout) {
+            val script = fixture("drawing-blind-hole.kstep.kts")
+            val first = File(workDir, "p1.svg").apply { delete() }
+            val third = File(workDir, "p3.svg").apply { delete() }
+            runner.run("drawing", script.name, "--out", first.name, "--views", "front,top").exitCode shouldBe 0
+            runner
+                .run("drawing", script.name, "--out", third.name, "--views", "front,top", "--projection", "third")
+                .exitCode shouldBe 0
+            val d1 = parse(first)
+            val d3 = parse(third)
+            (firstY(d1, "view-top") > firstY(d1, "view-front")) shouldBe true
+            (firstY(d3, "view-top") < firstY(d3, "view-front")) shouldBe true
+        }
+
+        "the script's drawing block declares the projection and a flag overrides it".config(
+            enabled = available,
+            timeout = timeout,
+        ) {
+            val script = fixture("drawing-third-angle.kstep.kts")
+            val out = File(workDir, "decl.svg").apply { delete() }
+            val r = runner.run("drawing", "--output", "json", script.name, "--out", out.name)
+            r.exitCode shouldBe 0
+            json(r.stdout)["projection"]?.jsonPrimitive?.content shouldBe "third_angle"
+            val r2 = runner.run("drawing", "--output", "json", script.name, "--out", out.name, "--projection", "first")
+            r2.exitCode shouldBe 0
+            json(r2.stdout)["projection"]?.jsonPrimitive?.content shouldBe "first_angle"
+        }
+
+        "text output names the views".config(enabled = available, timeout = timeout) {
+            val script = fixture("drawing-blind-hole.kstep.kts")
+            val r = runner.run("drawing", script.name, "--out", "text.svg")
+            r.exitCode shouldBe 0
+            r.stdout shouldContain "Wrote text.svg"
+            r.stdout shouldContain "front:"
+        }
+
+        "--out may not be the input, a link or a folder, and nothing is written".config(
+            enabled = available,
+            timeout = timeout,
+        ) {
+            val script = fixture("drawing-blind-hole.kstep.kts")
+            val same = runner.run("drawing", script.name, "--out", script.name)
+            // The extension check rejects a script as --out before anything else.
+            same.exitCode shouldBe 1
+            val victim = File(workDir, "victim.svg").apply { writeText("keep") }
+            val link = File(workDir, "link.svg")
+            link.delete()
+            Files.createSymbolicLink(link.toPath(), victim.toPath())
+            val viaLink = runner.run("drawing", "--output", "json", script.name, "--out", link.name)
+            viaLink.exitCode shouldBe 1
+            json(viaLink.stdout)["kind"]?.jsonPrimitive?.content shouldBe "invalid_request"
+            victim.readText() shouldBe "keep"
+            val dir = File(workDir, "folder.svg").apply { mkdirs() }
+            runner.run("drawing", script.name, "--out", dir.name).exitCode shouldBe 1
+        }
+
+        "a script without a shape reports drawing_no_shape".config(enabled = available, timeout = timeout) {
+            val script = fixture("drawing-no-shape.kstep.kts")
+            val out = File(workDir, "none.svg").apply { delete() }
+            val r = runner.run("drawing", "--output", "json", script.name, "--out", out.name)
+            r.exitCode shouldBe 1
+            json(r.stdout)["kind"]?.jsonPrimitive?.content shouldBe "drawing_no_shape"
+            out.exists() shouldBe false
+        }
+
+        "drawing fails predictably when the native bridge is unavailable".config(
+            enabled = !available,
+            timeout = timeout,
+        ) {
+            val script = fixture("drawing-blind-hole.kstep.kts")
+            val r = runner.run("drawing", "--output", "json", script.name, "--out", "na.svg")
+            r.exitCode shouldBe 1
+            json(r.stdout)["kind"]?.jsonPrimitive?.content shouldBe "geometry_unavailable"
+        }
+    })
