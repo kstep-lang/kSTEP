@@ -454,8 +454,8 @@ class ImportWorkerSupervisorTest :
         }
 
         "a drawing document of 200 KB passes through under the drawing worker's stdout cap" {
-            val doc = """{"status":"success","command":"drawing","pad":"${"x".repeat(200_000)}"}""" + "\n"
-            val outcome = supervise("print-exit-b64", "0", b64(doc), maxStdout = DrawingWorker.MAX_STDOUT_BYTES)
+            val doc = FakeImportWorker.padDoc(200_000)
+            val outcome = supervise("print-pad-doc", "0", "200000", maxStdout = DrawingWorker.MAX_STDOUT_BYTES)
             judgeWorkerOutcome(true, 60_000, outcome, "drawing")
                 .shouldBeInstanceOf<WorkerVerdict.PassThrough>()
                 .stdout.size shouldBe doc.length

@@ -23,11 +23,21 @@ object FakeImportWorker {
     // Payloads are base64: a JSON document as a plain argument loses its quotes in a Windows child process.
     private fun decode(payload: String) = String(Base64.getDecoder().decode(payload), Charsets.UTF_8)
 
+    fun padDoc(padBytes: Int): String =
+        """{"status":"success","command":"drawing","pad":"${"x".repeat(padBytes)}"}""" + "\n"
+
     @JvmStatic
     fun main(args: Array<String>) {
         when (args.firstOrNull()) {
             "print-exit-b64" -> {
                 print(decode(args[2]))
+                System.out.flush()
+                exitProcess(args[1].toInt())
+            }
+            // The payload is generated in the child: a large document as an argument exceeds the per-argument limit
+            // of Linux (128 KiB) and Windows (32 KiB), macOS allows 1 MiB.
+            "print-pad-doc" -> {
+                print(padDoc(args[2].toInt()))
                 System.out.flush()
                 exitProcess(args[1].toInt())
             }
