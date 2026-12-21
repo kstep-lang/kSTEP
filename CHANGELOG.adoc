@@ -9,6 +9,11 @@ minor versions may contain breaking changes.
 
 === Added
 
+* PMI schema check (ADR-0164, wave 6g): the entity layouts of the written PMI were compared with the AP242 edition 2 MIM
+  long form (DIS2 draft; no excerpt stored). A hand-written attribute table and `Ap242PmiSchemaLayoutTest` check every
+  written PMI instance. The PMI root list for import has five more `geometric_tolerance` subtypes, and an imported
+  `geometric_item_specific_usage` may name its face with a bare reference as well as a one-item list.
+
 * PMI import (ADR-0164, wave 6f): `kstep import` and `StepImporter` now read back the semantic PMI of the AP242 layout kSTEP
   writes (datums, a linear distance, diameter, radius and width, flatness, cylindricity and straightness, parallelism,
   perpendicularity and position with a datum system), in millimetres only. The JSON report has a new top-level key `pmi`
@@ -58,6 +63,9 @@ minor versions may contain breaking changes.
 * kSTEP Desktop: *Convert…* and *Open Feature History…* moved from File to Tools, *MCP Server…* from View to Tools, *AI Panel* from View to AI.
 
 === Fixed
+
+* PMI export (wave 6g): the description of a `datum_reference_compartment` is now unset (the schema allows none), and
+  each `datum_system` of a part has its own ordinal name instead of `''` (the schema wants names unique per part).
 
 * `Ap242Pmi` reading: the nominal value and the tolerance of a dimension are found by one lookup instead of a linear search
   per dimension (the read was quadratic in the number of dimensions, a denial of service for imported files), and the item

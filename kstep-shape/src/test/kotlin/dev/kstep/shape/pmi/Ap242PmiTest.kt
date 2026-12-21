@@ -673,6 +673,50 @@ class Ap242PmiTest :
             Ap242Pmi.read(text).filterIsInstance<PmiRead.DatumTolerance>() shouldContainExactly expectedSystems
         }
 
+        "compartments have no description and every datum system gets its own ordinal name (wave 6g)" {
+            val built = buildSystems(allTolerances)
+            simpleNamed(built, "DATUM_REFERENCE_COMPARTMENT").forEach {
+                it.args[0] shouldBe Part21Value.Str("")
+                it.args[1] shouldBe Part21Value.Unset
+            }
+            simpleNamed(built, "DATUM_SYSTEM").map { it.args[0] } shouldContainExactly
+                listOf("1", "2", "3").map { Part21Value.Str(it) }
+        }
+
+        "the reader accepts a bare reference as identified item and refuses a huge list without failing" {
+            val built = buildSystems(allTolerances)
+            val usages = simpleNamed(built, "GEOMETRIC_ITEM_SPECIFIC_USAGE")
+            usages.isNotEmpty() shouldBe true
+
+            fun withItem(item: (Part21Value) -> Part21Value) =
+                built.map {
+                    if (it is Part21SimpleInstance && it.entityName == "GEOMETRIC_ITEM_SPECIFIC_USAGE") {
+                        it.copy(args = it.args.take(4) + item(it.args[4]))
+                    } else {
+                        it
+                    }
+                }
+
+            val bare =
+                withItem { (it as Part21Value.ListValue).items.single() }
+            Ap242Pmi.readInstances(dsGeometry + bare).filterIsInstance<PmiRead.DatumTolerance>() shouldContainExactly
+                expectedSystems
+            val huge = withItem { Part21Value.ListValue(List(200_000) { _ -> ref(65) }) }
+            Ap242Pmi.readInstances(dsGeometry + huge).filterIsInstance<PmiRead.DatumTolerance>() shouldHaveSize 0
+        }
+
+        "further geometric tolerance subtypes of the schema count as PMI roots" {
+            listOf(
+                "GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT",
+                "GEOMETRIC_TOLERANCE_WITH_DEFINED_AREA_UNIT",
+                "GEOMETRIC_TOLERANCE_WITH_MAXIMUM_TOLERANCE",
+                "MODIFIED_GEOMETRIC_TOLERANCE",
+                "UNEQUALLY_DISPOSED_GEOMETRIC_TOLERANCE",
+            ).forEach {
+                Ap242Pmi.isPmiRoot(Part21SimpleInstance(900, it, emptyList())) shouldBe true
+            }
+        }
+
         "without datum tolerances the built instances are unchanged and they come last" {
             val before = Ap242Pmi.build(datums, distances, emptyList(), listOf(form()), context, 100)
             Ap242Pmi.build(datums, distances, emptyList(), listOf(form()), emptyList(), context, 100) shouldBe before

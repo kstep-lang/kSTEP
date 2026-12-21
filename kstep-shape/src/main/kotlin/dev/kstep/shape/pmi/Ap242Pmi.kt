@@ -80,8 +80,8 @@ internal class PmiContext(
  * Writes and reads semantic AP242 PMI (ADR-0164, waves 6a to 6e): datums on planar faces, the linear distance between
  * two parallel planar faces and diameter, radius and width with a plus/minus tolerance, and the form tolerances
  * flatness, cylindricity and straightness, and parallelism, perpendicularity and position with a datum system. The
- * entity layout follows the CAx-IF PMI recommended practice as
- * far as it is documented in ADR-0164; the points marked "to be confirmed" there are not checked against the standard.
+ * entity layout follows the CAx-IF PMI recommended practice as far as it is documented in ADR-0164; the entity
+ * layouts were checked against the AP242 edition 2 DIS2 draft in wave 6g (ADR-0164).
  */
 object Ap242Pmi {
     private const val DIRECTION_TOLERANCE = 1e-7
@@ -228,14 +228,15 @@ object Ap242Pmi {
             out.add(f.kind.entityName, str(""), str(""), ref(magnitude), ref(aspect))
         }
         // Behind the form tolerances, so a file without datum tolerances is unchanged.
-        for (t in datumTolerances) {
+        for ((systemIndex, t) in datumTolerances.withIndex()) {
             val aspect = aspectOn(t.face)
             val compartments =
                 t.datums.map {
                     out.add(
                         "DATUM_REFERENCE_COMPARTMENT",
                         str(""),
-                        str(""),
+                        // The schema says a compartment has no description: unset, not an empty string (wave 6g).
+                        unset(),
                         pds,
                         bool(false),
                         ref(datumIdOf.getValue(it)),
@@ -245,7 +246,8 @@ object Ap242Pmi {
             val system =
                 out.add(
                     "DATUM_SYSTEM",
-                    str(""),
+                    // A 1-based ordinal: the schema wants the name unique per part (wave 6g).
+                    str((systemIndex + 1).toString()),
                     str(""),
                     pds,
                     bool(false),
@@ -253,7 +255,8 @@ object Ap242Pmi {
                 )
             val magnitude = out.add("LENGTH_MEASURE_WITH_UNIT", length(t.zoneMm), ref(ctx.lengthUnitId))
             if (t.kind == PmiDatumToleranceKind.POSITION) {
-                // Not a subtype of geometric_tolerance_with_datum_reference: an external mapping, parts sorted by name.
+                // position_tolerance is a subtype of geometric_tolerance only, not of the datum-reference entity:
+                // a legal complex instance of three parts, sorted by name.
                 out.addComplex(
                     Part21InstancePart("GEOMETRIC_TOLERANCE", listOf(str(""), str(""), ref(magnitude), ref(aspect))),
                     Part21InstancePart("GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE", listOf(list(ref(system)))),
@@ -318,6 +321,11 @@ object Ap242Pmi {
             "POSITION_TOLERANCE",
             "GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE",
             "GEOMETRIC_TOLERANCE_WITH_MODIFIERS",
+            "GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT",
+            "GEOMETRIC_TOLERANCE_WITH_DEFINED_AREA_UNIT",
+            "GEOMETRIC_TOLERANCE_WITH_MAXIMUM_TOLERANCE",
+            "MODIFIED_GEOMETRIC_TOLERANCE",
+            "UNEQUALLY_DISPOSED_GEOMETRIC_TOLERANCE",
         )
 
     /**
@@ -407,8 +415,12 @@ object Ap242Pmi {
             tick()
             if (g.args.size != 5) continue
             val aspect = refId(g.args[2]) ?: continue
-            val items = (g.args[4] as? Part21Value.ListValue)?.items ?: continue
-            val face = items.singleOrNull()?.let(::refId) ?: continue
+            // The written form is a one-item list; the AP242 edition 2 draft declares a bare reference (wave 6g).
+            val face =
+                when (val item = g.args[4]) {
+                    is Part21Value.ListValue -> item.items.singleOrNull()?.let(::refId)
+                    else -> refId(item)
+                } ?: continue
             if (simple(face)?.entityName != "ADVANCED_FACE") continue
             faceOfAspect[aspect] = face
         }

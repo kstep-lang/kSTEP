@@ -139,8 +139,8 @@ Each wave about two hours including reviews; the order is the dependency order.
   entity-to-shape lookup of the transfer process, to be checked against OCCT 7.9 and 8.0 before use), assignment of the items to
   parts of an assembly (`of_shape` to `PRODUCT_DEFINITION_SHAPE` to `PRODUCT`), conversion of other length units, and a
   cross-check with OCCT's GD&T reader (`STEPCAFControl_Reader`, `XCAFDoc_DimTolTool`).
-* *6g:* schema validation with a verbatim PMI excerpt of the AP242 edition 2 long form (NOTICE entry, provenance per
-  declaration). Needs the user's approval for the download.
+* *6g (done):* the entity layouts were checked against the AP242 edition 2 MIM long form, DIS2 draft (see "Wave 6g");
+  attribute table derived from the schema, no excerpt stored.
 * *6h:* MCP access (list the PMI of a script result, imported PMI). May come any time after 6a.
 * *Later, not planned here:* presentation (preview, desktop, saved views with PMI), modifiers (MMC, LMC, envelope),
   all-around, composite and statistical tolerances, fits, angular dimensions, edges and axes as targets, contour datums.
@@ -241,7 +241,7 @@ from S5, here the OCCT *8.0.2* headers (`StepDimTol_DatumSystem`, `StepDimTol_Ge
   OCCT knows both; which one readers expect is open.
 * TBC-24: the order of the constituents is the datum precedence (primary first), from memory. OCCT's array does not tell
   a list from a set.
-* TBC-12 to TBC-17 (6d) and the points below are unchanged. No schema validation (6g); not checked with foreign CAD.
+* TBC-12 to TBC-17 (6d) and the points below are unchanged. Schema layouts checked in 6g (draft); not checked with foreign CAD.
 
 == Remaining after 6d (superseded by the section above, kept for 6d)
 
@@ -260,7 +260,7 @@ order (`name`, `description`, `magnitude`, `toleranced_shape_aspect`) is read fr
 * TBC-16: partial cylinders are accepted for cylindricity and straightness, without an arc check.
 * TBC-17: the three subtypes have no attributes of their own and are written as simple instances (the OCCT classes add
   nothing; not checked against the standard).
-* The points below (6c) are unchanged. No schema validation (6g); not checked with foreign CAD.
+* The points below (6c) are unchanged. Schema layouts checked in 6g (draft); not checked with foreign CAD.
 
 == Remaining after 6c
 
@@ -280,7 +280,7 @@ order (`name`, `description`, `magnitude`, `toleranced_shape_aspect`) is read fr
 * TBC-8 extended: `FindEntity` for cylinder faces (a full cylinder with a seam edge, a bore made by a boolean cut, a
   revolve) is verified in `OcctPmiSizesTest`; the D3 cylinder check refuses anything else. Not exercised: cones, tori,
   spheres, trimmed or B-spline cylinders.
-* No schema validation (6g); not checked with foreign CAD.
+* Schema layouts checked in 6g (draft); not checked with foreign CAD.
 
 == Remaining after 6b (superseded by the section above, kept for 6b)
 
@@ -289,7 +289,7 @@ order (`name`, `description`, `magnitude`, `toleranced_shape_aspect`) is read fr
 * Verified only against OCCT 7.9.3 headers and boxes: TBC-7, TBC-8. Named faces are checked again by the D3 geometric
   test, but only planar faces on boxes and plates (with fillet, translation, draft) were exercised.
 * New in 6b and resting on measurement: the `ShapeCorrespondence` tolerance and that rebuilds are deterministic.
-* Not done: schema validation (6g), check with foreign CAD or OCCT's GD&T reader (6f), sizes 6c, form tolerances 6d,
+* Not done: check with foreign CAD or OCCT's GD&T reader (6f), sizes 6c, form tolerances 6d,
   datum systems and position tolerances 6e, import 6f, MCP 6h, presentation, modifiers, angular dimensions, edges and
   axes as targets.
 * Face names stay limited as in ADR-0134: sweep generators only, no derived generators, no loft, no multi-body, no
@@ -404,6 +404,48 @@ for TBC-17, TBC-18, TBC-20 and TBC-21 the attribute order matches the OCCT 8.0.2
 standard, and which datum reference form other systems expect (TBC-23) is still open. The names `linear distance`,
 `diameter` and `thickness`, the precedence order and the unit qualifiers stay from memory (TBC).
 
+== Wave 6g: check against the schema
+
+Schema identifier `{ 1 0 10303 442 3 1 4 }`, the AP242 edition 2 MIM long form, file `ap242ed2_dis2_mim_lf_v1.101.exp`
+(ISO TC184/SC4/WG12 N10517). This is a *DIS2 draft*, not the final standard, and its licence is unclear. The entity layouts
+that `Ap242Pmi` writes were compared with it by reading. *No excerpt is stored in the repository* (no NOTICE entry is
+needed); the test `Ap242PmiSchemaTable` holds only entity names, attribute names, order, kinds and reference targets,
+written by hand. `Ap242PmiSchemaLayoutTest` checks every written instance against that table (argument count, required
+values, kinds, reference targets, and the rules for datums, compartments, datum systems, sizes and the position complex
+instance). Whether to store a verbatim excerpt later is the user's decision.
+
+*Fixed in the writer:*
+
+* The `description` of a `datum_reference_compartment` is unset (`$`); the schema allows none. It was `''`.
+* The `datum_system` name is a 1-based ordinal per part (`1`, `2`, ...). The schema requires the pair of `of_shape` and
+  `name` to be unique and every system was named `''`, which broke it with two datum tolerances on one part. The reader
+  ignores the name. TBC-19 stays: one system per tolerance, each with its own name.
+
+*Reader:* `identified_item` of `geometric_item_specific_usage` is read as a one-item list (as written) or as a bare
+reference. The root list (TBC-25) gained `geometric_tolerance_with_defined_unit`, `..._with_defined_area_unit`,
+`..._with_maximum_tolerance`, `modified_geometric_tolerance` and `unequally_disposed_geometric_tolerance`.
+
+*Open, decision needed (Q1):* the draft declares `identified_item` as a single `geometric_model_item`, with no aggregate,
+while the writer writes a one-item list. OCCT (and probably edition 1) use the list, and the OCCT round trip depends on
+it, so the writer is unchanged. Which form foreign readers expect is not decided; changing the writer needs OCCT
+evidence and is a later wave.
+
+*Status of the TBC points against this draft:*
+
+* Verified at schema level: TBC-1 (entities and rules; the practice wording stays open), TBC-4, TBC-12 (plain
+  `length_measure_with_unit` as magnitude), TBC-13 (empty description is legal), TBC-14, TBC-17, TBC-20, TBC-21 (the
+  part list `geometric_tolerance`, `geometric_tolerance_with_datum_reference`, `position_tolerance` with 4, 1 and 0
+  arguments is a legal combination; `position_tolerance` is a subtype of `geometric_tolerance` only).
+* Verified for the structure, practice open: TBC-3 (the schema has no qualifier requirement), TBC-5 (composite with
+  `product_definitional` true; the name list is open).
+* Corrected: TBC-18 (compartment description, see above), TBC-19 (names), TBC-25 (root list extended).
+* Allowed by the schema, convention open: TBC-2 (any label), TBC-23 (`datum_reference` and `datum_system` both exist),
+  TBC-26 (the schema fixes only upper greater than lower).
+* Not schema matters, unchanged: TBC-6, TBC-7, TBC-8, TBC-9, TBC-10, TBC-11, TBC-15, TBC-16, TBC-22, TBC-24 (the
+  constituents are an ordered list; the meaning of the order is in the standard text).
+
+Still not done: a check with foreign CAD or OCCT's GD&T reader (6f-2), 6h.
+
 == Out of scope
 
 Presentation of PMI, datums and axes on cylinders, straightness on planes and axes, sizes of spheres, cones and tori, a width between faces that are not
@@ -449,7 +491,7 @@ without datums, composite tolerances, units other than millimetre, import of PMI
   unresolvable dimensions. The local run used macOS arm64 with OCCT 8.0.2 (`-Pkstep.occt.require=true`); CI was not run (not
   pushed), so OCCT 7.9 was not exercised for this wave.
 * Not done: reading the PMI with OCCT's GD&T reader (`STEPCAFControl_Reader` with GD&T mode), checking with FreeCAD or any
-  foreign CAD, and schema validation (see above).
+  foreign CAD (the schema check is wave 6g).
 
 == Not covered
 
