@@ -3,8 +3,8 @@
 # Usage: check-native-linkage.sh <zip> <version>
 # The platform comes from the archive name. Needs otool (macOS) or readelf + objdump (Linux) on PATH;
 # the host is not checked, so the self-test can feed it stub tools.
-# macOS: OCCT only via /opt/homebrew/opt/opencascade/lib/libTK*.7.9.dylib (opt symlink, survives 7.9.x
-#   upgrades), never a versioned Cellar path, never a build-machine path. Linux: the distro OCCT
+# macOS: OCCT only via /opt/homebrew/opt/opencascade/lib/libTK*.7.9.dylib or libTK*.8.0.dylib (opt symlink, survives
+#   patch upgrades of that series; 8.0 accepted since v0.9.3), never a versioned Cellar path, never a build-machine path. Linux: the distro OCCT
 #   (libTK*.so.7.9) with the single DT_RPATH /usr/lib/x86_64-linux-gnu, plus a glibc floor report.
 # Exit: 0 ok, 1 violation, 2 usage error. Prints KEY=VALUE lines (glibc_floor=, glibcxx_floor=, minos=).
 set -euo pipefail
@@ -40,7 +40,7 @@ FORBIDDEN='(/Cellar/|/Users/|/private/|/home/|/runner/|/tmp/|/var/)'
 
 if [ "$PLATFORM" = "macos-aarch64" ]; then
   command -v otool >/dev/null 2>&1 || { echo "::error::otool not available" >&2; exit 2; }
-  OPT_RE='^/opt/homebrew/opt/opencascade/lib/libTK[A-Za-z0-9]+\.7\.9\.dylib$'
+  OPT_RE='^/opt/homebrew/opt/opencascade/lib/libTK[A-Za-z0-9]+\.(7\.9|8\.0)\.dylib$'
   check_deps() { # lib, allow_occt(0/1)
     local lib="$1" allow="$2" dep
     # First line of "otool -L" is the file itself; the own id line follows as an @rpath entry.

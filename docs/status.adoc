@@ -1045,6 +1045,7 @@ scan before either lands.
   locally). The `maven-central` job of `release.yml` runs after the GitHub release, gated on secrets and idempotent;
   `ci.yml` stages and verifies the artifacts on every PR. `kstep-cli`, `kstep-viewer` and `kstep-tests` are not
   published.
+* Release v0.9.3 (2026-12-21, pre-release) is a patch release: the macOS command-line archive is built against Homebrew's current OpenCASCADE (7.9 or 8.0 accepted by the linkage check; v0.9.2 linked 7.9 and found no bridge with OCCT 8.0.2).
 * Release v0.9.2 (2026-12-21, pre-release) is a patch release: the native bridge builds against OpenCASCADE 8.0 (Homebrew moved `opencascade` to 8.0.2) and still against 7.x.
 * Release v0.9.1 (2026-12-13, pre-release) is a patch release: kSTEP Desktop shows the kSTEP logo as app icon instead of the default Java icon (`jpackage --icon`, checked by `verify-desktop-app.sh`), and the MCP server dialog scrolls so that its copy buttons are never squeezed away.
 * Release v0.9.0 (2026-12-13, pre-release) adds EXPRESS arithmetic, aggregate, string, ARRAY and BINARY support in WHERE rules (behind `allowArithmetic`), face names, curved-face pockets, draft of cones and curved `recess`, sketch export (STEP, DXF, SVG) in scripts, MCP and Desktop, and the signed desktop dmg job (ADR-0128 to ADR-0151).

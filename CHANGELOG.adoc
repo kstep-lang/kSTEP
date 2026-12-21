@@ -7,6 +7,14 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+== 0.9.3 — 2026-12-21 (pre-release)
+
+Patch release: the macOS command-line archive and the Homebrew formula now match Homebrew's current OpenCASCADE.
+
+=== Fixed
+
+* macOS native archive: v0.9.2 was built on a runner with a stale Homebrew index (OCCT 7.9) and linked `libTK*.7.9.dylib`, which Homebrew's current `opencascade` 8.0.2 does not have, so `kstep` found no geometry bridge. The release and CI macOS jobs now run `brew update` before installing, and the linkage check and the release job accept OCCT 7.9 or 8.0 (a library of any other series is still refused). The Homebrew formula test accepts OCCT 7.x and 8.x. The Linux packages, the Debian package and the Desktop app (which bundles its libraries) are unchanged.
+
 == 0.9.2 — 2026-12-21 (pre-release)
 
 Patch release: builds against OpenCASCADE 8.0, so the macOS binaries match the current Homebrew `opencascade`.

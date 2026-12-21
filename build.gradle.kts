@@ -14,7 +14,7 @@ plugins {
 
 allprojects {
     group = "dev.kstep"
-    version = "0.9.2"
+    version = "0.9.3"
 }
 
 // ---- Maven Central publishing (ADR-0043) ----------------------------------------------------
