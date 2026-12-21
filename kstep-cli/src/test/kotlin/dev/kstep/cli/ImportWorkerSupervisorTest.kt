@@ -409,6 +409,27 @@ class ImportWorkerSupervisorTest :
             isRegularEnd(true, 0, "[]\n".toByteArray()) shouldBe false
         }
 
+        "the command of the document is checked: import by default, pmi for the PMI worker (ADR-0164 wave 6h)" {
+            val pmi = """{"status":"success","command":"pmi"}""".plus("\n").toByteArray()
+            val imp = """{"status":"success","command":"import"}""".plus("\n").toByteArray()
+            isRegularEnd(true, 0, imp) shouldBe true
+            isRegularEnd(true, 0, pmi) shouldBe false
+            isRegularEnd(true, 0, pmi, "pmi") shouldBe true
+            isRegularEnd(true, 0, imp, "pmi") shouldBe false
+            isRegularEnd(true, 1, """{"status":"error","command":"pmi"}""".plus("\n").toByteArray(), "pmi") shouldBe
+                true
+            isRegularEnd(true, 0, """{"status":"error","command":"pmi"}""".plus("\n").toByteArray(), "pmi") shouldBe
+                false
+            val verdict =
+                judgeWorkerOutcome(
+                    true,
+                    60_000,
+                    WorkerOutcome.Exited(1L, 0, imp, ByteArray(0)),
+                    "pmi",
+                )
+            verdict.shouldBeInstanceOf<WorkerVerdict.Failure>().kind shouldBe StepImportErrorKind.READ_FAILED
+        }
+
         "the worker command uses the running JVM, a heap bound and no fatal-error banner" {
             val command = ImportWorkerLaunch.command(listOf("a.step", "--output", "json"), 1234)
             command.first() shouldBe ImportWorkerLaunch.javaExecutable()

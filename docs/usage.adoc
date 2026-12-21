@@ -293,6 +293,22 @@ after 120 s (`timeout`). The answer lists each sketch with `status` (`fully_cons
 `sketch_solver_unavailable`, `model_validation_failed`, `model_validation_unavailable` or `script_failed`. Only the first
 failing sketch is reported. Without `--allow-scripts` the tool does not exist.
 
+`kstep mcp --allow-scripts` also offers `read_pmi` (wave 6h, ADR-0164): it reads the semantic PMI (datums, a linear distance,
+diameter, radius and width, flatness, cylindricity, straightness, parallelism, perpendicularity and position) of a STEP file
+in the working folder. The only argument is `path`: a `.step` or `.stp` file (any letter case), relative to the working
+folder; a file outside it, a symbolic link on the way, a folder or another extension is refused. The file is read in a
+separate process with the limits of `kstep import` (60 s, 2 GiB heap, whole process tree killed, output bounded, one
+read at a time) and needs no OCCT. The answer has the form of the `pmi` object of `kstep import --output json`: `status`
+(`read` or `not_read` with a `reason`), `items` (each with `kind`, `stepFaces`, the values, `datums` and `partIndex`),
+`unrecognised` (PMI of another layout or unit, counted but not read) and `truncated`. At most 500 items are returned and the
+answer is kept under 256 KiB (`truncated` says so). `stepFaces` are STEP entity numbers (`#n` of an `ADVANCED_FACE`), not face
+indices, and `partIndex` is always `null` because the geometry is not transferred. A file that is not STEP, has external
+references, is empty or too large gives an error (`not_step`, `external_reference`, `empty_file`, `limit_exceeded`, ...); a
+file that is STEP but cannot be examined for PMI gives `status` `not_read`, not an error. `run_script` also takes `include_pmi`
+(a JSON boolean, STEP output only): after a successful run, also a dry run, the PMI of the written file is read back the same
+way and reported as `pmi`; if that read fails, the run still succeeds with `pmi.status` `not_read`. The models built with the `build_*` tools have no geometry
+and therefore no PMI. Without `--allow-scripts` neither `read_pmi` nor `include_pmi` exists.
+
 (M2 Welle 4) Evaluating a `DERIVE` initializer expression works exactly
 like `WhereRuleValidator.validate` above, via `DerivedAttributeEvaluator`:
 
@@ -932,7 +948,7 @@ pmi(plate) {
   against the geometry; in that case nothing is written.
 * The values are millimetres. A file without `pmi(...)` is byte-identical to one written before PMI existed.
 * Not covered yet: position and orientation tolerances, datum
-  references, reading PMI of foreign files, MCP access (waves 6e to 6h, see ADR-0164). The entity layout is not confirmed
+  references, reading PMI of foreign files (see ADR-0164; MCP access exists since wave 6h, see the MCP section). The entity layout is not confirmed
   against the standard in every detail and the file was not checked with foreign CAD or a schema validator.
 
 === Sizes: diameter, radius, width (wave 6c)

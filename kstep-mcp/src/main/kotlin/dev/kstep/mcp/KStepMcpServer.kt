@@ -19,6 +19,7 @@ import dev.kstep.mcp.tools.registerBuildProductTool
 import dev.kstep.mcp.tools.registerExportPart21Tool
 import dev.kstep.mcp.tools.registerGetEntityTool
 import dev.kstep.mcp.tools.registerListEntitiesTool
+import dev.kstep.mcp.tools.registerReadPmiTool
 import dev.kstep.mcp.tools.registerRunScriptTool
 import dev.kstep.mcp.tools.registerValidateModelTool
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -51,7 +52,8 @@ private const val BASE_TOOL_COUNT = 20
  * entities plus six support entities the codegen-generated shapes now require — plus, since ADR-0023,
  * `product_definition_occurrence` and the three `*_attribute` entities) as `build_*`
  * tools, `export_part21` (wrapping `kstep-step21`'s `Part21Writer` unmodified), and the
- * `list_entities`/`get_entity` introspection tools (plus `run_script` when a [ScriptRunner] is given, ADR-0133) —
+ * `list_entities`/`get_entity` introspection tools (plus `run_script` when a [ScriptRunner] is given, ADR-0133, and
+ * `read_pmi` plus the `include_pmi` argument of `run_script` when a [PmiReader] is given, ADR-0164 wave 6h) —
  * all sharing one [EntityStore], scoped to
  * this [Server] instance for its process lifetime (one store per server, reset only on restart;
  * see [EntityStore]'s own KDoc for why that's the right session boundary given what the
@@ -60,6 +62,7 @@ private const val BASE_TOOL_COUNT = 20
 fun buildServer(
     store: EntityStore = EntityStore(),
     scriptRunner: ScriptRunner? = null,
+    pmiReader: PmiReader? = null,
 ): Server {
     val server =
         Server(
@@ -87,15 +90,29 @@ fun buildServer(
     registerGetEntityTool(server, store)
     registerValidateModelTool(server, store)
     var toolCount = BASE_TOOL_COUNT
+    // One reader for both tools, so that at most one PMI worker runs at a time.
+    val serialReader = pmiReader?.let { SerializingPmiReader(it) }
     if (scriptRunner != null) {
-        registerRunScriptTool(server, scriptRunner)
+        registerRunScriptTool(server, scriptRunner, pmiReader = serialReader)
         toolCount++
     } else {
         logger.info { "run_script disabled; start with 'kstep mcp --allow-scripts' to enable" }
     }
+    if (serialReader != null) {
+        registerReadPmiTool(server, serialReader)
+        toolCount++
+    } else {
+        logger.info { "read_pmi disabled; start with 'kstep mcp --allow-scripts' to enable" }
+    }
     logger.info { "kSTEP MCP server assembled: $toolCount tools registered" }
     return server
 }
+
+/** Kept for binary compatibility with callers compiled before the PMI reader existed (ADR-0164 wave 6h). */
+fun buildServer(
+    store: EntityStore,
+    scriptRunner: ScriptRunner?,
+): Server = buildServer(store, scriptRunner, null)
 
 /**
  * Runs [server] over stdio until the session closes. `Server.createSession` returns as soon as
@@ -123,7 +140,15 @@ suspend fun runStdioServer(server: Server = buildServer()) {
  * `kstep mcp [--allow-scripts]`: runs the server over stdio, with `run_script` only when a [scriptRunner] is given
  * (ADR-0133). Takes no SDK type, so that `kstep-cli` needs no compile dependency on the MCP SDK.
  */
-suspend fun runStdioServerWith(scriptRunner: ScriptRunner?) = runStdioServer(buildServer(scriptRunner = scriptRunner))
+suspend fun runStdioServerWith(scriptRunner: ScriptRunner?) = runStdioServerWith(scriptRunner, null)
+
+/**
+ * As above, with `read_pmi` (and `run_script`'s `include_pmi`) only when a [pmiReader] is given (ADR-0164 wave 6h).
+ */
+suspend fun runStdioServerWith(
+    scriptRunner: ScriptRunner?,
+    pmiReader: PmiReader?,
+) = runStdioServer(buildServer(scriptRunner = scriptRunner, pmiReader = pmiReader))
 
 // Manual dev-time entry point for running this module standalone (e.g. `./gradlew
 // :kstep-mcp:run`) without going through the `kstep mcp` subcommand kstep-cli wires up

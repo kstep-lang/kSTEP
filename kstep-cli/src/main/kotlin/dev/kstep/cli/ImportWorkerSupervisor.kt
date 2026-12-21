@@ -290,7 +290,8 @@ private const val OOM_MARKER = "Terminating due to java.lang.OutOfMemoryError"
 /**
  * Judges the worker's end (ADR-0038). Only a regular end is passed through: exit 0 or 1 with one complete report on
  * stdout (in JSON mode a single `import` JSON object whose status matches the exit code; in text mode an `Imported` or
- * `Error:` report ending in a newline) and no JVM fatal-error banner. Everything else becomes a structured import
+ * `Error:` report ending in a newline) and no JVM fatal-error banner. [command] is the `command` the JSON document must
+ * carry: `import` for `kstep import`, `pmi` for the PMI worker of the MCP server (ADR-0164 wave 6h). Everything else becomes a structured import
  * error: a timeout, an OutOfMemoryError or an output overflow is `limit_exceeded` (KSTEP-I-010), a crash or any other
  * abnormal end `read_failed` (KSTEP-I-009, the reader could not read the file), a worker that cannot start `io_error`.
  */
@@ -298,6 +299,7 @@ internal fun judgeWorkerOutcome(
     jsonOutput: Boolean,
     timeoutMillis: Long,
     outcome: WorkerOutcome,
+    command: String = "import",
 ): WorkerVerdict =
     when (outcome) {
         is WorkerOutcome.TimedOut ->
@@ -314,7 +316,7 @@ internal fun judgeWorkerOutcome(
                 "cannot start the import worker process",
                 sanitizeDetail(outcome.reason),
             )
-        is WorkerOutcome.Exited -> judgeExited(jsonOutput, outcome)
+        is WorkerOutcome.Exited -> judgeExited(jsonOutput, outcome, command)
         is WorkerOutcome.IncompleteOutput ->
             WorkerVerdict.Failure(
                 StepImportErrorKind.READ_FAILED,
@@ -326,8 +328,9 @@ internal fun judgeWorkerOutcome(
 private fun judgeExited(
     jsonOutput: Boolean,
     outcome: WorkerOutcome.Exited,
+    command: String,
 ): WorkerVerdict {
-    if (isRegularEnd(jsonOutput, outcome.exitCode, outcome.stdout)) {
+    if (isRegularEnd(jsonOutput, outcome.exitCode, outcome.stdout, command)) {
         return WorkerVerdict.PassThrough(outcome.exitCode, outcome.stdout, outcome.stderr)
     }
     val stderrText = String(outcome.stderr, ImportWorkerLaunch.stderrCharset())
@@ -359,6 +362,7 @@ internal fun isRegularEnd(
     jsonOutput: Boolean,
     exitCode: Int,
     stdout: ByteArray,
+    command: String = "import",
 ): Boolean {
     if (exitCode != 0 && exitCode != 1) return false
     val text = String(stdout, ImportWorkerLaunch.stdoutCharset())
@@ -375,7 +379,7 @@ internal fun isRegularEnd(
         } catch (_: IllegalArgumentException) {
             null
         } ?: return false
-    if ((json["command"] as? JsonPrimitive)?.content != "import") return false
+    if ((json["command"] as? JsonPrimitive)?.content != command) return false
     val status = (json["status"] as? JsonPrimitive)?.content
     return if (exitCode == 0) status == "success" else status == "error" || status == "validation_failed"
 }

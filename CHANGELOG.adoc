@@ -9,6 +9,21 @@ minor versions may contain breaking changes.
 
 === Added
 
+* PMI over MCP (ADR-0164, wave 6h): `kstep mcp --allow-scripts` offers the tool `read_pmi` and `run_script` takes the new
+  argument `include_pmi`. `read_pmi` takes `path` (a `.step` or `.stp` file in the server's working folder, with the same
+  boundary as `run_script`: no file outside it, no symbolic link on the way) and returns the semantic PMI of the AP242
+  layout kSTEP writes, in millimetres, in the form of the `pmi` object of `kstep import --output json` (`status`, `items`,
+  `unrecognised`, `truncated`, `reason` when not read). The file is read in a separate worker process with the bounds of
+  `kstep import` (2 GiB heap, 60 s, orphan bound, own temp directory, 1 MiB output), at most one worker at a time, never
+  in the server process, and needs no OCCT. At most 500 items are returned (`truncated`), the answer stays under 256 KiB,
+  and the worker's JSON is rebuilt from known keys (hostile input). `stepFaces` are STEP entity numbers, not face indices,
+  and `partIndex` is always `null` (no geometry transfer, so the parts are unknown). `run_script` with `include_pmi=true`
+  (STEP output only, also in a dry run) reads the PMI of the file it wrote and reports it as `pmi`; a failed read leaves
+  the run successful with `pmi.status` `not_read`. Errors are `limit_exceeded` or `read_pmi` failures with the import error
+  kinds (`not_step`, `external_reference`, `file_not_found`, `read_failed`, ...). The models of the `build_*` tools have no
+  geometry and no PMI, so there is nothing to list there. New API: `PmiReader`, `PmiReadRequest`, `PmiReadResponse`,
+  `buildServer(store, scriptRunner, pmiReader)`, `runStdioServerWith(scriptRunner, pmiReader)` (kstep-mcp),
+  `StepPmiReader`, `StepPmiReadResult` (kstep-shape, OCCT-free). No native change.
 * PMI schema check (ADR-0164, wave 6g): the entity layouts of the written PMI were compared with the AP242 edition 2 MIM
   long form (DIS2 draft; no excerpt stored). A hand-written attribute table and `Ap242PmiSchemaLayoutTest` check every
   written PMI instance. The PMI root list for import has five more `geometric_tolerance` subtypes, and an imported
@@ -24,7 +39,7 @@ minor versions may contain breaking changes.
   never imported and never fatal; `ignored.pmi` stays the keyword count of the prescan and the warning
   "ignored (not imported): pmi" is gone when the PMI was read. At most 10000 items are imported (`truncated`), labels are
   sanitised, and the read honours the import deadline. New API: `ImportedPmi`, `ImportedPmiItem`, `ImportedPmiStatus`,
-  `ImportedStepModel.pmi`, `PmiReadReport`. No MCP access (wave 6h) and no native change. Not verified with PMI written by
+  `ImportedStepModel.pmi`, `PmiReadReport`. MCP access follows in wave 6h; no native change. Not verified with PMI written by
   other CAD systems or with OCCT's GD&T reader.
 * Builds against OpenCASCADE 8.0 (the removed header `TopTools_ListIteratorOfListOfShape.hxx` is no longer used); 7.x keeps working.
 * PMI, datum systems (ADR-0164, wave 6e): `parallelism(face, zone, datums)`, `perpendicularity(face, zone, datums)` and `position(face, zone, datums)` on a planar or cylindrical face, each with a selector or, with `of = features`, a persistent face name. `datums` lists one to three datum labels, primary first; they must be defined in the same or an earlier `pmi` block of the part. Written as `datum_reference_compartment` and `datum_system` plus `parallelism_tolerance`, `perpendicularity_tolerance` or, for position, a complex instance with `geometric_tolerance_with_datum_reference` and `position_tolerance`; a file without these items is unchanged. Refused with `KSTEP-S-019`: a face that is neither planar nor cylindrical, an unknown, invalid or repeated datum reference, none or more than three, the face's own datum, a parallelism or perpendicularity that does not match the orientation of the primary datum (checked to 1e-9; secondary and tertiary datums and positions are not checked geometrically), a bad zone, the same kind twice on one face. Selector and face name failures stay `KSTEP-S-011`. The items count towards the PMI limits. The import prescan now counts the three tolerance entities as `pmi`. No native change. New API: `PmiDatumToleranceKind`, `PmiDatumTolerance`, `PartPmi.datumTolerances`, `PmiRead.DatumTolerance`. Modifiers are not supported, and a position is written without basic dimensions. Parts of the entity layout are from memory (TBC-18 to TBC-24); nothing is verified against the standard, by schema validation or with foreign CAD.

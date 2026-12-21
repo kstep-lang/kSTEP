@@ -150,11 +150,12 @@ internal fun importErrorReport(
     jsonOutput: Boolean,
     kind: StepImportErrorKind,
     message: String,
+    command: String = "import",
 ): String =
     if (jsonOutput) {
         buildJsonObject {
             put("status", "error")
-            put("command", "import")
+            put("command", command)
             put("errorKind", kind.jsonKind)
             put("code", kind.code)
             put("message", message)
@@ -630,7 +631,7 @@ private fun pmiDatumKind(kind: PmiDatumToleranceKind): String =
 // ---- JSON report ----------------------------------------------------------------------------
 
 /** `stepFaces` are STEP entity numbers of ADVANCED_FACE instances, not OCCT face indices (ADR-0164 wave 6f). */
-private fun jsonPmi(p: ImportedPmi?): JsonObject =
+internal fun jsonPmi(p: ImportedPmi?): JsonObject =
     buildJsonObject {
         if (p == null) {
             put("status", "not_read")

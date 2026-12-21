@@ -1,5 +1,7 @@
 package dev.kstep.mcp.tools
 
+import dev.kstep.mcp.PmiReadRequest
+import dev.kstep.mcp.PmiReader
 import dev.kstep.mcp.ScriptRunRequest
 import dev.kstep.mcp.ScriptRunResponse
 import dev.kstep.mcp.ScriptRunner
@@ -11,6 +13,7 @@ import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -32,14 +35,14 @@ import java.nio.file.attribute.BasicFileAttributes
 private val logger = KotlinLogging.logger {}
 
 private const val TOOL_NAME = "run_script"
-private const val MAX_PATH_CHARS = 4096
 private const val MAX_RESPONSE_BYTES = 64 * 1024
 private const val MAX_SKETCHES = 64
 private const val MAX_FINDING_LINES = 20
 private const val MAX_DIAGNOSTIC_LINES = 5
+private const val PMI_KEY_OVERHEAD_BYTES = 16
 private const val SCRIPT_SUFFIX = ".kstep.kts"
 
-private val INPUT_SCHEMA =
+private fun inputSchema(withPmi: Boolean) =
     ToolSchema(
         properties =
             buildJsonObject {
@@ -59,6 +62,16 @@ private val INPUT_SCHEMA =
                             "without it nothing is kept. DXF and SVG draw the registered sketches.",
                     )
                 }
+                if (withPmi) {
+                    putJsonObject("include_pmi") {
+                        put("type", "boolean")
+                        put(
+                            "description",
+                            "STEP output only: also read the PMI of the written file back and report it as pmi " +
+                                "(same form as read_pmi, default false).",
+                        )
+                    }
+                }
             },
         required = listOf("path"),
     )
@@ -71,6 +84,7 @@ fun registerRunScriptTool(
     server: Server,
     runner: ScriptRunner,
     workDir: Path = Path.of("").toRealPath(),
+    pmiReader: PmiReader? = null,
 ) {
     val root = workDir.toRealPath()
     server.addTool(
@@ -83,14 +97,24 @@ fun registerRunScriptTool(
                 "out a new .step/.stp file (or a .dxf/.svg drawing of the registered sketches, which needs at " +
                 "least one sketchShape(...)) is written inside the working folder and never replaces a file. " +
                 "validate_model=true checks the model first; findings stop the run. Only the first failing sketch " +
-                "is reported. Use only scripts you trust.",
-        inputSchema = INPUT_SCHEMA,
+                "is reported." +
+                (
+                    if (pmiReader != null) {
+                        " include_pmi=true reads the semantic PMI of the written STEP file back (also in a dry run)."
+                    } else {
+                        ""
+                    }
+                ) + " Use only scripts you trust.",
+        inputSchema = inputSchema(pmiReader != null),
     ) { request ->
         mcpToolCall(TOOL_NAME) {
             val args = request.arguments ?: JsonObject(emptyMap())
-            val unknown = args.keys - setOf("path", "validate_model", "out")
+            val allowed =
+                setOf("path", "validate_model", "out") + if (pmiReader != null) setOf("include_pmi") else emptySet()
+            val unknown = args.keys - allowed
             if (unknown.isNotEmpty()) throw ToolInputException("unknown argument: ${unknown.first().take(40)}")
             val validate = strictBoolean(args["validate_model"], "validate_model") ?: false
+            val includePmi = strictBoolean(args["include_pmi"], "include_pmi") ?: false
             val script =
                 resolveScript(
                     root,
@@ -100,44 +124,20 @@ fun registerRunScriptTool(
             val keptOut = outArg?.let { resolveOut(root, it) }
             val format = keptOut?.let { formatOf(it) } ?: "step"
             if (validate && format != "step") throw ToolInputException("validate_model applies to STEP output only")
+            if (includePmi && format != "step") throw ToolInputException("include_pmi applies to STEP output only")
             val dryRunDir = if (keptOut == null) Files.createTempDirectory("kstep-mcp-run") else null
             try {
                 val out = keptOut ?: dryRunDir!!.resolve("out.step")
                 logger.info { "run_script started: validate=$validate keepOutput=${keptOut != null}" }
                 val response = runner.run(ScriptRunRequest(script, validate, out, format))
-                toResult(response, validate, keptOut)
+                // The PMI is read before the dry-run folder is removed below.
+                val pmi =
+                    if (includePmi && pmiReader != null && isSuccess(response)) readPmiBlock(pmiReader, out) else null
+                toResult(response, validate, keptOut, pmi)
             } finally {
                 dryRunDir?.let { deleteRecursively(it) }
             }
         }
-    }
-}
-
-private fun strictString(
-    value: JsonElement?,
-    field: String,
-): String? {
-    if (value == null) return null
-    if (value !is JsonPrimitive || !value.isString) throw ToolInputException("$field must be a string")
-    return value.content
-}
-
-// A flag that gates a safety check must be a genuine JSON boolean (the quoted string "true" is not one).
-private fun strictBoolean(
-    value: JsonElement?,
-    field: String,
-): Boolean? {
-    if (value == null) return null
-    if (value !is JsonPrimitive || value.isString) throw ToolInputException("$field must be a JSON boolean")
-    return value.booleanOrNull ?: throw ToolInputException("$field must be a JSON boolean")
-}
-
-private fun checkText(
-    text: String,
-    field: String,
-) {
-    if (text.isBlank() || text.length > MAX_PATH_CHARS || text.any { it.isISOControl() }) {
-        throw ToolInputException("$field is not a usable path")
     }
 }
 
@@ -149,20 +149,7 @@ private fun checkText(
 internal fun resolveScript(
     root: Path,
     arg: String,
-): Path {
-    checkText(arg, "path")
-    if (!arg.endsWith(SCRIPT_SUFFIX)) throw ToolInputException("path must end with $SCRIPT_SUFFIX")
-    val candidate = inside(root, arg, "path")
-    if (!Files.isRegularFile(
-            candidate,
-            LinkOption.NOFOLLOW_LINKS,
-        )
-    ) {
-        throw ToolInputException("path is not a regular file")
-    }
-    if (candidate.toRealPath() != candidate) throw ToolInputException("path must not contain a link")
-    return candidate
-}
+): Path = resolveExistingFile(root, arg, "path", listOf(SCRIPT_SUFFIX), ignoreCase = false)
 
 /** The worker format of an [out] file the tool accepted: `dxf`, `svg` or (`.step`/`.stp`) `step`. */
 internal fun formatOf(out: Path): String {
@@ -199,29 +186,30 @@ internal fun resolveOut(
     return candidate
 }
 
-private fun inside(
-    root: Path,
-    arg: String,
-    field: String,
-): Path {
-    val candidate =
-        try {
-            root.resolve(arg).normalize()
-        } catch (_: java.nio.file.InvalidPathException) {
-            throw ToolInputException("$field is not a usable path")
+private fun isSuccess(response: ScriptRunResponse): Boolean =
+    !response.timedOut && response.json?.str("status") == "success"
+
+/** The PMI of the file the run wrote; a failure to read it never fails the run itself. */
+private suspend fun readPmiBlock(
+    reader: PmiReader,
+    out: Path,
+): JsonObject =
+    try {
+        when (val outcome = interpretPmi(reader.read(PmiReadRequest(out)).json)) {
+            is PmiOutcome.Ok -> outcome.pmi
+            is PmiOutcome.Failed -> pmiNotReadBlock("the PMI could not be read")
         }
-    if (candidate == root ||
-        !candidate.startsWith(root)
-    ) {
-        throw ToolInputException("$field must be inside the working folder")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        pmiNotReadBlock("the PMI could not be read")
     }
-    return candidate
-}
 
 private fun toResult(
     response: ScriptRunResponse,
     validate: Boolean,
     keptOut: Path?,
+    pmi: JsonObject?,
 ): CallToolResult {
     if (response.timedOut) {
         return runScriptFailedError(
@@ -236,7 +224,7 @@ private fun toResult(
                 "the worker produced no readable result" + (response.exitCode?.let { " (exit code $it)" } ?: ""),
             )
     return when (json.str("status")) {
-        "success" -> successResult(json, validate, keptOut)
+        "success" -> successResult(json, validate, keptOut, pmi)
         "error" -> errorResult(json)
         else -> runScriptFailedError("script_failed", "the worker result has no status")
     }
@@ -246,6 +234,7 @@ private fun successResult(
     json: JsonObject,
     validate: Boolean,
     keptOut: Path?,
+    pmi: JsonObject?,
 ): CallToolResult {
     val sketchCount = json.int("sketchCount") ?: 0
     val curveCount = json.int("curveCount") ?: 0
@@ -265,10 +254,19 @@ private fun successResult(
     var structured = build(true)
     // bound the answer: the worker's JSON is hostile input
     if (structured.toString().toByteArray(Charsets.UTF_8).size > MAX_RESPONSE_BYTES) structured = build(false)
+    // the PMI only gets what the rest leaves of the bound, so it can never push the sketches out
+    val pmiBlock =
+        pmi?.let {
+            val left =
+                MAX_RESPONSE_BYTES - structured.toString().toByteArray(Charsets.UTF_8).size - PMI_KEY_OVERHEAD_BYTES
+            boundedPmi(it, left)
+        }
+    if (pmiBlock != null) structured = JsonObject(structured + ("pmi" to pmiBlock))
     val text =
         "Script ran: $sketchCount sketch(es), $curveCount curve(s), $shapeCount shape(s)" +
             (if (structured["validated"]?.toString() == "true") ", model checked" else "") +
-            (if (keptOut != null) ", written to $keptOut" else ", nothing written (dry run)") + "."
+            (if (keptOut != null) ", written to $keptOut" else ", nothing written (dry run)") + "." +
+            (if (pmiBlock != null) " " + pmiSummary(pmiBlock) + "." else "")
     return CallToolResult(content = listOf(TextContent(text = text)), structuredContent = structured)
 }
 

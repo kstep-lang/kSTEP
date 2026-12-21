@@ -1,5 +1,8 @@
 package dev.kstep.tests
 
+import dev.kstep.mcp.PmiReadRequest
+import dev.kstep.mcp.PmiReadResponse
+import dev.kstep.mcp.PmiReader
 import dev.kstep.mcp.ScriptRunRequest
 import dev.kstep.mcp.ScriptRunResponse
 import dev.kstep.mcp.ScriptRunner
@@ -53,16 +56,32 @@ private suspend fun clientFor(server: Server): Client {
     return client
 }
 
+private class FakePmi(
+    var response: PmiReadResponse,
+    var fail: Boolean = false,
+) : PmiReader {
+    val requests = mutableListOf<PmiReadRequest>()
+    var existedDuringRead = false
+
+    override suspend fun read(request: PmiReadRequest): PmiReadResponse {
+        requests += request
+        existedDuringRead = Files.isDirectory(request.stepPath.parent)
+        if (fail) error("pmi boom")
+        return response
+    }
+}
+
 private fun serverWith(
     runner: ScriptRunner,
     workDir: Path,
+    pmiReader: PmiReader? = null,
 ): Server {
     val server =
         Server(
             serverInfo = Implementation(name = "kstep-mcp", version = "test"),
             options = ServerOptions(capabilities = ServerCapabilities(tools = ServerCapabilities.Tools())),
         )
-    registerRunScriptTool(server, runner, workDir)
+    registerRunScriptTool(server, runner, workDir, pmiReader)
     return server
 }
 
@@ -117,6 +136,144 @@ class McpRunScriptTest :
             with.size shouldBe 21
             with.first { it.name == "run_script" }.description!! shouldStartWith
                 "Executes the script as local code with your user rights."
+        }
+
+        val pmiOk =
+            PmiReadResponse(
+                json(
+                    """{"status":"success","command":"pmi","pmi":{"status":"read","items":[
+                    {"kind":"datum","label":"A","stepFaces":[15],"partIndex":null}],"unrecognised":0,"truncated":false}}""",
+                ),
+            )
+
+        suspend fun callPmi(
+            runner: FakeRunner,
+            pmi: PmiReader?,
+            args: Map<String, Any?>,
+        ): CallToolResult = clientFor(serverWith(runner, root, pmi)).callTool("run_script", args)!!
+
+        "include_pmi reads the PMI of the dry-run file before its folder is removed" {
+            val runner = FakeRunner(ok)
+            val pmi = FakePmi(pmiOk)
+            val result = callPmi(runner, pmi, mapOf("path" to "a.kstep.kts", "include_pmi" to true))
+            result.isError shouldBe null
+            pmi.requests.single().stepPath shouldBe runner.last!!.out
+            pmi.existedDuringRead shouldBe true
+            Files.exists(runner.last!!.out.parent) shouldBe false
+            val block = result.structuredContent!!["pmi"]!!.jsonObject
+            block["status"]!!.jsonPrimitive.content shouldBe "read"
+            block["items"]!!.jsonArray.size shouldBe 1
+            result.structuredContent!!["sketches"]!!.jsonArray.size shouldBe 2
+            result.text() shouldContain "PMI: 1 item(s)"
+        }
+
+        "include_pmi with out reads the kept file" {
+            val runner = FakeRunner(ok)
+            val pmi = FakePmi(pmiOk)
+            val result =
+                callPmi(runner, pmi, mapOf("path" to "a.kstep.kts", "out" to "pmi-kept.step", "include_pmi" to true))
+            result.isError shouldBe null
+            pmi.requests.single().stepPath shouldBe root.resolve("pmi-kept.step")
+        }
+
+        "without include_pmi the answer is unchanged and the reader is not called" {
+            val runner = FakeRunner(ok)
+            val pmi = FakePmi(pmiOk)
+            val with = callPmi(runner, pmi, mapOf("path" to "a.kstep.kts"))
+            val without = call(FakeRunner(ok), mapOf("path" to "a.kstep.kts"))
+            pmi.requests.size shouldBe 0
+            with.structuredContent shouldBe without.structuredContent
+            with.structuredContent!!.containsKey("pmi") shouldBe false
+            callPmi(runner, pmi, mapOf("path" to "a.kstep.kts", "include_pmi" to false)).structuredContent shouldBe
+                without.structuredContent
+            pmi.requests.size shouldBe 0
+        }
+
+        "include_pmi with a DXF or SVG output is refused before anything runs" {
+            val runner = FakeRunner(ok)
+            val pmi = FakePmi(pmiOk)
+            for (name in listOf("i.dxf", "i.svg")) {
+                val result = callPmi(runner, pmi, mapOf("path" to "a.kstep.kts", "out" to name, "include_pmi" to true))
+                result.isError shouldBe true
+                result.text() shouldContain "include_pmi applies to STEP output only"
+            }
+            runner.calls shouldBe 0
+            pmi.requests.size shouldBe 0
+        }
+
+        "include_pmi must be a genuine boolean" {
+            val runner = FakeRunner(ok)
+            val pmi = FakePmi(pmiOk)
+            callPmi(runner, pmi, mapOf("path" to "a.kstep.kts", "include_pmi" to "true")).isError shouldBe true
+            callPmi(runner, pmi, mapOf("path" to "a.kstep.kts", "include_pmi" to 1)).isError shouldBe true
+            runner.calls shouldBe 0
+        }
+
+        "without a reader include_pmi is an unknown argument and not in the schema" {
+            val runner = FakeRunner(ok)
+            val result = callPmi(runner, null, mapOf("path" to "a.kstep.kts", "include_pmi" to true))
+            result.isError shouldBe true
+            result.text() shouldContain "unknown argument: include_pmi"
+            runner.calls shouldBe 0
+            val plain = clientFor(serverWith(runner, root)).listTools().tools.single()
+            plain.inputSchema.properties!!.containsKey("include_pmi") shouldBe false
+            val withPmi = clientFor(serverWith(runner, root, FakePmi(pmiOk))).listTools().tools.single()
+            withPmi.inputSchema.properties!!.containsKey("include_pmi") shouldBe true
+        }
+
+        "a failing or unreadable PMI read does not fail the run" {
+            for (
+            pmi in
+            listOf(
+                FakePmi(pmiOk, fail = true),
+                FakePmi(PmiReadResponse(null)),
+                FakePmi(PmiReadResponse(json("""{"status":"error","errorKind":"limit_exceeded","message":"x"}"""))),
+            )
+            ) {
+                val result = callPmi(FakeRunner(ok), pmi, mapOf("path" to "a.kstep.kts", "include_pmi" to true))
+                result.isError shouldBe null
+                val block = result.structuredContent!!["pmi"]!!.jsonObject
+                block["status"]!!.jsonPrimitive.content shouldBe "not_read"
+                block["reason"]!!.jsonPrimitive.content shouldBe "the PMI could not be read"
+                result.structuredContent!!["sketchCount"]!!.jsonPrimitive.int shouldBe 2
+            }
+        }
+
+        "the PMI is not read when the script failed or timed out" {
+            val pmi = FakePmi(pmiOk)
+            callPmi(
+                FakeRunner(ScriptRunResponse(null, timedOut = true)),
+                pmi,
+                mapOf("path" to "a.kstep.kts", "include_pmi" to true),
+            ).errorKind() shouldBe "timeout"
+            callPmi(
+                FakeRunner(ScriptRunResponse(json("""{"status":"error","errorKind":"sketch_required"}"""))),
+                pmi,
+                mapOf("path" to "a.kstep.kts", "include_pmi" to true),
+            ).isError shouldBe true
+            pmi.requests.size shouldBe 0
+        }
+
+        "a big PMI block and the sketches together stay under 64 KiB and the sketches are kept" {
+            val label = "x".repeat(250)
+            val datums = (1..3).joinToString(",") { """"${"d".repeat(250)}$it"""" }
+            val many =
+                (1..500).joinToString(",") {
+                    """{"kind":"position","stepFaces":[$it],"zone":0.1,"datums":[$datums],"partIndex":null,"label":"$label"}"""
+                }
+            val big =
+                PmiReadResponse(
+                    json(
+                        """{"status":"success","pmi":{"status":"read","items":[$many],"unrecognised":0,"truncated":false}}""",
+                    ),
+                )
+            val result = callPmi(FakeRunner(ok), FakePmi(big), mapOf("path" to "a.kstep.kts", "include_pmi" to true))
+            val structured = result.structuredContent!!
+            (structured.toString().toByteArray().size <= 64 * 1024) shouldBe true
+            structured["sketches"]!!.jsonArray.size shouldBe 2
+            val block = structured["pmi"]!!.jsonObject
+            (block["items"]!!.jsonArray.size < 500) shouldBe true
+            block["truncated"]!!.jsonPrimitive.content shouldBe "true"
         }
 
         "a script in the working folder runs as a dry run and reports its sketches" {

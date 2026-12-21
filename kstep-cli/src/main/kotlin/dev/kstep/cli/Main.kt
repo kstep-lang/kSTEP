@@ -34,6 +34,7 @@ const val USAGE_TEXT: String =
 Usage:
   kstep mcp [--allow-scripts]              Start the kSTEP MCP server over stdio; --allow-scripts adds the
                                             run_script tool (runs *.kstep.kts files from the working folder)
+                                            and the read_pmi tool (reads the PMI of STEP files there)
   kstep export <script.kstep.kts> [opts]   Export a *.kstep.kts script to a STEP Part 21 file
       --out <file.step>                    Output path (default: derived from the script name)
       --output json                        Emit the result as a JSON document instead of text
@@ -114,7 +115,7 @@ Usage:
 
 sealed interface CliCommand {
     data class StartMcpServer(
-        /** `kstep mcp --allow-scripts`: also offer the `run_script` tool (ADR-0133). */
+        /** `kstep mcp --allow-scripts`: also offer the `run_script` (ADR-0133) and `read_pmi` (ADR-0164 wave 6h) tools. */
         val allowScripts: Boolean = false,
     ) : CliCommand
 
@@ -671,7 +672,13 @@ fun main(args: Array<String>) {
     }
     when (command) {
         is CliCommand.StartMcpServer ->
-            runBlocking { runStdioServerWith(if (command.allowScripts) McpScriptRunner() else null) }
+            runBlocking {
+                if (command.allowScripts) {
+                    runStdioServerWith(McpScriptRunner(), McpPmiReader())
+                } else {
+                    runStdioServerWith(null, null)
+                }
+            }
         is CliCommand.Export -> runExport(command)
         is CliCommand.ExportTargets -> runExportTargets(command)
         is CliCommand.ExportSketch -> exitProcess(DesktopExportWorker.USAGE_EXIT_CODE)

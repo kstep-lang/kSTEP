@@ -141,7 +141,8 @@ Each wave about two hours including reviews; the order is the dependency order.
   cross-check with OCCT's GD&T reader (`STEPCAFControl_Reader`, `XCAFDoc_DimTolTool`).
 * *6g (done):* the entity layouts were checked against the AP242 edition 2 MIM long form, DIS2 draft (see "Wave 6g");
   attribute table derived from the schema, no excerpt stored.
-* *6h:* MCP access (list the PMI of a script result, imported PMI). May come any time after 6a.
+* *6h (done, unreleased):* MCP access: the tool `read_pmi` for the PMI of a STEP file in the working folder, and
+  `include_pmi` on `run_script` for the PMI of a script result (see "Wave 6h").
 * *Later, not planned here:* presentation (preview, desktop, saved views with PMI), modifiers (MMC, LMC, envelope),
   all-around, composite and statistical tolerances, fits, angular dimensions, edges and axes as targets, contour datums.
 
@@ -444,13 +445,45 @@ evidence and is a later wave.
 * Not schema matters, unchanged: TBC-6, TBC-7, TBC-8, TBC-9, TBC-10, TBC-11, TBC-15, TBC-16, TBC-22, TBC-24 (the
   constituents are an ordered list; the meaning of the order is in the standard text).
 
-Still not done: a check with foreign CAD or OCCT's GD&T reader (6f-2), 6h.
+Still not done: a check with foreign CAD or OCCT's GD&T reader (6f-2).
+
+== Wave 6h: MCP access
+
+`kstep mcp --allow-scripts` offers `read_pmi` and `run_script` takes `include_pmi`. Decisions:
+
+* *One new tool, no duplicates.* `kstep-mcp` had no import or inspect tool before; the `build_*` models have no geometry and
+  no PMI, so there is nothing to list there. `read_pmi` reads a STEP file in the working folder; `include_pmi=true` on
+  `run_script` reads the file the run wrote back (also in a dry run, before the temporary folder is removed). The PMI of a
+  script exists only after the STEP export (the face numbering comes from the native bridge; `KStepModel.pmi` holds
+  unresolved selectors), so reading the written file is the only exact route. The worker protocol of `run_script` is unchanged.
+* *No OCCT.* The PMI is plain Kotlin: prescan, `Part21Reader.readRawDocument` (tolerant, default limits) and
+  `ImportedPmiReader`. `StepPmiReader` in `kstep-shape` is that path without the geometry transfer; it uses the same reader,
+  limits and deadline as `kstep import` (the importer is unchanged). `kstep-mcp` stays free of kstep-shape (ADR-0024): the
+  interface `PmiReader` is injected like `ScriptRunner`, and `kstep-cli` supplies `McpPmiReader`.
+* *Worker, never in-process.* A hostile file can be expensive, and single pre-scans are never complete (lesson of wave R), so
+  `McpPmiReader` starts `PmiReadWorker` in a separate JVM under `ImportWorkerSupervisor` (heap 2g,
+  `ExitOnOutOfMemoryError`, wall-clock kill with the process tree, orphan bound, private temp directory, 1 MiB stdout). The
+  supervisor's judgement is reused with `command` `pmi`: timeout, out-of-memory and overflow are `limit_exceeded`, a crash
+  is `read_failed`. At most one PMI worker runs at a time (each may use 2 GiB).
+* *Gating.* Like `run_script`, only with `--allow-scripts`: file access in the working folder is the risk surface and the
+  default server stays free of it. The path boundary is shared with `run_script` (inside the real working folder, a regular
+  file, no link on the way, `.step`/`.stp`).
+* *Output.* The same `pmi` object as `kstep import --output json`, rebuilt by the tool from known keys (the worker JSON is
+  untrusted): kinds from a whitelist, labels cut to 256 characters and cleaned of control characters, numbers finite or
+  `null`, at most 500 items (`truncated`; the CLI allows 10000) and an answer of at most 256 KiB (`run_script`: the PMI gets
+  what the 64 KiB bound leaves, the sketches are never displaced). `not_read` is a result, not an error. `stepFaces` are
+  STEP entity numbers. `partIndex` is always `null`: without the transfer the number of parts is unknown (the CLI sets 0
+  for a file with exactly one part); counting `PRODUCT_DEFINITION`s is part of 6f-2.
+* *Failures of the read inside `run_script`* never fail the run: the block is `not_read` with the reason "the PMI could not
+  be read".
+* *Residual risk.* As with `run_script`, the check of the path is a check before the start, not a lock: a parent folder
+  replaced between the check and the worker's open is not excluded (the worker itself opens with `NOFOLLOW_LINKS`).
 
 == Out of scope
 
 Presentation of PMI, datums and axes on cylinders, straightness on planes and axes, sizes of spheres, cones and tori, a width between faces that are not
 opposite parallel planes, sizes on edges, non-parallel planes, angular dimensions and angularity, modifiers, a position
-without datums, composite tolerances, units other than millimetre, import of PMI beyond the kSTEP layout, the mapping of imported PMI to face indices (6f-2), MCP and desktop access.
+without datums, composite tolerances, units other than millimetre, import of PMI beyond the kSTEP layout, the mapping of imported PMI to face indices (6f-2), desktop access.
 
 == Verification
 
@@ -490,6 +523,19 @@ without datums, composite tolerances, units other than millimetre, import of PMI
   instances added, an assembly, and `kstep import` through the worker in JSON and text. `OcctStepImportHostileInputTest`: 50000
   unresolvable dimensions. The local run used macOS arm64 with OCCT 8.0.2 (`-Pkstep.occt.require=true`); CI was not run (not
   pushed), so OCCT 7.9 was not exercised for this wave.
+* Wave 6h: `StepPmiReaderTest` (no OCCT): all five kinds, equality with the reader, empty and foreign PMI, another unit,
+  the exact cap, `NOT_STEP`, external reference, entity and byte limits, the Part 21 size limit, unparsable text (fixed
+  reason), the deadline through an injected clock, path validation, label cutting, 45000 unresolvable dimensions.
+  `McpReadPmiTest` (fake reader): listing only with a reader, result mapping, rebuilding of hostile worker JSON, the 500 and
+  256 KiB bounds, the error mapping, the path policy (outside, folder, links, suffix, control characters, argument types).
+  `McpRunScriptTest`: `include_pmi` in a dry run and with `out`, unchanged answers without it, the DXF/SVG and boolean
+  checks, no reader means unknown argument, a failing read, the 64 KiB bound. `PmiReadWorkerTest`, `McpPmiReaderTest` and
+  `ImportWorkerSupervisorTest`: argument whitelist, command line, timeout, overflow, out-of-memory, crash, the `command` check.
+  `McpReadPmiWorkerTest` (real worker, no OCCT): a hand-written file, not STEP, empty, external reference, 50000
+  unresolvable dimensions, a short timeout. `OcctMcpPmiTest` (real OCCT): script, `run_script include_pmi` (dry run and
+  kept file) and `read_pmi` give the same JSON, equal to the `pmi` object of `kstep import --output json` of that file
+  apart from `partIndex`. The local run used macOS arm64 with OCCT 8.0.2 (`-Pkstep.occt.require=true`); CI was not run
+  (branch not pushed), so OCCT 7.9 and Linux were not exercised for this wave.
 * Not done: reading the PMI with OCCT's GD&T reader (`STEPCAFControl_Reader` with GD&T mode), checking with FreeCAD or any
   foreign CAD (the schema check is wave 6g).
 

@@ -493,6 +493,26 @@ fun runScriptFailedError(
     )
 }
 
+/**
+ * A `read_pmi` failure (ADR-0164 wave 6h). [errorKind] is one of the import error kinds of the worker (`not_step`,
+ * `external_reference`, `file_not_found`, `read_failed`, ...); the message is cut and cleaned like a `run_script` one.
+ */
+fun readPmiFailedError(
+    errorKind: String,
+    message: String,
+): CallToolResult {
+    val cleanMessage = runErrorText(message)
+    return CallToolResult(
+        content = listOf(TextContent(text = "read_pmi failed ($errorKind): $cleanMessage")),
+        isError = true,
+        structuredContent =
+            buildJsonObject {
+                put("errorKind", errorKind)
+                put("message", cleanMessage)
+            },
+    )
+}
+
 fun internalError(exceptionClassName: String?): CallToolResult =
     CallToolResult(
         content =
