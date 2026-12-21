@@ -14,7 +14,7 @@ plugins {
 
 allprojects {
     group = "dev.kstep"
-    version = "0.9.2"
+    version = "0.9.3"
 }
 
 // cmd.exe rejects a line over 8191 characters, and a generated class path line gets longer than that (always for

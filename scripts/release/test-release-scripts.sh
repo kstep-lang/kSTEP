@@ -414,7 +414,8 @@ STUB
   Z="$(mkmac macrpath "" /Users/runner/occt/lib)"; clcase macrpath 1 "$Z"
   contains "$WORK/err" "LC_RPATH"; check "linkage names the foreign LC_RPATH" $?
   Z="$(mkmac macforeign "/usr/local/lib/libfoo.dylib" $OPT)"; clcase macforeign 1 "$Z"
-  Z="$(mkmac macotherocct "/opt/homebrew/opt/opencascade/lib/libTKernel.8.0.dylib" $OPT)"; clcase macotherocct 1 "$Z"
+  Z="$(mkmac macotherocct "/opt/homebrew/opt/opencascade/lib/libTKernel.8.1.dylib" $OPT)"; clcase macotherocct 1 "$Z"
+  Z="$(mkmac macocct8 "/opt/homebrew/opt/opencascade/lib/libTKMath.8.0.dylib" $OPT)"; clcase macocct8 0 "$Z"
   # Linux fixtures
   lin_d() { # file, rpathline, extra needed
     { echo "Dynamic section at offset 0x1 contains 9 entries:"

@@ -127,6 +127,14 @@ minor versions may contain breaking changes.
 * kSTEP Desktop on Windows: the folder of "Run Unsaved" now has an owner-only ACL, checked before every write (ADR-0086). Before, no permissions were set or checked there. Without POSIX permissions and ACLs nothing is written.
 * kSTEP Desktop on Windows: the session folder, the crash-draft folder with its drafts and the MCP token file now get an owner-only ACL at creation time, and it is checked. Before, no ACL was set there. If the session folder cannot be protected on a file system with ACLs, it is not used (the start of that part fails). The draft folder is narrowed when it is your own, and a draft with wider rights or another owner is not loaded. A token that cannot be protected is not stored, and on a file system with neither POSIX permissions nor ACLs no MCP token is stored or accepted, so the MCP server cannot start there. Verified on Windows 11 (NTFS) with JDK 21 only. Limits: the owner is the owner Windows gives to new files, which for an elevated process can be the Administrators group (a folder created that way is not usable without elevation, and the other way round); no ACL keeps out SYSTEM, backup privileges or an administrator who takes ownership.
 
+== 0.9.3 — 2026-12-21 (pre-release)
+
+Patch release: the macOS command-line archive and the Homebrew formula now match Homebrew's current OpenCASCADE. Cut from v0.9.2; the entries under "Unreleased" above are not part of it.
+
+=== Fixed
+
+* macOS native archive: v0.9.2 was built on a runner with a stale Homebrew index (OCCT 7.9) and linked `libTK*.7.9.dylib`, which Homebrew's current `opencascade` 8.0.2 does not have. The release and CI macOS jobs now run `brew update` first, and the linkage check and the release job accept OCCT 7.9 or 8.0.
+
 == 0.9.2 — 2026-12-21 (pre-release)
 
 Patch release: builds against OpenCASCADE 8.0, so the macOS binaries match the current Homebrew `opencascade`. It was cut from v0.9.1 with this one fix; the entries under "Unreleased" above are not part of it.

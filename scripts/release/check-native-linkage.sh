@@ -40,7 +40,7 @@ FORBIDDEN='(/Cellar/|/Users/|/private/|/home/|/runner/|/tmp/|/var/)'
 
 if [ "$PLATFORM" = "macos-aarch64" ]; then
   command -v otool >/dev/null 2>&1 || { echo "::error::otool not available" >&2; exit 2; }
-  OPT_RE='^/opt/homebrew/opt/opencascade/lib/libTK[A-Za-z0-9]+\.7\.9\.dylib$'
+  OPT_RE='^/opt/homebrew/opt/opencascade/lib/libTK[A-Za-z0-9]+\.(7\.9|8\.0)\.dylib$'
   check_deps() { # lib, allow_occt(0/1)
     local lib="$1" allow="$2" dep
     # First line of "otool -L" is the file itself; the own id line follows as an @rpath entry.
