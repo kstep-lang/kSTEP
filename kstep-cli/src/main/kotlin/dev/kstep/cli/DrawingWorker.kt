@@ -1,7 +1,12 @@
 package dev.kstep.cli
 
+import dev.kstep.geometry.drawing.DrawingScale
+import dev.kstep.geometry.drawing.DrawingSheet
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectionMethod
+import dev.kstep.geometry.drawing.ScaleChoice
+import dev.kstep.geometry.drawing.SheetOrientation
+import dev.kstep.geometry.drawing.SheetSize
 import dev.kstep.preview.drawing.DrawingOutcome
 import dev.kstep.preview.drawing.DrawingRenderer
 import dev.kstep.render.RenderLimits
@@ -83,6 +88,8 @@ object DrawingWorker {
                         args.views,
                         args.isometric,
                         args.format,
+                        args.sheet,
+                        args.scale,
                     )
             ) {
                 is DrawingOutcome.Rendered -> {
@@ -107,6 +114,8 @@ object DrawingWorker {
                             }
                             put("warnings", buildJsonArray { outcome.warnings.forEach { add(JsonPrimitive(it)) } })
                             put("format", outcome.format.id)
+                            put("scale", outcome.scale)
+                            outcome.sheet?.let { put("sheet", it) }
                             put(
                                 if (outcome.format == DrawingFormat.PDF) "pdfBase64" else "svgBase64",
                                 Base64.getEncoder().encodeToString(outcome.document),
@@ -157,11 +166,13 @@ internal data class DrawingWorkerArgs(
     val views: List<DrawingView>?,
     val isometric: Boolean,
     val format: DrawingFormat = DrawingFormat.SVG,
+    val sheet: DrawingSheet? = null,
+    val scale: ScaleChoice? = null,
 )
 
 /**
  * Strict parser of the worker command line: exactly one path (no leading `-`, no control character), then optionally
- * `--projection first|third`, `--views a,b`, `--isometric` and `--pdf`, each at most once. Anything else is `null`.
+ * `--projection first|third`, `--views a,b`, `--isometric`, `--pdf`, `--sheet`, `--orientation` and `--scale`, each at most once. Anything else is `null`.
  */
 internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
     val path = args.firstOrNull() ?: return null
@@ -171,7 +182,15 @@ internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
     if (pdfCount > 1) return null
     val options = parseDrawingOptions(tail.filter { it != PDF_FLAG }) ?: return null
     val format = if (pdfCount == 1) DrawingFormat.PDF else DrawingFormat.SVG
-    return DrawingWorkerArgs(path, options.projection, options.views, options.isometric, format)
+    return DrawingWorkerArgs(
+        path,
+        options.projection,
+        options.views,
+        options.isometric,
+        format,
+        options.sheet,
+        options.scale,
+    )
 }
 
 /** The optional drawing flags shared by the STEP worker and the script export worker (ADR-0168). */
@@ -179,16 +198,22 @@ internal data class DrawingOptions(
     val projection: ProjectionMethod?,
     val views: List<DrawingView>?,
     val isometric: Boolean,
+    val sheet: DrawingSheet? = null,
+    val scale: ScaleChoice? = null,
 )
 
 /**
- * Strict parser of `--projection first|third`, `--views a,b` (1 to 4 distinct view ids) and `--isometric`, each at most
- * once, in any order. Any other token, a duplicate or an invalid value is `null`.
+ * Strict parser of `--projection first|third`, `--views a,b` (1 to 4 distinct view ids), `--isometric`,
+ * `--sheet A4|A3|A2|A1|A0`, `--orientation landscape|portrait` (only with `--sheet`) and `--scale auto|1:2|...`
+ * (ADR-0170), each at most once, in any order. Any other token, a duplicate or an invalid value is `null`.
  */
 internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
     var projection: ProjectionMethod? = null
     var views: List<DrawingView>? = null
     var isometric = false
+    var sheetSize: SheetSize? = null
+    var orientation: SheetOrientation? = null
+    var scale: ScaleChoice? = null
     var i = 0
     while (i < tail.size) {
         when (tail[i]) {
@@ -220,10 +245,27 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
                 isometric = true
                 i += 1
             }
+            "--sheet" -> {
+                if (sheetSize != null) return null
+                sheetSize = SheetSize.parse(tail.getOrNull(i + 1) ?: return null) ?: return null
+                i += 2
+            }
+            "--orientation" -> {
+                if (orientation != null) return null
+                orientation = SheetOrientation.parse(tail.getOrNull(i + 1) ?: return null) ?: return null
+                i += 2
+            }
+            "--scale" -> {
+                if (scale != null) return null
+                scale = ScaleChoice.parse(tail.getOrNull(i + 1) ?: return null) ?: return null
+                i += 2
+            }
             else -> return null
         }
     }
-    return DrawingOptions(projection, views, isometric)
+    if (orientation != null && sheetSize == null) return null
+    val sheet = sheetSize?.let { DrawingSheet(it, orientation ?: SheetOrientation.LANDSCAPE) }
+    return DrawingOptions(projection, views, isometric, sheet, scale)
 }
 
 private const val MAX_WORKER_VIEWS = 4
@@ -242,6 +284,16 @@ internal fun drawingWorkerArgs(command: CliCommand.Drawing): List<String> =
             add(it.joinToString(",") { v -> v.id })
         }
         if (command.addIsometric) add("--isometric")
+        command.sheet?.let {
+            add("--sheet")
+            add(it.size.id)
+            add("--orientation")
+            add(it.orientation.id)
+        }
+        command.scale?.let {
+            add("--scale")
+            add(it.toString())
+        }
         if (command.format == DrawingFormat.PDF) add(PDF_FLAG)
     }
 
@@ -261,6 +313,8 @@ internal sealed interface DrawingWorkerResult {
         val stats: List<ViewStatLine>,
         val instances: Int,
         val warnings: List<String>,
+        val scale: String = "1:1",
+        val sheet: String? = null,
     ) : DrawingWorkerResult
 
     data class Error(
@@ -353,7 +407,16 @@ internal fun decodeDrawingWorkerResult(
             return INVALID_RESULT
         }
     if (!validateDrawingDocument(svg, expected)) return INVALID_RESULT
-    return DrawingWorkerResult.Success(svg, expected, projection, stats, instances, warnings)
+    // The echoed scale and sheet are only shown after the same strict parsing; anything else is dropped.
+    val scale = str(json, "scale")?.let { DrawingScale.parse(it) }?.toString() ?: "1:1"
+    val sheet =
+        str(json, "sheet")?.let { label ->
+            val parts = label.split(' ')
+            val size = parts.getOrNull(0)?.let { SheetSize.parse(it) }
+            val orientation = parts.getOrNull(1)?.let { SheetOrientation.parse(it) }
+            if (parts.size == 2 && size != null && orientation != null) DrawingSheet(size, orientation).label else null
+        }
+    return DrawingWorkerResult.Success(svg, expected, projection, stats, instances, warnings, scale, sheet)
 }
 
 /** The size cap of a drawing document of [format]; the two caps are separate constants on purpose (ADR-0169). */

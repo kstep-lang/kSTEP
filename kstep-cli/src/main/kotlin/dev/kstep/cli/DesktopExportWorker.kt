@@ -119,7 +119,7 @@ object DesktopExportWorker {
 
     /**
      * `drawing` (ADR-0168): the base arguments, then only the drawing flags of [parseDrawingOptions] (no `--validate`,
-     * no `--section-view`; the desktop sends none, the MCP tool may send projection, views and isometric).
+     * no `--section-view`; the desktop sends none, the MCP tool may send projection, views, isometric, sheet, orientation and scale (ADR-0170)).
      */
     private fun parseDrawing(args: List<String>): CliCommand? {
         val (script, formatFlag, formatId, outFlag, out, outputFlag, json) = args.take(BASE_ARG_COUNT)
@@ -128,7 +128,16 @@ object DesktopExportWorker {
         if (script.any { it.isISOControl() } || out.any { it.isISOControl() }) return null
         val format = if (formatId == "drawing-pdf") DrawingFormat.PDF else DrawingFormat.SVG
         val options = parseDrawingOptions(args.drop(BASE_ARG_COUNT)) ?: return null
-        return CliCommand.ExportDrawing(script, out, options.projection, options.views, options.isometric, format)
+        return CliCommand.ExportDrawing(
+            script,
+            out,
+            options.projection,
+            options.views,
+            options.isometric,
+            format,
+            options.sheet,
+            options.scale,
+        )
     }
 
     private const val DEFAULT_WIDTH = 1024

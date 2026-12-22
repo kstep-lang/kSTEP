@@ -307,4 +307,64 @@ class CliDrawingStepOcctIntegrationTest :
             json(r.stdout)["kind"]?.jsonPrimitive?.content shouldBe "geometry_unavailable"
             out.exists() shouldBe false
         }
+
+        "a STEP file on an A4 sheet gets a frame, the sheet size and the auto scale (SVG and PDF)".config(
+            enabled = available,
+            timeout = timeout,
+        ) {
+            val step = fixture("export-golden-box.step")
+            val svg = File(workDir, "sheet.svg").apply { delete() }
+            val r = runner.run("drawing", "--output", "json", step.name, "--out", svg.name, "--sheet", "A4")
+            r.exitCode shouldBe 0
+            val j = json(r.stdout)
+            j["sheet"]?.jsonPrimitive?.content shouldBe "A4 landscape"
+            j["scale"]?.jsonPrimitive?.content?.contains(":") shouldBe true
+            val text = svg.readText()
+            text shouldContain "width=\"297.000mm\" height=\"210.000mm\""
+            text shouldContain "<rect id=\"frame\""
+            val pdf = File(workDir, "sheet.pdf").apply { delete() }
+            val p =
+                runner.run(
+                    "drawing",
+                    "--output",
+                    "json",
+                    step.name,
+                    "--out",
+                    pdf.name,
+                    "--sheet",
+                    "A4",
+                    "--orientation",
+                    "portrait",
+                    "--scale",
+                    "1:1",
+                )
+            p.exitCode shouldBe 0
+            json(p.stdout)["scale"]?.jsonPrimitive?.content shouldBe "1:1"
+            String(pdf.readBytes(), Charsets.ISO_8859_1) shouldContain "/MediaBox [0 0 595.2756 841.8898]"
+        }
+
+        "a drawing that does not fit the sheet is drawing_does_not_fit and writes nothing".config(
+            enabled = available,
+            timeout = timeout,
+        ) {
+            val step = fixture("export-golden-box.step")
+            val out = File(workDir, "toobig.svg").apply { delete() }
+            val r =
+                runner.run(
+                    "drawing",
+                    "--output",
+                    "json",
+                    step.name,
+                    "--out",
+                    out.name,
+                    "--sheet",
+                    "A4",
+                    "--scale",
+                    "50:1",
+                )
+            r.exitCode shouldBe 1
+            json(r.stdout)["kind"]?.jsonPrimitive?.content shouldBe "drawing_does_not_fit"
+            json(r.stdout)["message"]?.jsonPrimitive?.content shouldContain "would fit"
+            out.exists() shouldBe false
+        }
     })

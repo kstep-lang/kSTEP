@@ -17,6 +17,7 @@ object DrawingPdfWriter {
     private const val VISIBLE_WIDTH = "0.5"
     private const val HIDDEN_WIDTH = "0.25"
     private const val HIDDEN_DASH = "[3 0.75] 0 d"
+    private const val FRAME_WIDTH = "0.7"
 
     fun write(
         drawing: LaidOutDrawing,
@@ -85,6 +86,10 @@ object DrawingPdfWriter {
             require(sb.length <= maxBytes) { "drawing PDF exceeds the $maxBytes byte limit" }
         }
         add("q\n1 J 1 j\n1 0 0 -1 0 $hPt cm\n$scale 0 0 $scale 0 0 cm\n")
+        drawing.frame?.let { f ->
+            val n = DrawingSvgWriter::num
+            add("$FRAME_WIDTH w [] 0 d ${n(f.x)} ${n(f.y)} ${n(f.w)} ${n(f.h)} re S\n")
+        }
         for (view in drawing.views) {
             for (kind in listOf(LineKind.HIDDEN, LineKind.VISIBLE)) {
                 val lines = view.projected.polylines.filter { it.kind == kind && it.xy.size >= 4 }
@@ -93,8 +98,8 @@ object DrawingPdfWriter {
                 for (line in lines) {
                     var i = 0
                     while (i + 1 < line.xy.size) {
-                        val x = DrawingSvgWriter.num(view.offsetX + line.xy[i])
-                        val y = DrawingSvgWriter.num(view.offsetY - line.xy[i + 1])
+                        val x = DrawingSvgWriter.num(view.offsetX + view.scale * line.xy[i])
+                        val y = DrawingSvgWriter.num(view.offsetY - view.scale * line.xy[i + 1])
                         add("$x $y ${if (i == 0) "m" else "l"}\n")
                         i += 2
                     }

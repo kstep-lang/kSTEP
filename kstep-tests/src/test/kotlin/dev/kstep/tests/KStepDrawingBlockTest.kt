@@ -8,8 +8,12 @@ import dev.kstep.core.ap242.productDefinitionContext
 import dev.kstep.core.ap242.productDefinitionFormation
 import dev.kstep.core.getOrThrow
 import dev.kstep.generated.ap242v1.ProductDefinition
+import dev.kstep.geometry.drawing.DrawingSheet
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectionMethod
+import dev.kstep.geometry.drawing.ScaleChoice
+import dev.kstep.geometry.drawing.SheetOrientation
+import dev.kstep.geometry.drawing.SheetSize
 import dev.kstep.script.DrawingSpec
 import dev.kstep.script.stepFile
 import io.kotest.assertions.throwables.shouldThrow
@@ -105,5 +109,48 @@ class KStepDrawingBlockTest :
         "drawing(of = ...) needs a registered shape for that part" {
             val def = definition()
             shouldThrow<IllegalArgumentException> { stepFile(fileName = "x.step") { drawing(of = def) } }
+        }
+
+        "sheet and scale land in the spec; defaults stay null (ADR-0170)" {
+            val spec =
+                declared {
+                    sheet(SheetSize.A3)
+                    scale("1:2")
+                }.drawing!!
+            spec.sheet shouldBe DrawingSheet(SheetSize.A3, SheetOrientation.LANDSCAPE)
+            spec.scale shouldBe ScaleChoice.parse("1:2")
+            val auto =
+                declared {
+                    sheet(SheetSize.A4, SheetOrientation.PORTRAIT)
+                    autoScale()
+                }.drawing!!
+            auto.sheet shouldBe DrawingSheet(SheetSize.A4, SheetOrientation.PORTRAIT)
+            auto.scale shouldBe ScaleChoice.Auto
+            val plain = declared().drawing!!
+            plain.sheet shouldBe null
+            plain.scale shouldBe null
+        }
+
+        "a second sheet, two scales and a bad ratio are rejected" {
+            shouldThrow<IllegalArgumentException> {
+                declared {
+                    sheet(SheetSize.A4)
+                    sheet(SheetSize.A3)
+                }
+            }
+            shouldThrow<IllegalArgumentException> {
+                declared {
+                    scale("1:2")
+                    autoScale()
+                }
+            }
+            shouldThrow<IllegalArgumentException> {
+                declared {
+                    scale("1:2")
+                    scale("1:5")
+                }
+            }
+            shouldThrow<IllegalArgumentException> { declared { scale("1:3") } }
+            shouldThrow<IllegalArgumentException> { declared { scale("auto") } }
         }
     })

@@ -9,6 +9,15 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Sheet formats and standard scales for the drawing views (ADR-0170, wave 7d): `kstep drawing ... --sheet A4|A3|A2|A1|A0
+  [--orientation landscape|portrait] [--scale auto|1:2|...]` puts the views on an ISO sheet (20 mm filing margin on the
+  left, 10 mm elsewhere, 0.7 mm frame, content centred with a 10 mm clearance of our own choice) at an ISO 5455 scale
+  (50:1 to 1:10000; `auto` picks the largest that fits). A drawing that does not fit is the error `drawing_does_not_fit`
+  (never clipped), a non-standard scale is refused. New script block entries `sheet(...)`, `scale("1:2")`, `autoScale()`;
+  the MCP tool `drawing` has `sheet`, `orientation` and `scale`; the export worker accepts the same flags; the reports
+  carry `scale` and `sheet`. Without the options the SVG and PDF are byte-identical to 7c. Not in this wave: title block,
+  centring marks, desktop dialog options. The frame borders come from secondary summaries of ISO 5457, not from the norm
+  text. Local tests only; CI not run.
 * Vector PDF for the drawing views (ADR-0169, wave 7c): `kstep drawing <script|file.step> --out x.pdf` writes the same
   orthographic views as a PDF 1.4 (page = drawing size in millimetres, scale 1:1, hidden lines dashed, no text, no fonts,
   deterministic bytes, 16 MiB cap, no new dependency); the `--out` extension (`.svg` or `.pdf`, any case) decides the

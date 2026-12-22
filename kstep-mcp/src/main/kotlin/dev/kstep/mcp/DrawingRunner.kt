@@ -28,6 +28,12 @@ data class DrawingRunRequest(
     val addIsometric: Boolean,
     /** Decided by the extension of `out` (`.pdf` is PDF, otherwise SVG, ADR-0169). */
     val format: DrawingDocumentFormat = DrawingDocumentFormat.SVG,
+    /** `A4`..`A0` (validated by the tool), or `null` for the script's block, then no sheet (ADR-0170). */
+    val sheet: String? = null,
+    /** `landscape` or `portrait`; only set together with [sheet]. */
+    val orientation: String? = null,
+    /** `auto` or a standard ratio such as `1:2`, or `null` for the script's block, then 1:1 (auto with a sheet). */
+    val scale: String? = null,
 )
 
 /** The format of the drawing document. This module has no dependency on the render module (ADR-0024). */

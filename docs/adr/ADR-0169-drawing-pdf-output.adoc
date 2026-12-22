@@ -27,7 +27,7 @@ scales and dimensions come in later waves.
   on licenses); OpenPDF is LGPL/MPL and unnecessary. No new dependency means no new license exposure, no native library,
   and the PDF works in the JVM-only zip.
 * *D3: page equals drawing.* The MediaBox is the drawing size exactly (mm times 72/25.4 to 4 decimals). There is no A4,
-  no centring and no sheet format yet. The content stream sets round caps and joins (`1 J 1 j`), flips the y axis and
+  no centring and no sheet format yet (sheet formats and scales: ADR-0170). The content stream sets round caps and joins (`1 J 1 j`), flips the y axis and
   scales to millimetres, then uses the same coordinates as the SVG (3 decimals). Per view the hidden lines come first
   (0.25 mm, dash `[3 0.75]`), then the visible lines (0.5 mm); polylines with fewer than two points are skipped.
 * *D4: no text, no fonts.* The PDF has no `/Font` and no `/Resources` entries. `PdfStrings.escapeLiteral` (escapes
@@ -88,5 +88,5 @@ scales and dimensions come in later waves.
 
 == Open points
 
-* Title block (ISO 7200), sheet formats (ISO 5455/5457), scales, dimensions, DXF.
+* Title block (ISO 7200), dimensions, DXF (sheet formats and scales: done in ADR-0170).
 * Whether the dialog of the desktop should offer a sheet size once sheet formats exist.

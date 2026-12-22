@@ -8,10 +8,13 @@ import dev.kstep.geometry.OcctShape
 import dev.kstep.geometry.OcctUnavailableException
 import dev.kstep.geometry.Placement
 import dev.kstep.geometry.drawing.DrawingLimits
+import dev.kstep.geometry.drawing.DrawingSheet
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectedView
 import dev.kstep.geometry.drawing.ProjectionMethod
+import dev.kstep.geometry.drawing.ScaleChoice
 import dev.kstep.preview.PreviewSource
+import dev.kstep.render.drawing.DrawingDoesNotFitException
 import dev.kstep.render.drawing.DrawingFormat
 import dev.kstep.render.drawing.DrawingLayout
 import dev.kstep.render.pdf.DrawingPdfWriter
@@ -39,6 +42,10 @@ data class DrawingRequest(
     val addIsometric: Boolean = false,
     /** Output format (ADR-0169); the CLI derives it from the `--out` extension. */
     val format: DrawingFormat = DrawingFormat.SVG,
+    /** Sheet format (ADR-0170); `null` falls back to the script's `drawing { }` block, then to no sheet. */
+    val sheet: DrawingSheet? = null,
+    /** Scale request (ADR-0170); `null` falls back to the block, then to 1:1 (auto when a sheet is set). */
+    val scale: ScaleChoice? = null,
 )
 
 /** Line counts of one drawn view. */
@@ -58,6 +65,7 @@ enum class DrawingErrorKind(
     FAILED("drawing_failed"),
     INVALID_REQUEST("invalid_request"),
     EMPTY("drawing_empty"),
+    DOES_NOT_FIT("drawing_does_not_fit"),
 }
 
 sealed interface DrawingOutcome {
@@ -70,6 +78,10 @@ sealed interface DrawingOutcome {
         val warnings: List<String>,
         /** Number of placed instances drawn in the one hidden-line pass (ADR-0167). */
         val instances: Int = 1,
+        /** The scale the views were drawn at, e.g. `1:2` (`1:1` without a sheet or scale). */
+        val scale: String = "1:1",
+        /** The sheet label such as `A3 landscape`, or `null` without a sheet. */
+        val sheet: String? = null,
     ) : DrawingOutcome
 
     data class ScriptFailed(
@@ -167,6 +179,8 @@ object DrawingRenderer {
         views: List<DrawingView>?,
         addIsometric: Boolean,
         format: DrawingFormat = DrawingFormat.SVG,
+        sheet: DrawingSheet? = null,
+        scale: ScaleChoice? = null,
     ): DrawingOutcome {
         checkViews(views)?.let { return it }
         val (method, resolved) = resolveViews(projection, views, addIsometric, null)
@@ -196,7 +210,7 @@ object DrawingRenderer {
         if (instances.isEmpty()) {
             return DrawingOutcome.Failed(DrawingErrorKind.NO_SHAPE, "the STEP file has no placed geometry")
         }
-        return renderInstances(instances, method, resolved, warnings, format)
+        return renderInstances(instances, method, resolved, warnings, format, sheet, scale)
     }
 
     private fun renderModel(
@@ -274,7 +288,15 @@ object DrawingRenderer {
                         }
                 }
             }
-            return renderInstances(instances, method, views, warnings, request.format)
+            return renderInstances(
+                instances,
+                method,
+                views,
+                warnings,
+                request.format,
+                request.sheet ?: spec?.sheet,
+                request.scale ?: spec?.scale,
+            )
         } finally {
             model.shapes.forEach { runCatching { it.shape.close() } }
         }
@@ -290,6 +312,8 @@ object DrawingRenderer {
         views: List<DrawingView>,
         warnings: List<String>,
         format: DrawingFormat = DrawingFormat.SVG,
+        sheet: DrawingSheet? = null,
+        scale: ScaleChoice? = null,
     ): DrawingOutcome {
         if (instances.size > DrawingLimits.MAX_DRAWING_INSTANCES) {
             return DrawingOutcome.Failed(
@@ -379,13 +403,17 @@ object DrawingRenderer {
                     return DrawingOutcome.Failed(DrawingErrorKind.EMPTY, "the ${v.id} view has no lines (empty shape?)")
                 }
             }
+            var laidOut: dev.kstep.render.drawing.LaidOutDrawing? = null
             val document =
                 try {
-                    val layout = DrawingLayout.arrange(byView, method)
+                    val layout = DrawingLayout.arrange(byView, method, sheet, scale)
+                    laidOut = layout
                     when (format) {
                         DrawingFormat.SVG -> DrawingSvgWriter.write(layout).toByteArray(Charsets.UTF_8)
                         DrawingFormat.PDF -> DrawingPdfWriter.write(layout)
                     }
+                } catch (e: DrawingDoesNotFitException) {
+                    return DrawingOutcome.Failed(DrawingErrorKind.DOES_NOT_FIT, clean(e.message))
                 } catch (e: IllegalArgumentException) {
                     return DrawingOutcome.Failed(DrawingErrorKind.LIMIT_EXCEEDED, clean(e.message))
                 }
@@ -393,7 +421,16 @@ object DrawingRenderer {
                 byView.map { (v, p) ->
                     DrawingViewStats(v, p.direction.name.lowercase(), p.visibleCount, p.hiddenCount)
                 }
-            return DrawingOutcome.Rendered(document, format, method, stats, warnings, instances.size)
+            return DrawingOutcome.Rendered(
+                document,
+                format,
+                method,
+                stats,
+                warnings,
+                instances.size,
+                laidOut?.scale?.toString() ?: "1:1",
+                laidOut?.sheet?.label,
+            )
         } finally {
             copies.forEach { runCatching { it.close() } }
         }

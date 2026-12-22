@@ -22,7 +22,7 @@ import java.nio.file.Path
 /**
  * `kstep drawing <script|file.step> --out <file.svg|file.pdf>` (ADR-0166, ADR-0167, ADR-0169): projects the script's shape
  * or assembly, or the placed geometry of a STEP file, into 2D views with hidden lines and writes one SVG or vector PDF
- * (the `--out` extension decides) in millimetres, scale 1:1.
+ * (the `--out` extension decides) in millimetres, scale 1:1 by default, optionally on an ISO sheet A4..A0 at a standard scale (ADR-0170).
  * Distinct from the sketch drawing of `export { svg(...) }` (ADR-0136). A STEP file is never read in this process:
  * [runStepDrawing] starts the supervised [DrawingWorker].
  */
@@ -40,6 +40,8 @@ internal fun runDrawing(command: CliCommand.Drawing) {
                 views = command.views,
                 addIsometric = command.addIsometric,
                 format = command.format,
+                sheet = command.sheet,
+                scale = command.scale,
             ),
         )
     when (outcome) {
@@ -55,6 +57,8 @@ internal fun runDrawing(command: CliCommand.Drawing) {
                 outcome.stats.map { ViewStatLine(it.view.id, it.directionId, it.visible, it.hidden) },
                 outcome.instances,
                 outcome.warnings,
+                outcome.scale,
+                outcome.sheet,
             )
         }
     }
@@ -95,6 +99,8 @@ private fun runStepDrawing(command: CliCommand.Drawing) {
                         result.stats,
                         result.instances,
                         result.warnings,
+                        result.scale,
+                        result.sheet,
                     )
                 }
             }
@@ -108,6 +114,8 @@ private fun writeAndReport(
     stats: List<ViewStatLine>,
     instances: Int,
     warnings: List<String>,
+    scale: String = "1:1",
+    sheet: String? = null,
 ) {
     val shownOut = DisplayName.escaped(command.outPath)
     val out = Path.of(command.outPath).toAbsolutePath().normalize()
@@ -146,6 +154,8 @@ private fun writeAndReport(
                 put("out", shownOut)
                 put("projection", projection.id)
                 put("instances", instances)
+                put("scale", scale)
+                sheet?.let { put("sheet", it) }
                 putJsonArray("views") {
                     stats.forEach { s ->
                         add(
@@ -166,6 +176,8 @@ private fun writeAndReport(
         outLine("Wrote $shownOut")
         outLine("  projection: method ${projection.isoMethodNumber} (${projection.id})")
         outLine("  instances: $instances")
+        sheet?.let { outLine("  sheet: $it") }
+        outLine("  scale: $scale")
         stats.forEach { outLine("  ${it.view}: ${it.visible} visible, ${it.hidden} hidden line(s)") }
     }
 }
@@ -234,6 +246,8 @@ internal fun runExportDrawing(command: CliCommand.ExportDrawing) {
                 views = command.views,
                 addIsometric = command.addIsometric,
                 format = command.format,
+                sheet = command.sheet,
+                scale = command.scale,
             ),
         )
     when (outcome) {
@@ -283,6 +297,8 @@ private fun writeExportDrawing(
             put("projection", outcome.projection.id)
             put("isoMethod", outcome.projection.isoMethodNumber)
             put("instances", outcome.instances)
+            put("scale", outcome.scale)
+            outcome.sheet?.let { put("sheet", it) }
             putJsonArray("views") {
                 outcome.stats.forEach { s ->
                     add(

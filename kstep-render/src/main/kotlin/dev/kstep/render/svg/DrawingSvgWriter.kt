@@ -8,7 +8,7 @@ import dev.kstep.render.drawing.PlacedView
 import java.util.Locale
 
 /**
- * Writes a [LaidOutDrawing] as an SVG in millimetres at scale 1:1 (ADR-0166 D6/D7). The output contains only numbers
+ * Writes a [LaidOutDrawing] as an SVG in millimetres (ADR-0166 D6/D7; sheet format and scale: ADR-0170). The output contains only numbers
  * and fixed ASCII ids: no `<text>`, no `<style>`, no model-supplied strings. Hidden lines are dashed and drawn first,
  * visible lines on top.
  */
@@ -16,6 +16,7 @@ object DrawingSvgWriter {
     private const val VISIBLE_WIDTH = "0.5"
     private const val HIDDEN_WIDTH = "0.25"
     private const val HIDDEN_DASH = "3 0.75"
+    private const val FRAME_WIDTH = "0.7"
 
     fun write(
         drawing: LaidOutDrawing,
@@ -30,6 +31,12 @@ object DrawingSvgWriter {
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${w}mm\" height=\"${h}mm\" viewBox=\"0 0 $w $h\">\n",
         )
         out.append("<g fill=\"none\" stroke=\"#000\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n")
+        drawing.frame?.let { f ->
+            out.append(
+                "<rect id=\"frame\" x=\"${num(f.x)}\" y=\"${num(f.y)}\" width=\"${num(f.w)}\" height=\"${num(f.h)}\" " +
+                    "stroke-width=\"$FRAME_WIDTH\"/>\n",
+            )
+        }
         for (view in drawing.views) {
             out.append("<g id=\"view-${view.view.id}\">\n")
             writeKind(out, view, LineKind.HIDDEN)
@@ -68,9 +75,9 @@ object DrawingSvgWriter {
         var i = 0
         while (i < line.xy.size) {
             out.append(if (i == 0) "M" else " L")
-            out.append(num(view.offsetX + line.xy[i]))
+            out.append(num(view.offsetX + view.scale * line.xy[i]))
             out.append(" ")
-            out.append(num(view.offsetY - line.xy[i + 1]))
+            out.append(num(view.offsetY - view.scale * line.xy[i + 1]))
             i += 2
         }
     }

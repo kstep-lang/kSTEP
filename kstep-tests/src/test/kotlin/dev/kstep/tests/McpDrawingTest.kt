@@ -2,11 +2,17 @@ package dev.kstep.tests
 
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectionMethod
+import dev.kstep.geometry.drawing.ScaleChoice
+import dev.kstep.geometry.drawing.SheetOrientation
+import dev.kstep.geometry.drawing.SheetSize
 import dev.kstep.mcp.DrawingRunRequest
 import dev.kstep.mcp.DrawingRunResponse
 import dev.kstep.mcp.DrawingRunner
 import dev.kstep.mcp.buildServer
+import dev.kstep.mcp.tools.DRAWING_ORIENTATION_IDS
 import dev.kstep.mcp.tools.DRAWING_PROJECTION_IDS
+import dev.kstep.mcp.tools.DRAWING_SCALE_IDS
+import dev.kstep.mcp.tools.DRAWING_SHEET_IDS
 import dev.kstep.mcp.tools.DRAWING_VIEW_IDS
 import dev.kstep.mcp.tools.registerDrawingTool
 import io.kotest.core.spec.style.StringSpec
@@ -568,5 +574,73 @@ class McpDrawingTest :
             val nul = pdfDoc.copyOf().also { it[10] = 0 }
             call(FakeDrawingRunner(ok(nul)), mapOf("path" to "a.step", "out" to "wrong4.pdf")).errorKind() shouldBe
                 "invalid_result"
+        }
+
+        "the sheet, orientation and scale ids equal the drawing kernel's (ADR-0170)" {
+            DRAWING_SHEET_IDS shouldBe SheetSize.entries.map { it.id }
+            DRAWING_ORIENTATION_IDS shouldBe SheetOrientation.entries.map { it.id }
+            DRAWING_SCALE_IDS shouldBe ScaleChoice.ids()
+        }
+
+        "the schema carries the sheet, orientation and scale enums" {
+            val tool = drawingClientFor(drawingServerWith(FakeDrawingRunner(), root)).listTools().tools.single()
+            val props = tool.inputSchema.properties!!
+            props["sheet"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe DRAWING_SHEET_IDS
+            props["orientation"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe
+                DRAWING_ORIENTATION_IDS
+            props["scale"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe DRAWING_SCALE_IDS
+        }
+
+        "sheet, orientation and scale reach the runner" {
+            val (result, runner) =
+                callOk(mapOf("path" to "a.step", "sheet" to "A3", "orientation" to "portrait", "scale" to "1:2"))
+            result.isError shouldNotBe true
+            val r = runner.requests.single()
+            (r.sheet to r.orientation) shouldBe ("A3" to "portrait")
+            r.scale shouldBe "1:2"
+        }
+
+        "invalid sheet, orientation or scale values are rejected before the runner" {
+            val bad =
+                listOf(
+                    mapOf("sheet" to "A5"),
+                    mapOf("sheet" to "a3"),
+                    mapOf("sheet" to "A3", "orientation" to "diagonal"),
+                    mapOf("orientation" to "portrait"),
+                    mapOf("scale" to "1:3"),
+                    mapOf("scale" to "AUTO"),
+                    mapOf("sheet" to 3),
+                )
+            for (extra in bad) {
+                val runner = FakeDrawingRunner(ok())
+                call(runner, mapOf("path" to "a.step") + extra).isError shouldBe true
+                runner.requests.size shouldBe 0
+            }
+        }
+
+        "the answer reports the scale and sheet only when they are in the allowed sets" {
+            val good =
+                call(
+                    FakeDrawingRunner(ok(extra = ""","scale":"1:2","sheet":"A3 landscape"""")),
+                    mapOf(
+                        "path" to "a.step",
+                    ),
+                )
+            good.structuredContent!!["scale"]!!.jsonPrimitive.content shouldBe "1:2"
+            good.structuredContent!!["sheet"]!!.jsonPrimitive.content shouldBe "A3 landscape"
+            val evil =
+                call(
+                    FakeDrawingRunner(ok(extra = ""","scale":"9:7","sheet":"<b>x</b>"""")),
+                    mapOf(
+                        "path" to "a.step",
+                    ),
+                )
+            evil.structuredContent!!["scale"]!!.jsonPrimitive.content shouldBe "1:1"
+            evil.structuredContent!!.containsKey("sheet") shouldBe false
+        }
+
+        "drawing_does_not_fit is passed through as its own kind" {
+            call(FakeDrawingRunner(err("drawing_does_not_fit", "needs 5 x 5 mm")), mapOf("path" to "a.step"))
+                .errorKind() shouldBe "drawing_does_not_fit"
         }
     })

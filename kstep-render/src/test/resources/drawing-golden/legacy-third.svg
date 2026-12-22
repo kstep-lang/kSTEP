@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="215.700mm" height="175.300mm" viewBox="0 0 215.700 175.300">
+<g fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
+<g id="view-front">
+<path stroke-width="0.25" stroke-dasharray="3 0.75" d="M43.333 145.300 L76.667 145.300"/>
+<path stroke-width="0.5" d="M10.000 165.300 L110.000 165.300 L110.000 105.300 L10.000 105.300 L10.000 165.300"/>
+</g>
+<g id="view-top">
+<path stroke-width="0.25" stroke-dasharray="3 0.75" d="M43.333 36.667 L76.667 36.667"/>
+<path stroke-width="0.5" d="M10.000 50.000 L110.000 50.000 L110.000 10.000 L10.000 10.000 L10.000 50.000"/>
+</g>
+<g id="view-side">
+<path stroke-width="0.25" stroke-dasharray="3 0.75" d="M138.333 145.300 L151.667 145.300"/>
+<path stroke-width="0.5" d="M125.000 165.300 L165.000 165.300 L165.000 105.300 L125.000 105.300 L125.000 165.300"/>
+</g>
+<g id="view-isometric">
+<path stroke-width="0.25" stroke-dasharray="3 0.75" d="M151.900 63.533 L178.800 63.533"/>
+<path stroke-width="0.5" d="M125.000 90.300 L205.700 90.300 L205.700 10.000 L125.000 10.000 L125.000 90.300"/>
+</g>
+</g>
+</svg>

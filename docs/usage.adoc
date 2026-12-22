@@ -310,11 +310,11 @@ way and reported as `pmi`; if that read fails, the run still succeeds with `pmi.
 and therefore no PMI. Without `--allow-scripts` neither `read_pmi` nor `include_pmi` exists.
 
 `kstep mcp --allow-scripts` also offers `drawing` (wave 7b, ADR-0168): orthographic views with hidden lines (millimetres,
-scale 1:1, needs OpenCascade) of a `*.kstep.kts` script or a `.step`/`.stp` file in the working folder. Arguments: `path`
+scale 1:1 by default, optionally on a sheet A4 to A0 at a standard scale, needs OpenCascade) of a `*.kstep.kts` script or a `.step`/`.stp` file in the working folder. Arguments: `path`
 (required; a script ending is case-sensitive, `.step`/`.stp` in any case; a file outside the working folder, a link, a
 folder or another ending is refused), `views` (a JSON array of `front`, `top`, `side`, `isometric`, one to four, no
 duplicates, in drawing order), `projection` (`first_angle`, the default, or `third_angle`), `isometric` (a JSON boolean that
-adds the isometric view) and `out` (a new `.svg` or `.pdf` in an existing folder of the working folder; an existing file is never
+adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170) and `out` (a new `.svg` or `.pdf` in an existing folder of the working folder; an existing file is never
 replaced); the extension chooses the format, `.svg` or `.pdf` (any case, ADR-0169): a PDF is written to the file and never returned inline, so a PDF needs `out`. Without `views` and `projection` the script's `drawing { }` block decides, then front, top and side in first
 angle. The work runs in a separate, supervised process: 120 s for a script, 60 s for a STEP file (error `timeout`), at most one
 drawing at a time; the limits of `kstep drawing` apply (2 000 faces, 400 000 points, 512 instances, 16 MiB of SVG). The answer
@@ -1392,7 +1392,7 @@ if there is no sketch. The dialog never switches the format for you, and the mod
 remembered as the default format, so the dialog opens on the last solid format.
 
 Drawing export (wave 7b, ADR-0168): between the solid formats and "Sketch (2D)" the dialog lists "Drawing (2D views)" with
-"SVG drawing" (`.svg`, orthographic views with hidden lines, millimetres, scale 1:1). It projects the shape of the saved script, needs the
+"SVG drawing" (`.svg`, orthographic views with hidden lines, millimetres, scale 1:1, no sheet). It projects the shape of the saved script, needs the
 native geometry bridge (OCCT) and says so when it is missing; sketches do not matter. There are no options in the dialog: views and
 projection come from the script's `drawing { }` block (without it front, top, side, first angle), and the model-check checkbox is not
 shown. The default file name is `<script name>-drawing.svg`, so that it does not collide with the sketch SVG of the same script; the suffix
@@ -1699,7 +1699,7 @@ See ADR-0107.
 == 2D drawings from the 3D model (ADR-0166)
 
 `kstep drawing` derives orthographic views with hidden lines from the shape of a script and writes one SVG or one vector
-PDF in millimetres, scale 1:1; the extension of `--out` decides (`.svg` or `.pdf`, any case; anything else is a usage error).
+PDF in millimetres, scale 1:1 by default; the extension of `--out` decides (`.svg` or `.pdf`, any case; anything else is a usage error).
 The PDF page is exactly the drawing size, has no text and no fonts, and the same drawing always gives the same bytes (ADR-0169). It needs OpenCascade. Do not confuse it with `svg(...)` in an `export { }` block: that one still
 draws the registered *sketches* (ADR-0136).
 
@@ -1712,6 +1712,8 @@ stepFile(fileName = "bracket.step") {
         projection = ProjectionMethod.THIRD_ANGLE   // default FIRST_ANGLE (ISO 5456-2 method 1)
         views(DrawingView.FRONT, DrawingView.TOP, DrawingView.SIDE)   // the default
         isometric()                                  // adds the isometric view (at most 4 views)
+        sheet(SheetSize.A3)                          // optional: ISO sheet with a frame (ADR-0170)
+        scale("1:2")                                 // optional: ISO 5455 scale; autoScale() picks the largest that fits
     }
 }
 ----
@@ -1722,11 +1724,21 @@ kstep drawing bracket.kstep.kts --out bracket.svg
 kstep drawing bracket.kstep.kts --out bracket.svg --projection third --views front,top --isometric --output json
 kstep drawing supplier-part.step --out supplier-part.svg     # a STEP file (ADR-0167)
 kstep drawing bracket.kstep.kts --out bracket.pdf             # vector PDF (ADR-0169)
+kstep drawing bracket.kstep.kts --out bracket.pdf --sheet A3 --scale 1:2   # on an A3 sheet at 1:2 (ADR-0170)
+kstep drawing bracket.kstep.kts --out bracket.pdf --sheet A4 --orientation portrait   # largest standard scale that fits
 ----
+
+*Sheet and scale (ADR-0170).* `--sheet A4|A3|A2|A1|A0` draws on an ISO sheet with a 0.7 mm frame (20 mm left border, 10 mm
+elsewhere, content centred with a 10 mm clearance); `--orientation portrait` turns it (landscape by default, only with
+`--sheet`). `--scale` takes `auto` or one of 50:1, 20:1, 10:1, 5:1, 2:1, 1:1, 1:2, 1:5, 1:10, 1:20, 1:50, 1:100, 1:200, 1:500,
+1:1000, 1:2000, 1:5000, 1:10000; other ratios are refused. With a sheet the default is `auto`; without a sheet the default
+is 1:1 and a fixed scale only scales the content. A drawing that does not fit the sheet fails with
+`drawing_does_not_fit` and a message naming the needed size and the largest scale that would fit; it is never clipped.
+The report adds `scale` and `sheet`. Without these options the output is the same as before.
 
 The flags beat the block, the block beats the defaults. With `--output json` the report is
 `{"status":"ok","out":"bracket.svg","projection":"first_angle","instances":1,"views":[{"view":"front","direction":"front","visible":4,"hidden":4}],"bytes":1234,"warnings":[]}`;
-errors are `{"status":"error","kind":"drawing_no_shape|geometry_unavailable|drawing_limit_exceeded|drawing_failed|drawing_empty|invalid_request|io_error","command":"drawing","message":...}` with exit 1.
+errors are `{"status":"error","kind":"drawing_does_not_fit|drawing_no_shape|geometry_unavailable|drawing_limit_exceeded|drawing_failed|drawing_empty|invalid_request|io_error","command":"drawing","message":...}` with exit 1.
 Hidden lines are dashed and drawn under the visible ones; a line that lies exactly behind a visible edge is therefore
 counted as hidden but not seen. Tangent edges are not drawn.
 
@@ -1744,7 +1756,7 @@ being skipped. The error `kind` can then also be one of `kstep import` (`file_no
 `limit_exceeded`, ...). A script file must not end in `.step`.
 
 Over MCP the same drawing is the tool `drawing` (see the MCP section, ADR-0168), and kSTEP Desktop exports it as the format
-"SVG drawing" and "PDF drawing" (see the export dialog). The title block, sheet formats, scales and dimensions come in later waves.
+"SVG drawing" and "PDF drawing" (see the export dialog). The title block and dimensions come in later waves; the desktop dialog has no sheet or scale option yet.
 
 == Sweep and loft (ADR-0108)
 

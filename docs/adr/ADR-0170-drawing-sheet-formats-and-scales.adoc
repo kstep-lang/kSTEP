@@ -1,0 +1,114 @@
+= ADR-0170: Sheet formats A4..A0 and ISO 5455 scales for the drawing views (wave 7d)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Related: ADR-0166 (drawing views), ADR-0167 (STEP input), ADR-0168 (MCP and desktop),
+ADR-0169 (vector PDF).
+
+== Context
+
+Until 7c a drawing is the content at scale 1:1 plus a 10 mm margin: the page is exactly as large as the content. A real
+drawing goes on a standard sheet with a frame and at a standard scale. Wave 7d adds the sheet formats A4 to A0
+(ISO 5457 / ISO 216) and the recommended scale series (ISO 5455). The title block (ISO 7200), centring marks and grid
+references are wave 7e.
+
+== Decision
+
+* *D1: sheets.* `SheetSize` A4, A3, A2, A1, A0 with the ISO 216 trimmed sizes (210x297, 297x420, 420x594, 594x841,
+  841x1189 mm). `DrawingSheet(size, orientation)`; landscape is the default (ISO 5457 prefers landscape for A0 to A3),
+  portrait is offered for all sizes. The types live in `kstep-geometry` (package `dev.kstep.geometry.drawing`, pure Kotlin)
+  because `kstep-script` does not depend on `kstep-render` and the script prelude already imports that package.
+* *D2: frame.* One continuous rectangle of 0.7 mm line width (`<rect id="frame">` in SVG, `0.7 w ... re S` in PDF). Border
+  from the trimmed edge to the frame: 20 mm on the left (filing margin), 10 mm on the other three edges, for every size;
+  portrait rotates the sheet and keeps the filing margin on the left. The numbers are one table (`SheetFrame.borderMm`), so a
+  correction is a one-line change.
+* *D3: clearance.* Between frame and content there is a clearance of 10 mm (`SheetFrame.INNER_CLEARANCE_MM`). *This value
+  is our own choice, not from ISO.* The content is centred in the frame interior.
+* *D4: scales.* `DrawingScale` can only be built from the ISO 5455 series: 50:1, 20:1, 10:1, 5:1, 2:1, 1:1, 1:2, 1:5, 1:10,
+  1:20, 1:50, 1:100, 1:200, 1:500, 1:1000, 1:2000, 1:5000, 1:10000. Other ratios (1:3, 1:25, ...) are rejected with the
+  list of the series. `DrawingScale.parse` accepts only `^[1-9][0-9]{0,4}:[1-9][0-9]{0,4}$` and only pairs of the series
+  (no sign, no blank, no non-ASCII digit, no `0`, no overflow). `ScaleChoice` is `Auto` or `Fixed`.
+* *D5: layout at scale.* All view extents and the gap between views are computed in sheet millimetres at the scale
+  (`gap = max(10, 0.15 * largest scaled extent)`), so the gap is recomputed per candidate scale and never a scaled 1:1
+  gap. `PlacedView.scale`: a view point `(x, y)` lands at `(offsetX + scale * x, offsetY - scale * y)`. Line widths (0.5,
+  0.25, dash `3 0.75`) and the frame width are sheet millimetres and do not scale.
+* *D6: auto and fit.* `auto` takes the largest standard scale (from 50:1 down) whose content fits the frame interior minus
+  the clearance (tolerance 1e-9 mm). If none fits (even 1:10000) or a fixed scale does not fit, the layout throws
+  `DrawingDoesNotFitException` (a subtype of `IllegalArgumentException`), which the renderer maps to the new error kind
+  `drawing_does_not_fit`. The message names the needed size at the scale, the usable size, the sheet and the largest
+  standard scale that would fit. *Nothing is ever clipped or rescaled silently.*
+* *D7: defaults and legacy parity.* No sheet and no scale (or `auto` or `1:1`): the old code path and arithmetic run
+  (margin added inside the placement), so SVG and PDF are byte-identical to wave 7c (golden files captured from the code
+  before this change). A fixed scale without a sheet scales the content and keeps the 10 mm margin, with no frame and no fit
+  check. A sheet without a scale means `auto`; `auto` without a sheet means 1:1.
+* *D8: precedence.* CLI flag or MCP argument, then the script's `drawing { }` block, then the default.
+* *D9: script DSL.* `drawing { sheet(SheetSize.A3, SheetOrientation.LANDSCAPE); scale("1:2") }` or `autoScale()`. Each
+  once only (`require`); a ratio outside the series fails with the list. `DrawingSpec` gets `sheet` and `scale` as trailing
+  defaulted parameters.
+* *D10: CLI.* `kstep drawing ... --sheet A4|A3|A2|A1|A0 [--orientation landscape|portrait] [--scale auto|1:2|...]`. Each
+  flag at most once; `--orientation` without `--sheet` is a usage error. The report gains `scale` and `sheet` (text and
+  JSON, also the export report).
+* *D11: worker and export worker.* `parseDrawingOptions` (shared by the STEP drawing worker and the desktop export worker)
+  accepts the three flags strictly (each once, any order; `--orientation` without `--sheet` is `null`). The worker answer
+  carries `scale` and `sheet`; the supervisor re-parses them with the same parsers and drops anything else (it never trusts
+  the child). The new error kind `drawing_does_not_fit` passes through the worker error path.
+* *D12: MCP.* The `drawing` tool has the enum arguments `sheet`, `orientation`, `scale` (`auto` plus the series).
+  `kstep-mcp` does not depend on `kstep-geometry` (ADR-0024), so the id lists (`DRAWING_SHEET_IDS`,
+  `DRAWING_ORIENTATION_IDS`, `DRAWING_SCALE_IDS`) are repeated and a test in `kstep-tests` compares them with the kernel.
+  `orientation` needs `sheet`. The answer reports `scale` and `sheet` only when they are in the allowed sets.
+* *D13: desktop.* No sheet or scale controls and no remembered preferences in this wave: desktop exports keep today's output
+  (no sheet, 1:1; the export dialog text "scale 1:1" stays correct). The export worker already accepts the flags, so the
+  MCP path and any future dialog work without a worker change. Follow-up: a sheet/scale chooser in the export dialog.
+
+== Verification of the standard values
+
+[cols="2,1,3"]
+|===
+| Value | State | Source
+
+| ISO 216 trimmed sizes A4 to A0 | verified (well known) | ISO 216 sizes, A-series definition (A0 = 1 m^2^, ratio 1:sqrt 2).
+| Left border 20 mm including the frame, other borders 10 mm | verified from secondary summaries only | Search summaries of ISO 5457:1999 (iteh.ai, ansi.org preview, boutique.afnor.org listing). The norm text itself was not read. *An earlier plan assumed 20 mm on all sides for A1 and A0; the 1999 summaries do not support that and the table uses 10 mm.* The 1980 edition may differ.
+| Frame line width 0.7 mm | verified from secondary summaries only | Same sources ("continuous lines of 0,7 mm width").
+| Centring mark width 0.5 mm | not verified | Not used in this wave.
+| Scale series (ISO 5455) | verified from secondary summaries | iteh.ai summaries of ISO 5455:1979 / EN ISO 5455:1994; the standard notes that special applications may need other scales, which are out of scope here.
+| Clearance 10 mm between frame and content | our choice | Not from ISO.
+|===
+
+Anything marked "secondary summaries only" should be checked against the purchased norm text before a release statement
+claims conformance.
+
+== Consequences
+
+* New: `SheetSize`, `SheetOrientation`, `DrawingSheet`, `DrawingScale`, `ScaleChoice` (kstep-geometry); `SheetFrame`,
+  `DrawingDoesNotFitException` (kstep-render); `DrawingErrorKind.DOES_NOT_FIT`; `Rendered.scale` and `Rendered.sheet`;
+  the flags above. API changes are additive (defaulted parameters); `DrawingLayout.arrange(views, method)` still exists.
+* A drawing that used to be produced at 1:1 is unchanged without the new options.
+
+== Tests
+
+* kstep-geometry: series order and exactness of 1:1, hostile scale strings, sheet sizes and parsing.
+* kstep-render: golden parity of the legacy SVG and PDF, layout at scale (gap, auto boundary on both sides, centring,
+  portrait, does-not-fit messages, no clipping on all five sizes), SVG frame and size, PDF MediaBox for all sizes and
+  orientations (A4 portrait 595.2756 x 841.8898 pt), frame operator, `/Length` and xref, determinism, coordinates equal in
+  SVG and PDF.
+* kstep-script (kstep-tests): the block, once-only rules, bad ratios.
+* kstep-cli: flag parsing and hostile combinations, worker parser and argv round trip, result echo validation, runner
+  arguments.
+* kstep-tests: MCP schema, validation, id parity, error kind; OCCT end-to-end (box on A4, PDF portrait, does not fit).
+
+== Security
+
+[cols="1,3"]
+|===
+| Hostile text | Scales and sheets are parsed against closed sets; nothing user-supplied enters the output; error messages contain numbers and ids only and still go through the control-character cleaner.
+| DoS | The scale loop is at most 18 layouts; view extents and the sheet extent keep the 1e7 mm cap; the gap must stay finite.
+| Hostile worker | `scale` and `sheet` echoed by the child are re-parsed, otherwise dropped.
+| Dependencies | None added.
+|===
+
+== Not in this wave
+
+* Title block (ISO 7200), centring marks, grid references, trimming marks (wave 7e), dimensions, DXF.
+* A sheet and scale chooser in the desktop export dialog.
+* Scales outside the ISO 5455 series; untrimmed sheet sizes (ISO 5457 raw sizes).

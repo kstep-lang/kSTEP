@@ -56,6 +56,32 @@ private const val MAX_SCRIPT_LINES = 5
 val DRAWING_VIEW_IDS = listOf("front", "top", "side", "isometric")
 val DRAWING_PROJECTION_IDS = listOf("first_angle", "third_angle")
 
+/** Sheet sizes, orientations and ISO 5455 scales (ADR-0170), repeated for the same reason as the ids above. */
+val DRAWING_SHEET_IDS = listOf("A4", "A3", "A2", "A1", "A0")
+val DRAWING_ORIENTATION_IDS = listOf("landscape", "portrait")
+val DRAWING_SCALE_IDS =
+    listOf(
+        "auto",
+        "50:1",
+        "20:1",
+        "10:1",
+        "5:1",
+        "2:1",
+        "1:1",
+        "1:2",
+        "1:5",
+        "1:10",
+        "1:20",
+        "1:50",
+        "1:100",
+        "1:200",
+        "1:500",
+        "1:1000",
+        "1:2000",
+        "1:5000",
+        "1:10000",
+    )
+
 private val STEP_SUFFIXES = listOf(".step", ".stp")
 private const val SCRIPT_SUFFIX_ARG = ".kstep.kts"
 private const val PATH_ERROR = "path must be a .kstep.kts, .step or .stp file inside the working folder"
@@ -100,6 +126,30 @@ private val INPUT_SCHEMA =
                     put("type", "boolean")
                     put("description", "Adds the isometric view to the views (at most four views in all).")
                 }
+                putJsonObject("sheet") {
+                    put("type", "string")
+                    putJsonArray("enum") { DRAWING_SHEET_IDS.forEach { add(JsonPrimitive(it)) } }
+                    put(
+                        "description",
+                        "Draws on an ISO sheet A4..A0 with a frame (default: the script's drawing { } block, else " +
+                            "no sheet). Without scale the largest standard scale that fits is chosen.",
+                    )
+                }
+                putJsonObject("orientation") {
+                    put("type", "string")
+                    putJsonArray("enum") { DRAWING_ORIENTATION_IDS.forEach { add(JsonPrimitive(it)) } }
+                    put("description", "Sheet orientation, default landscape. Needs sheet.")
+                }
+                putJsonObject("scale") {
+                    put("type", "string")
+                    putJsonArray("enum") { DRAWING_SCALE_IDS.forEach { add(JsonPrimitive(it)) } }
+                    put(
+                        "description",
+                        "ISO 5455 scale or auto. Default: the script's block, else 1:1 (auto with a sheet). " +
+                            "A drawing " +
+                            "that does not fit the sheet fails with drawing_does_not_fit and is never clipped.",
+                    )
+                }
                 putJsonObject("out") {
                     put("type", "string")
                     put(
@@ -127,7 +177,8 @@ fun registerDrawingTool(
     server.addTool(
         name = TOOL_NAME,
         description =
-            "Draws orthographic views with hidden lines (mm, scale 1:1) of a *.kstep.kts script or a .step/.stp file " +
+            "Draws orthographic views with hidden lines (mm, scale 1:1 by default, optionally on a sheet A4..A0 " +
+                "at a standard scale) of a *.kstep.kts script or a .step/.stp file " +
                 "in the working folder, in a separate, time-limited process. It needs the native geometry bridge " +
                 "(OpenCascade). Views: front, top, side, isometric (at most four); projection first_angle " +
                 "(default) or third_angle. Without out the SVG comes back in the answer if it is at most 48 KiB; " +
@@ -139,7 +190,8 @@ fun registerDrawingTool(
     ) { request ->
         mcpToolCall(TOOL_NAME) {
             val args = request.arguments ?: JsonObject(emptyMap())
-            val unknown = args.keys - setOf("path", "views", "projection", "isometric", "out")
+            val unknown =
+                args.keys - setOf("path", "views", "projection", "isometric", "sheet", "orientation", "scale", "out")
             if (unknown.isNotEmpty()) throw ToolInputException("unknown argument: ${unknown.first().take(40)}")
             val pathArg = strictString(args["path"], "path") ?: throw ToolInputException("path is required")
             val (source, stepInput) = resolveDrawingSource(root, pathArg)
@@ -155,6 +207,10 @@ fun registerDrawingTool(
                     if (views.size > MAX_VIEWS) throw ToolInputException("too many views (max $MAX_VIEWS)")
                 }
             }
+            val sheet = parseEnum(args["sheet"], "sheet", DRAWING_SHEET_IDS)
+            val orientation = parseEnum(args["orientation"], "orientation", DRAWING_ORIENTATION_IDS)
+            val scale = parseEnum(args["scale"], "scale", DRAWING_SCALE_IDS)
+            if (orientation != null && sheet == null) throw ToolInputException("orientation needs sheet")
             val out = strictString(args["out"], "out")?.let { resolveNewFile(root, it, "out", listOf(".svg", ".pdf")) }
             val format =
                 if (out != null &&
@@ -168,7 +224,20 @@ fun registerDrawingTool(
                     DrawingDocumentFormat.SVG
                 }
             logger.info { "drawing started: step=$stepInput keepOutput=${out != null} format=${format.id}" }
-            val response = runner.draw(DrawingRunRequest(source, stepInput, views, projection, addIsometric, format))
+            val response =
+                runner.draw(
+                    DrawingRunRequest(
+                        source,
+                        stepInput,
+                        views,
+                        projection,
+                        addIsometric,
+                        format,
+                        sheet,
+                        orientation,
+                        scale,
+                    ),
+                )
             toResult(response, stepInput, format, out, root)
         }
     }
@@ -206,6 +275,16 @@ private fun parseViews(value: JsonElement?): List<String>? {
         ids += id
     }
     return ids
+}
+
+private fun parseEnum(
+    value: JsonElement?,
+    name: String,
+    allowed: List<String>,
+): String? {
+    val id = strictString(value, name) ?: return null
+    if (id !in allowed) throw ToolInputException("$name must be one of ${allowed.joinToString(", ")}")
+    return id
 }
 
 private fun parseProjection(value: JsonElement?): String? {
@@ -285,6 +364,8 @@ internal sealed interface DrawingOutcomeResult {
         val warnings: List<String>,
         val document: ByteArray,
         val format: DrawingDocumentFormat = DrawingDocumentFormat.SVG,
+        val scale: String = "1:1",
+        val sheet: String? = null,
     ) : DrawingOutcomeResult {
         fun statistics(
             bytes: Int,
@@ -295,6 +376,8 @@ internal sealed interface DrawingOutcomeResult {
                 put("projection", projection)
                 put("isoMethod", isoMethod)
                 put("instances", instances)
+                put("scale", scale)
+                sheet?.let { put("sheet", it) }
                 putJsonArray("views") {
                     views.forEach {
                         add(
@@ -314,7 +397,8 @@ internal sealed interface DrawingOutcomeResult {
             }
 
         fun summary(head: String): String =
-            "$head ${views.size} view(s), $projection projection, $instances instance(s): " +
+            "$head ${views.size} view(s), $projection projection, scale $scale" +
+                (if (sheet != null) ", sheet $sheet" else "") + ", $instances instance(s): " +
                 views.joinToString(", ") { "${it.view} ${it.visible} visible/${it.hidden} hidden" } +
                 (if (warnings.isNotEmpty()) "; ${warnings.size} warning(s)" else "") + "."
     }
@@ -380,7 +464,7 @@ private fun mapError(
             DrawingOutcomeResult.Failed("timeout", "the drawing ran longer than the limit and was stopped")
         "limit_exceeded", "file_too_large", "drawing_limit_exceeded" ->
             DrawingOutcomeResult.Failed("limit_exceeded", message)
-        "drawing_no_shape", "drawing_empty", "drawing_failed", "invalid_request" ->
+        "drawing_no_shape", "drawing_empty", "drawing_failed", "invalid_request", "drawing_does_not_fit" ->
             DrawingOutcomeResult.Failed(kind, message)
         "compilation_error" ->
             DrawingOutcomeResult.Failed("script_error", "the script did not compile", lines)
@@ -422,7 +506,14 @@ private fun interpretSuccess(
             clean((it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull ?: return invalid())
         }
     if (document == null || !validDocument(document, format)) return invalid()
-    return DrawingOutcomeResult.Ok(projection, isoMethod, instances, views, warnings, document, format)
+    // The echoed scale and sheet are only used when they are in the allowed sets; anything else is dropped.
+    val scale = json.str("scale")?.takeIf { it in DRAWING_SCALE_IDS && it != "auto" } ?: "1:1"
+    val sheet =
+        json.str("sheet")?.takeIf { label ->
+            val parts = label.split(' ')
+            parts.size == 2 && parts[0] in DRAWING_SHEET_IDS && parts[1] in DRAWING_ORIENTATION_IDS
+        }
+    return DrawingOutcomeResult.Ok(projection, isoMethod, instances, views, warnings, document, format, scale, sheet)
 }
 
 /**

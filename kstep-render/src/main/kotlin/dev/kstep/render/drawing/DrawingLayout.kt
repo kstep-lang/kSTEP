@@ -1,25 +1,42 @@
 package dev.kstep.render.drawing
 
+import dev.kstep.geometry.drawing.DrawingScale
+import dev.kstep.geometry.drawing.DrawingSheet
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectedView
 import dev.kstep.geometry.drawing.ProjectionMethod
+import dev.kstep.geometry.drawing.ScaleChoice
+import java.util.Locale
+
+/** The drawing does not fit the requested sheet at the requested (or any standard) scale (ADR-0170 D6). */
+class DrawingDoesNotFitException(
+    message: String,
+) : IllegalArgumentException(message)
 
 /**
  * A view placed on the sheet. A view point `(x, y)` (x right, y up) lands at sheet position
- * `(offsetX + x, offsetY - y)` in sheet coordinates with y pointing DOWN (the SVG convention).
+ * `(offsetX + scale * x, offsetY - scale * y)` in sheet coordinates with y pointing DOWN (the SVG convention).
  */
 class PlacedView(
     val view: DrawingView,
     val projected: ProjectedView,
     val offsetX: Double,
     val offsetY: Double,
+    /** Sheet millimetres per view millimetre (1.0 at 1:1); coordinates are `offset +- scale * x`. */
+    val scale: Double = 1.0,
 )
 
-/** The arranged views and the sheet extent in mm (1:1). */
+/**
+ * The arranged views and the sheet extent in mm. [sheet] and [frame] are set when a sheet format was requested;
+ * [scale] is the scale the views were laid out at (ADR-0170).
+ */
 class LaidOutDrawing(
     val views: List<PlacedView>,
     val widthMm: Double,
     val heightMm: Double,
+    val sheet: DrawingSheet? = null,
+    val frame: FrameRect? = null,
+    val scale: DrawingScale = DrawingScale.ONE,
 )
 
 /**
@@ -35,10 +52,24 @@ object DrawingLayout {
     const val MIN_GAP_MM: Double = 10.0
     const val GAP_FACTOR: Double = 0.15
     const val MAX_EXTENT_MM: Double = 1e7
+    private const val FIT_EPS: Double = 1e-9
 
     fun arrange(
         views: Map<DrawingView, ProjectedView>,
         method: ProjectionMethod,
+    ): LaidOutDrawing = arrange(views, method, null, null)
+
+    /**
+     * Arranges the views, optionally on a [sheet] and at a [scale] (ADR-0170). Without a sheet and with no scale or
+     * 1:1 the output is byte-identical to the pre-7d layout. A fixed scale without a sheet only scales the content.
+     * With a sheet the content is centred in the frame interior; a drawing that does not fit throws
+     * [DrawingDoesNotFitException] and is never clipped or silently rescaled.
+     */
+    fun arrange(
+        views: Map<DrawingView, ProjectedView>,
+        method: ProjectionMethod,
+        sheet: DrawingSheet?,
+        scale: ScaleChoice?,
     ): LaidOutDrawing {
         require(views.isNotEmpty()) { "drawing has no views" }
         for ((view, projected) in views) {
@@ -49,8 +80,92 @@ object DrawingLayout {
                 "view ${view.id} extent exceeds ${MAX_EXTENT_MM.toLong()} mm"
             }
         }
-        val largest = views.values.maxOf { maxOf(it.maxX - it.minX, it.maxY - it.minY) }
+        val order = views.keys.toList()
+        if (sheet == null) {
+            val chosen = (scale as? ScaleChoice.Fixed)?.scale ?: DrawingScale.ONE
+            val p = place(views, method, chosen.factor, MARGIN_MM)
+            val width = p.right + MARGIN_MM
+            val height = p.bottom + MARGIN_MM
+            require(width.isFinite() && height.isFinite() && width <= MAX_EXTENT_MM && height <= MAX_EXTENT_MM) {
+                "sheet extent exceeds ${MAX_EXTENT_MM.toLong()} mm"
+            }
+            return LaidOutDrawing(p.views.sortedBy { order.indexOf(it.view) }, width, height, scale = chosen)
+        }
+        val frame = SheetFrame.areaOf(sheet)
+        val usableW = frame.w - 2 * SheetFrame.INNER_CLEARANCE_MM
+        val usableH = frame.h - 2 * SheetFrame.INNER_CLEARANCE_MM
+
+        fun fits(p: Placed) = p.right <= usableW + FIT_EPS && p.bottom <= usableH + FIT_EPS
+
+        fun largestFitting(): DrawingScale? =
+            DrawingScale.STANDARD.firstOrNull { fits(place(views, method, it.factor, 0.0)) }
+
+        val chosen: DrawingScale
+        val content: Placed
+        when (scale) {
+            null, ScaleChoice.Auto -> {
+                chosen =
+                    largestFitting()
+                        ?: throw DrawingDoesNotFitException(
+                            "drawing does not fit sheet ${sheet.label} even at ${DrawingScale.STANDARD.last()}; " +
+                                "usable ${mm(usableW)} x ${mm(usableH)} mm",
+                        )
+                content = place(views, method, chosen.factor, 0.0)
+            }
+            is ScaleChoice.Fixed -> {
+                chosen = scale.scale
+                content = place(views, method, chosen.factor, 0.0)
+                if (!fits(content)) {
+                    val alt = largestFitting()
+                    throw DrawingDoesNotFitException(
+                        "needs ${mm(content.right)} x ${mm(content.bottom)} mm at $chosen, " +
+                            "usable ${mm(usableW)} x ${mm(usableH)} mm on ${sheet.label}; " +
+                            (if (alt != null) "$alt would fit" else "no standard scale would fit"),
+                    )
+                }
+            }
+        }
+        val dx = frame.x + (frame.w - content.right) / 2
+        val dy = frame.y + (frame.h - content.bottom) / 2
+        val shifted =
+            content.views.map {
+                PlacedView(
+                    it.view,
+                    it.projected,
+                    it.offsetX + dx,
+                    it.offsetY + dy,
+                    it.scale,
+                )
+            }
+        return LaidOutDrawing(
+            shifted.sortedBy { order.indexOf(it.view) },
+            sheet.widthMm,
+            sheet.heightMm,
+            sheet,
+            frame,
+            chosen,
+        )
+    }
+
+    private fun mm(v: Double): String = String.format(Locale.ROOT, "%.1f", v)
+
+    private class Placed(
+        val views: List<PlacedView>,
+        val right: Double,
+        val bottom: Double,
+    )
+
+    /** Places the views at [f] sheet-mm per view-mm; [margin] is added left and top (the caller adds it right/bottom). */
+    private fun place(
+        views: Map<DrawingView, ProjectedView>,
+        method: ProjectionMethod,
+        f: Double,
+        margin: Double,
+    ): Placed {
+        require(f.isFinite() && f > 0) { "invalid scale factor" }
+        val largest = f * views.values.maxOf { maxOf(it.maxX - it.minX, it.maxY - it.minY) }
         val gap = maxOf(MIN_GAP_MM, GAP_FACTOR * largest)
+        require(gap.isFinite()) { "sheet extent exceeds ${MAX_EXTENT_MM.toLong()} mm" }
 
         val front = views[DrawingView.FRONT]
         val top = views[DrawingView.TOP]
@@ -60,11 +175,11 @@ object DrawingLayout {
         // Columns: 0 = front/top (shared x origin), 1 = side/iso (placed by bounding-box left edge).
         val col0 = listOfNotNull(front, top)
         val col1 = listOfNotNull(side, iso)
-        val col0Lo = col0.minOfOrNull { it.minX } ?: 0.0
-        val col0Hi = col0.maxOfOrNull { it.maxX } ?: 0.0
+        val col0Lo = col0.minOfOrNull { f * it.minX } ?: 0.0
+        val col0Hi = col0.maxOfOrNull { f * it.maxX } ?: 0.0
         val col0Width = if (col0.isEmpty()) 0.0 else col0Hi - col0Lo
-        val col0Origin = MARGIN_MM - col0Lo
-        val col1Left = MARGIN_MM + (if (col0.isEmpty()) 0.0 else col0Width + gap)
+        val col0Origin = margin - col0Lo
+        val col1Left = margin + (if (col0.isEmpty()) 0.0 else col0Width + gap)
 
         // Rows. Upper row first. Front and side share the y origin (the Z axis); top and iso are aligned to the row top.
         data class Row(
@@ -78,14 +193,14 @@ object DrawingLayout {
         val lowerFree = if (first) listOf(DrawingView.TOP to top, DrawingView.ISOMETRIC to iso) else emptyList()
 
         val placed = ArrayList<PlacedView>()
-        var cursorTop = MARGIN_MM
-        var bottom = MARGIN_MM
-        var right = MARGIN_MM
+        var cursorTop = margin
+        var bottom = margin
+        var right = margin
 
         fun xOrigin(
             view: DrawingView,
             pv: ProjectedView,
-        ): Double = if (view == DrawingView.FRONT || view == DrawingView.TOP) col0Origin else col1Left - pv.minX
+        ): Double = if (view == DrawingView.FRONT || view == DrawingView.TOP) col0Origin else col1Left - f * pv.minX
 
         fun layRow(row: Row) {
             val sharedPresent = row.shared.mapNotNull { (v, p) -> p?.let { v to it } }
@@ -93,17 +208,17 @@ object DrawingLayout {
             if (sharedPresent.isEmpty() && freePresent.isEmpty()) return
             var rowHeight = 0.0
             if (sharedPresent.isNotEmpty()) {
-                val lo = sharedPresent.minOf { it.second.minY }
-                val hi = sharedPresent.maxOf { it.second.maxY }
+                val lo = sharedPresent.minOf { f * it.second.minY }
+                val hi = sharedPresent.maxOf { f * it.second.maxY }
                 val originY = cursorTop + hi
                 for ((v, p) in sharedPresent) {
-                    placed += PlacedView(v, p, xOrigin(v, p), originY)
+                    placed += PlacedView(v, p, xOrigin(v, p), originY, f)
                 }
                 rowHeight = maxOf(rowHeight, hi - lo)
             }
             for ((v, p) in freePresent) {
-                placed += PlacedView(v, p, xOrigin(v, p), cursorTop + p.maxY)
-                rowHeight = maxOf(rowHeight, p.maxY - p.minY)
+                placed += PlacedView(v, p, xOrigin(v, p), cursorTop + f * p.maxY, f)
+                rowHeight = maxOf(rowHeight, f * p.maxY - f * p.minY)
             }
             bottom = cursorTop + rowHeight
             cursorTop = bottom + gap
@@ -112,14 +227,8 @@ object DrawingLayout {
         layRow(Row(lowerShared, lowerFree))
 
         for (pv in placed) {
-            right = maxOf(right, pv.offsetX + pv.projected.maxX)
+            right = maxOf(right, pv.offsetX + f * pv.projected.maxX)
         }
-        val width = right + MARGIN_MM
-        val height = bottom + MARGIN_MM
-        require(width.isFinite() && height.isFinite() && width <= MAX_EXTENT_MM && height <= MAX_EXTENT_MM) {
-            "sheet extent exceeds ${MAX_EXTENT_MM.toLong()} mm"
-        }
-        val order = views.keys.toList()
-        return LaidOutDrawing(placed.sortedBy { order.indexOf(it.view) }, width, height)
+        return Placed(placed, right, bottom)
     }
 }

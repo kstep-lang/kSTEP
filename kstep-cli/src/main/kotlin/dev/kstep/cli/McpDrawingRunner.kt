@@ -88,6 +88,8 @@ class McpDrawingRunner(
                                 put("projection", result.projection.id)
                                 put("isoMethod", result.projection.isoMethodNumber)
                                 put("instances", result.instances)
+                                put("scale", result.scale)
+                                result.sheet?.let { put("sheet", it) }
                                 putJsonArray("views") {
                                     result.stats.forEach {
                                         add(
@@ -155,7 +157,7 @@ class McpDrawingRunner(
         val normalised =
             buildJsonObject {
                 put("status", "success")
-                for (key in listOf("projection", "isoMethod", "instances", "views", "warnings")) {
+                for (key in listOf("projection", "isoMethod", "instances", "scale", "sheet", "views", "warnings")) {
                     json[key]?.let { put(key, it) }
                 }
             }
@@ -291,6 +293,18 @@ private fun drawingOptionArgs(request: DrawingRunRequest): List<String> =
             add(it.joinToString(","))
         }
         if (request.addIsometric) add("--isometric")
+        request.sheet?.let {
+            add("--sheet")
+            add(it)
+        }
+        request.orientation?.let {
+            add("--orientation")
+            add(it)
+        }
+        request.scale?.let {
+            add("--scale")
+            add(it)
+        }
     }
 
 internal fun DrawingDocumentFormat.toRender(): DrawingFormat =

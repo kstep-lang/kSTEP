@@ -108,13 +108,19 @@ Usage:
                                             Never runs a script. Exit 1 on any error; nothing is written then.
   kstep drawing <script.kstep.kts|file.step> --out <file.svg|file.pdf> [opts]
                                             Derive a 2D drawing (SVG or vector PDF by the --out extension; millimetres,
-                                            scale 1:1, PDF page = drawing size, no text) from the script's
+                                            scale 1:1 by default, PDF page = drawing size, no text) from the script's
                                             shape or assembly, or from a STEP file (.step/.stp, read in a supervised
                                             worker): orthographic views with hidden lines (dashed), not the sketch
                                             drawing of export { svg(...) }; needs OpenCascade
       --projection <first|third|1|3>       ISO 5456-2 method (default: the script's drawing { } block, else first)
       --views <front,top,side,isometric>   Views, at most 4 (default: the script's block, else front,top,side)
       --isometric                          Add the isometric view to the views
+      --sheet <A4|A3|A2|A1|A0>             Draw on an ISO sheet with a frame (default: the script's block, else no sheet);
+                                            the largest standard scale that fits is chosen unless --scale is given
+      --orientation <landscape|portrait>   Sheet orientation (default landscape; only with --sheet)
+      --scale <auto|1:2|2:1|...>           ISO 5455 scale: 50:1 20:1 10:1 5:1 2:1 1:1 1:2 1:5 1:10 1:20 1:50 1:100
+                                            1:200 1:500 1:1000 1:2000 1:5000 1:10000, or auto (default 1:1, auto with a
+                                            sheet); a drawing that does not fit the sheet is an error, never clipped
       --output json                        Emit the result as a JSON document instead of text
                                             Exit 1 on any error; --out must be a new or regular .svg or .pdf file.
   kstep desktop [<script.kstep.kts|note.md|folder>]
@@ -162,6 +168,10 @@ sealed interface CliCommand {
         val addIsometric: Boolean,
         /** `drawing` is SVG, `drawing-pdf` is PDF (ADR-0169). */
         val format: dev.kstep.render.drawing.DrawingFormat = dev.kstep.render.drawing.DrawingFormat.SVG,
+        /** Sheet format (ADR-0170); `null` = the script's block, then no sheet. */
+        val sheet: dev.kstep.geometry.drawing.DrawingSheet? = null,
+        /** Scale request (ADR-0170); `null` = the script's block, then 1:1 (auto with a sheet). */
+        val scale: dev.kstep.geometry.drawing.ScaleChoice? = null,
     ) : CliCommand
 
     /** `kstep export --target/--all-targets` (ADR-0065): writes the targets a script declares in `export { }`. */
@@ -208,6 +218,10 @@ sealed interface CliCommand {
         val stepInput: Boolean = false,
         /** Decided by the `--out` extension (`.svg` or `.pdf`, ADR-0169). */
         val format: dev.kstep.render.drawing.DrawingFormat = dev.kstep.render.drawing.DrawingFormat.SVG,
+        /** `--sheet`/`--orientation` (ADR-0170); `null` = the script's block, then no sheet. */
+        val sheet: dev.kstep.geometry.drawing.DrawingSheet? = null,
+        /** `--scale` (ADR-0170); `null` = the script's block, then 1:1 (auto with a sheet). */
+        val scale: dev.kstep.geometry.drawing.ScaleChoice? = null,
     ) : CliCommand
 
     data class Import(
@@ -488,8 +502,9 @@ private fun resolveDesktopCommand(rest: List<String>): CliCommand =
         else -> CliCommand.ShowUsage(1)
     }
 
-// `drawing <script> --out <file.svg|file.pdf> [--projection first|third|1|3] [--views a,b,c] [--isometric] [--output json]`;
-// any malformed combination -> ShowUsage(1).
+// `drawing <script> --out <file.svg|file.pdf> [--projection first|third|1|3] [--views a,b,c] [--isometric]
+// [--sheet A4..A0 [--orientation landscape|portrait]] [--scale auto|1:2|...] [--output json]`;
+// each value flag at most once; any malformed combination -> ShowUsage(1).
 private fun resolveDrawingCommand(rest: List<String>): CliCommand {
     var scriptPath: String? = null
     var outPath: String? = null
@@ -497,9 +512,36 @@ private fun resolveDrawingCommand(rest: List<String>): CliCommand {
     var views: List<dev.kstep.geometry.drawing.DrawingView>? = null
     var isometric = false
     var jsonOutput = false
+    var sheetSize: dev.kstep.geometry.drawing.SheetSize? = null
+    var orientation: dev.kstep.geometry.drawing.SheetOrientation? = null
+    var scale: dev.kstep.geometry.drawing.ScaleChoice? = null
     var i = 0
     while (i < rest.size) {
         when (rest[i]) {
+            "--sheet" -> {
+                if (sheetSize != null) return CliCommand.ShowUsage(1)
+                sheetSize =
+                    dev.kstep.geometry.drawing.SheetSize
+                        .parse(rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1))
+                        ?: return CliCommand.ShowUsage(1)
+                i += 2
+            }
+            "--orientation" -> {
+                if (orientation != null) return CliCommand.ShowUsage(1)
+                orientation =
+                    dev.kstep.geometry.drawing.SheetOrientation
+                        .parse(rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1))
+                        ?: return CliCommand.ShowUsage(1)
+                i += 2
+            }
+            "--scale" -> {
+                if (scale != null) return CliCommand.ShowUsage(1)
+                scale =
+                    dev.kstep.geometry.drawing.ScaleChoice
+                        .parse(rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1))
+                        ?: return CliCommand.ShowUsage(1)
+                i += 2
+            }
             "-o", "--out" -> {
                 if (outPath != null) return CliCommand.ShowUsage(1)
                 outPath = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
@@ -556,7 +598,15 @@ private fun resolveDrawingCommand(rest: List<String>): CliCommand {
         dev.kstep.render.drawing.DrawingFormat
             .fromFileName(out) ?: return CliCommand.ShowUsage(1)
     val stepInput = script.endsWith(".step", ignoreCase = true) || script.endsWith(".stp", ignoreCase = true)
-    return CliCommand.Drawing(script, out, projection, views, isometric, jsonOutput, stepInput, format)
+    if (orientation != null && sheetSize == null) return CliCommand.ShowUsage(1)
+    val sheet =
+        sheetSize?.let {
+            dev.kstep.geometry.drawing.DrawingSheet(
+                it,
+                orientation ?: dev.kstep.geometry.drawing.SheetOrientation.LANDSCAPE,
+            )
+        }
+    return CliCommand.Drawing(script, out, projection, views, isometric, jsonOutput, stepInput, format, sheet, scale)
 }
 
 private const val DEFAULT_RENDER_WIDTH = 1024

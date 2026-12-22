@@ -2,8 +2,12 @@ package dev.kstep.script
 
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.geometry.drawing.DrawingLimits
+import dev.kstep.geometry.drawing.DrawingSheet
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectionMethod
+import dev.kstep.geometry.drawing.ScaleChoice
+import dev.kstep.geometry.drawing.SheetOrientation
+import dev.kstep.geometry.drawing.SheetSize
 
 /**
  * What a script's `drawing { }` block declares (ADR-0166): the projection method, the views, and optionally the part.
@@ -15,6 +19,10 @@ data class DrawingSpec(
     val projection: ProjectionMethod,
     val views: List<DrawingView>,
     val part: ProductDefinition?,
+    /** Sheet format (ADR-0170), or `null` for no sheet (the content plus a 10 mm margin). */
+    val sheet: DrawingSheet? = null,
+    /** Scale request (ADR-0170), or `null` for the default (1:1, or auto when a sheet is set). */
+    val scale: ScaleChoice? = null,
 ) {
     companion object {
         /** Views used when the script says nothing: front, top and side. */
@@ -38,6 +46,37 @@ class DrawingBlockBuilder internal constructor() {
         declaredViews = views.toList()
     }
 
+    private var declaredSheet: DrawingSheet? = null
+    private var declaredScale: ScaleChoice? = null
+
+    /**
+     * Puts the drawing on a standard sheet A4..A0 with a frame (ADR-0170), e.g. `drawing { sheet(SheetSize.A3); scale("1:2") }`.
+     * Without [scale] the largest standard scale that fits is chosen. Once only.
+     */
+    fun sheet(
+        size: SheetSize,
+        orientation: SheetOrientation = SheetOrientation.LANDSCAPE,
+    ) {
+        require(declaredSheet == null) { "sheet(...) may be declared only once in a drawing { } block" }
+        declaredSheet = DrawingSheet(size, orientation)
+    }
+
+    /** A fixed ISO 5455 scale such as `"1:2"` or `"2:1"`; other ratios are rejected. Once only (with [autoScale]). */
+    fun scale(ratio: String) {
+        require(declaredScale == null) { "scale(...)/autoScale() may be declared only once in a drawing { } block" }
+        declaredScale =
+            ScaleChoice.parse(ratio)?.takeIf { it is ScaleChoice.Fixed }
+                ?: throw IllegalArgumentException(
+                    "scale(...) must be one of the standard scales ${dev.kstep.geometry.drawing.DrawingScale.standardIds()}",
+                )
+    }
+
+    /** Picks the largest standard scale that fits the sheet. Once only (with [scale]). */
+    fun autoScale() {
+        require(declaredScale == null) { "scale(...)/autoScale() may be declared only once in a drawing { } block" }
+        declaredScale = ScaleChoice.Auto
+    }
+
     /** Adds the isometric view to whatever views are declared (or to the default front/top/side). */
     fun isometric() {
         wantsIsometric = true
@@ -49,6 +88,6 @@ class DrawingBlockBuilder internal constructor() {
         require(all.size <= DrawingLimits.MAX_DRAWING_VIEWS) {
             "a drawing has at most ${DrawingLimits.MAX_DRAWING_VIEWS} views, got ${all.size}"
         }
-        return DrawingSpec(projection, all, part)
+        return DrawingSpec(projection, all, part, declaredSheet, declaredScale)
     }
 }
