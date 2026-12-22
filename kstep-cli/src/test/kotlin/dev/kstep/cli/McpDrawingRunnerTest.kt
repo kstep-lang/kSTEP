@@ -68,14 +68,14 @@ class McpDrawingRunnerTest :
         "the argv is only a path, a format, an out file and enum ids" {
             val full = DrawingRunRequest(Path.of("/w/a.kstep.kts"), false, listOf("front", "top"), "third_angle", false)
             mcpDrawingWorkerArgs(full.copy(sourcePath = Path.of("/w/a.step"), stepInput = true)) shouldBe
-                listOf("/w/a.step", "--projection", "third", "--views", "front,top")
+                listOf(Path.of("/w/a.step").toString(), "--projection", "third", "--views", "front,top")
             mcpScriptDrawingArgs(full, Path.of("/t/drawing.svg")) shouldBe
                 listOf(
-                    "/w/a.kstep.kts",
+                    Path.of("/w/a.kstep.kts").toString(),
                     "--format",
                     "drawing",
                     "--out",
-                    "/t/drawing.svg",
+                    Path.of("/t/drawing.svg").toString(),
                     "--output",
                     "json",
                     "--projection",
@@ -85,7 +85,7 @@ class McpDrawingRunnerTest :
                 )
             mcpScriptDrawingArgs(scriptRequest.copy(addIsometric = true), Path.of("/t/o.svg")).last() shouldBe
                 "--isometric"
-            mcpDrawingWorkerArgs(stepRequest) shouldBe listOf("/w/a.step")
+            mcpDrawingWorkerArgs(stepRequest) shouldBe listOf(Path.of("/w/a.step").toString())
         }
 
         "a regular answer of the STEP worker becomes the normalised json and the svg" {
