@@ -138,6 +138,7 @@ object DesktopExportWorker {
             options.sheet,
             options.scale,
             options.titleBlock,
+            options.dimensions,
         )
     }
 

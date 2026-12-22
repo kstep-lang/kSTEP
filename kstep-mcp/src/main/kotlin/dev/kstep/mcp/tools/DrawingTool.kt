@@ -60,6 +60,7 @@ val DRAWING_PROJECTION_IDS = listOf("first_angle", "third_angle")
 /** Sheet sizes, orientations and ISO 5455 scales (ADR-0170), repeated for the same reason as the ids above. */
 val DRAWING_SHEET_IDS = listOf("A4", "A3", "A2", "A1", "A0")
 val DRAWING_ORIENTATION_IDS = listOf("landscape", "portrait")
+val DRAWING_DIMENSIONS_IDS = listOf("overall")
 val TITLE_BLOCK_FIELD_IDS =
     listOf("title", "drawingNumber", "owner", "creator", "approver", "date", "revision", "documentType")
 const val MAX_TITLE_BLOCK_CHARS = 120
@@ -154,6 +155,16 @@ private val INPUT_SCHEMA =
                             "that does not fit the sheet fails with drawing_does_not_fit and is never clipped.",
                     )
                 }
+                putJsonObject("dimensions") {
+                    put("type", "string")
+                    putJsonArray("enum") { DRAWING_DIMENSIONS_IDS.forEach { add(JsonPrimitive(it)) } }
+                    put(
+                        "description",
+                        "Adds the overall width and height of every view as dimensions (extension lines, arrows, the " +
+                            "true model size in mm). Default: the script's block, else none; without it the output " +
+                            "is unchanged. The space is reserved, so the scale may shrink or the drawing may not fit.",
+                    )
+                }
                 putJsonObject("title_block") {
                     put("type", "object")
                     put("additionalProperties", false)
@@ -211,6 +222,7 @@ fun registerDrawingTool(
                 "with out a new .svg or vector .pdf file (the extension decides) is written and never replaces a " +
                 "file. A script's drawing { } block gives the default views and projection. " +
                 "title_block adds a title block (needs sheet; otherwise ignored with a warning). " +
+                "dimensions=overall adds the overall width and height of each view (off by default). " +
                 "For sketch contours use run_script with out=*.svg. " +
                 "Executes scripts as local code with your user rights; use only scripts you trust.",
         inputSchema = INPUT_SCHEMA,
@@ -228,6 +240,7 @@ fun registerDrawingTool(
                         "orientation",
                         "scale",
                         "title_block",
+                        "dimensions",
                         "out",
                     )
             if (unknown.isNotEmpty()) throw ToolInputException("unknown argument: ${unknown.first().take(40)}")
@@ -250,6 +263,7 @@ fun registerDrawingTool(
             val scale = parseEnum(args["scale"], "scale", DRAWING_SCALE_IDS)
             if (orientation != null && sheet == null) throw ToolInputException("orientation needs sheet")
             val titleBlock = parseTitleBlock(args["title_block"])
+            val dimensions = parseEnum(args["dimensions"], "dimensions", DRAWING_DIMENSIONS_IDS)
             val out = strictString(args["out"], "out")?.let { resolveNewFile(root, it, "out", listOf(".svg", ".pdf")) }
             val format =
                 if (out != null &&
@@ -276,6 +290,7 @@ fun registerDrawingTool(
                         orientation,
                         scale,
                         titleBlock,
+                        dimensions,
                     ),
                 )
             toResult(response, stepInput, format, out, root)

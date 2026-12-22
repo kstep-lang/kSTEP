@@ -4,6 +4,8 @@ import dev.kstep.geometry.drawing.LineKind
 import dev.kstep.geometry.drawing.ProjectedPolyline
 import dev.kstep.render.RenderLimits
 import dev.kstep.render.drawing.LaidOutDrawing
+import dev.kstep.render.drawing.OverallDimensions
+import dev.kstep.render.drawing.PlacedDimension
 import dev.kstep.render.drawing.PlacedView
 import dev.kstep.render.drawing.TitleBlockLayout
 import java.util.Locale
@@ -11,7 +13,8 @@ import java.util.Locale
 /**
  * Writes a [LaidOutDrawing] as an SVG in millimetres (ADR-0166 D6/D7; sheet format and scale: ADR-0170). The output contains numbers and fixed
  * ASCII ids, no `<style>`; `<text>` appears only in the title block (ADR-0171), whose user text is escaped and written
- * as pure ASCII (every non-ASCII code point as a numeric character reference). Hidden lines are dashed and drawn first,
+ * as pure ASCII (every non-ASCII code point as a numeric character reference), and in the automatic dimensions
+ * (ADR-0172), whose text is a formatted number (digits and `.` only). Hidden lines are dashed and drawn first,
  * visible lines on top.
  */
 object DrawingSvgWriter {
@@ -46,8 +49,34 @@ object DrawingSvgWriter {
             writeKind(out, view, LineKind.VISIBLE)
             out.append("</g>\n")
         }
+        if (drawing.dimensions.isNotEmpty()) writeDimensions(out, drawing.dimensions)
         out.append("</g>\n</svg>\n")
         return out.toString()
+    }
+
+    private fun writeDimensions(
+        out: BoundedBuilder,
+        dims: List<PlacedDimension>,
+    ) {
+        out.append("<g id=\"dimensions\" stroke-width=\"${num(OverallDimensions.LINE_W)}\">\n")
+        for (d in dims) {
+            for (l in d.extensionLines + listOf(d.dimensionLine)) {
+                out.append("<path d=\"M${num(l[0])} ${num(l[1])} L${num(l[2])} ${num(l[3])}\"/>\n")
+            }
+            for (a in d.arrows) {
+                out.append(
+                    "<path fill=\"#000\" stroke=\"none\" d=\"M${num(a[0])} ${num(a[1])} " +
+                        "L${num(a[2])} ${num(a[3])} L${num(a[4])} ${num(a[5])} Z\"/>\n",
+                )
+            }
+            val t = d.text
+            val rotate = if (t.rotationDeg != 0.0) " transform=\"rotate(-90 ${num(t.x)} ${num(t.y)})\"" else ""
+            out.append(
+                "<text x=\"${num(t.x)}\" y=\"${num(t.y)}\" font-size=\"${num(t.fontSizeMm)}\" " +
+                    "font-family=\"$FONT_FAMILY\" fill=\"#000\" stroke=\"none\"$rotate>${xmlText(t.text)}</text>\n",
+            )
+        }
+        out.append("</g>\n")
     }
 
     private const val TB_LINE = "0.35"

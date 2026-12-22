@@ -1,5 +1,6 @@
 package dev.kstep.cli
 
+import dev.kstep.geometry.drawing.DrawingDimensions
 import dev.kstep.geometry.drawing.DrawingScale
 import dev.kstep.geometry.drawing.DrawingSheet
 import dev.kstep.geometry.drawing.DrawingView
@@ -92,6 +93,7 @@ object DrawingWorker {
                         args.sheet,
                         args.scale,
                         args.titleBlock,
+                        args.dimensions,
                     )
             ) {
                 is DrawingOutcome.Rendered -> {
@@ -171,11 +173,12 @@ internal data class DrawingWorkerArgs(
     val sheet: DrawingSheet? = null,
     val scale: ScaleChoice? = null,
     val titleBlock: TitleBlock? = null,
+    val dimensions: DrawingDimensions? = null,
 )
 
 /**
  * Strict parser of the worker command line: exactly one path (no leading `-`, no control character), then optionally
- * `--projection first|third`, `--views a,b`, `--isometric`, `--pdf`, `--sheet`, `--orientation`, `--scale` and `--title-block-data` (ADR-0171), each at most once. Anything else is `null`.
+ * `--projection first|third`, `--views a,b`, `--isometric`, `--pdf`, `--sheet`, `--orientation`, `--scale`, `--title-block-data` (ADR-0171) and `--dimensions overall` (ADR-0172), each at most once. Anything else is `null`.
  */
 internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
     val path = args.firstOrNull() ?: return null
@@ -194,6 +197,7 @@ internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
         options.sheet,
         options.scale,
         options.titleBlock,
+        options.dimensions,
     )
 }
 
@@ -205,6 +209,7 @@ internal data class DrawingOptions(
     val sheet: DrawingSheet? = null,
     val scale: ScaleChoice? = null,
     val titleBlock: TitleBlock? = null,
+    val dimensions: DrawingDimensions? = null,
 )
 
 /**
@@ -220,6 +225,7 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
     var orientation: SheetOrientation? = null
     var scale: ScaleChoice? = null
     var titleBlock: TitleBlock? = null
+    var dimensions: DrawingDimensions? = null
     var i = 0
     while (i < tail.size) {
         when (tail[i]) {
@@ -266,6 +272,11 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
                 scale = ScaleChoice.parse(tail.getOrNull(i + 1) ?: return null) ?: return null
                 i += 2
             }
+            "--dimensions" -> {
+                if (dimensions != null) return null
+                dimensions = DrawingDimensions.parse(tail.getOrNull(i + 1) ?: return null) ?: return null
+                i += 2
+            }
             TitleBlockCodec.FLAG -> {
                 if (titleBlock != null) return null
                 titleBlock = TitleBlockCodec.decode(tail.getOrNull(i + 1) ?: return null) ?: return null
@@ -276,7 +287,7 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
     }
     if (orientation != null && sheetSize == null) return null
     val sheet = sheetSize?.let { DrawingSheet(it, orientation ?: SheetOrientation.LANDSCAPE) }
-    return DrawingOptions(projection, views, isometric, sheet, scale, titleBlock)
+    return DrawingOptions(projection, views, isometric, sheet, scale, titleBlock, dimensions)
 }
 
 private const val MAX_WORKER_VIEWS = 4
@@ -308,6 +319,10 @@ internal fun drawingWorkerArgs(command: CliCommand.Drawing): List<String> =
         command.titleBlock?.let {
             add(TitleBlockCodec.FLAG)
             add(TitleBlockCodec.encode(it))
+        }
+        command.dimensions?.let {
+            add("--dimensions")
+            add(DrawingDimensions.ID_OVERALL)
         }
         if (command.format == DrawingFormat.PDF) add(PDF_FLAG)
     }

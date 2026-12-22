@@ -9,6 +9,14 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Opt-in automatic overall dimensions for drawing views (ADR-0172, wave 7f): `drawing { dimensions { overall() } }`,
+  `kstep drawing ... --dimensions overall` and the MCP argument `dimensions` (`overall`) add, for every view, a horizontal
+  and a vertical dimension (extension lines, dimension line, filled arrowheads, the true model size in mm as text; SVG and
+  PDF). The dimensions are part of each view's footprint, so views, dimensions and title block never overlap; the auto
+  scale can become smaller and a fixed scale that no longer fits is `drawing_does_not_fit` (never clipped). A view with a
+  zero extent on one axis gets no dimension for that axis and a warning. Off by default; without the option the SVG and PDF
+  are byte-identical to 7e. Only `overall` exists; the layout values are our own, the text of ISO 129-1 was not checked
+  (see the ADR). Local tests only; CI not run.
 * Title block for drawing sheets (ADR-0171, wave 7e): `kstep drawing ... --sheet A3 --title "Bracket" --drawing-number B-100
   --owner ... --creator ... --approver ... --date ... --revision ... --document-type ...` (or the bare `--title-block`),
   `drawing { titleBlock { title = "..." } }` and the MCP argument `title_block` draw a title block with the data fields of

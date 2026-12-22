@@ -8,6 +8,7 @@ import dev.kstep.core.ap242.productDefinitionContext
 import dev.kstep.core.ap242.productDefinitionFormation
 import dev.kstep.core.getOrThrow
 import dev.kstep.generated.ap242v1.ProductDefinition
+import dev.kstep.geometry.drawing.DrawingDimensions
 import dev.kstep.geometry.drawing.DrawingSheet
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectionMethod
@@ -169,6 +170,21 @@ class KStepDrawingBlockTest :
             declared { titleBlock() }.drawing!!.titleBlock shouldBe TitleBlock()
             declared { titleBlock { } }.drawing!!.titleBlock shouldBe TitleBlock()
             declared().drawing!!.titleBlock shouldBe null
+        }
+
+        "dimensions { overall() } lands in the spec; default null; empty and repeated blocks fail (ADR-0172)" {
+            declared { dimensions { overall() } }.drawing!!.dimensions shouldBe DrawingDimensions.OVERALL
+            declared().drawing!!.dimensions shouldBe null
+            val empty = shouldThrow<IllegalArgumentException> { declared { dimensions { } } }
+            empty.message shouldBe "dimensions { } declares nothing; use overall()"
+            val twice =
+                shouldThrow<IllegalArgumentException> {
+                    declared {
+                        dimensions { overall() }
+                        dimensions { overall() }
+                    }
+                }
+            twice.message shouldBe "dimensions { } may be declared only once in a drawing { } block"
         }
 
         "a second titleBlock, an empty or over-long field and control characters are rejected" {

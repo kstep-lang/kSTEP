@@ -314,7 +314,7 @@ scale 1:1 by default, optionally on a sheet A4 to A0 at a standard scale, needs 
 (required; a script ending is case-sensitive, `.step`/`.stp` in any case; a file outside the working folder, a link, a
 folder or another ending is refused), `views` (a JSON array of `front`, `top`, `side`, `isometric`, one to four, no
 duplicates, in drawing order), `projection` (`first_angle`, the default, or `third_angle`), `isometric` (a JSON boolean that
-adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170), `title_block` (an object with the optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date`, `revision`, `documentType`, each 1 to 120 characters; draws a title block, needs `sheet`, otherwise ignored with a warning; ADR-0171) and `out` (a new `.svg` or `.pdf` in an existing folder of the working folder; an existing file is never
+adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170), `dimensions` (`overall`: adds the overall width and height of every view, off by default; ADR-0172), `title_block` (an object with the optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date`, `revision`, `documentType`, each 1 to 120 characters; draws a title block, needs `sheet`, otherwise ignored with a warning; ADR-0171) and `out` (a new `.svg` or `.pdf` in an existing folder of the working folder; an existing file is never
 replaced); the extension chooses the format, `.svg` or `.pdf` (any case, ADR-0169): a PDF is written to the file and never returned inline, so a PDF needs `out`. Without `views` and `projection` the script's `drawing { }` block decides, then front, top and side in first
 angle. The work runs in a separate, supervised process: 120 s for a script, 60 s for a STEP file (error `timeout`), at most one
 drawing at a time; the limits of `kstep drawing` apply (2 000 faces, 400 000 points, 512 instances, 16 MiB of SVG). The answer
@@ -1714,6 +1714,7 @@ stepFile(fileName = "bracket.step") {
         isometric()                                  // adds the isometric view (at most 4 views)
         sheet(SheetSize.A3)                          // optional: ISO sheet with a frame (ADR-0170)
         titleBlock { title = "Bracket"; drawingNumber = "B-100" }   // optional: title block, needs a sheet (ADR-0171)
+        dimensions { overall() }                     // optional: overall width and height of every view (ADR-0172)
         scale("1:2")                                 // optional: ISO 5455 scale; autoScale() picks the largest that fits
     }
 }
@@ -1743,6 +1744,17 @@ block in the lower right of the frame. It needs a sheet; without one it is ignor
 (`1/1`), unit (`mm`) and the first/third angle symbol are filled in automatically; `--date` is free text and written as
 given. The views are laid out above a reserved 40 mm band, and a drawing that no longer fits fails with
 `drawing_does_not_fit`. A block given on the command line (or in MCP) replaces the script's `titleBlock { }` as a whole.
+
+*Overall dimensions (ADR-0172).* `--dimensions overall` (or `dimensions { overall() }` in the block, or the MCP argument
+`dimensions`) adds for every view a horizontal dimension below it and a vertical dimension right of it: extension lines,
+a dimension line, two arrowheads and the true size of the view in millimetres as text (two decimals at most, no unit; the
+value does not change with the scale). The space is reserved, so the automatic scale can become smaller and a fixed scale
+that no longer fits fails with `drawing_does_not_fit` (the message ends with `dimensions reserve space`). A view with a
+zero extent on one axis gets no dimension for that axis and a warning. Off by default; without it the output is unchanged.
+Limits: only `overall` exists, the extension lines start at the corner of the view's bounding box (which can be empty space
+for a non-rectangular outline), the dimensions are those of the projected extent and not of a feature, there are no
+tolerances, and the layout values are our own (ISO 129-1 was not read, see the ADR). A script's `dimensions { overall() }`
+cannot be switched off from the command line. The desktop export has no option for it.
 The layout is our own, not the ISO 7200 grid. In the PDF the text is Helvetica in WinAnsi: other characters become `?` and
 a warning names the field. On Windows, non-ASCII text on these flags depends on the console code page.
 
@@ -1766,7 +1778,7 @@ being skipped. The error `kind` can then also be one of `kstep import` (`file_no
 `limit_exceeded`, ...). A script file must not end in `.step`.
 
 Over MCP the same drawing is the tool `drawing` (see the MCP section, ADR-0168), and kSTEP Desktop exports it as the format
-"SVG drawing" and "PDF drawing" (see the export dialog). The desktop dialog has no sheet, scale or title block option yet (a title block declared in the script applies when the script also sets a sheet); dimensions come in a later wave.
+"SVG drawing" and "PDF drawing" (see the export dialog). The desktop dialog has no sheet, scale or title block option yet (a title block declared in the script applies when the script also sets a sheet); a dimensions block declared in the script applies (ADR-0172).
 
 == Sweep and loft (ADR-0108)
 

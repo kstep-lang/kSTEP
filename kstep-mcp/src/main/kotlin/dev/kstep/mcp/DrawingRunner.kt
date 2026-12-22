@@ -36,6 +36,8 @@ data class DrawingRunRequest(
     val scale: String? = null,
     /** Title block fields (ADR-0171), validated by the tool; drawn only with a sheet. `null` = the script's block. */
     val titleBlock: DrawingTitleBlock? = null,
+    /** `overall` (ADR-0172), validated by the tool, or `null` for the script's block, then none. */
+    val dimensions: String? = null,
 )
 
 /**

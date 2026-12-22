@@ -129,6 +129,10 @@ Usage:
       --approver <text> --date <text>       on Windows depends on the console code page. A title block given here
       --revision <text>                     replaces the script's titleBlock { } as a whole
       --document-type <text>
+      --dimensions overall                 Add the overall width and height of every view as dimensions (extension
+                                            lines, arrows, true model size in mm; default off, then the output is
+                                            unchanged); the space is reserved, so the scale may shrink or the drawing
+                                            may not fit. Only "overall" is available
       --output json                        Emit the result as a JSON document instead of text
                                             Exit 1 on any error; --out must be a new or regular .svg or .pdf file.
   kstep desktop [<script.kstep.kts|note.md|folder>]
@@ -182,6 +186,8 @@ sealed interface CliCommand {
         val scale: dev.kstep.geometry.drawing.ScaleChoice? = null,
         /** Title block (ADR-0171); `null` = the script's block, then none. Needs a sheet. */
         val titleBlock: dev.kstep.geometry.drawing.TitleBlock? = null,
+        /** Automatic dimensions (ADR-0172); `null` = the script's block, then none. */
+        val dimensions: dev.kstep.geometry.drawing.DrawingDimensions? = null,
     ) : CliCommand
 
     /** `kstep export --target/--all-targets` (ADR-0065): writes the targets a script declares in `export { }`. */
@@ -234,6 +240,8 @@ sealed interface CliCommand {
         val scale: dev.kstep.geometry.drawing.ScaleChoice? = null,
         /** `--title` etc. (ADR-0171); `null` = the script's block, then none. Needs a sheet. */
         val titleBlock: dev.kstep.geometry.drawing.TitleBlock? = null,
+        /** `--dimensions overall` (ADR-0172); `null` = the script's block, then none. */
+        val dimensions: dev.kstep.geometry.drawing.DrawingDimensions? = null,
     ) : CliCommand
 
     data class Import(
@@ -530,6 +538,7 @@ private fun resolveDrawingCommand(rest: List<String>): CliCommand {
     var orientation: dev.kstep.geometry.drawing.SheetOrientation? = null
     var scale: dev.kstep.geometry.drawing.ScaleChoice? = null
     val titleBlock = TitleBlockAccumulator()
+    var dimensions: dev.kstep.geometry.drawing.DrawingDimensions? = null
     var i = 0
     while (i < rest.size) {
         when (rest[i]) {
@@ -540,6 +549,14 @@ private fun resolveDrawingCommand(rest: List<String>): CliCommand {
             TitleBlockAccumulator.BARE_FLAG -> {
                 titleBlock.accept(TitleBlockAccumulator.BARE_FLAG, null)
                 i += 1
+            }
+            "--dimensions" -> {
+                if (dimensions != null) return CliCommand.ShowUsage(1)
+                dimensions =
+                    dev.kstep.geometry.drawing.DrawingDimensions
+                        .parse(rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1))
+                        ?: return CliCommand.ShowUsage(1)
+                i += 2
             }
             "--sheet" -> {
                 if (sheetSize != null) return CliCommand.ShowUsage(1)
@@ -647,6 +664,7 @@ private fun resolveDrawingCommand(rest: List<String>): CliCommand {
         sheet,
         scale,
         block,
+        dimensions,
     )
 }
 

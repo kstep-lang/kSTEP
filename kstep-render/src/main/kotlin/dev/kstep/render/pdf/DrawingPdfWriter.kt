@@ -3,6 +3,8 @@ package dev.kstep.render.pdf
 import dev.kstep.geometry.drawing.LineKind
 import dev.kstep.render.RenderLimits
 import dev.kstep.render.drawing.LaidOutDrawing
+import dev.kstep.render.drawing.OverallDimensions
+import dev.kstep.render.drawing.PlacedDimension
 import dev.kstep.render.drawing.TitleBlockLayout
 import dev.kstep.render.svg.DrawingSvgWriter
 import java.io.ByteArrayOutputStream
@@ -10,8 +12,8 @@ import java.util.Locale
 
 /**
  * Writes a [LaidOutDrawing] as a minimal vector PDF 1.4 (ADR-0169): one page whose MediaBox is the drawing size
- * (mm to pt), four objects (five with a title block, which adds the
- * standard Helvetica font, ADR-0171), an uncompressed content stream, no `/Info`, no `/ID`, no dates, so the
+ * (mm to pt), four objects (five with a title block or dimensions, which add the
+ * standard Helvetica font, ADR-0171, ADR-0172), an uncompressed content stream, no `/Info`, no `/ID`, no dates, so the
  * output is deterministic. The content stream uses millimetre user space exactly like the SVG.
  */
 object DrawingPdfWriter {
@@ -56,14 +58,15 @@ object DrawingPdfWriter {
             ),
         )
         val tb = drawing.titleBlock
-        val objects = if (tb != null) 5 else 4
+        val needsFont = tb != null || drawing.dimensions.isNotEmpty()
+        val objects = if (needsFont) 5 else 4
         val offsets = IntArray(objects)
         offsets[0] = out.size
         out.append("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
         offsets[1] = out.size
         out.append("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
         offsets[2] = out.size
-        val resources = if (tb != null) "<< /Font << /F1 5 0 R >> >>" else "<< >>"
+        val resources = if (needsFont) "<< /Font << /F1 5 0 R >> >>" else "<< >>"
         out.append(
             "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $wPt $hPt] /Resources $resources /Contents 4 0 R >>\nendobj\n",
         )
@@ -71,7 +74,7 @@ object DrawingPdfWriter {
         out.append("4 0 obj\n<< /Length ${content.length} >>\nstream\n")
         out.append(content)
         out.append("\nendstream\nendobj\n")
-        if (tb != null) {
+        if (needsFont) {
             offsets[4] = out.size
             out.append(
                 "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n",
@@ -119,8 +122,31 @@ object DrawingPdfWriter {
                 }
             }
         }
+        if (drawing.dimensions.isNotEmpty()) dimensions(drawing.dimensions, ::add)
         add("Q")
         return sb.toString()
+    }
+
+    private fun dimensions(
+        dims: List<PlacedDimension>,
+        add: (String) -> Unit,
+    ) {
+        val n = DrawingSvgWriter::num
+        add("${n(OverallDimensions.LINE_W)} w [] 0 d\n")
+        for (d in dims) {
+            for (l in d.extensionLines + listOf(d.dimensionLine)) {
+                add("${n(l[0])} ${n(l[1])} m ${n(l[2])} ${n(l[3])} l S\n")
+            }
+            for (a in d.arrows) {
+                add("${n(a[0])} ${n(a[1])} m ${n(a[2])} ${n(a[3])} l ${n(a[4])} ${n(a[5])} l h f\n")
+            }
+            val t = d.text
+            val fs = n(t.fontSizeMm)
+            // The page content is y-flipped. Upright text needs d = -fs; text rotated by -90 degrees on the sheet
+            // (reading bottom to top) has the matrix [0 -fs -fs 0] in this space.
+            val matrix = if (t.rotationDeg == 0.0) "$fs 0 0 -$fs" else "0 -$fs -$fs 0"
+            add("BT /F1 1 Tf $matrix ${n(t.x)} ${n(t.y)} Tm (${pdfString(t.text)}) Tj ET\n")
+        }
     }
 
     private fun titleBlock(

@@ -1,6 +1,7 @@
 package dev.kstep.script
 
 import dev.kstep.generated.ap242v1.ProductDefinition
+import dev.kstep.geometry.drawing.DrawingDimensions
 import dev.kstep.geometry.drawing.DrawingLimits
 import dev.kstep.geometry.drawing.DrawingSheet
 import dev.kstep.geometry.drawing.DrawingView
@@ -26,6 +27,8 @@ data class DrawingSpec(
     val scale: ScaleChoice? = null,
     /** Title block (ADR-0171), or `null` for none. Drawn only when a sheet is set. */
     val titleBlock: TitleBlock? = null,
+    /** Automatic dimensions (ADR-0172), or `null` for none (the default). */
+    val dimensions: DrawingDimensions? = null,
 ) {
     companion object {
         /** Views used when the script says nothing: front, top and side. */
@@ -91,6 +94,17 @@ class DrawingBlockBuilder internal constructor() {
         declaredTitleBlock = TitleBlockBuilder().apply(block).build()
     }
 
+    private var declaredDimensions: DrawingDimensions? = null
+
+    /**
+     * Adds automatic dimensions (ADR-0172), e.g. `dimensions { overall() }`: the overall width and height of every view,
+     * with the true model size as text. Off by default; the block must declare something; once only.
+     */
+    fun dimensions(block: DimensionsBuilder.() -> Unit) {
+        require(declaredDimensions == null) { "dimensions { } may be declared only once in a drawing { } block" }
+        declaredDimensions = DimensionsBuilder().apply(block).build()
+    }
+
     /** Adds the isometric view to whatever views are declared (or to the default front/top/side). */
     fun isometric() {
         wantsIsometric = true
@@ -102,7 +116,22 @@ class DrawingBlockBuilder internal constructor() {
         require(all.size <= DrawingLimits.MAX_DRAWING_VIEWS) {
             "a drawing has at most ${DrawingLimits.MAX_DRAWING_VIEWS} views, got ${all.size}"
         }
-        return DrawingSpec(projection, all, part, declaredSheet, declaredScale, declaredTitleBlock)
+        return DrawingSpec(projection, all, part, declaredSheet, declaredScale, declaredTitleBlock, declaredDimensions)
+    }
+}
+
+/** Receiver of the `dimensions { }` block (ADR-0172). */
+class DimensionsBuilder internal constructor() {
+    private var overall = false
+
+    /** Dimensions the overall width and height of each view. */
+    fun overall() {
+        overall = true
+    }
+
+    internal fun build(): DrawingDimensions {
+        require(overall) { "dimensions { } declares nothing; use overall()" }
+        return DrawingDimensions.OVERALL
     }
 }
 

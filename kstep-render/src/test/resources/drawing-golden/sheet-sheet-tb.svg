@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="420.000mm" height="297.000mm" viewBox="0 0 420.000 297.000">
+<g fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
+<rect id="frame" x="20.000" y="10.000" width="390.000" height="277.000" stroke-width="0.7"/>
+<g id="title-block">
+<rect x="240.000" y="247.000" width="170.000" height="40.000" stroke-width="0.7"/>
+<path stroke-width="0.35" d="M240.000 261.000 L410.000 261.000"/>
+<path stroke-width="0.35" d="M240.000 274.000 L410.000 274.000"/>
+<path stroke-width="0.35" d="M350.000 247.000 L350.000 261.000"/>
+<path stroke-width="0.35" d="M300.000 261.000 L300.000 274.000"/>
+<path stroke-width="0.35" d="M335.000 261.000 L335.000 274.000"/>
+<path stroke-width="0.35" d="M370.000 261.000 L370.000 274.000"/>
+<path stroke-width="0.35" d="M270.000 274.000 L270.000 287.000"/>
+<path stroke-width="0.35" d="M290.000 274.000 L290.000 287.000"/>
+<path stroke-width="0.35" d="M315.000 274.000 L315.000 287.000"/>
+<path stroke-width="0.35" d="M335.000 274.000 L335.000 287.000"/>
+<path stroke-width="0.35" d="M355.000 274.000 L355.000 287.000"/>
+<path stroke-width="0.35" d="M382.000 277.000 L392.000 279.000 L392.000 284.000 L382.000 286.000 Z"/>
+<path stroke-width="0.35" d="M405.500 281.500 L405.432 282.281 L405.229 283.039 L404.897 283.750 L404.447 284.393 L403.893 284.947 L403.250 285.397 L402.539 285.729 L401.781 285.932 L401.000 286.000 L400.219 285.932 L399.461 285.729 L398.750 285.397 L398.107 284.947 L397.553 284.393 L397.103 283.750 L396.771 283.039 L396.568 282.281 L396.500 281.500 L396.568 280.719 L396.771 279.961 L397.103 279.250 L397.553 278.607 L398.107 278.053 L398.750 277.603 L399.461 277.271 L400.219 277.068 L401.000 277.000 L401.781 277.068 L402.539 277.271 L403.250 277.603 L403.893 278.053 L404.447 278.607 L404.897 279.250 L405.229 279.961 L405.432 280.719 Z"/>
+<path stroke-width="0.35" d="M403.500 281.500 L403.462 281.934 L403.349 282.355 L403.165 282.750 L402.915 283.107 L402.607 283.415 L402.250 283.665 L401.855 283.849 L401.434 283.962 L401.000 284.000 L400.566 283.962 L400.145 283.849 L399.750 283.665 L399.393 283.415 L399.085 283.107 L398.835 282.750 L398.651 282.355 L398.538 281.934 L398.500 281.500 L398.538 281.066 L398.651 280.645 L398.835 280.250 L399.085 279.893 L399.393 279.585 L399.750 279.335 L400.145 279.151 L400.566 279.038 L401.000 279.000 L401.434 279.038 L401.855 279.151 L402.250 279.335 L402.607 279.585 L402.915 279.893 L403.165 280.250 L403.349 280.645 L403.462 281.066 Z"/>
+<text x="241.000" y="249.600" font-size="2.000" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">TITLE</text>
+<text x="241.000" y="258.800" font-size="3.500" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">Bracket</text>
+<text x="351.000" y="249.600" font-size="2.000" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">DRAWING NO.</text>
+<text x="351.000" y="258.800" font-size="3.500" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">B-100</text>
+<text x="241.000" y="263.600" font-size="2.000" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">OWNER</text>
+<text x="241.000" y="271.800" font-size="3.500" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">Pepela</text>
+<text x="301.000" y="263.600" font-size="2.000" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">CREATED BY</text>
+<text x="336.000" y="263.600" font-size="2.000" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">APPROVED BY</text>
+<text x="371.000" y="263.600" font-size="2.000" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">DOC. TYPE</text>
+<text x="241.000" y="276.600" font-size="2.000" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">DATE</text>
+<text x="241.000" y="284.800" font-size="3.500" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">2026-12-22</text>
+<text x="271.000" y="276.600" font-size="2.000" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">REV.</text>
+<text x="291.000" y="276.600" font-size="2.000" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">SCALE</text>
+<text x="291.000" y="284.800" font-size="3.500" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">1:1</text>
+<text x="316.000" y="276.600" font-size="2.000" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">SHEET</text>
+<text x="316.000" y="284.800" font-size="3.500" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">1/1</text>
+<text x="336.000" y="276.600" font-size="2.000" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">UNIT</text>
+<text x="336.000" y="284.800" font-size="3.500" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">mm</text>
+<text x="356.000" y="276.600" font-size="2.000" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">PROJECTION</text>
+<text x="356.000" y="284.800" font-size="3.500" font-family="Helvetica, Arial, sans-serif" fill="#000" stroke="none">1st ANGLE</text>
+</g>
+<g id="view-front">
+<path stroke-width="0.25" stroke-dasharray="3 0.75" d="M170.833 111.000 L204.167 111.000"/>
+<path stroke-width="0.5" d="M137.500 131.000 L237.500 131.000 L237.500 71.000 L137.500 71.000 L137.500 131.000"/>
+</g>
+<g id="view-top">
+<path stroke-width="0.25" stroke-dasharray="3 0.75" d="M170.833 172.667 L204.167 172.667"/>
+<path stroke-width="0.5" d="M137.500 186.000 L237.500 186.000 L237.500 146.000 L137.500 146.000 L137.500 186.000"/>
+</g>
+<g id="view-side">
+<path stroke-width="0.25" stroke-dasharray="3 0.75" d="M265.833 111.000 L279.167 111.000"/>
+<path stroke-width="0.5" d="M252.500 131.000 L292.500 131.000 L292.500 71.000 L252.500 71.000 L252.500 131.000"/>
+</g>
+</g>
+</svg>

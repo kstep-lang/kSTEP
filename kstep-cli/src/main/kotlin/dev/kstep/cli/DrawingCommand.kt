@@ -43,6 +43,7 @@ internal fun runDrawing(command: CliCommand.Drawing) {
                 sheet = command.sheet,
                 scale = command.scale,
                 titleBlock = command.titleBlock,
+                dimensions = command.dimensions,
             ),
         )
     when (outcome) {
@@ -250,6 +251,7 @@ internal fun runExportDrawing(command: CliCommand.ExportDrawing) {
                 sheet = command.sheet,
                 scale = command.scale,
                 titleBlock = command.titleBlock,
+                dimensions = command.dimensions,
             ),
         )
     when (outcome) {

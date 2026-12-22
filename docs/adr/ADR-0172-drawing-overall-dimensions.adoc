@@ -1,0 +1,165 @@
+= ADR-0172: Opt-in automatic overall dimensions for drawing views (wave 7f)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Related: ADR-0166 (drawing views), ADR-0168 (MCP and desktop), ADR-0169 (vector
+PDF), ADR-0170 (sheet formats and scales), ADR-0171 (title block).
+
+== Context
+
+Drawings so far show lines only. This wave adds an *opt-in* automatic dimension of the overall width and height of every
+view. It is deliberately small: one mode (`overall`), no feature dimensions, no tolerances. *The layout values are our
+own choices; neither this ADR nor the CHANGELOG claims conformance to ISO 129-1* (see the verification table).
+
+== Decision
+
+* *D1: model.* `DrawingDimensions` (package `dev.kstep.geometry.drawing`, OCCT-free): a data class with `overall`, the
+  single value `DrawingDimensions.OVERALL`, the id `overall` and a strict `parse`. "Off" is `null`, the default
+  everywhere; there is no `none` value.
+* *D2: DSL.* `drawing { dimensions { overall() } }`. Once only; an empty block fails with
+  `dimensions { } declares nothing; use overall()`. `DrawingSpec.dimensions` is a new last parameter that defaults to
+  `null`.
+* *D3: what is drawn.* For each view one horizontal dimension below the view and one vertical dimension right of it:
+  two extension lines, a dimension line, two filled arrowheads and the value as text. The value is the *true model size*
+  of the projected bounding box in mm and does not depend on the sheet scale (a 100 mm part reads `100` at 1:1 and at
+  1:5). Format: two decimals, trailing zeros trimmed, `.` always (never the default locale), no `-0`, no unit (the title
+  block says `mm`, a drawing without one is millimetres as in the rest of the output).
+* *D4: geometry (sheet mm, independent of the scale).* Text height 3.5, extension line gap 1.0 and overshoot 2.0, dimension
+  line 10.0 from the bounding box, arrowhead 3.0 long and 1.0 wide, text 1.0 above the line, line width 0.25. All
+  constants live in `OverallDimensions` so a correction is a one-line change.
+* *D5: text system.* Aligned: horizontal text reads left to right above the dimension line, vertical text is rotated
+  by -90 degrees (reads from the right) left of the line, centred. This is our default; unidirectional text is a
+  follow-up.
+* *D6: narrow views.* If the line is shorter than `2 * arrow + 1` the arrowheads move outside the extension lines and
+  still point inward, and the line is extended by `arrow + 1`. If the text plus 2 mm does not fit between the extension
+  lines it is placed outside, beyond the end of the line. Both are part of the measured footprint.
+* *D7: space.* The dimensions are part of the footprint of each view. `OverallDimensions.extras` builds the dimensions at a
+  placeholder origin and measures the bounds of all lines, arrowheads and text boxes beyond the scaled bounding box, so the
+  geometry and the reservation come from one place. The layout uses the footprint wherever it used the bounding box
+  (column width, row height, free views, right and bottom end). The view origins stay exact, so front/top keep their
+  shared x origin and front/side their shared y origin. Because arrows and text can move outside at small scales, the
+  footprint is computed per scale step inside the scale search. The view footprints, the dimensions and the title block
+  never overlap.
+* *D8: fitting.* With a sheet the auto scale may become smaller than without dimensions; a fixed scale that only fits
+  without them fails with `DrawingDoesNotFitException` (`drawing_does_not_fit`); the message ends with
+  `; dimensions reserve space`. Nothing is clipped. Without a sheet the extent grows by the reserved space.
+* *D9: degenerate views.* A view whose formatted extent is `0` (a line, a point) gets no dimension for that axis and the
+  warning `view <id>: <axis> extent is zero; dimension omitted`. This happens before any geometry is built, so no
+  non-finite number can reach the writers. If both axes are omitted the view has no dimension block.
+* *D10: SVG.* `<g id="dimensions" stroke-width="0.250">` after the views, with `<path>` lines, filled
+  `<path fill="#000" stroke="none">` arrowheads and `<text>` elements (the same font attributes as the title block;
+  rotated text uses `transform="rotate(-90 x y)"`). The text is a formatted number, still escaped with the title block's
+  `xmlText`. Without dimensions nothing is written, so the output is byte-identical to 7e.
+* *D11: PDF.* The font object (object 5) is now written when the drawing has a title block *or* dimensions; the xref follows
+  the object count. Lines `m l S`, arrowheads `m l l h f`, text `BT /F1 1 Tf ... Tm (..) Tj ET`. In the y-flipped content the
+  upright matrix is `fs 0 0 -fs x y` and the matrix of the text rotated by -90 degrees is `0 -fs -fs 0 x y`.
+  `pdfString` is reused. Without dimensions and without a title block the file is as before (four objects).
+* *D12: transport.* The option is a bare token, so nothing large travels on a command line: CLI `--dimensions overall`
+  (once only; any other value is a usage error), the worker flag of the same name (strict, once only), MCP argument
+  `dimensions` (`enum ["overall"]`, a closed value). Precedence as for the other options: `request.dimensions ?:
+  spec.dimensions`. A script's `dimensions { overall() }` cannot be switched off from the CLI or MCP (the only value is
+  `overall`); a `none` value is a follow-up.
+* *D13: desktop.* Default off, no dialog. The export worker accepts the flag; a block in the script applies.
+* *D14: compatibility.* Every new parameter defaults to `null` and is added last. Golden files captured before this wave
+  (sheet, no sheet and sheet with title block, SVG and PDF) must stay byte-identical.
+
+The flow in one diagram:
+
+[kuml, adr-0172-dimension-flow, svg]
+----
+activityDiagram(name = "Overall dimensions in the layout") {
+    val start = initialNode()
+    val requested = decision(name = "dimensions requested?")
+    val plain = action(name = "Lay out views as before")
+    val extras = action(name = "Measure footprint of the dimensions at this scale")
+    val place = action(name = "Place footprints, keep shared origins")
+    val fits = decision(name = "fits the sheet?")
+    val smaller = action(name = "Try next standard scale or fail with drawing_does_not_fit")
+    val build = action(name = "Build dimensions at the final positions")
+    val write = action(name = "Write SVG or PDF")
+    val done = finalNode()
+
+    edge(from = start, to = requested)
+    edge(from = requested, to = plain, guard = "no")
+    edge(from = requested, to = extras, guard = "yes")
+    edge(from = extras, to = place)
+    edge(from = place, to = fits)
+    edge(from = fits, to = build, guard = "yes")
+    edge(from = fits, to = smaller, guard = "no")
+    edge(from = smaller, to = extras)
+    edge(from = plain, to = write)
+    edge(from = build, to = write)
+    edge(from = write, to = done)
+}
+----
+
+== Verification
+
+The text of ISO 129-1 was *not available* in this environment and was *not read*. Everything below is "not verified"; the
+values are our own design choices, written down so that they can be corrected in one place.
+
+[cols="3,1,3"]
+|===
+|Claim |State |Note
+
+|Dimension line, extension line and arrowhead as the elements of a dimension
+|not verified
+|General drafting practice; not checked against ISO 129-1
+
+|Arrowhead proportions (3.0 x 1.0 mm, filled)
+|not verified
+|Our choice
+
+|Extension line gap 1.0 mm and overshoot 2.0 mm
+|not verified
+|Our choice
+
+|Line widths 0.25 mm for dimension and extension lines
+|not verified
+|Chosen to match the existing 0.5 / 0.25 pair
+
+|Text height 3.5 mm
+|not verified
+|Our choice; 3.5 mm is a common recommendation, not checked
+
+|Aligned versus unidirectional text
+|not verified
+|ISO 129-1 is expected to allow both; we use aligned
+
+|Dimension line 10 mm from the outline
+|not verified
+|Our choice
+|===
+
+== Known simplifications
+
+* The extension lines start at the corner of the bounding box, which can be empty space for a non-rectangular outline.
+* The dimensions are those of the projected extent of the view, not of a feature.
+* No tolerances, no units on the text, no dimension chains, no diameters or radii.
+
+== Consequences
+
+* A drawing with dimensions needs more room; the auto scale can become smaller and a fixed scale can fail.
+* A PDF with dimensions gains a font object, as one with a title block does.
+* The text width table of the title block (Helvetica metrics) is used to centre the text; a viewer with a wider substitute
+  font can shift the text slightly.
+
+== Tests
+
+`OverallDimensionsTest` (geometry at two scales, scale-independent text, exact and bounded footprint, narrow views, zero
+extents, huge extents, number format and locale), `DrawingLayoutDimensionsTest` (pairwise disjoint footprints and title
+block over all methods, sheets and view sets, shared origins, equality with the 5-argument overload, scale shrink, fixed
+scale failure, warnings), `DrawingDimensionsWritersTest` (SVG and PDF structure, font object and xref without a title
+block, rotated matrix, byte limits, determinism), `DrawingSheetGoldenTest` (byte-identical goldens without dimensions),
+the DSL, CLI, worker and MCP argument tests and OCCT end-to-end tests.
+
+== Security
+
+The only text is a number the program formats itself; it still passes through the existing escapers. The option has one
+accepted value and travels as a few bytes; every parser is strict and rejects duplicates. No new dependencies.
+
+== Not in this wave
+
+Feature dimensions, diameters and radii, tolerances, PMI-linked dimensions, DXF, a switch to turn off a script's
+dimensions from the CLI, per-view selection, unidirectional text.

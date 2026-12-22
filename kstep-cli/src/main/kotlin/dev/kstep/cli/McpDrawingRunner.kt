@@ -305,6 +305,10 @@ private fun drawingOptionArgs(request: DrawingRunRequest): List<String> =
             add("--scale")
             add(it)
         }
+        request.dimensions?.let {
+            add("--dimensions")
+            add(it)
+        }
         request.titleBlock?.let {
             add(TitleBlockCodec.FLAG)
             add(

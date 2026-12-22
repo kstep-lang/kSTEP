@@ -696,4 +696,38 @@ class McpDrawingTest :
                 runner.requests.size shouldBe 0
             }
         }
+
+        "the dimensions enum matches the geometry ids and the schema carries it (ADR-0172)" {
+            dev.kstep.mcp.tools.DRAWING_DIMENSIONS_IDS shouldBe dev.kstep.geometry.drawing.DrawingDimensions.IDS
+            val tool = drawingClientFor(drawingServerWith(FakeDrawingRunner(), root)).listTools().tools.single()
+            val d = tool.inputSchema.properties!!["dimensions"]!!.jsonObject
+            d["enum"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe listOf("overall")
+            d["type"]!!.jsonPrimitive.content shouldBe "string"
+        }
+
+        "dimensions reaches the runner; absent stays null" {
+            val (result, runner) = callOk(mapOf("path" to "a.step", "dimensions" to "overall"))
+            result.isError shouldNotBe true
+            runner.requests.single().dimensions shouldBe "overall"
+            callOk(mapOf("path" to "a.step"))
+                .second.requests
+                .single()
+                .dimensions shouldBe null
+        }
+
+        "invalid dimensions values are rejected before the runner" {
+            val bad =
+                listOf(
+                    mapOf("dimensions" to "foo"),
+                    mapOf("dimensions" to "Overall"),
+                    mapOf("dimensions" to "none"),
+                    mapOf("dimensions" to 1),
+                    mapOf("dimensions" to listOf("overall")),
+                )
+            for (extra in bad) {
+                val runner = FakeDrawingRunner(ok())
+                call(runner, mapOf("path" to "a.step") + extra).isError shouldBe true
+                runner.requests.size shouldBe 0
+            }
+        }
     })
