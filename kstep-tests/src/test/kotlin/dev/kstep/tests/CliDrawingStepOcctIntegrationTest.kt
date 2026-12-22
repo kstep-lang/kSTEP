@@ -6,6 +6,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -367,4 +368,53 @@ class CliDrawingStepOcctIntegrationTest :
             json(r.stdout)["message"]?.jsonPrimitive?.content shouldContain "would fit"
             out.exists() shouldBe false
         }
+
+        "a STEP file on a sheet gets a title block in SVG and PDF; without a sheet it is ignored with a warning (ADR-0171)"
+            .config(enabled = available, timeout = timeout) {
+                val step = fixture("export-golden-box.step")
+                val svg = File(workDir, "tb.svg").apply { delete() }
+                val r =
+                    runner.run(
+                        "drawing",
+                        "--output",
+                        "json",
+                        step.name,
+                        "--out",
+                        svg.name,
+                        "--sheet",
+                        "A4",
+                        "--title",
+                        "Box <1> & \u00E4",
+                        "--drawing-number",
+                        "B-1",
+                    )
+                r.exitCode shouldBe 0
+                val text = svg.readText()
+                text shouldContain "<g id=\"title-block\">"
+                text shouldContain "Box &lt;1&gt; &amp; &#xE4;"
+                text.all { it.code < 128 } shouldBe true
+                val pdf = File(workDir, "tb.pdf").apply { delete() }
+                val p =
+                    runner.run(
+                        "drawing",
+                        "--output",
+                        "json",
+                        step.name,
+                        "--out",
+                        pdf.name,
+                        "--sheet",
+                        "A4",
+                        "--title-block",
+                        "--title",
+                        "\u4E2D",
+                    )
+                p.exitCode shouldBe 0
+                String(pdf.readBytes(), Charsets.ISO_8859_1) shouldContain "/BaseFont /Helvetica"
+                json(p.stdout)["warnings"].toString() shouldContain "outside WinAnsi"
+                val none = File(workDir, "tbnone.svg").apply { delete() }
+                val n = runner.run("drawing", "--output", "json", step.name, "--out", none.name, "--title-block")
+                n.exitCode shouldBe 0
+                json(n.stdout)["warnings"].toString() shouldContain "title block needs a sheet; ignored"
+                none.readText() shouldNotContain "title-block"
+            }
     })

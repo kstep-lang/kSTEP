@@ -1,0 +1,139 @@
+= ADR-0171: Title block with the ISO 7200 data fields for drawing sheets (wave 7e)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Related: ADR-0166 (drawing views), ADR-0168 (MCP and desktop), ADR-0169 (vector
+PDF), ADR-0170 (sheet formats and scales).
+
+== Context
+
+A drawing on a sheet (7d) has a frame but no title block. This wave adds a title block with the data fields of ISO 7200
+(as far as they could be checked, see the verification table). *The grid and sizes are our own layout, not the ISO 7200
+grid; neither this ADR nor the CHANGELOG claims conformance.* Not in this wave: dimensions, DXF, centring marks,
+language codes, document status, several sheets.
+
+== Decision
+
+* *D1: model.* `TitleBlock` (package `dev.kstep.geometry.drawing`, OCCT-free, in `kstep-geometry` for the same reason as
+  `DrawingSheet`): eight optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date`, `revision`,
+  `documentType`.
+* *D2: visibility.* The block is drawn only when a sheet is set. A requested block without a sheet is ignored with the
+  warning `title block needs a sheet; ignored` and the output is the same as without a block. Without a requested block the
+  output is byte-identical to 7d (the legacy golden files stay unchanged).
+* *D3: space.* The block sits in the lower right corner of the frame and shares the frame line. The views are laid out
+  above a full-width reserved band of `TitleBlockGeometry.H` = 40 mm. This is simple and cannot overlap; it wastes the space
+  beside the block. A layout beside the block is a follow-up and not attempted here.
+* *D4: fit.* If the views do not fit, `DrawingDoesNotFitException` (`drawing_does_not_fit`) is thrown and the message names
+  the reservation (`title block reserves 40.0 mm`). Nothing is clipped.
+* *D5: automatic fields.* Scale (from the layout, e.g. `1:2`), projection symbol and text (`1st ANGLE` or `3rd ANGLE` from the
+  real `ProjectionMethod`), sheet number (fixed `1/1`) and unit (`mm`) are not settable.
+* *D6: user fields.* All optional. `date` is free text, written as given (no automatic "today", so the output is
+  deterministic). An absent field is an empty cell.
+* *D7: text.* Captions are fixed English ASCII (`TITLE`, `DRAWING NO.`, ...). Each value is 1 to 120 code points without ISO
+  control characters, U+2028/U+2029 or unpaired surrogates; a violation is an input error at the DSL, CLI and MCP
+  boundary (field name in the message, never the value), not a silent cut. At render time `TitleBlockText.fit` sanitises
+  and shortens the text at a code-point boundary with an ASCII `...` until it fits the cell width. Widths come from one
+  table of Helvetica advance widths for ASCII 32 to 126 (written from the public Helvetica AFM metrics; spot-checked in a
+  test, *not machine-compared with the AFM file*) and 1.0 em for everything else, so SVG and PDF fit identically.
+* *D8: SVG.* Group `<g id="title-block">` after the frame, `<text>` elements with
+  `font-family="Helvetica, Arial, sans-serif"`, `fill="#000"`, `stroke="none"` (the root group has `fill="none"`). Escapes
+  `& < > " '`; every non-ASCII code point is written as `&#xHHHH;`, so the SVG stays pure ASCII (the SVG validators and
+  `BoundedBuilder` assume this). XML-1.0-invalid code points are dropped. The old "no `<text>`" statement now applies to
+  everything outside the title block.
+* *D9: PDF.* With a block, object 5 is the standard font `/Helvetica` with `/WinAnsiEncoding`, the page has
+  `/Resources << /Font << /F1 5 0 R >> >>`, the xref has 6 entries. Without a block the file is as in 7d (four objects,
+  `/Resources << >>`, `/Size 5`). The content stream is y-flipped, so text uses `BT /F1 1 Tf [fs 0 0 -fs x y] Tm (...) Tj ET`.
+  Strings are encoded in windows-1252; code points without a mapping (also 0x81, 0x8D, 0x8F, 0x90, 0x9D and everything
+  outside the BMP) become `?`, one per code point, and the result carries a warning per field (`title block field 'title':
+  2 character(s) outside WinAnsi replaced by '?'`) that names the field and the count, never the text. `( ) \` are
+  backslash-escaped and every byte outside 0x20..0x7E is an octal escape, so the file stays ASCII and a value cannot
+  leave its string.
+* *D10: geometry.* One object `TitleBlockGeometry`: 170 x 40 mm, outer line = frame width (0.7), inner lines 0.35, caption
+  2.0 mm, value 3.5 mm, three rows of 14, 13 and 13 mm and a table of cells (`TitleBlockCell`), so a correction is a
+  one-line change. The projection symbol is our own drawing (side view of a truncated cone and a two-circle end view as
+  paths, mirrored for third angle), *its dimensions are not verified against ISO 5456-2*. The cell also holds the text
+  `1st ANGLE` or `3rd ANGLE`, so a drawing is never ambiguous. Only the assignment of method 1 to first angle (European
+  default) and 3 to third angle is taken from `ProjectionMethod`.
+* *D11: precedence.* `request.titleBlock ?: spec.titleBlock`, as for sheet and scale. A block from CLI or MCP replaces the
+  script's block as a whole; there is no field-wise merge.
+* *D12: desktop.* Default off, no dialog. The export worker accepts the flag; a block declared in the script applies when
+  the script also has a sheet. Remembered fields are a follow-up.
+* *D13: transport.* The public CLI has `--title`, `--drawing-number`, `--owner`, `--creator`, `--approver`, `--date`,
+  `--revision`, `--document-type` (each at most once, they imply a block) and the bare `--title-block`. Between processes
+  (supervisor to `DrawingWorker`, MCP runner and desktop export worker) the block travels as one ASCII flag
+  `--title-block-data <base64url(UTF-8 JSON object)>` (at most 4096 characters, key whitelist, string values, then the model
+  limits), because non-ASCII argv text is mangled on Windows (`sun.jnu.encoding`). The payload is bounded (about 8 x 120
+  characters); SVG and PDF stay base64 on stdout. Known limit: non-ASCII text on the *public* CLI flags depends on the
+  Windows console code page.
+* *D14: MCP.* New argument `title_block`: a closed object (`additionalProperties: false`) with the eight string fields,
+  each `minLength 1`, `maxLength 120`, control characters rejected. `kstep-mcp` has no geometry dependency (ADR-0024), so it
+  has its own small `DrawingTitleBlock`; a test compares the field ids and the limit with the kernel.
+
+== Verification (step 0)
+
+Only secondary summaries could be reached (search results for ISO, iTeh, AFNOR, ANSI, Wikipedia). The norm texts are
+paid and were not read.
+
+[cols="3,1,3"]
+|===
+|Claim |State |Note
+
+|ISO 7200:2004 specifies the data fields of title blocks and document headers (second edition, confirmed 2025)
+|verified from secondary summaries only
+|ISO catalogue page
+
+|The standard defines each field with name, language dependence, recommended character count and obligation level (table, subclauses 5.1.2 to 5.1.8)
+|verified from secondary summaries only
+|The table rows were not available
+
+|The legal owner field is optional
+|verified from secondary summaries only
+|One snippet
+
+|The full field set (identification number, title, date of issue, creator, approved by, revision index, document type, status, sheet number and count, language code) and which are mandatory
+|not verified
+|Expected from memory; our eight settable fields and four automatic fields are our selection
+
+|Title block position (lower right) and size limits
+|not verified
+|Lower right and 170 x 40 mm are our choice
+
+|Projection symbol construction (ISO 5456-2, now in ISO 128-3)
+|not verified
+|Only the existence of the symbols in the standard; dimensions are our own drawing
+
+|Minimum text height
+|not verified
+|2.0 and 3.5 mm are our choice
+
+|Helvetica advance widths
+|from memory of the public AFM, spot-checked
+|Not compared with the AFM file
+|===
+
+== Consequences
+
+* The reserved full-width band costs 40 mm of height on every sheet with a block.
+* The output grows only when a block is requested; PDF gains a font object only then.
+* The widths table is an approximation of the viewer's font; text is fitted conservatively and ellipsised rather than
+  overflowing in the common case. Viewers with a wider substitute font can still overflow a full cell.
+
+== Tests
+
+`TitleBlockTest` (limits, control characters, messages without the value), `TitleBlockRenderTest` (reservation and no
+overlap over all sheets, centring, does-not-fit message, no-sheet warning and unchanged output, XML escaping and pure
+ASCII, PDF structure and xref, hostile strings, WinAnsi warnings, determinism), the existing legacy parity test (no block,
+byte-identical), `TitleBlockArgsTest` (flags, codec, strict decode, worker and MCP transport), script, MCP and OCCT
+integration tests.
+
+== Security
+
+User text is the only free text in the output. It is limited at input, sanitised, escaped (XML) or encoded (PDF string)
+and never logged; warnings name the field and a count only. The worker flag is strictly decoded in a separate process
+boundary. No new dependencies.
+
+== Not in this wave
+
+Dimensions, DXF, a layout beside the block, remembered desktop fields, language codes, document status, several sheets,
+centring marks.

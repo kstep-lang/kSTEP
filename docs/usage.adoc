@@ -314,7 +314,7 @@ scale 1:1 by default, optionally on a sheet A4 to A0 at a standard scale, needs 
 (required; a script ending is case-sensitive, `.step`/`.stp` in any case; a file outside the working folder, a link, a
 folder or another ending is refused), `views` (a JSON array of `front`, `top`, `side`, `isometric`, one to four, no
 duplicates, in drawing order), `projection` (`first_angle`, the default, or `third_angle`), `isometric` (a JSON boolean that
-adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170) and `out` (a new `.svg` or `.pdf` in an existing folder of the working folder; an existing file is never
+adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170), `title_block` (an object with the optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date`, `revision`, `documentType`, each 1 to 120 characters; draws a title block, needs `sheet`, otherwise ignored with a warning; ADR-0171) and `out` (a new `.svg` or `.pdf` in an existing folder of the working folder; an existing file is never
 replaced); the extension chooses the format, `.svg` or `.pdf` (any case, ADR-0169): a PDF is written to the file and never returned inline, so a PDF needs `out`. Without `views` and `projection` the script's `drawing { }` block decides, then front, top and side in first
 angle. The work runs in a separate, supervised process: 120 s for a script, 60 s for a STEP file (error `timeout`), at most one
 drawing at a time; the limits of `kstep drawing` apply (2 000 faces, 400 000 points, 512 instances, 16 MiB of SVG). The answer
@@ -1392,7 +1392,7 @@ if there is no sketch. The dialog never switches the format for you, and the mod
 remembered as the default format, so the dialog opens on the last solid format.
 
 Drawing export (wave 7b, ADR-0168): between the solid formats and "Sketch (2D)" the dialog lists "Drawing (2D views)" with
-"SVG drawing" (`.svg`, orthographic views with hidden lines, millimetres, scale 1:1, no sheet). It projects the shape of the saved script, needs the
+"SVG drawing" (`.svg`, orthographic views with hidden lines, millimetres, scale 1:1, no sheet, no title block). It projects the shape of the saved script, needs the
 native geometry bridge (OCCT) and says so when it is missing; sketches do not matter. There are no options in the dialog: views and
 projection come from the script's `drawing { }` block (without it front, top, side, first angle), and the model-check checkbox is not
 shown. The default file name is `<script name>-drawing.svg`, so that it does not collide with the sketch SVG of the same script; the suffix
@@ -1713,6 +1713,7 @@ stepFile(fileName = "bracket.step") {
         views(DrawingView.FRONT, DrawingView.TOP, DrawingView.SIDE)   // the default
         isometric()                                  // adds the isometric view (at most 4 views)
         sheet(SheetSize.A3)                          // optional: ISO sheet with a frame (ADR-0170)
+        titleBlock { title = "Bracket"; drawingNumber = "B-100" }   // optional: title block, needs a sheet (ADR-0171)
         scale("1:2")                                 // optional: ISO 5455 scale; autoScale() picks the largest that fits
     }
 }
@@ -1736,6 +1737,15 @@ is 1:1 and a fixed scale only scales the content. A drawing that does not fit th
 `drawing_does_not_fit` and a message naming the needed size and the largest scale that would fit; it is never clipped.
 The report adds `scale` and `sheet`. Without these options the output is the same as before.
 
+*Title block (ADR-0171).* `--title`, `--drawing-number`, `--owner`, `--creator`, `--approver`, `--date`, `--revision` and
+`--document-type` (each at most once, 1 to 120 characters, no control characters) or the bare `--title-block` draw a title
+block in the lower right of the frame. It needs a sheet; without one it is ignored with a warning. Scale, sheet number
+(`1/1`), unit (`mm`) and the first/third angle symbol are filled in automatically; `--date` is free text and written as
+given. The views are laid out above a reserved 40 mm band, and a drawing that no longer fits fails with
+`drawing_does_not_fit`. A block given on the command line (or in MCP) replaces the script's `titleBlock { }` as a whole.
+The layout is our own, not the ISO 7200 grid. In the PDF the text is Helvetica in WinAnsi: other characters become `?` and
+a warning names the field. On Windows, non-ASCII text on these flags depends on the console code page.
+
 The flags beat the block, the block beats the defaults. With `--output json` the report is
 `{"status":"ok","out":"bracket.svg","projection":"first_angle","instances":1,"views":[{"view":"front","direction":"front","visible":4,"hidden":4}],"bytes":1234,"warnings":[]}`;
 errors are `{"status":"error","kind":"drawing_does_not_fit|drawing_no_shape|geometry_unavailable|drawing_limit_exceeded|drawing_failed|drawing_empty|invalid_request|io_error","command":"drawing","message":...}` with exit 1.
@@ -1756,7 +1766,7 @@ being skipped. The error `kind` can then also be one of `kstep import` (`file_no
 `limit_exceeded`, ...). A script file must not end in `.step`.
 
 Over MCP the same drawing is the tool `drawing` (see the MCP section, ADR-0168), and kSTEP Desktop exports it as the format
-"SVG drawing" and "PDF drawing" (see the export dialog). The title block and dimensions come in later waves; the desktop dialog has no sheet or scale option yet.
+"SVG drawing" and "PDF drawing" (see the export dialog). The desktop dialog has no sheet, scale or title block option yet (a title block declared in the script applies when the script also sets a sheet); dimensions come in a later wave.
 
 == Sweep and loft (ADR-0108)
 

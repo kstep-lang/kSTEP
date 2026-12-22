@@ -6,6 +6,7 @@ import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectedView
 import dev.kstep.geometry.drawing.ProjectionMethod
 import dev.kstep.geometry.drawing.ScaleChoice
+import dev.kstep.geometry.drawing.TitleBlock
 import java.util.Locale
 
 /** The drawing does not fit the requested sheet at the requested (or any standard) scale (ADR-0170 D6). */
@@ -37,6 +38,10 @@ class LaidOutDrawing(
     val sheet: DrawingSheet? = null,
     val frame: FrameRect? = null,
     val scale: DrawingScale = DrawingScale.ONE,
+    /** The title block (ADR-0171), only with a sheet and a requested block. */
+    val titleBlock: TitleBlockLayout? = null,
+    /** Layout warnings, e.g. a title block that was ignored because no sheet was set. */
+    val warnings: List<String> = emptyList(),
 )
 
 /**
@@ -70,6 +75,19 @@ object DrawingLayout {
         method: ProjectionMethod,
         sheet: DrawingSheet?,
         scale: ScaleChoice?,
+    ): LaidOutDrawing = arrange(views, method, sheet, scale, null)
+
+    /**
+     * As the 4-argument overload, plus an optional [titleBlock] (ADR-0171). With a sheet the block takes a full-width
+     * band of [TitleBlockGeometry.H] mm at the bottom of the frame; the views are laid out above it. Without a sheet
+     * the block is ignored with a warning and the layout is the same as without a block.
+     */
+    fun arrange(
+        views: Map<DrawingView, ProjectedView>,
+        method: ProjectionMethod,
+        sheet: DrawingSheet?,
+        scale: ScaleChoice?,
+        titleBlock: TitleBlock?,
     ): LaidOutDrawing {
         require(views.isNotEmpty()) { "drawing has no views" }
         for ((view, projected) in views) {
@@ -89,11 +107,24 @@ object DrawingLayout {
             require(width.isFinite() && height.isFinite() && width <= MAX_EXTENT_MM && height <= MAX_EXTENT_MM) {
                 "sheet extent exceeds ${MAX_EXTENT_MM.toLong()} mm"
             }
-            return LaidOutDrawing(p.views.sortedBy { order.indexOf(it.view) }, width, height, scale = chosen)
+            return LaidOutDrawing(
+                p.views.sortedBy { order.indexOf(it.view) },
+                width,
+                height,
+                scale = chosen,
+                warnings = if (titleBlock != null) listOf(TITLE_BLOCK_NEEDS_SHEET) else emptyList(),
+            )
         }
         val frame = SheetFrame.areaOf(sheet)
+        val reserve = if (titleBlock != null) TitleBlockGeometry.H else 0.0
+        if (titleBlock != null) {
+            require(frame.w >= TitleBlockGeometry.W && frame.h > TitleBlockGeometry.H) {
+                "sheet ${sheet.label} is too small for the title block"
+            }
+        }
         val usableW = frame.w - 2 * SheetFrame.INNER_CLEARANCE_MM
-        val usableH = frame.h - 2 * SheetFrame.INNER_CLEARANCE_MM
+        val usableH = frame.h - reserve - 2 * SheetFrame.INNER_CLEARANCE_MM
+        val reserved = if (titleBlock != null) "; title block reserves ${mm(reserve)} mm" else ""
 
         fun fits(p: Placed) = p.right <= usableW + FIT_EPS && p.bottom <= usableH + FIT_EPS
 
@@ -108,7 +139,7 @@ object DrawingLayout {
                     largestFitting()
                         ?: throw DrawingDoesNotFitException(
                             "drawing does not fit sheet ${sheet.label} even at ${DrawingScale.STANDARD.last()}; " +
-                                "usable ${mm(usableW)} x ${mm(usableH)} mm",
+                                "usable ${mm(usableW)} x ${mm(usableH)} mm$reserved",
                         )
                 content = place(views, method, chosen.factor, 0.0)
             }
@@ -119,14 +150,14 @@ object DrawingLayout {
                     val alt = largestFitting()
                     throw DrawingDoesNotFitException(
                         "needs ${mm(content.right)} x ${mm(content.bottom)} mm at $chosen, " +
-                            "usable ${mm(usableW)} x ${mm(usableH)} mm on ${sheet.label}; " +
+                            "usable ${mm(usableW)} x ${mm(usableH)} mm on ${sheet.label}$reserved; " +
                             (if (alt != null) "$alt would fit" else "no standard scale would fit"),
                     )
                 }
             }
         }
         val dx = frame.x + (frame.w - content.right) / 2
-        val dy = frame.y + (frame.h - content.bottom) / 2
+        val dy = frame.y + (frame.h - reserve - content.bottom) / 2
         val shifted =
             content.views.map {
                 PlacedView(
@@ -144,8 +175,11 @@ object DrawingLayout {
             sheet,
             frame,
             chosen,
+            titleBlock?.let { TitleBlockGeometry.build(it, frame, chosen, method) },
         )
     }
+
+    private const val TITLE_BLOCK_NEEDS_SHEET = "title block needs a sheet; ignored"
 
     private fun mm(v: Double): String = String.format(Locale.ROOT, "%.1f", v)
 

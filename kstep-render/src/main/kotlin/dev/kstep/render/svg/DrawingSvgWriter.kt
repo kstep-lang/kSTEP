@@ -5,11 +5,13 @@ import dev.kstep.geometry.drawing.ProjectedPolyline
 import dev.kstep.render.RenderLimits
 import dev.kstep.render.drawing.LaidOutDrawing
 import dev.kstep.render.drawing.PlacedView
+import dev.kstep.render.drawing.TitleBlockLayout
 import java.util.Locale
 
 /**
- * Writes a [LaidOutDrawing] as an SVG in millimetres (ADR-0166 D6/D7; sheet format and scale: ADR-0170). The output contains only numbers
- * and fixed ASCII ids: no `<text>`, no `<style>`, no model-supplied strings. Hidden lines are dashed and drawn first,
+ * Writes a [LaidOutDrawing] as an SVG in millimetres (ADR-0166 D6/D7; sheet format and scale: ADR-0170). The output contains numbers and fixed
+ * ASCII ids, no `<style>`; `<text>` appears only in the title block (ADR-0171), whose user text is escaped and written
+ * as pure ASCII (every non-ASCII code point as a numeric character reference). Hidden lines are dashed and drawn first,
  * visible lines on top.
  */
 object DrawingSvgWriter {
@@ -37,6 +39,7 @@ object DrawingSvgWriter {
                     "stroke-width=\"$FRAME_WIDTH\"/>\n",
             )
         }
+        drawing.titleBlock?.let { writeTitleBlock(out, it) }
         for (view in drawing.views) {
             out.append("<g id=\"view-${view.view.id}\">\n")
             writeKind(out, view, LineKind.HIDDEN)
@@ -45,6 +48,71 @@ object DrawingSvgWriter {
         }
         out.append("</g>\n</svg>\n")
         return out.toString()
+    }
+
+    private const val TB_LINE = "0.35"
+    private const val FONT_FAMILY = "Helvetica, Arial, sans-serif"
+
+    private fun writeTitleBlock(
+        out: BoundedBuilder,
+        tb: TitleBlockLayout,
+    ) {
+        out.append("<g id=\"title-block\">\n")
+        val r = tb.rect
+        out.append(
+            "<rect x=\"${num(r.x)}\" y=\"${num(r.y)}\" width=\"${num(r.w)}\" height=\"${num(r.h)}\" " +
+                "stroke-width=\"$FRAME_WIDTH\"/>\n",
+        )
+        for (l in tb.lines) {
+            out.append(
+                "<path stroke-width=\"$TB_LINE\" d=\"M${num(l[0])} ${num(l[1])} L${num(l[2])} ${num(l[3])}\"/>\n",
+            )
+        }
+        tb.symbol.forEachIndexed { k, pts ->
+            out.append("<path stroke-width=\"$TB_LINE\" d=\"")
+            var i = 0
+            while (i < pts.size) {
+                out.append(if (i == 0) "M" else " L")
+                out.append(num(pts[i]))
+                out.append(" ")
+                out.append(num(pts[i + 1]))
+                i += 2
+            }
+            out.append(if (tb.symbolClosed[k]) " Z\"/>\n" else "\"/>\n")
+        }
+        for (t in tb.texts) {
+            out.append(
+                "<text x=\"${num(t.x)}\" y=\"${num(t.y)}\" font-size=\"${num(t.fontSizeMm)}\" " +
+                    "font-family=\"$FONT_FAMILY\" fill=\"#000\" stroke=\"none\">${xmlText(t.text)}</text>\n",
+            )
+        }
+        out.append("</g>\n")
+    }
+
+    /**
+     * Escapes [s] for XML 1.0 text content as pure ASCII: `& < > " '` become entities, every non-ASCII code point a
+     * numeric character reference, and characters that XML 1.0 cannot carry are dropped.
+     */
+    internal fun xmlText(s: String): String {
+        val sb = StringBuilder()
+        var i = 0
+        while (i < s.length) {
+            val cp = s.codePointAt(i)
+            i += Character.charCount(cp)
+            when {
+                cp == '&'.code -> sb.append("&amp;")
+                cp == '<'.code -> sb.append("&lt;")
+                cp == '>'.code -> sb.append("&gt;")
+                cp == '"'.code -> sb.append("&quot;")
+                cp == '\''.code -> sb.append("&apos;")
+                cp in 0x20..0x7E -> sb.append(cp.toChar())
+                cp < 0x20 || cp == 0x7F -> Unit
+                cp in 0xD800..0xDFFF || cp == 0xFFFE || cp == 0xFFFF -> Unit
+                cp in 0x80..0x9F -> Unit
+                else -> sb.append("&#x").append(Integer.toHexString(cp).uppercase()).append(';')
+            }
+        }
+        return sb.toString()
     }
 
     private fun writeKind(

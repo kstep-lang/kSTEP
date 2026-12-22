@@ -9,6 +9,15 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Title block for drawing sheets (ADR-0171, wave 7e): `kstep drawing ... --sheet A3 --title "Bracket" --drawing-number B-100
+  --owner ... --creator ... --approver ... --date ... --revision ... --document-type ...` (or the bare `--title-block`),
+  `drawing { titleBlock { title = "..." } }` and the MCP argument `title_block` draw a title block with the data fields of
+  ISO 7200 in the lower right of the frame; scale, sheet number, unit and the first/third angle symbol are filled in
+  automatically. The views are laid out above a reserved 40 mm band; a drawing that no longer fits is
+  `drawing_does_not_fit`. A block without a sheet is ignored with a warning. Text is limited to 120 characters per field,
+  escaped, and in PDF drawn in Helvetica with WinAnsi (other characters become `?` with a warning). Without a block the
+  output is byte-identical to 7d. The grid and sizes are our own layout, not the ISO 7200 grid; the norm text was not
+  checked (see the ADR). Local tests only; CI not run.
 * Sheet formats and standard scales for the drawing views (ADR-0170, wave 7d): `kstep drawing ... --sheet A4|A3|A2|A1|A0
   [--orientation landscape|portrait] [--scale auto|1:2|...]` puts the views on an ISO sheet (20 mm filing margin on the
   left, 10 mm elsewhere, 0.7 mm frame, content centred with a 10 mm clearance of our own choice) at an ISO 5455 scale

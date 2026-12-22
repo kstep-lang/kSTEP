@@ -34,7 +34,37 @@ data class DrawingRunRequest(
     val orientation: String? = null,
     /** `auto` or a standard ratio such as `1:2`, or `null` for the script's block, then 1:1 (auto with a sheet). */
     val scale: String? = null,
+    /** Title block fields (ADR-0171), validated by the tool; drawn only with a sheet. `null` = the script's block. */
+    val titleBlock: DrawingTitleBlock? = null,
 )
+
+/**
+ * The settable title block fields (ADR-0171). `kstep-mcp` has no geometry dependency (ADR-0024), so this repeats the
+ * small model of `TitleBlock`; every present value is 1..120 characters without control characters.
+ */
+data class DrawingTitleBlock(
+    val title: String? = null,
+    val drawingNumber: String? = null,
+    val owner: String? = null,
+    val creator: String? = null,
+    val approver: String? = null,
+    val date: String? = null,
+    val revision: String? = null,
+    val documentType: String? = null,
+) {
+    /** The present fields by id. */
+    fun toMap(): Map<String, String> =
+        listOfNotNull(
+            title?.let { "title" to it },
+            drawingNumber?.let { "drawingNumber" to it },
+            owner?.let { "owner" to it },
+            creator?.let { "creator" to it },
+            approver?.let { "approver" to it },
+            date?.let { "date" to it },
+            revision?.let { "revision" to it },
+            documentType?.let { "documentType" to it },
+        ).toMap()
+}
 
 /** The format of the drawing document. This module has no dependency on the render module (ADR-0024). */
 enum class DrawingDocumentFormat(

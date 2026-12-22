@@ -121,6 +121,14 @@ Usage:
       --scale <auto|1:2|2:1|...>           ISO 5455 scale: 50:1 20:1 10:1 5:1 2:1 1:1 1:2 1:5 1:10 1:20 1:50 1:100
                                             1:200 1:500 1:1000 1:2000 1:5000 1:10000, or auto (default 1:1, auto with a
                                             sheet); a drawing that does not fit the sheet is an error, never clipped
+      --title-block                        Draw a title block (lower right of the frame; needs --sheet, else ignored with
+                                            a warning); scale, sheet number, unit and projection symbol are automatic
+      --title <text>                       Title block fields (each at most once, 1 to 120 characters, implies
+      --drawing-number <text>               --title-block): title, drawing number, legal owner, creator, approver,
+      --owner <text> --creator <text>       date (free text, written as given), revision, document type. Non-ASCII text
+      --approver <text> --date <text>       on Windows depends on the console code page. A title block given here
+      --revision <text>                     replaces the script's titleBlock { } as a whole
+      --document-type <text>
       --output json                        Emit the result as a JSON document instead of text
                                             Exit 1 on any error; --out must be a new or regular .svg or .pdf file.
   kstep desktop [<script.kstep.kts|note.md|folder>]
@@ -172,6 +180,8 @@ sealed interface CliCommand {
         val sheet: dev.kstep.geometry.drawing.DrawingSheet? = null,
         /** Scale request (ADR-0170); `null` = the script's block, then 1:1 (auto with a sheet). */
         val scale: dev.kstep.geometry.drawing.ScaleChoice? = null,
+        /** Title block (ADR-0171); `null` = the script's block, then none. Needs a sheet. */
+        val titleBlock: dev.kstep.geometry.drawing.TitleBlock? = null,
     ) : CliCommand
 
     /** `kstep export --target/--all-targets` (ADR-0065): writes the targets a script declares in `export { }`. */
@@ -222,6 +232,8 @@ sealed interface CliCommand {
         val sheet: dev.kstep.geometry.drawing.DrawingSheet? = null,
         /** `--scale` (ADR-0170); `null` = the script's block, then 1:1 (auto with a sheet). */
         val scale: dev.kstep.geometry.drawing.ScaleChoice? = null,
+        /** `--title` etc. (ADR-0171); `null` = the script's block, then none. Needs a sheet. */
+        val titleBlock: dev.kstep.geometry.drawing.TitleBlock? = null,
     ) : CliCommand
 
     data class Import(
@@ -503,7 +515,9 @@ private fun resolveDesktopCommand(rest: List<String>): CliCommand =
     }
 
 // `drawing <script> --out <file.svg|file.pdf> [--projection first|third|1|3] [--views a,b,c] [--isometric]
-// [--sheet A4..A0 [--orientation landscape|portrait]] [--scale auto|1:2|...] [--output json]`;
+// [--sheet A4..A0 [--orientation landscape|portrait]] [--scale auto|1:2|...] [--title-block] [--title T]
+// [--drawing-number N] [--owner O] [--creator C] [--approver A] [--date D] [--revision R] [--document-type T]
+// [--output json]`;
 // each value flag at most once; any malformed combination -> ShowUsage(1).
 private fun resolveDrawingCommand(rest: List<String>): CliCommand {
     var scriptPath: String? = null
@@ -515,9 +529,18 @@ private fun resolveDrawingCommand(rest: List<String>): CliCommand {
     var sheetSize: dev.kstep.geometry.drawing.SheetSize? = null
     var orientation: dev.kstep.geometry.drawing.SheetOrientation? = null
     var scale: dev.kstep.geometry.drawing.ScaleChoice? = null
+    val titleBlock = TitleBlockAccumulator()
     var i = 0
     while (i < rest.size) {
         when (rest[i]) {
+            in TitleBlockAccumulator.FLAG_TO_FIELD.keys -> {
+                if (!titleBlock.accept(rest[i], rest.getOrNull(i + 1))) return CliCommand.ShowUsage(1)
+                i += 2
+            }
+            TitleBlockAccumulator.BARE_FLAG -> {
+                titleBlock.accept(TitleBlockAccumulator.BARE_FLAG, null)
+                i += 1
+            }
             "--sheet" -> {
                 if (sheetSize != null) return CliCommand.ShowUsage(1)
                 sheetSize =
@@ -606,7 +629,25 @@ private fun resolveDrawingCommand(rest: List<String>): CliCommand {
                 orientation ?: dev.kstep.geometry.drawing.SheetOrientation.LANDSCAPE,
             )
         }
-    return CliCommand.Drawing(script, out, projection, views, isometric, jsonOutput, stepInput, format, sheet, scale)
+    val block =
+        try {
+            titleBlock.build()
+        } catch (_: IllegalArgumentException) {
+            return CliCommand.ShowUsage(1)
+        }
+    return CliCommand.Drawing(
+        script,
+        out,
+        projection,
+        views,
+        isometric,
+        jsonOutput,
+        stepInput,
+        format,
+        sheet,
+        scale,
+        block,
+    )
 }
 
 private const val DEFAULT_RENDER_WIDTH = 1024

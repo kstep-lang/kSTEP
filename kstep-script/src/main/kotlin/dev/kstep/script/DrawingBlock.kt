@@ -8,6 +8,7 @@ import dev.kstep.geometry.drawing.ProjectionMethod
 import dev.kstep.geometry.drawing.ScaleChoice
 import dev.kstep.geometry.drawing.SheetOrientation
 import dev.kstep.geometry.drawing.SheetSize
+import dev.kstep.geometry.drawing.TitleBlock
 
 /**
  * What a script's `drawing { }` block declares (ADR-0166): the projection method, the views, and optionally the part.
@@ -23,6 +24,8 @@ data class DrawingSpec(
     val sheet: DrawingSheet? = null,
     /** Scale request (ADR-0170), or `null` for the default (1:1, or auto when a sheet is set). */
     val scale: ScaleChoice? = null,
+    /** Title block (ADR-0171), or `null` for none. Drawn only when a sheet is set. */
+    val titleBlock: TitleBlock? = null,
 ) {
     companion object {
         /** Views used when the script says nothing: front, top and side. */
@@ -77,6 +80,17 @@ class DrawingBlockBuilder internal constructor() {
         declaredScale = ScaleChoice.Auto
     }
 
+    private var declaredTitleBlock: TitleBlock? = null
+
+    /**
+     * Adds an ISO-7200-style title block to the sheet (ADR-0171), e.g. `titleBlock { title = "Bracket"; drawingNumber = "B-100" }`.
+     * An empty block draws only the automatic fields (scale, sheet, unit, projection symbol). Needs [sheet]; once only.
+     */
+    fun titleBlock(block: TitleBlockBuilder.() -> Unit = {}) {
+        require(declaredTitleBlock == null) { "titleBlock { } may be declared only once in a drawing { } block" }
+        declaredTitleBlock = TitleBlockBuilder().apply(block).build()
+    }
+
     /** Adds the isometric view to whatever views are declared (or to the default front/top/side). */
     fun isometric() {
         wantsIsometric = true
@@ -88,6 +102,23 @@ class DrawingBlockBuilder internal constructor() {
         require(all.size <= DrawingLimits.MAX_DRAWING_VIEWS) {
             "a drawing has at most ${DrawingLimits.MAX_DRAWING_VIEWS} views, got ${all.size}"
         }
-        return DrawingSpec(projection, all, part, declaredSheet, declaredScale)
+        return DrawingSpec(projection, all, part, declaredSheet, declaredScale, declaredTitleBlock)
     }
+}
+
+/** Receiver of the `titleBlock { }` block: every field is optional free text of 1..120 characters (ADR-0171). */
+class TitleBlockBuilder internal constructor() {
+    var title: String? = null
+    var drawingNumber: String? = null
+    var owner: String? = null
+    var creator: String? = null
+    var approver: String? = null
+
+    /** Free text, written exactly as given (no automatic "today"). */
+    var date: String? = null
+    var revision: String? = null
+    var documentType: String? = null
+
+    internal fun build(): TitleBlock =
+        TitleBlock(title, drawingNumber, owner, creator, approver, date, revision, documentType)
 }

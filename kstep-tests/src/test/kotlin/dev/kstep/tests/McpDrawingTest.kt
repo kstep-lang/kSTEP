@@ -643,4 +643,57 @@ class McpDrawingTest :
             call(FakeDrawingRunner(err("drawing_does_not_fit", "needs 5 x 5 mm")), mapOf("path" to "a.step"))
                 .errorKind() shouldBe "drawing_does_not_fit"
         }
+
+        "the schema carries title_block as a closed object of bounded strings (ADR-0171)" {
+            val tool = drawingClientFor(drawingServerWith(FakeDrawingRunner(), root)).listTools().tools.single()
+            val tb = tool.inputSchema.properties!!["title_block"]!!.jsonObject
+            tb["additionalProperties"]!!.jsonPrimitive.content shouldBe "false"
+            val props = tb["properties"]!!.jsonObject
+            props.keys.toList() shouldBe dev.kstep.geometry.drawing.TitleBlock.FIELD_IDS
+            props.values.all { it.jsonObject["maxLength"]!!.jsonPrimitive.content == "120" } shouldBe true
+            dev.kstep.mcp.tools.TITLE_BLOCK_FIELD_IDS shouldBe dev.kstep.geometry.drawing.TitleBlock.FIELD_IDS
+            dev.kstep.mcp.tools.MAX_TITLE_BLOCK_CHARS shouldBe dev.kstep.geometry.drawing.TitleBlock.MAX_FIELD_CHARS
+        }
+
+        "title_block reaches the runner; an empty object is a block with automatic fields" {
+            val (result, runner) =
+                callOk(
+                    mapOf(
+                        "path" to "a.step",
+                        "sheet" to "A3",
+                        "title_block" to mapOf("title" to "Bracket", "date" to "2026-12-22"),
+                    ),
+                )
+            result.isError shouldNotBe true
+            runner.requests.single().titleBlock shouldBe
+                dev.kstep.mcp.DrawingTitleBlock(title = "Bracket", date = "2026-12-22")
+            callOk(mapOf("path" to "a.step", "title_block" to emptyMap<String, String>()))
+                .second.requests
+                .single()
+                .titleBlock shouldBe dev.kstep.mcp.DrawingTitleBlock()
+            callOk(mapOf("path" to "a.step"))
+                .second.requests
+                .single()
+                .titleBlock shouldBe null
+        }
+
+        "invalid title_block values are rejected before the runner" {
+            val bad =
+                listOf(
+                    mapOf("title_block" to "x"),
+                    mapOf("title_block" to listOf("title")),
+                    mapOf("title_block" to mapOf("bogus" to "x")),
+                    mapOf("title_block" to mapOf("title" to 5)),
+                    mapOf("title_block" to mapOf("title" to "")),
+                    mapOf("title_block" to mapOf("title" to "x".repeat(121))),
+                    mapOf("title_block" to mapOf("title" to "a\u0000b")),
+                    mapOf("title_block" to mapOf("owner" to "a\nb")),
+                )
+            for (extra in bad) {
+                val runner = FakeDrawingRunner(ok())
+                val r = call(runner, mapOf("path" to "a.step") + extra)
+                r.isError shouldBe true
+                runner.requests.size shouldBe 0
+            }
+        }
     })

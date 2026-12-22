@@ -14,6 +14,7 @@ import dev.kstep.geometry.drawing.ProjectionMethod
 import dev.kstep.geometry.drawing.ScaleChoice
 import dev.kstep.geometry.drawing.SheetOrientation
 import dev.kstep.geometry.drawing.SheetSize
+import dev.kstep.geometry.drawing.TitleBlock
 import dev.kstep.script.DrawingSpec
 import dev.kstep.script.stepFile
 import io.kotest.assertions.throwables.shouldThrow
@@ -152,5 +153,33 @@ class KStepDrawingBlockTest :
             }
             shouldThrow<IllegalArgumentException> { declared { scale("1:3") } }
             shouldThrow<IllegalArgumentException> { declared { scale("auto") } }
+        }
+
+        "titleBlock { } lands in the spec, an empty block enables the automatic fields (ADR-0171)" {
+            val spec =
+                declared {
+                    sheet(SheetSize.A3)
+                    titleBlock {
+                        title = "Bracket"
+                        drawingNumber = "B-100"
+                        date = "2026-12-22"
+                    }
+                }.drawing!!
+            spec.titleBlock shouldBe TitleBlock(title = "Bracket", drawingNumber = "B-100", date = "2026-12-22")
+            declared { titleBlock() }.drawing!!.titleBlock shouldBe TitleBlock()
+            declared { titleBlock { } }.drawing!!.titleBlock shouldBe TitleBlock()
+            declared().drawing!!.titleBlock shouldBe null
+        }
+
+        "a second titleBlock, an empty or over-long field and control characters are rejected" {
+            shouldThrow<IllegalArgumentException> {
+                declared {
+                    titleBlock { title = "a" }
+                    titleBlock { title = "b" }
+                }
+            }
+            shouldThrow<IllegalArgumentException> { declared { titleBlock { title = "" } } }
+            shouldThrow<IllegalArgumentException> { declared { titleBlock { owner = "x".repeat(121) } } }
+            shouldThrow<IllegalArgumentException> { declared { titleBlock { creator = "a\u0000b" } } }
         }
     })

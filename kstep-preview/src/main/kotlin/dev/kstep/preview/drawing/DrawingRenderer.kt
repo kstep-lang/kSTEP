@@ -13,6 +13,7 @@ import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectedView
 import dev.kstep.geometry.drawing.ProjectionMethod
 import dev.kstep.geometry.drawing.ScaleChoice
+import dev.kstep.geometry.drawing.TitleBlock
 import dev.kstep.preview.PreviewSource
 import dev.kstep.render.drawing.DrawingDoesNotFitException
 import dev.kstep.render.drawing.DrawingFormat
@@ -46,6 +47,8 @@ data class DrawingRequest(
     val sheet: DrawingSheet? = null,
     /** Scale request (ADR-0170); `null` falls back to the block, then to 1:1 (auto when a sheet is set). */
     val scale: ScaleChoice? = null,
+    /** Title block (ADR-0171); `null` falls back to the script's block, then none. Needs a sheet, else ignored with a warning. */
+    val titleBlock: TitleBlock? = null,
 )
 
 /** Line counts of one drawn view. */
@@ -181,6 +184,7 @@ object DrawingRenderer {
         format: DrawingFormat = DrawingFormat.SVG,
         sheet: DrawingSheet? = null,
         scale: ScaleChoice? = null,
+        titleBlock: TitleBlock? = null,
     ): DrawingOutcome {
         checkViews(views)?.let { return it }
         val (method, resolved) = resolveViews(projection, views, addIsometric, null)
@@ -210,7 +214,7 @@ object DrawingRenderer {
         if (instances.isEmpty()) {
             return DrawingOutcome.Failed(DrawingErrorKind.NO_SHAPE, "the STEP file has no placed geometry")
         }
-        return renderInstances(instances, method, resolved, warnings, format, sheet, scale)
+        return renderInstances(instances, method, resolved, warnings, format, sheet, scale, titleBlock)
     }
 
     private fun renderModel(
@@ -296,6 +300,7 @@ object DrawingRenderer {
                 request.format,
                 request.sheet ?: spec?.sheet,
                 request.scale ?: spec?.scale,
+                request.titleBlock ?: spec?.titleBlock,
             )
         } finally {
             model.shapes.forEach { runCatching { it.shape.close() } }
@@ -314,6 +319,7 @@ object DrawingRenderer {
         format: DrawingFormat = DrawingFormat.SVG,
         sheet: DrawingSheet? = null,
         scale: ScaleChoice? = null,
+        titleBlock: TitleBlock? = null,
     ): DrawingOutcome {
         if (instances.size > DrawingLimits.MAX_DRAWING_INSTANCES) {
             return DrawingOutcome.Failed(
@@ -406,7 +412,7 @@ object DrawingRenderer {
             var laidOut: dev.kstep.render.drawing.LaidOutDrawing? = null
             val document =
                 try {
-                    val layout = DrawingLayout.arrange(byView, method, sheet, scale)
+                    val layout = DrawingLayout.arrange(byView, method, sheet, scale, titleBlock)
                     laidOut = layout
                     when (format) {
                         DrawingFormat.SVG -> DrawingSvgWriter.write(layout).toByteArray(Charsets.UTF_8)
@@ -426,7 +432,16 @@ object DrawingRenderer {
                 format,
                 method,
                 stats,
-                warnings,
+                warnings + laidOut?.warnings.orEmpty() +
+                    (
+                        if (format ==
+                            DrawingFormat.PDF
+                        ) {
+                            laidOut?.titleBlock?.nonWinAnsiWarnings().orEmpty()
+                        } else {
+                            emptyList()
+                        }
+                    ),
                 instances.size,
                 laidOut?.scale?.toString() ?: "1:1",
                 laidOut?.sheet?.label,

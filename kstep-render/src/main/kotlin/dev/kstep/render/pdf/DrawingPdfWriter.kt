@@ -3,13 +3,15 @@ package dev.kstep.render.pdf
 import dev.kstep.geometry.drawing.LineKind
 import dev.kstep.render.RenderLimits
 import dev.kstep.render.drawing.LaidOutDrawing
+import dev.kstep.render.drawing.TitleBlockLayout
 import dev.kstep.render.svg.DrawingSvgWriter
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 
 /**
  * Writes a [LaidOutDrawing] as a minimal vector PDF 1.4 (ADR-0169): one page whose MediaBox is the drawing size
- * (mm to pt), four objects, an uncompressed content stream, no text, no fonts, no `/Info`, no `/ID`, no dates, so the
+ * (mm to pt), four objects (five with a title block, which adds the
+ * standard Helvetica font, ADR-0171), an uncompressed content stream, no `/Info`, no `/ID`, no dates, so the
  * output is deterministic. The content stream uses millimetre user space exactly like the SVG.
  */
 object DrawingPdfWriter {
@@ -53,23 +55,32 @@ object DrawingPdfWriter {
                 0x0A,
             ),
         )
-        val offsets = IntArray(4)
+        val tb = drawing.titleBlock
+        val objects = if (tb != null) 5 else 4
+        val offsets = IntArray(objects)
         offsets[0] = out.size
         out.append("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
         offsets[1] = out.size
         out.append("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
         offsets[2] = out.size
+        val resources = if (tb != null) "<< /Font << /F1 5 0 R >> >>" else "<< >>"
         out.append(
-            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $wPt $hPt] /Resources << >> /Contents 4 0 R >>\nendobj\n",
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $wPt $hPt] /Resources $resources /Contents 4 0 R >>\nendobj\n",
         )
         offsets[3] = out.size
         out.append("4 0 obj\n<< /Length ${content.length} >>\nstream\n")
         out.append(content)
         out.append("\nendstream\nendobj\n")
+        if (tb != null) {
+            offsets[4] = out.size
+            out.append(
+                "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n",
+            )
+        }
         val xref = out.size
-        out.append("xref\n0 5\n0000000000 65535 f \n")
+        out.append("xref\n0 ${objects + 1}\n0000000000 65535 f \n")
         for (o in offsets) out.append(String.format(Locale.ROOT, "%010d 00000 n \n", o))
-        out.append("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n")
+        out.append("trailer\n<< /Size ${objects + 1} /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n")
         return out.toByteArray()
     }
 
@@ -90,6 +101,7 @@ object DrawingPdfWriter {
             val n = DrawingSvgWriter::num
             add("$FRAME_WIDTH w [] 0 d ${n(f.x)} ${n(f.y)} ${n(f.w)} ${n(f.h)} re S\n")
         }
+        drawing.titleBlock?.let { titleBlock(it, ::add) }
         for (view in drawing.views) {
             for (kind in listOf(LineKind.HIDDEN, LineKind.VISIBLE)) {
                 val lines = view.projected.polylines.filter { it.kind == kind && it.xy.size >= 4 }
@@ -108,6 +120,62 @@ object DrawingPdfWriter {
             }
         }
         add("Q")
+        return sb.toString()
+    }
+
+    private fun titleBlock(
+        tb: TitleBlockLayout,
+        add: (String) -> Unit,
+    ) {
+        val n = DrawingSvgWriter::num
+        val r = tb.rect
+        add("$FRAME_WIDTH w [] 0 d ${n(r.x)} ${n(r.y)} ${n(r.w)} ${n(r.h)} re S\n")
+        add("0.35 w\n")
+        for (l in tb.lines) add("${n(l[0])} ${n(l[1])} m ${n(l[2])} ${n(l[3])} l S\n")
+        tb.symbol.forEachIndexed { k, pts ->
+            var i = 0
+            while (i + 1 < pts.size) {
+                add("${n(pts[i])} ${n(pts[i + 1])} ${if (i == 0) "m" else "l"}\n")
+                i += 2
+            }
+            add(if (tb.symbolClosed[k]) "h S\n" else "S\n")
+        }
+        for (t in tb.texts) {
+            // The page content is y-flipped, so the text matrix carries a negative d to stand upright.
+            val fs = n(t.fontSizeMm)
+            add("BT /F1 1 Tf $fs 0 0 -$fs ${n(t.x)} ${n(t.y)} Tm (${pdfString(t.text)}) Tj ET\n")
+        }
+    }
+
+    /**
+     * A PDF string body in WinAnsi, pure ASCII: code points without a windows-1252 byte become `?`, the delimiters
+     * `(`, `)` and `\` are backslash-escaped and every byte outside 0x20..0x7E is an octal escape.
+     */
+    internal fun pdfString(text: String): String {
+        val sb = StringBuilder()
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            i += Character.charCount(cp)
+            val b: Int =
+                if (!TitleBlockLayout.isWinAnsi(cp)) {
+                    '?'.code
+                } else {
+                    String(
+                        Character.toChars(cp),
+                    ).toByteArray(
+                        java.nio.charset.Charset
+                            .forName("windows-1252"),
+                    )[0]
+                        .toInt() and
+                        0xFF
+                }
+            when {
+                b == '('.code || b == ')'.code || b == '\\'.code -> sb.append('\\').append(b.toChar())
+                b < 0x20 || b >= 0x7F -> sb.append('\\').append(String.format(Locale.ROOT, "%03o", b))
+                else -> sb.append(b.toChar())
+            }
+        }
         return sb.toString()
     }
 

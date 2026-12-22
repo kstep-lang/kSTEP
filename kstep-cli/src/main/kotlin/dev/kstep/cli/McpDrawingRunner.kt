@@ -305,6 +305,15 @@ private fun drawingOptionArgs(request: DrawingRunRequest): List<String> =
             add("--scale")
             add(it)
         }
+        request.titleBlock?.let {
+            add(TitleBlockCodec.FLAG)
+            add(
+                TitleBlockCodec.encode(
+                    dev.kstep.geometry.drawing.TitleBlock
+                        .fromMap(it.toMap()),
+                ),
+            )
+        }
     }
 
 internal fun DrawingDocumentFormat.toRender(): DrawingFormat =

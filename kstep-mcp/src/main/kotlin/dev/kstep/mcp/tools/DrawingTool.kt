@@ -4,6 +4,7 @@ import dev.kstep.mcp.DrawingDocumentFormat
 import dev.kstep.mcp.DrawingRunRequest
 import dev.kstep.mcp.DrawingRunResponse
 import dev.kstep.mcp.DrawingRunner
+import dev.kstep.mcp.DrawingTitleBlock
 import dev.kstep.mcp.ToolInputException
 import dev.kstep.mcp.drawingFailedError
 import dev.kstep.mcp.limitExceededError
@@ -59,6 +60,9 @@ val DRAWING_PROJECTION_IDS = listOf("first_angle", "third_angle")
 /** Sheet sizes, orientations and ISO 5455 scales (ADR-0170), repeated for the same reason as the ids above. */
 val DRAWING_SHEET_IDS = listOf("A4", "A3", "A2", "A1", "A0")
 val DRAWING_ORIENTATION_IDS = listOf("landscape", "portrait")
+val TITLE_BLOCK_FIELD_IDS =
+    listOf("title", "drawingNumber", "owner", "creator", "approver", "date", "revision", "documentType")
+const val MAX_TITLE_BLOCK_CHARS = 120
 val DRAWING_SCALE_IDS =
     listOf(
         "auto",
@@ -150,6 +154,28 @@ private val INPUT_SCHEMA =
                             "that does not fit the sheet fails with drawing_does_not_fit and is never clipped.",
                     )
                 }
+                putJsonObject("title_block") {
+                    put("type", "object")
+                    put("additionalProperties", false)
+                    putJsonObject("properties") {
+                        for (id in TITLE_BLOCK_FIELD_IDS) {
+                            putJsonObject(id) {
+                                put("type", "string")
+                                put("minLength", 1)
+                                put("maxLength", MAX_TITLE_BLOCK_CHARS)
+                            }
+                        }
+                    }
+                    put(
+                        "description",
+                        "Draws a title block in the lower right of the sheet frame. Needs sheet (else it is ignored " +
+                            "with a warning). Fields, all optional text of 1 to $MAX_TITLE_BLOCK_CHARS characters: " +
+                            "title, drawingNumber, owner, creator, approver, date (free text), revision, " +
+                            "documentType. " +
+                            "Scale, sheet number, unit and projection symbol are filled in automatically; an empty " +
+                            "object draws only those. Replaces a title block of the script as a whole.",
+                    )
+                }
                 putJsonObject("out") {
                     put("type", "string")
                     put(
@@ -184,6 +210,7 @@ fun registerDrawingTool(
                 "(default) or third_angle. Without out the SVG comes back in the answer if it is at most 48 KiB; " +
                 "with out a new .svg or vector .pdf file (the extension decides) is written and never replaces a " +
                 "file. A script's drawing { } block gives the default views and projection. " +
+                "title_block adds a title block (needs sheet; otherwise ignored with a warning). " +
                 "For sketch contours use run_script with out=*.svg. " +
                 "Executes scripts as local code with your user rights; use only scripts you trust.",
         inputSchema = INPUT_SCHEMA,
@@ -191,7 +218,18 @@ fun registerDrawingTool(
         mcpToolCall(TOOL_NAME) {
             val args = request.arguments ?: JsonObject(emptyMap())
             val unknown =
-                args.keys - setOf("path", "views", "projection", "isometric", "sheet", "orientation", "scale", "out")
+                args.keys -
+                    setOf(
+                        "path",
+                        "views",
+                        "projection",
+                        "isometric",
+                        "sheet",
+                        "orientation",
+                        "scale",
+                        "title_block",
+                        "out",
+                    )
             if (unknown.isNotEmpty()) throw ToolInputException("unknown argument: ${unknown.first().take(40)}")
             val pathArg = strictString(args["path"], "path") ?: throw ToolInputException("path is required")
             val (source, stepInput) = resolveDrawingSource(root, pathArg)
@@ -211,6 +249,7 @@ fun registerDrawingTool(
             val orientation = parseEnum(args["orientation"], "orientation", DRAWING_ORIENTATION_IDS)
             val scale = parseEnum(args["scale"], "scale", DRAWING_SCALE_IDS)
             if (orientation != null && sheet == null) throw ToolInputException("orientation needs sheet")
+            val titleBlock = parseTitleBlock(args["title_block"])
             val out = strictString(args["out"], "out")?.let { resolveNewFile(root, it, "out", listOf(".svg", ".pdf")) }
             val format =
                 if (out != null &&
@@ -236,6 +275,7 @@ fun registerDrawingTool(
                         sheet,
                         orientation,
                         scale,
+                        titleBlock,
                     ),
                 )
             toResult(response, stepInput, format, out, root)
@@ -285,6 +325,46 @@ private fun parseEnum(
     val id = strictString(value, name) ?: return null
     if (id !in allowed) throw ToolInputException("$name must be one of ${allowed.joinToString(", ")}")
     return id
+}
+
+/** Strict: an object with only the known keys, string values of 1..120 characters without control characters. */
+private fun parseTitleBlock(value: JsonElement?): DrawingTitleBlock? {
+    if (value == null) return null
+    val obj = value as? JsonObject ?: throw ToolInputException("title_block must be an object")
+    val unknown = obj.keys - TITLE_BLOCK_FIELD_IDS.toSet()
+    if (unknown.isNotEmpty()) throw ToolInputException("unknown title_block field: ${cleanShort(unknown.first())}")
+    val values = HashMap<String, String>()
+    for ((key, element) in obj) {
+        val primitive = element as? JsonPrimitive
+        if (primitive == null || !primitive.isString) throw ToolInputException("title_block.$key must be a string")
+        val text = primitive.content
+        val count = text.codePointCount(0, text.length)
+        if (count < 1 || count > MAX_TITLE_BLOCK_CHARS) {
+            throw ToolInputException("title_block.$key must be 1 to $MAX_TITLE_BLOCK_CHARS characters")
+        }
+        if (!cleanTitleText(text)) throw ToolInputException("title_block.$key must not contain control characters")
+        values[key] = text
+    }
+    return DrawingTitleBlock(
+        values["title"],
+        values["drawingNumber"],
+        values["owner"],
+        values["creator"],
+        values["approver"],
+        values["date"],
+        values["revision"],
+        values["documentType"],
+    )
+}
+
+private fun cleanTitleText(text: String): Boolean {
+    var i = 0
+    while (i < text.length) {
+        val cp = text.codePointAt(i)
+        if (Character.isISOControl(cp) || cp == 0x2028 || cp == 0x2029 || cp in 0xD800..0xDFFF) return false
+        i += Character.charCount(cp)
+    }
+    return true
 }
 
 private fun parseProjection(value: JsonElement?): String? {
