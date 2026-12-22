@@ -419,7 +419,7 @@ class McpDrawingTest :
                     ok().let {
                         DrawingRunResponse(
                             parseJson(it.json.toString().replace("\"isoMethod\":1", "\"isoMethod\":2")),
-                            it.svg,
+                            it.document,
                         )
                     },
                     ok(views = badViews),
@@ -489,5 +489,84 @@ class McpDrawingTest :
             val message = result.structuredContent!!["message"]!!.jsonPrimitive.content
             (message.length <= 500) shouldBe true
             message.none { it.isISOControl() } shouldBe true
+        }
+
+        val pdfDoc = "%PDF-1.4\n%\u00E2\u00E3\u00CF\u00D3\n1 0 obj\nendobj\n%%EOF\n".toByteArray(Charsets.ISO_8859_1)
+
+        "out with .pdf or .PDF writes a PDF file and the answer never carries its content" {
+            Files.createDirectories(root.resolve("pdfdir"))
+            for (name in listOf("pdfdir/o1.pdf", "pdfdir/o2.PDF")) {
+                val runner = FakeDrawingRunner(ok(pdfDoc))
+                val result = call(runner, mapOf("path" to "a.step", "out" to name))
+                result.isError shouldBe null
+                runner.requests.single().format shouldBe dev.kstep.mcp.DrawingDocumentFormat.PDF
+                Files.readAllBytes(root.resolve(name)).toList() shouldBe pdfDoc.toList()
+                val st = result.structuredContent!!
+                st["out"]!!.jsonPrimitive.content shouldBe name
+                st["bytes"]!!.jsonPrimitive.content shouldBe pdfDoc.size.toString()
+                st["format"]!!.jsonPrimitive.content shouldBe "pdf"
+                (st["svg"] == null) shouldBe true
+                result.text() shouldNotContain "%PDF"
+                st.toString() shouldNotContain "%PDF"
+            }
+        }
+
+        "the extension decides: svg without out and .svg are SVG requests, no format parameter exists" {
+            val (_, r1) = callOk(mapOf("path" to "a.step"))
+            r1.requests.single().format shouldBe dev.kstep.mcp.DrawingDocumentFormat.SVG
+            val runner = FakeDrawingRunner(ok())
+            call(runner, mapOf("path" to "a.step", "out" to "ext-${System.nanoTime()}.svg"))
+            runner.requests.single().format shouldBe dev.kstep.mcp.DrawingDocumentFormat.SVG
+            val tool = drawingClientFor(drawingServerWith(FakeDrawingRunner(), root)).listTools().tools.single()
+            tool.inputSchema.properties!!.containsKey("format") shouldBe false
+            tool.inputSchema.properties!!["out"]!!
+                .jsonObject["description"]!!
+                .jsonPrimitive.content shouldContain
+                ".pdf"
+        }
+
+        "bad PDF out paths are rejected before any worker starts" {
+            Files.writeString(root.resolve("exists.pdf"), "x")
+            val bad =
+                listOf(
+                    "exists.pdf",
+                    "../o.pdf",
+                    "o.pdf.exe",
+                    "o.txt",
+                    "nodir/o.pdf",
+                    outside.resolve("o.pdf").toString(),
+                )
+            for (o in bad) {
+                val runner = FakeDrawingRunner(ok(pdfDoc))
+                call(runner, mapOf("path" to "a.step", "out" to o)).isError shouldBe true
+                runner.requests.size shouldBe 0
+            }
+            if (symlinks) {
+                call(
+                    FakeDrawingRunner(ok(pdfDoc)),
+                    mapOf("path" to "a.step", "out" to "linkdir/o.pdf"),
+                ).isError shouldBe
+                    true
+            }
+        }
+
+        "a runner answer in the wrong format is invalid_result and writes nothing" {
+            val pdfRun = FakeDrawingRunner(ok(svgOf(200)))
+            val r1 = call(pdfRun, mapOf("path" to "a.step", "out" to "wrong1.pdf"))
+            r1.errorKind() shouldBe "invalid_result"
+            Files.exists(root.resolve("wrong1.pdf")) shouldBe false
+            val svgRun = FakeDrawingRunner(ok(pdfDoc))
+            call(svgRun, mapOf("path" to "a.step")).errorKind() shouldBe "invalid_result"
+            call(svgRun, mapOf("path" to "a.step", "out" to "wrong2.svg")).errorKind() shouldBe "invalid_result"
+            // truncated PDF, NUL byte
+            val truncated = pdfDoc.copyOf(pdfDoc.size - 3)
+            call(
+                FakeDrawingRunner(ok(truncated)),
+                mapOf("path" to "a.step", "out" to "wrong3.pdf"),
+            ).errorKind() shouldBe
+                "invalid_result"
+            val nul = pdfDoc.copyOf().also { it[10] = 0 }
+            call(FakeDrawingRunner(ok(nul)), mapOf("path" to "a.step", "out" to "wrong4.pdf")).errorKind() shouldBe
+                "invalid_result"
         }
     })

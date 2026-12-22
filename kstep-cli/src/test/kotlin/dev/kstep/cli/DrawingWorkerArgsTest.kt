@@ -2,6 +2,7 @@ package dev.kstep.cli
 
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectionMethod
+import dev.kstep.render.drawing.DrawingFormat
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
@@ -70,5 +71,12 @@ class DrawingWorkerArgsTest :
                 )
             drawingWorkerArgs(CliCommand.Drawing("y.stp", "y.svg", null, null, false, false, true)) shouldBe
                 listOf("y.stp")
+        }
+
+        "the --pdf flag selects the PDF format, at most once" {
+            parseDrawingWorkerArgs(listOf("a.step", "--pdf"))?.format shouldBe DrawingFormat.PDF
+            parseDrawingWorkerArgs(listOf("a.step", "--isometric", "--pdf"))?.format shouldBe DrawingFormat.PDF
+            parseDrawingWorkerArgs(listOf("a.step"))?.format shouldBe DrawingFormat.SVG
+            parseDrawingWorkerArgs(listOf("a.step", "--pdf", "--pdf")).shouldBeNull()
         }
     })

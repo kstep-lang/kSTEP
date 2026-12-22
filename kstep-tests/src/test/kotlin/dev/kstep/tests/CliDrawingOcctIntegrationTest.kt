@@ -163,4 +163,54 @@ class CliDrawingOcctIntegrationTest :
             r.exitCode shouldBe 1
             json(r.stdout)["kind"]?.jsonPrimitive?.content shouldBe "geometry_unavailable"
         }
+
+        // The xref offsets of a drawing PDF must point at "N 0 obj" (the file is read as ISO-8859-1 text).
+        fun assertWellFormedPdf(file: File) {
+            val s = String(file.readBytes(), Charsets.ISO_8859_1)
+            s.startsWith("%PDF-1.4\n") shouldBe true
+            s.endsWith("%%EOF\n") shouldBe true
+            val xref = s.substringAfter("startxref\n").substringBefore("\n").toInt()
+            val entries =
+                s
+                    .substring(xref)
+                    .lines()
+                    .drop(2)
+                    .take(5)
+            for (n in 1..4) s.substring(entries[n].substring(0, 10).toInt()).startsWith("$n 0 obj") shouldBe true
+            s.contains("/Font") shouldBe false
+        }
+
+        "the --out extension .pdf writes a vector pdf of a script, with a dashed hidden-line pattern".config(
+            enabled = available,
+            timeout = timeout,
+        ) {
+            val script = fixture("drawing-blind-hole.kstep.kts")
+            val out = File(workDir, "hole.pdf").apply { delete() }
+            val r = runner.run("drawing", "--output", "json", script.name, "--out", out.name)
+            r.exitCode shouldBe 0
+            val j = json(r.stdout)
+            j["status"]?.jsonPrimitive?.content shouldBe "ok"
+            j["bytes"]?.jsonPrimitive?.int shouldBe out.length().toInt()
+            assertWellFormedPdf(out)
+            String(out.readBytes(), Charsets.ISO_8859_1) shouldContain "[3 0.75] 0 d"
+        }
+
+        "a STEP file is drawn as a pdf through the supervised worker".config(enabled = available, timeout = timeout) {
+            val step = fixture("export-golden-box.step")
+            val out = File(workDir, "box.pdf").apply { delete() }
+            val r = runner.run("drawing", "--output", "json", step.name, "--out", out.name, "--views", "front")
+            r.exitCode shouldBe 0
+            json(r.stdout)["bytes"]?.jsonPrimitive?.int shouldBe out.length().toInt()
+            assertWellFormedPdf(out)
+        }
+
+        "the same drawing as svg and pdf has the same view statistics".config(enabled = available, timeout = timeout) {
+            val script = fixture("drawing-blind-hole.kstep.kts")
+            val svg = File(workDir, "same.svg").apply { delete() }
+            val pdf = File(workDir, "same.PDF").apply { delete() }
+            val a = json(runner.run("drawing", "--output", "json", script.name, "--out", svg.name).stdout)
+            val b = json(runner.run("drawing", "--output", "json", script.name, "--out", pdf.name).stdout)
+            a["views"] shouldBe b["views"]
+            assertWellFormedPdf(pdf)
+        }
     })

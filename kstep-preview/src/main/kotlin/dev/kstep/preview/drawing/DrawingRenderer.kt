@@ -12,7 +12,9 @@ import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectedView
 import dev.kstep.geometry.drawing.ProjectionMethod
 import dev.kstep.preview.PreviewSource
+import dev.kstep.render.drawing.DrawingFormat
 import dev.kstep.render.drawing.DrawingLayout
+import dev.kstep.render.pdf.DrawingPdfWriter
 import dev.kstep.render.svg.DrawingSvgWriter
 import dev.kstep.script.KStepModel
 import dev.kstep.script.KStepScriptHost
@@ -35,6 +37,8 @@ data class DrawingRequest(
     val views: List<DrawingView>? = null,
     /** Adds the isometric view to the resolved views (the CLI's `--isometric`). */
     val addIsometric: Boolean = false,
+    /** Output format (ADR-0169); the CLI derives it from the `--out` extension. */
+    val format: DrawingFormat = DrawingFormat.SVG,
 )
 
 /** Line counts of one drawn view. */
@@ -58,7 +62,9 @@ enum class DrawingErrorKind(
 
 sealed interface DrawingOutcome {
     class Rendered(
-        val svg: ByteArray,
+        /** The encoded drawing: UTF-8 SVG or a PDF, according to [format]. */
+        val document: ByteArray,
+        val format: DrawingFormat,
         val projection: ProjectionMethod,
         val stats: List<DrawingViewStats>,
         val warnings: List<String>,
@@ -160,6 +166,7 @@ object DrawingRenderer {
         projection: ProjectionMethod?,
         views: List<DrawingView>?,
         addIsometric: Boolean,
+        format: DrawingFormat = DrawingFormat.SVG,
     ): DrawingOutcome {
         checkViews(views)?.let { return it }
         val (method, resolved) = resolveViews(projection, views, addIsometric, null)
@@ -189,7 +196,7 @@ object DrawingRenderer {
         if (instances.isEmpty()) {
             return DrawingOutcome.Failed(DrawingErrorKind.NO_SHAPE, "the STEP file has no placed geometry")
         }
-        return renderInstances(instances, method, resolved, warnings)
+        return renderInstances(instances, method, resolved, warnings, format)
     }
 
     private fun renderModel(
@@ -267,7 +274,7 @@ object DrawingRenderer {
                         }
                 }
             }
-            return renderInstances(instances, method, views, warnings)
+            return renderInstances(instances, method, views, warnings, request.format)
         } finally {
             model.shapes.forEach { runCatching { it.shape.close() } }
         }
@@ -282,6 +289,7 @@ object DrawingRenderer {
         method: ProjectionMethod,
         views: List<DrawingView>,
         warnings: List<String>,
+        format: DrawingFormat = DrawingFormat.SVG,
     ): DrawingOutcome {
         if (instances.size > DrawingLimits.MAX_DRAWING_INSTANCES) {
             return DrawingOutcome.Failed(
@@ -371,9 +379,13 @@ object DrawingRenderer {
                     return DrawingOutcome.Failed(DrawingErrorKind.EMPTY, "the ${v.id} view has no lines (empty shape?)")
                 }
             }
-            val svg =
+            val document =
                 try {
-                    DrawingSvgWriter.write(DrawingLayout.arrange(byView, method))
+                    val layout = DrawingLayout.arrange(byView, method)
+                    when (format) {
+                        DrawingFormat.SVG -> DrawingSvgWriter.write(layout).toByteArray(Charsets.UTF_8)
+                        DrawingFormat.PDF -> DrawingPdfWriter.write(layout)
+                    }
                 } catch (e: IllegalArgumentException) {
                     return DrawingOutcome.Failed(DrawingErrorKind.LIMIT_EXCEEDED, clean(e.message))
                 }
@@ -381,7 +393,7 @@ object DrawingRenderer {
                 byView.map { (v, p) ->
                     DrawingViewStats(v, p.direction.name.lowercase(), p.visibleCount, p.hiddenCount)
                 }
-            return DrawingOutcome.Rendered(svg.toByteArray(Charsets.UTF_8), method, stats, warnings, instances.size)
+            return DrawingOutcome.Rendered(document, format, method, stats, warnings, instances.size)
         } finally {
             copies.forEach { runCatching { it.close() } }
         }

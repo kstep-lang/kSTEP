@@ -74,6 +74,7 @@ class ExportNamingParityTest :
         val scriptFormats = ExportFormat.ALL.filter { it.kind != FormatKind.DRAWING }
         "the drawing has no script format id" {
             scriptById.containsKey(ExportFormat.DRAWING_SVG.workerId) shouldBe false
+            scriptById.containsKey(ExportFormat.DRAWING_PDF.workerId) shouldBe false
         }
         val pairs =
             scriptFormats.map { desktop ->

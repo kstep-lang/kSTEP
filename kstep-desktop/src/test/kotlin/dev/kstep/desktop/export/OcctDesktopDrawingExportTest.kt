@@ -21,12 +21,13 @@ class OcctDesktopDrawingExportTest :
 
         fun run(
             fixture: String,
+            format: ExportFormat = ExportFormat.DRAWING_SVG,
             block: (ExportWorkerResult) -> Unit,
         ) {
             val dir = TestSupport.newDir()
             try {
                 val script = TestSupport.copyFixture(dir, fixture, "model.kstep.kts")
-                block(ExportWorkerRunner(dir).run(script, ExportFormat.DRAWING_SVG, 1) { })
+                block(ExportWorkerRunner(dir).run(script, format, 1) { })
             } finally {
                 dir.toFile().deleteRecursively()
             }
@@ -58,6 +59,28 @@ class OcctDesktopDrawingExportTest :
             timeout = 600.seconds,
         ) {
             run("drawing-blind-hole.kstep.kts") { result ->
+                result.shouldBeInstanceOf<ExportWorkerResult.Failure>().error.code shouldBe
+                    DesktopErrorCodes.EXPORT_UNAVAILABLE
+            }
+        }
+
+        "desktop exports the drawing pdf of a script".config(enabled = available, timeout = 600.seconds) {
+            run("drawing-blind-hole.kstep.kts", ExportFormat.DRAWING_PDF) { result ->
+                val produced = result.shouldBeInstanceOf<ExportWorkerResult.Produced>()
+                ExportOutputValidator
+                    .validate(produced.file, ExportFormat.DRAWING_PDF)
+                    .shouldBeInstanceOf<ValidationResult.Ok>()
+                val bytes = Files.readAllBytes(produced.file)
+                String(bytes, 0, 8, Charsets.US_ASCII) shouldBe "%PDF-1.4"
+                produced.note!! shouldContain "Saved the drawing:"
+            }
+        }
+
+        "desktop pdf drawing export fails predictably when the native bridge is unavailable".config(
+            enabled = !available,
+            timeout = 600.seconds,
+        ) {
+            run("drawing-blind-hole.kstep.kts", ExportFormat.DRAWING_PDF) { result ->
                 result.shouldBeInstanceOf<ExportWorkerResult.Failure>().error.code shouldBe
                     DesktopErrorCodes.EXPORT_UNAVAILABLE
             }

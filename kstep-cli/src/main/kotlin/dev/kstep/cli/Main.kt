@@ -106,8 +106,9 @@ Usage:
       --tag <tag>                          Extra note tag, repeatable (--to okf only; "kstep" is always set)
                                             A folder converts every matching file in it (one level unless --recursive, no links).
                                             Never runs a script. Exit 1 on any error; nothing is written then.
-  kstep drawing <script.kstep.kts|file.step> --out <file.svg> [opts]
-                                            Derive a 2D drawing (SVG, millimetres, scale 1:1) from the script's
+  kstep drawing <script.kstep.kts|file.step> --out <file.svg|file.pdf> [opts]
+                                            Derive a 2D drawing (SVG or vector PDF by the --out extension; millimetres,
+                                            scale 1:1, PDF page = drawing size, no text) from the script's
                                             shape or assembly, or from a STEP file (.step/.stp, read in a supervised
                                             worker): orthographic views with hidden lines (dashed), not the sketch
                                             drawing of export { svg(...) }; needs OpenCascade
@@ -115,7 +116,7 @@ Usage:
       --views <front,top,side,isometric>   Views, at most 4 (default: the script's block, else front,top,side)
       --isometric                          Add the isometric view to the views
       --output json                        Emit the result as a JSON document instead of text
-                                            Exit 1 on any error; --out must be a new or regular .svg file.
+                                            Exit 1 on any error; --out must be a new or regular .svg or .pdf file.
   kstep desktop [<script.kstep.kts|note.md|folder>]
                                             Start the packaged kSTEP Desktop app (macOS) and open the path;
                                             exit 1 if the app is not found
@@ -159,6 +160,8 @@ sealed interface CliCommand {
         val projection: dev.kstep.geometry.drawing.ProjectionMethod?,
         val views: List<dev.kstep.geometry.drawing.DrawingView>?,
         val addIsometric: Boolean,
+        /** `drawing` is SVG, `drawing-pdf` is PDF (ADR-0169). */
+        val format: dev.kstep.render.drawing.DrawingFormat = dev.kstep.render.drawing.DrawingFormat.SVG,
     ) : CliCommand
 
     /** `kstep export --target/--all-targets` (ADR-0065): writes the targets a script declares in `export { }`. */
@@ -188,7 +191,7 @@ sealed interface CliCommand {
     ) : CliCommand
 
     /**
-     * `kstep drawing <script|file.step> --out <file.svg>` (ADR-0166, ADR-0167): 2D views with hidden lines from the
+     * `kstep drawing <script|file.step> --out <file.svg|file.pdf>` (ADR-0166, ADR-0167): 2D views with hidden lines from the
      * script's shape or assembly, or from the placed geometry of a STEP file ([stepInput], by the `.step`/`.stp` ending).
      */
     data class Drawing(
@@ -203,6 +206,8 @@ sealed interface CliCommand {
         val jsonOutput: Boolean,
         /** The input is a STEP file (ending `.step` or `.stp`, any case), read in the supervised drawing worker. */
         val stepInput: Boolean = false,
+        /** Decided by the `--out` extension (`.svg` or `.pdf`, ADR-0169). */
+        val format: dev.kstep.render.drawing.DrawingFormat = dev.kstep.render.drawing.DrawingFormat.SVG,
     ) : CliCommand
 
     data class Import(
@@ -483,7 +488,7 @@ private fun resolveDesktopCommand(rest: List<String>): CliCommand =
         else -> CliCommand.ShowUsage(1)
     }
 
-// `drawing <script> --out <file.svg> [--projection first|third|1|3] [--views a,b,c] [--isometric] [--output json]`;
+// `drawing <script> --out <file.svg|file.pdf> [--projection first|third|1|3] [--views a,b,c] [--isometric] [--output json]`;
 // any malformed combination -> ShowUsage(1).
 private fun resolveDrawingCommand(rest: List<String>): CliCommand {
     var scriptPath: String? = null
@@ -547,9 +552,11 @@ private fun resolveDrawingCommand(rest: List<String>): CliCommand {
     }
     val script = scriptPath ?: return CliCommand.ShowUsage(1)
     val out = outPath ?: return CliCommand.ShowUsage(1)
-    if (!out.endsWith(".svg", ignoreCase = true)) return CliCommand.ShowUsage(1)
+    val format =
+        dev.kstep.render.drawing.DrawingFormat
+            .fromFileName(out) ?: return CliCommand.ShowUsage(1)
     val stepInput = script.endsWith(".step", ignoreCase = true) || script.endsWith(".stp", ignoreCase = true)
-    return CliCommand.Drawing(script, out, projection, views, isometric, jsonOutput, stepInput)
+    return CliCommand.Drawing(script, out, projection, views, isometric, jsonOutput, stepInput, format)
 }
 
 private const val DEFAULT_RENDER_WIDTH = 1024

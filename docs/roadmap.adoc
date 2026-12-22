@@ -431,7 +431,7 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   question first); simulation with external solvers (linear statics, fluid flow, thermodynamics including thermoacoustics and
   Stirling engines); assemblies spread over several STEP files; manufacturing beyond today's STL, 3MF and sketch DXF export
   (DXF outlines of flat parts, later STEP-NC); a link to kUML (requirements to parts and analysis results).
-  **(Wave 7a, done, unreleased, ADR-0166)** 2D drawing views with hidden lines as SVG (`kstep drawing`, `drawing { }`); **(Wave 7a-2, done, unreleased, ADR-0167)** STEP input through the import worker and assemblies; **(Wave 7b, done, unreleased, ADR-0168)** drawing over MCP (`drawing`) and as a desktop export ("SVG drawing"); next: 7c (PDF), later sheet formats, title block, scales, dimensions, DXF.
+  **(Wave 7a, done, unreleased, ADR-0166)** 2D drawing views with hidden lines as SVG (`kstep drawing`, `drawing { }`); **(Wave 7a-2, done, unreleased, ADR-0167)** STEP input through the import worker and assemblies; **(Wave 7b, done, unreleased, ADR-0168)** drawing over MCP (`drawing`) and as a desktop export ("SVG drawing"); **(Wave 7c, done, unreleased, ADR-0169)** vector PDF of the drawing (`--out x.pdf`, MCP `out`, desktop "PDF drawing"); next: title block (ISO 7200), sheet formats (ISO 5455/5457), scales, dimensions, DXF.
   Done, unreleased (2026-12-15, ADR-0165): better 2D previews (finer mesh and smooth shading for SVG and PNG; open: the SVG size budget, a decision before the website is republished). Also planned: a Linux
   package for kSTEP Desktop in the APT repository (Java required as a package dependency, tested on a real Linux desktop).
   Still open across the geometry layer: multi-platform distribution of the

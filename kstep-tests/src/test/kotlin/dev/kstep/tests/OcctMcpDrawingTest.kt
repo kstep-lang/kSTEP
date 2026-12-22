@@ -7,6 +7,7 @@ import dev.kstep.mcp.tools.registerDrawingTool
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.modelcontextprotocol.kotlin.sdk.ExperimentalMcpApi
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.server.Server
@@ -139,6 +140,32 @@ class OcctMcpDrawingTest :
             val result = client().callTool("drawing", mapOf("path" to "drawing-no-shape.kstep.kts"))!!
             result.isError shouldBe true
             result.structuredContent!!["errorKind"]!!.jsonPrimitive.content shouldBe "drawing_no_shape"
+        }
+
+        "drawing tool writes a pdf for a script and never returns it inline".config(
+            enabled = available,
+            timeout = 180.seconds,
+        ) {
+            copyFixture("drawing-blind-hole.kstep.kts")
+            val result =
+                client().callTool(
+                    "drawing",
+                    mapOf("path" to "drawing-blind-hole.kstep.kts", "out" to "script.pdf"),
+                )!!
+            result.isError shouldBe null
+            val bytes = Files.readAllBytes(root.resolve("script.pdf"))
+            String(bytes, 0, 8, Charsets.US_ASCII) shouldBe "%PDF-1.4"
+            result.structuredContent!!["bytes"]!!.jsonPrimitive.content shouldBe bytes.size.toString()
+            result.structuredContent!!["format"]!!.jsonPrimitive.content shouldBe "pdf"
+            result.structuredContent!!.toString() shouldNotContain "%PDF"
+        }
+
+        "drawing tool writes a pdf for a step file".config(enabled = available, timeout = 180.seconds) {
+            copyFixture("export-golden-box.step")
+            val result =
+                client().callTool("drawing", mapOf("path" to "export-golden-box.step", "out" to "step.pdf"))!!
+            result.isError shouldBe null
+            String(Files.readAllBytes(root.resolve("step.pdf")), 0, 8, Charsets.US_ASCII) shouldBe "%PDF-1.4"
         }
 
         "drawing tool fails predictably when the native bridge is unavailable".config(

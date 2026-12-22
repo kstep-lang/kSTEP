@@ -1,0 +1,92 @@
+= ADR-0169: Vector PDF for the drawing views (wave 7c)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Related: ADR-0166 (drawing views), ADR-0167 (STEP input and assemblies), ADR-0168
+(drawing over MCP and as a desktop export).
+
+== Context
+
+`kstep drawing`, the MCP tool `drawing` and the desktop export "SVG drawing" write the orthographic views as SVG only.
+A drawing is usually handed on as a PDF (print, archive, e-mail), so wave 7c adds a vector PDF with the same content
+and the same hostile-input rules. No text is drawn yet: the title block (ISO 7200), sheet formats (ISO 5455/5457),
+scales and dimensions come in later waves.
+
+== Decision
+
+* *D1: the file extension decides the format.* `--out x.svg` gives SVG, `--out x.pdf` gives PDF, matched
+  case-insensitively on the final extension (`DrawingFormat.fromFileName`). Any other ending is a usage error that names
+  both extensions. There is no `--format` flag on `kstep drawing` and no `format` argument on the MCP tool; the MCP
+  tool takes the format from the extension of `out`.
+* *D2: own writer, no dependency.* `DrawingPdfWriter` (kstep-render, no OpenCascade needed) writes a PDF 1.4 with exactly
+  four objects in a fixed order (catalog, pages, one page, one uncompressed content stream), a classic xref table with
+  20-byte entries and a trailer. The binary comment after the header marks the file as binary. Considered and rejected
+  (recorded reasoning; re-check the upstream licenses when this ADR is next revised): Apache PDFBox is Apache-2.0 but large
+  for four objects and brings a transitive dependency tree; iText is AGPL (the same trap as JSDAI, see the project note
+  on licenses); OpenPDF is LGPL/MPL and unnecessary. No new dependency means no new license exposure, no native library,
+  and the PDF works in the JVM-only zip.
+* *D3: page equals drawing.* The MediaBox is the drawing size exactly (mm times 72/25.4 to 4 decimals). There is no A4,
+  no centring and no sheet format yet. The content stream sets round caps and joins (`1 J 1 j`), flips the y axis and
+  scales to millimetres, then uses the same coordinates as the SVG (3 decimals). Per view the hidden lines come first
+  (0.25 mm, dash `[3 0.75]`), then the visible lines (0.5 mm); polylines with fewer than two points are skipped.
+* *D4: no text, no fonts.* The PDF has no `/Font` and no `/Resources` entries. `PdfStrings.escapeLiteral` (escapes
+  `\`, `(`, `)`, CR, LF; refuses characters above U+00FF without echoing them) exists and is tested as groundwork for
+  the title block; it has no caller yet.
+* *D5: deterministic.* No `/Info`, no `/ID`, no dates, no compression: the same drawing gives the same bytes.
+* *D6: limits.* At most 16 MiB (`RenderLimits.DRAWING_MAX_PDF_BYTES`, a constant of its own although it equals the SVG
+  cap). The writer counts bytes while it builds and throws past the cap, which the renderer maps to `LIMIT_EXCEEDED`;
+  non-finite coordinates are refused. Base64 of 16 MiB (about 21.3 MiB) fits the existing 24 MiB worker stdout cap.
+* *D7: CLI.* `kstep drawing <script|file.step> --out x.pdf`. A STEP input runs in the supervised `DrawingWorker` with an
+  additional strict flag `--pdf`; the worker answers with `"format":"pdf"` and `pdfBase64` (SVG: `"format":"svg"` and
+  `svgBase64`). The supervisor never trusts the child's format alone: it must equal the requested one, the field name
+  must match, and the bytes are checked (`validateDrawingDocument`: header `%PDF-1.4`, trailer `%%EOF`, within the cap,
+  no NUL byte in the first KiB; the binary marker bytes are allowed, which is why the SVG rule "no negative byte"
+  applies to SVG only).
+* *D8: export worker and desktop.* `DesktopExportWorker` accepts `--format drawing-pdf` next to `drawing` with the same
+  flags. The report keeps `"format":"drawing"` and adds `"documentFormat"`. kSTEP Desktop's export dialog has a new format
+  "PDF drawing" (`ExportFormat.DRAWING_PDF`, worker id `drawing-pdf`, `.pdf`, default name `<stem>-drawing.pdf`, OCCT
+  only, `FormatKind.DRAWING`). The output check needs the `%PDF-1.4` header and a `%%EOF` tail. Like the SVG drawing it
+  is not a script export target.
+* *D9: MCP.* The binary is never returned inline. With `out` ending in `.pdf` the file is created with `CREATE_NEW`
+  (never replaces, never follows a link) and the answer carries path, bytes, views and `"format":"pdf"`, never the PDF.
+  Without `out` the answer is the SVG as before, so a PDF without `out` cannot be requested. The runner response is
+  re-validated per format; an SVG for a PDF request (or the reverse) is `invalid_result`.
+* *D10: API change.* `DrawingOutcome.Rendered.svg` is renamed to `document` and gains `format`;
+  `DrawingRunResponse.svg` is renamed to `document`. `DrawingRequest.format` defaults to SVG.
+
+== Consequences
+
+* New: `DrawingFormat`, `DrawingPdfWriter`, `PdfStrings` (kstep-render); `DrawingDocumentFormat` (kstep-mcp, which does
+  not depend on kstep-render); the worker flag `--pdf`; the export worker id `drawing-pdf`.
+* The 7b limits and security rules stay as they are; `.pdf` widens none of the path checks (CLI `checkOutputPath`, MCP
+  `resolveNewFile` plus `CREATE_NEW`, desktop validator with `NOFOLLOW_LINKS`).
+* Not verified in a real PDF viewer by the automated tests: they parse the xref table and the stream structurally.
+  A manual check with a viewer is a separate step.
+
+== Tests
+
+* kstep-render: header and binary marker, xref offsets and 20-byte entries, `/Size`, `/Count`, MediaBox, `/Length`,
+  determinism, no `/Info` `/ID` `/Font`, hidden before visible, coordinates against the SVG, oversize and non-finite
+  input, `PdfStrings`, `DrawingFormat`.
+* kstep-cli: argument resolution for `.pdf`/`.PDF`/`.txt`, worker flags, result decoding (format mismatch, wrong header,
+  missing trailer, NUL, oversize), runner arguments and re-validation.
+* kstep-mcp and kstep-tests: the tool with `.pdf`/`.PDF` and bad paths, wrong-format answers, no `format` parameter;
+  OCCT end-to-end cases for script and STEP input.
+* kstep-desktop: dialog order, names and retargeting, output validator, worker arguments, target parser.
+
+== Security
+
+[cols="1,3"]
+|===
+| Paths | The extension never widens a check: `out` is created new (CLI atomic write, MCP `CREATE_NEW`, desktop temp file plus validator), no link, inside the working folder for MCP.
+| DoS | Writer bounded while building (16 MiB), worker stdout 24 MiB, base64 length checked before decoding, one worker at a time.
+| Hostile worker | Header, trailer, size and format field of the child are checked; stderr is not passed on.
+| Injection | The stream has only numbers and fixed operators; no model-supplied string enters the PDF. `escapeLiteral` is the guard for later text.
+| Dependencies | None added.
+|===
+
+== Open points
+
+* Title block (ISO 7200), sheet formats (ISO 5455/5457), scales, dimensions, DXF.
+* Whether the dialog of the desktop should offer a sheet size once sheet formats exist.

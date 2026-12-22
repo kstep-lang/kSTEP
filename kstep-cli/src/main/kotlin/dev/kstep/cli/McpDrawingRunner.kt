@@ -1,9 +1,10 @@
 package dev.kstep.cli
 
+import dev.kstep.mcp.DrawingDocumentFormat
 import dev.kstep.mcp.DrawingRunRequest
 import dev.kstep.mcp.DrawingRunResponse
 import dev.kstep.mcp.DrawingRunner
-import dev.kstep.render.RenderLimits
+import dev.kstep.render.drawing.DrawingFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -78,7 +79,7 @@ class McpDrawingRunner(
         return when (val verdict = judgeWorkerOutcome(true, stepTimeoutMillis, outcome, "drawing")) {
             is WorkerVerdict.Failure -> error(verdict.kind.jsonKind, verdict.message)
             is WorkerVerdict.PassThrough ->
-                when (val result = decodeDrawingWorkerResult(verdict.stdout)) {
+                when (val result = decodeDrawingWorkerResult(verdict.stdout, request.format.toRender())) {
                     is DrawingWorkerResult.Error -> error(result.kind, result.message)
                     is DrawingWorkerResult.Success ->
                         DrawingRunResponse(
@@ -101,7 +102,7 @@ class McpDrawingRunner(
                                 }
                                 put("warnings", buildJsonArray { result.warnings.forEach { add(JsonPrimitive(it)) } })
                             },
-                            result.svg,
+                            result.document,
                         )
                 }
         }
@@ -115,7 +116,7 @@ class McpDrawingRunner(
                 return error("io_error", "cannot create a temporary folder")
             }
         try {
-            val out = dir.resolve(OUT_NAME)
+            val out = dir.resolve(if (request.format == DrawingDocumentFormat.PDF) "drawing.pdf" else "drawing.svg")
             val args = mcpScriptDrawingArgs(request, out)
             val outcome =
                 try {
@@ -128,7 +129,7 @@ class McpDrawingRunner(
             if (outcome is WorkerOutcome.TimedOut) return error("timeout", "the drawing ran longer than the limit")
             return when (val verdict = judgeWorkerOutcome(true, scriptTimeoutMillis, outcome, "export")) {
                 is WorkerVerdict.Failure -> error(verdict.kind.jsonKind, verdict.message)
-                is WorkerVerdict.PassThrough -> scriptResult(verdict.stdout, out)
+                is WorkerVerdict.PassThrough -> scriptResult(verdict.stdout, out, request.format.toRender())
             }
         } finally {
             deleteRecursively(dir)
@@ -138,6 +139,7 @@ class McpDrawingRunner(
     private fun scriptResult(
         stdout: ByteArray,
         out: Path,
+        format: DrawingFormat,
     ): DrawingRunResponse {
         val json =
             try {
@@ -148,7 +150,8 @@ class McpDrawingRunner(
         val status = (json["status"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
         if (status == "error") return DrawingRunResponse(errorJson(json), null)
         if (status != "success") return DrawingRunResponse(null, null)
-        val svg = readBounded(out) ?: return DrawingRunResponse(null, null)
+        val document = readBounded(out, format) ?: return DrawingRunResponse(null, null)
+        if (!validateDrawingDocument(document, format)) return DrawingRunResponse(null, null)
         val normalised =
             buildJsonObject {
                 put("status", "success")
@@ -156,18 +159,22 @@ class McpDrawingRunner(
                     json[key]?.let { put(key, it) }
                 }
             }
-        return DrawingRunResponse(normalised, svg)
+        return DrawingRunResponse(normalised, document)
     }
 
-    /** The SVG the child wrote: a regular file (no link), measured before it is read, at most the drawing limit. */
-    private fun readBounded(out: Path): ByteArray? =
+    /** The document the child wrote: a regular file (no link), measured before it is read, at most the format's limit. */
+    private fun readBounded(
+        out: Path,
+        format: DrawingFormat,
+    ): ByteArray? =
         try {
+            val max = maxDrawingBytes(format)
             val attrs = Files.readAttributes(out, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-            if (!attrs.isRegularFile || attrs.size() > RenderLimits.DRAWING_MAX_SVG_BYTES || attrs.size() == 0L) {
+            if (!attrs.isRegularFile || attrs.size() > max || attrs.size() == 0L) {
                 null
             } else {
                 Files.newInputStream(out, LinkOption.NOFOLLOW_LINKS).use {
-                    it.readNBytes(RenderLimits.DRAWING_MAX_SVG_BYTES + 1)
+                    it.readNBytes(max + 1)
                 }
             }
         } catch (_: IOException) {
@@ -235,7 +242,6 @@ class McpDrawingRunner(
     companion object {
         /** What the script child may print: one JSON line of a few KiB; 1 MiB is generous. */
         const val MAX_SCRIPT_STDOUT_BYTES: Int = 1024 * 1024
-        private const val OUT_NAME = "drawing.svg"
         private const val MAX_LINES = 5
     }
 }
@@ -245,6 +251,7 @@ internal fun mcpDrawingWorkerArgs(request: DrawingRunRequest): List<String> =
     buildList {
         add(request.sourcePath.toString())
         addAll(drawingOptionArgs(request))
+        if (request.format == DrawingDocumentFormat.PDF) add("--pdf")
     }
 
 /** The argv of `DesktopExportWorker --format drawing`: the real script path, the private out file, then enum ids. */
@@ -254,7 +261,22 @@ internal fun mcpScriptDrawingArgs(
 ): List<String> =
     buildList {
         add(request.sourcePath.toString())
-        addAll(listOf("--format", "drawing", "--out", out.toString(), "--output", "json"))
+        addAll(
+            listOf(
+                "--format",
+                if (request.format ==
+                    DrawingDocumentFormat.PDF
+                ) {
+                    "drawing-pdf"
+                } else {
+                    "drawing"
+                },
+                "--out",
+                out.toString(),
+                "--output",
+                "json",
+            ),
+        )
         addAll(drawingOptionArgs(request))
     }
 
@@ -269,4 +291,10 @@ private fun drawingOptionArgs(request: DrawingRunRequest): List<String> =
             add(it.joinToString(","))
         }
         if (request.addIsometric) add("--isometric")
+    }
+
+internal fun DrawingDocumentFormat.toRender(): DrawingFormat =
+    when (this) {
+        DrawingDocumentFormat.SVG -> DrawingFormat.SVG
+        DrawingDocumentFormat.PDF -> DrawingFormat.PDF
     }

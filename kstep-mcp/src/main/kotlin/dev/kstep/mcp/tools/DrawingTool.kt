@@ -1,5 +1,6 @@
 package dev.kstep.mcp.tools
 
+import dev.kstep.mcp.DrawingDocumentFormat
 import dev.kstep.mcp.DrawingRunRequest
 import dev.kstep.mcp.DrawingRunResponse
 import dev.kstep.mcp.DrawingRunner
@@ -44,6 +45,7 @@ private const val MAX_WARNING_CHARS = 300
 private const val MAX_VIEWS = 4
 private const val MAX_RESULT_VIEWS = 8
 private const val MAX_SVG_BYTES = 16 * 1024 * 1024
+private const val MAX_PDF_BYTES = 16 * 1024 * 1024
 private const val MAX_SCRIPT_LINES = 5
 
 /**
@@ -102,8 +104,10 @@ private val INPUT_SCHEMA =
                     put("type", "string")
                     put(
                         "description",
-                        "A new .svg file in the working folder (never replaced). Without it the SVG is returned " +
-                            "in the answer if it is at most 48 KiB, otherwise the call fails and asks for out.",
+                        "A new .svg or .pdf file in the working folder (never replaced); the extension chooses the " +
+                            "format. Without it the SVG is returned in the answer if it is at most 48 KiB, otherwise " +
+                            "the call fails and asks for out. A PDF (binary) is never returned in the answer, so it " +
+                            "always needs out.",
                     )
                 }
             },
@@ -127,8 +131,9 @@ fun registerDrawingTool(
                 "in the working folder, in a separate, time-limited process. It needs the native geometry bridge " +
                 "(OpenCascade). Views: front, top, side, isometric (at most four); projection first_angle " +
                 "(default) or third_angle. Without out the SVG comes back in the answer if it is at most 48 KiB; " +
-                "with out a new .svg file is written and never replaces a file. A script's drawing { } block " +
-                "gives the default views and projection. For sketch contours use run_script with out=*.svg. " +
+                "with out a new .svg or vector .pdf file (the extension decides) is written and never replaces a " +
+                "file. A script's drawing { } block gives the default views and projection. " +
+                "For sketch contours use run_script with out=*.svg. " +
                 "Executes scripts as local code with your user rights; use only scripts you trust.",
         inputSchema = INPUT_SCHEMA,
     ) { request ->
@@ -150,10 +155,21 @@ fun registerDrawingTool(
                     if (views.size > MAX_VIEWS) throw ToolInputException("too many views (max $MAX_VIEWS)")
                 }
             }
-            val out = strictString(args["out"], "out")?.let { resolveNewFile(root, it, "out", listOf(".svg")) }
-            logger.info { "drawing started: step=$stepInput keepOutput=${out != null}" }
-            val response = runner.draw(DrawingRunRequest(source, stepInput, views, projection, addIsometric))
-            toResult(response, stepInput, out, root)
+            val out = strictString(args["out"], "out")?.let { resolveNewFile(root, it, "out", listOf(".svg", ".pdf")) }
+            val format =
+                if (out != null &&
+                    out.fileName
+                        .toString()
+                        .lowercase()
+                        .endsWith(".pdf")
+                ) {
+                    DrawingDocumentFormat.PDF
+                } else {
+                    DrawingDocumentFormat.SVG
+                }
+            logger.info { "drawing started: step=$stepInput keepOutput=${out != null} format=${format.id}" }
+            val response = runner.draw(DrawingRunRequest(source, stepInput, views, projection, addIsometric, format))
+            toResult(response, stepInput, format, out, root)
         }
     }
 }
@@ -201,10 +217,11 @@ private fun parseProjection(value: JsonElement?): String? {
 private fun toResult(
     response: DrawingRunResponse,
     stepInput: Boolean,
+    format: DrawingDocumentFormat,
     out: Path?,
     root: Path,
 ): CallToolResult =
-    when (val outcome = interpretDrawing(response, stepInput)) {
+    when (val outcome = interpretDrawing(response, stepInput, format)) {
         is DrawingOutcomeResult.Failed -> failure(outcome)
         is DrawingOutcomeResult.Ok -> if (out != null) writeOut(outcome, out, root) else inline(outcome)
     }
@@ -216,7 +233,7 @@ private fun writeOut(
 ): CallToolResult {
     try {
         // CREATE_NEW never follows a link at the target and never replaces a file.
-        Files.write(out, outcome.svg, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+        Files.write(out, outcome.document, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
     } catch (_: FileAlreadyExistsException) {
         // appeared meanwhile: it is not ours, so it is left alone
         return drawingFailedError("io_error", "the output file appeared meanwhile and is never replaced")
@@ -229,7 +246,7 @@ private fun writeOut(
         return drawingFailedError("io_error", "the drawing could not be written")
     }
     val relative = root.relativize(out).toString().replace('\\', '/')
-    val structured = outcome.statistics(outcome.svg.size, "out" to JsonPrimitive(relative))
+    val structured = outcome.statistics(outcome.document.size, "out" to JsonPrimitive(relative))
     return CallToolResult(
         content = listOf(TextContent(text = outcome.summary("Wrote $relative"))),
         structuredContent = structured,
@@ -237,11 +254,11 @@ private fun writeOut(
 }
 
 private fun inline(outcome: DrawingOutcomeResult.Ok): CallToolResult {
-    val size = outcome.svg.size
+    val size = outcome.document.size
     val tooLarge =
         "SVG is $size bytes, more than $MAX_INLINE_SVG_BYTES for an inline answer; pass out to write it to a file"
     if (size > MAX_INLINE_SVG_BYTES) return drawingFailedError("too_large_inline", tooLarge)
-    val structured = outcome.statistics(size, "svg" to JsonPrimitive(String(outcome.svg, Charsets.US_ASCII)))
+    val structured = outcome.statistics(size, "svg" to JsonPrimitive(String(outcome.document, Charsets.US_ASCII)))
     val text = outcome.summary("Drew")
     // JSON escaping of the quotes makes the answer larger than the raw SVG: the serialised size is what is bounded.
     if (structured.toString().toByteArray(Charsets.UTF_8).size + text.toByteArray(Charsets.UTF_8).size >
@@ -266,7 +283,8 @@ internal sealed interface DrawingOutcomeResult {
         val instances: Int,
         val views: List<ViewLine>,
         val warnings: List<String>,
-        val svg: ByteArray,
+        val document: ByteArray,
+        val format: DrawingDocumentFormat = DrawingDocumentFormat.SVG,
     ) : DrawingOutcomeResult {
         fun statistics(
             bytes: Int,
@@ -291,6 +309,7 @@ internal sealed interface DrawingOutcomeResult {
                 }
                 put("warnings", buildJsonArray { warnings.forEach { add(JsonPrimitive(it)) } })
                 put("bytes", bytes)
+                put("format", format.id)
                 put(extra.first, extra.second)
             }
 
@@ -330,11 +349,12 @@ private fun clean(text: String): String = text.filter { !it.isISOControl() }.tak
 internal fun interpretDrawing(
     response: DrawingRunResponse,
     stepInput: Boolean,
+    format: DrawingDocumentFormat = DrawingDocumentFormat.SVG,
 ): DrawingOutcomeResult {
     val json = response.json ?: return invalid()
     return when (json.str("status")) {
         "error" -> mapError(json, stepInput)
-        "success" -> interpretSuccess(json, response.svg)
+        "success" -> interpretSuccess(json, response.document, format)
         else -> invalid()
     }
 }
@@ -379,7 +399,8 @@ private fun mapError(
 
 private fun interpretSuccess(
     json: JsonObject,
-    svg: ByteArray?,
+    document: ByteArray?,
+    format: DrawingDocumentFormat,
 ): DrawingOutcomeResult {
     val projection = json.str("projection")?.takeIf { it in DRAWING_PROJECTION_IDS } ?: return invalid()
     val isoMethod = json.int("isoMethod") ?: return invalid()
@@ -400,9 +421,33 @@ private fun interpretSuccess(
         (json["warnings"] as? JsonArray ?: return invalid()).take(MAX_DRAWING_WARNINGS).map {
             clean((it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull ?: return invalid())
         }
-    if (svg == null || svg.isEmpty() || svg.size > MAX_SVG_BYTES) return invalid()
-    if (svg.any { it < 0 }) return invalid()
-    val head = String(svg, 0, minOf(svg.size, 5), Charsets.US_ASCII)
-    if (!head.startsWith("<?xml") && !head.startsWith("<svg")) return invalid()
-    return DrawingOutcomeResult.Ok(projection, isoMethod, instances, views, warnings, svg)
+    if (document == null || !validDocument(document, format)) return invalid()
+    return DrawingOutcomeResult.Ok(projection, isoMethod, instances, views, warnings, document, format)
 }
+
+/**
+ * The format check of a document that came from another process. SVG: plain ASCII starting with `<?xml` or `<svg`.
+ * PDF: header `%PDF-1.4\n` and trailer `%%EOF\n`, no NUL byte in the first kilobyte (the binary marker comment is fine).
+ */
+private fun validDocument(
+    bytes: ByteArray,
+    format: DrawingDocumentFormat,
+): Boolean =
+    when (format) {
+        DrawingDocumentFormat.SVG -> {
+            if (bytes.isEmpty() || bytes.size > MAX_SVG_BYTES || bytes.any { it < 0 }) {
+                false
+            } else {
+                val head = String(bytes, 0, minOf(bytes.size, 5), Charsets.US_ASCII)
+                head.startsWith("<?xml") || head.startsWith("<svg")
+            }
+        }
+        DrawingDocumentFormat.PDF -> {
+            val header = "%PDF-1.4\n".toByteArray(Charsets.US_ASCII)
+            val tail = "%%EOF\n".toByteArray(Charsets.US_ASCII)
+            bytes.size in (header.size + tail.size)..MAX_PDF_BYTES &&
+                bytes.copyOfRange(0, header.size).contentEquals(header) &&
+                bytes.copyOfRange(bytes.size - tail.size, bytes.size).contentEquals(tail) &&
+                (0 until minOf(bytes.size, 1024)).none { bytes[it].toInt() == 0 }
+        }
+    }

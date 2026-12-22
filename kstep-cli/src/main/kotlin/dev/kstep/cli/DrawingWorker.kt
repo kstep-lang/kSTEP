@@ -5,6 +5,7 @@ import dev.kstep.geometry.drawing.ProjectionMethod
 import dev.kstep.preview.drawing.DrawingOutcome
 import dev.kstep.preview.drawing.DrawingRenderer
 import dev.kstep.render.RenderLimits
+import dev.kstep.render.drawing.DrawingFormat
 import dev.kstep.shape.importer.StepImportErrorKind
 import dev.kstep.shape.importer.StepImportOptions
 import dev.kstep.shape.importer.StepImportResult
@@ -74,7 +75,16 @@ object DrawingWorker {
                 is StepImportResult.Success -> result.model
             }
         try {
-            when (val outcome = DrawingRenderer.renderImported(model, args.projection, args.views, args.isometric)) {
+            when (
+                val outcome =
+                    DrawingRenderer.renderImported(
+                        model,
+                        args.projection,
+                        args.views,
+                        args.isometric,
+                        args.format,
+                    )
+            ) {
                 is DrawingOutcome.Rendered -> {
                     outLine(
                         buildJsonObject {
@@ -96,7 +106,11 @@ object DrawingWorker {
                                 }
                             }
                             put("warnings", buildJsonArray { outcome.warnings.forEach { add(JsonPrimitive(it)) } })
-                            put("svgBase64", Base64.getEncoder().encodeToString(outcome.svg))
+                            put("format", outcome.format.id)
+                            put(
+                                if (outcome.format == DrawingFormat.PDF) "pdfBase64" else "svgBase64",
+                                Base64.getEncoder().encodeToString(outcome.document),
+                            )
                         }.toString(),
                     )
                     return 0
@@ -142,17 +156,22 @@ internal data class DrawingWorkerArgs(
     val projection: ProjectionMethod?,
     val views: List<DrawingView>?,
     val isometric: Boolean,
+    val format: DrawingFormat = DrawingFormat.SVG,
 )
 
 /**
  * Strict parser of the worker command line: exactly one path (no leading `-`, no control character), then optionally
- * `--projection first|third`, `--views a,b` and `--isometric`, each at most once. Anything else is `null`.
+ * `--projection first|third`, `--views a,b`, `--isometric` and `--pdf`, each at most once. Anything else is `null`.
  */
 internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
     val path = args.firstOrNull() ?: return null
     if (path.isEmpty() || path.startsWith("-") || path.any { it.isISOControl() }) return null
-    val options = parseDrawingOptions(args.drop(1)) ?: return null
-    return DrawingWorkerArgs(path, options.projection, options.views, options.isometric)
+    val tail = args.drop(1)
+    val pdfCount = tail.count { it == PDF_FLAG }
+    if (pdfCount > 1) return null
+    val options = parseDrawingOptions(tail.filter { it != PDF_FLAG }) ?: return null
+    val format = if (pdfCount == 1) DrawingFormat.PDF else DrawingFormat.SVG
+    return DrawingWorkerArgs(path, options.projection, options.views, options.isometric, format)
 }
 
 /** The optional drawing flags shared by the STEP worker and the script export worker (ADR-0168). */
@@ -208,6 +227,7 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
 }
 
 private const val MAX_WORKER_VIEWS = 4
+private const val PDF_FLAG = "--pdf"
 
 /** The worker's arguments, rebuilt from the already validated command (never the raw command line). */
 internal fun drawingWorkerArgs(command: CliCommand.Drawing): List<String> =
@@ -222,6 +242,7 @@ internal fun drawingWorkerArgs(command: CliCommand.Drawing): List<String> =
             add(it.joinToString(",") { v -> v.id })
         }
         if (command.addIsometric) add("--isometric")
+        if (command.format == DrawingFormat.PDF) add(PDF_FLAG)
     }
 
 /** Line counts of one drawn view, as the worker reports them. */
@@ -234,7 +255,8 @@ internal data class ViewStatLine(
 
 internal sealed interface DrawingWorkerResult {
     class Success(
-        val svg: ByteArray,
+        val document: ByteArray,
+        val format: DrawingFormat,
         val projection: ProjectionMethod,
         val stats: List<ViewStatLine>,
         val instances: Int,
@@ -265,7 +287,10 @@ private fun safeText(raw: String): String =
  * characters and shortened. The SVG must be plain ASCII starting with `<?xml` or `<svg` (the writer emits only numbers
  * and fixed ids) and at most [RenderLimits.DRAWING_MAX_SVG_BYTES] bytes.
  */
-internal fun decodeDrawingWorkerResult(stdout: ByteArray): DrawingWorkerResult {
+internal fun decodeDrawingWorkerResult(
+    stdout: ByteArray,
+    expected: DrawingFormat = DrawingFormat.SVG,
+): DrawingWorkerResult {
     val json =
         try {
             Json.parseToJsonElement(String(stdout, ImportWorkerLaunch.stdoutCharset())) as? JsonObject
@@ -315,8 +340,11 @@ internal fun decodeDrawingWorkerResult(stdout: ByteArray): DrawingWorkerResult {
         warningsJson.take(MAX_RESULT_WARNINGS).map { w ->
             safeText((w as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: return INVALID_RESULT)
         }
-    val encoded = str(json, "svgBase64") ?: return INVALID_RESULT
-    val maxEncoded = ((RenderLimits.DRAWING_MAX_SVG_BYTES + 2) / 3) * 4
+    // Never trust the child's format alone: it must be the requested one and carry the matching field.
+    val declared = str(json, "format")?.let { id -> DrawingFormat.entries.firstOrNull { it.id == id } }
+    if (declared != expected) return INVALID_RESULT
+    val encoded = str(json, if (expected == DrawingFormat.PDF) "pdfBase64" else "svgBase64") ?: return INVALID_RESULT
+    val maxEncoded = ((maxDrawingBytes(expected) + 2) / 3) * 4
     if (encoded.isEmpty() || encoded.length > maxEncoded) return INVALID_RESULT
     val svg =
         try {
@@ -324,9 +352,40 @@ internal fun decodeDrawingWorkerResult(stdout: ByteArray): DrawingWorkerResult {
         } catch (_: IllegalArgumentException) {
             return INVALID_RESULT
         }
-    if (svg.isEmpty() || svg.size > RenderLimits.DRAWING_MAX_SVG_BYTES) return INVALID_RESULT
-    if (svg.any { it < 0 }) return INVALID_RESULT
-    val head = String(svg, 0, minOf(svg.size, 5), Charsets.US_ASCII)
-    if (!head.startsWith("<?xml") && !head.startsWith("<svg")) return INVALID_RESULT
-    return DrawingWorkerResult.Success(svg, projection, stats, instances, warnings)
+    if (!validateDrawingDocument(svg, expected)) return INVALID_RESULT
+    return DrawingWorkerResult.Success(svg, expected, projection, stats, instances, warnings)
+}
+
+/** The size cap of a drawing document of [format]; the two caps are separate constants on purpose (ADR-0169). */
+internal fun maxDrawingBytes(format: DrawingFormat): Int =
+    when (format) {
+        DrawingFormat.SVG -> RenderLimits.DRAWING_MAX_SVG_BYTES
+        DrawingFormat.PDF -> RenderLimits.DRAWING_MAX_PDF_BYTES
+    }
+
+/**
+ * The shared check of a drawing document that came from another process. SVG: plain ASCII starting with `<?xml` or
+ * `<svg`. PDF: header `%PDF-1.4\n`, trailer `%%EOF\n`; the binary marker comment (bytes above 0x7F) is allowed, a NUL
+ * byte in the first kilobyte is not. Both: not empty, within the format's size cap.
+ */
+internal fun validateDrawingDocument(
+    bytes: ByteArray,
+    format: DrawingFormat,
+): Boolean {
+    if (bytes.isEmpty() || bytes.size > maxDrawingBytes(format)) return false
+    return when (format) {
+        DrawingFormat.SVG -> {
+            if (bytes.any { it < 0 }) return false
+            val head = String(bytes, 0, minOf(bytes.size, 5), Charsets.US_ASCII)
+            head.startsWith("<?xml") || head.startsWith("<svg")
+        }
+        DrawingFormat.PDF -> {
+            val header = "%PDF-1.4\n".toByteArray(Charsets.US_ASCII)
+            val tail = "%%EOF\n".toByteArray(Charsets.US_ASCII)
+            if (bytes.size < header.size + tail.size) return false
+            if (!bytes.copyOfRange(0, header.size).contentEquals(header)) return false
+            if (!bytes.copyOfRange(bytes.size - tail.size, bytes.size).contentEquals(tail)) return false
+            (0 until minOf(bytes.size, 1024)).none { bytes[it].toInt() == 0 }
+        }
+    }
 }

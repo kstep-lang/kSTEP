@@ -9,6 +9,13 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Vector PDF for the drawing views (ADR-0169, wave 7c): `kstep drawing <script|file.step> --out x.pdf` writes the same
+  orthographic views as a PDF 1.4 (page = drawing size in millimetres, scale 1:1, hidden lines dashed, no text, no fonts,
+  deterministic bytes, 16 MiB cap, no new dependency); the `--out` extension (`.svg` or `.pdf`, any case) decides the
+  format. The MCP tool `drawing` takes it from the extension of `out` (a PDF is always written to a file, never returned
+  inline), the export worker accepts `--format drawing-pdf`, and kSTEP Desktop's export dialog has a new format
+  "PDF drawing" (`<name>-drawing.pdf`, OCCT only). API change: `DrawingOutcome.Rendered.svg` is now `document` (with
+  `format`), `DrawingRunResponse.svg` is now `document`. Local tests only; CI not run.
 * Drawing views over MCP and in the desktop (ADR-0168, wave 7b): `kstep mcp --allow-scripts` adds the tool `drawing`
   (a `.kstep.kts` script or a `.step`/`.stp` file in the working folder; `views`, `projection`, `isometric`, `out`). The SVG
   comes back in the answer if it is at most 48 KiB (and the whole answer at most 64 KiB), otherwise `out` writes a new `.svg`

@@ -20,8 +20,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * `kstep drawing <script|file.step> --out <file.svg>` (ADR-0166, ADR-0167): projects the script's shape or assembly,
- * or the placed geometry of a STEP file, into 2D views with hidden lines and writes one SVG in millimetres, scale 1:1.
+ * `kstep drawing <script|file.step> --out <file.svg|file.pdf>` (ADR-0166, ADR-0167, ADR-0169): projects the script's shape
+ * or assembly, or the placed geometry of a STEP file, into 2D views with hidden lines and writes one SVG or vector PDF
+ * (the `--out` extension decides) in millimetres, scale 1:1.
  * Distinct from the sketch drawing of `export { svg(...) }` (ADR-0136). A STEP file is never read in this process:
  * [runStepDrawing] starts the supervised [DrawingWorker].
  */
@@ -38,6 +39,7 @@ internal fun runDrawing(command: CliCommand.Drawing) {
                 projection = command.projection,
                 views = command.views,
                 addIsometric = command.addIsometric,
+                format = command.format,
             ),
         )
     when (outcome) {
@@ -48,7 +50,7 @@ internal fun runDrawing(command: CliCommand.Drawing) {
             outcome.warnings.forEach { errLine(it) }
             writeAndReport(
                 command,
-                outcome.svg,
+                outcome.document,
                 outcome.projection,
                 outcome.stats.map { ViewStatLine(it.view.id, it.directionId, it.visible, it.hidden) },
                 outcome.instances,
@@ -82,13 +84,13 @@ private fun runStepDrawing(command: CliCommand.Drawing) {
             reportDrawingError(command, verdict.kind.jsonKind, verdict.message)
         }
         is WorkerVerdict.PassThrough ->
-            when (val result = decodeDrawingWorkerResult(verdict.stdout)) {
+            when (val result = decodeDrawingWorkerResult(verdict.stdout, command.format)) {
                 is DrawingWorkerResult.Error -> reportDrawingError(command, result.kind, result.message)
                 is DrawingWorkerResult.Success -> {
                     result.warnings.forEach { errLine(it) }
                     writeAndReport(
                         command,
-                        result.svg,
+                        result.document,
                         result.projection,
                         result.stats,
                         result.instances,
@@ -101,7 +103,7 @@ private fun runStepDrawing(command: CliCommand.Drawing) {
 
 private fun writeAndReport(
     command: CliCommand.Drawing,
-    svg: ByteArray,
+    document: ByteArray,
     projection: ProjectionMethod,
     stats: List<ViewStatLine>,
     instances: Int,
@@ -118,7 +120,7 @@ private fun writeAndReport(
                 ConvertFiles.writeAtomic(
                     parent,
                     out.fileName.toString(),
-                    svg,
+                    document,
                     replace = true,
                     tempPrefix = ".kstep-drawing-",
                 )
@@ -156,7 +158,7 @@ private fun writeAndReport(
                         )
                     }
                 }
-                put("bytes", svg.size)
+                put("bytes", document.size)
                 put("warnings", buildJsonArray { warnings.forEach { add(JsonPrimitive(it)) } })
             }.toString(),
         )
@@ -231,6 +233,7 @@ internal fun runExportDrawing(command: CliCommand.ExportDrawing) {
                 projection = command.projection,
                 views = command.views,
                 addIsometric = command.addIsometric,
+                format = command.format,
             ),
         )
     when (outcome) {
@@ -262,7 +265,7 @@ private fun writeExportDrawing(
     }
     val written =
         try {
-            ConvertFiles.writeAtomic(parent, fileName, outcome.svg, replace = true, tempPrefix = ".kstep-drawing-")
+            ConvertFiles.writeAtomic(parent, fileName, outcome.document, replace = true, tempPrefix = ".kstep-drawing-")
         } catch (_: IOException) {
             ConvertFiles.WriteResult.Failed("the file cannot be written")
         }
@@ -276,6 +279,7 @@ private fun writeExportDrawing(
             put("status", "success")
             put("command", "export")
             put("format", "drawing")
+            put("documentFormat", outcome.format.id)
             put("projection", outcome.projection.id)
             put("isoMethod", outcome.projection.isoMethodNumber)
             put("instances", outcome.instances)
@@ -299,7 +303,7 @@ private fun writeExportDrawing(
                     }
                 },
             )
-            put("bytes", outcome.svg.size)
+            put("bytes", outcome.document.size)
         }.toString(),
     )
 }

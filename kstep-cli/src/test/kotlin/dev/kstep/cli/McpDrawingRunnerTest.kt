@@ -1,5 +1,6 @@
 package dev.kstep.cli
 
+import dev.kstep.mcp.DrawingDocumentFormat
 import dev.kstep.mcp.DrawingRunRequest
 import dev.kstep.render.RenderLimits
 import io.kotest.core.spec.style.StringSpec
@@ -56,7 +57,7 @@ class McpDrawingRunnerTest :
             """[{"view":"front","direction":"minus_y","visible":4,"hidden":1}]"""
         val stepSuccess =
             """{"status":"success","command":"drawing","projection":"first_angle","isoMethod":1,"instances":1,""" +
-                """"views":$views,"warnings":["w"],"svgBase64":"${b64(svg)}"}"""
+                """"views":$views,"warnings":["w"],"format":"svg","svgBase64":"${b64(svg)}"}"""
         val scriptSuccess =
             """{"status":"success","command":"export","format":"drawing","projection":"first_angle","isoMethod":1,""" +
                 """"instances":1,"views":$views,"warnings":[],"bytes":${svg.length}}"""
@@ -92,14 +93,14 @@ class McpDrawingRunnerTest :
             val response = McpDrawingRunner(30_000, supervisorFactory = lines(stepSuccess)).draw(stepRequest)
             status(response) shouldBe "success"
             response.json!!["projection"]!!.jsonPrimitive.content shouldBe "first_angle"
-            String(response.svg!!, Charsets.US_ASCII) shouldBe svg
+            String(response.document!!, Charsets.US_ASCII) shouldBe svg
         }
 
         "a document of another command is no regular end" {
             val other = stepSuccess.replace("\"drawing\",", "\"import\",")
             val response = McpDrawingRunner(30_000, supervisorFactory = lines(other)).draw(stepRequest)
             status(response) shouldBe "error"
-            response.svg shouldBe null
+            response.document shouldBe null
         }
 
         "garbage on stdout is an error and the child's stderr never appears" {
@@ -151,7 +152,7 @@ class McpDrawingRunnerTest :
                         },
                 ).draw(scriptRequest)
             status(response) shouldBe "success"
-            String(response.svg!!, Charsets.US_ASCII) shouldBe svg
+            String(response.document!!, Charsets.US_ASCII) shouldBe svg
             Files.exists(outs.single().parent) shouldBe false
         }
 
@@ -166,7 +167,7 @@ class McpDrawingRunnerTest :
         "a script run whose file is missing has no result" {
             val response = McpDrawingRunner(supervisorFactory = lines(scriptSuccess)).draw(scriptRequest)
             response.json shouldBe null
-            response.svg shouldBe null
+            response.document shouldBe null
         }
 
         "a script file above the svg limit is refused without being read" {
@@ -185,7 +186,7 @@ class McpDrawingRunnerTest :
                         },
                 ).draw(scriptRequest)
             response.json shouldBe null
-            response.svg shouldBe null
+            response.document shouldBe null
             Files.exists(outs.single().parent) shouldBe false
         }
 
@@ -197,5 +198,75 @@ class McpDrawingRunnerTest :
                 McpDrawingRunner(supervisorFactory = child("exit", "1", b64(error))).draw(scriptRequest)
             kind(response) shouldBe "compilation_error"
             response.json!!["lines"] shouldNotBe null
+        }
+
+        val pdfText = "%PDF-1.4\n%\u00E2\u00E3\u00CF\u00D3\n1 0 obj\nendobj\n%%EOF\n"
+        val pdfBytes = pdfText.toByteArray(Charsets.ISO_8859_1)
+        val pdfStepSuccess =
+            """{"status":"success","command":"drawing","projection":"first_angle","isoMethod":1,"instances":1,""" +
+                """"views":$views,"warnings":[],"format":"pdf","pdfBase64":"${java.util.Base64.getEncoder().encodeToString(
+                    pdfBytes,
+                )}"}"""
+
+        "the argv of a PDF drawing names the pdf format" {
+            val pdfRequest = scriptRequest.copy(format = DrawingDocumentFormat.PDF)
+            val args = mcpScriptDrawingArgs(pdfRequest, Path.of("/t/drawing.pdf"))
+            args[args.indexOf("--format") + 1] shouldBe "drawing-pdf"
+            mcpDrawingWorkerArgs(stepRequest.copy(format = DrawingDocumentFormat.PDF)).last() shouldBe "--pdf"
+            mcpDrawingWorkerArgs(stepRequest).contains("--pdf") shouldBe false
+        }
+
+        "a STEP PDF answer is passed on as bytes" {
+            val response =
+                McpDrawingRunner(30_000, supervisorFactory = lines(pdfStepSuccess))
+                    .draw(stepRequest.copy(format = DrawingDocumentFormat.PDF))
+            status(response) shouldBe "success"
+            response.document!!.toList() shouldBe pdfBytes.toList()
+        }
+
+        "an SVG answer for a PDF request is no result" {
+            val response =
+                McpDrawingRunner(30_000, supervisorFactory = lines(stepSuccess))
+                    .draw(stepRequest.copy(format = DrawingDocumentFormat.PDF))
+            response.document shouldBe null
+        }
+
+        "a script PDF run reads the pdf the child wrote and checks header and trailer" {
+            val pdfRequest = scriptRequest.copy(format = DrawingDocumentFormat.PDF)
+            val good =
+                McpDrawingRunner(
+                    supervisorFactory =
+                        lines(scriptSuccess) { command ->
+                            val out = Path.of(command[command.indexOf("--out") + 1])
+                            out.fileName.toString() shouldBe "drawing.pdf"
+                            Files.write(out, pdfBytes)
+                        },
+                ).draw(pdfRequest)
+            status(good) shouldBe "success"
+            good.document!!.toList() shouldBe pdfBytes.toList()
+
+            for (bad in listOf(svg.toByteArray(), pdfText.removeSuffix("%%EOF\n").toByteArray(Charsets.ISO_8859_1))) {
+                val response =
+                    McpDrawingRunner(
+                        supervisorFactory =
+                            lines(scriptSuccess) { command ->
+                                Files.write(Path.of(command[command.indexOf("--out") + 1]), bad)
+                            },
+                    ).draw(pdfRequest)
+                response.document shouldBe null
+            }
+        }
+
+        "a script PDF above the PDF limit is refused without being read" {
+            val response =
+                McpDrawingRunner(
+                    supervisorFactory =
+                        lines(scriptSuccess) { command ->
+                            RandomAccessFile(command[command.indexOf("--out") + 1], "rw").use {
+                                it.setLength(RenderLimits.DRAWING_MAX_PDF_BYTES + 1L)
+                            }
+                        },
+                ).draw(scriptRequest.copy(format = DrawingDocumentFormat.PDF))
+            response.document shouldBe null
         }
     })

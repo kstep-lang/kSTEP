@@ -25,6 +25,13 @@ enum class ExportFormat(
         "drawing",
         FormatKind.DRAWING,
     ),
+    DRAWING_PDF(
+        "PDF drawing",
+        ".pdf",
+        "Technical drawing: orthographic views with hidden lines as vector PDF, mm, scale 1:1",
+        "drawing-pdf",
+        FormatKind.DRAWING,
+    ),
     DXF("DXF R12", ".dxf", "Laser, CNC and 2D CAD, sketch contours as lines and arcs", "dxf", FormatKind.SKETCH),
     SVG("SVG", ".svg", "Drawings and web, sketch contours as vector paths", "svg", FormatKind.SKETCH),
     ;

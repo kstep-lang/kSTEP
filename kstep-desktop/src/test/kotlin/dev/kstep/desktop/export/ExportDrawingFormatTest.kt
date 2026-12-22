@@ -167,4 +167,84 @@ class ExportDrawingFormatTest :
                 dir.toFile().deleteRecursively()
             }
         }
+
+        val pdf = ExportFormat.DRAWING_PDF
+        val pdfBytes = "%PDF-1.4\n%\u00E2\u00E3\u00CF\u00D3\n1 0 obj\nendobj\n%%EOF\n".toByteArray(Charsets.ISO_8859_1)
+
+        "the PDF drawing follows the SVG drawing in the dialog order, with the pdf worker id" {
+            val all = ExportFormat.ALL
+            all.indexOf(pdf) shouldBe all.indexOf(drawing) + 1
+            pdf.workerId shouldBe "drawing-pdf"
+            pdf.label shouldBe "PDF drawing"
+            pdf.extension shouldBe ".pdf"
+            pdf.kind shouldBe FormatKind.DRAWING
+            all.map { it.workerId }.toSet().size shouldBe all.size
+        }
+
+        "the PDF drawing is blocked only by a missing native bridge" {
+            for (s in sketches) {
+                ExportAvailability.reason(pdf, false, s) shouldBe null
+                ExportAvailability.reason(pdf, true, s) shouldBe ExportAvailability.OCCT_REASON
+            }
+        }
+
+        "names of the PDF drawing keep the drawing suffix and the pdf extension" {
+            ExportNaming.defaultFileName("part.kstep.kts", pdf) shouldBe "part-drawing.pdf"
+            ExportNaming.defaultFileName("my.v2.kstep.kts", pdf) shouldBe "my.v2-drawing.pdf"
+            ExportNaming.withFormatChange("part-drawing.svg", drawing, pdf) shouldBe "part-drawing.pdf"
+            ExportNaming.withFormatChange("part-drawing.pdf", pdf, drawing) shouldBe "part-drawing.svg"
+            ExportNaming.withFormatChange("part.step", ExportFormat.STEP, pdf) shouldBe "part-drawing.pdf"
+            ExportNaming.withFormatChange("part-drawing.pdf", pdf, ExportFormat.STEP) shouldBe "part.step"
+            ExportNaming.withFormatChange("part-drawing.pdf", pdf, ExportFormat.SVG) shouldBe "part.svg"
+            ExportNaming.withExtension("x.pdf", ExportFormat.STEP) shouldBe "x.step"
+            ExportNaming.withExtension("x.svg", pdf) shouldBe "x.pdf"
+        }
+
+        "the worker arguments of the PDF drawing carry the pdf worker id" {
+            val runner = ExportWorkerRunner(Path.of("unused"), validateModel = { true }, sectionView = { null })
+            val args = runner.workerArguments(Path.of("/w/a.kstep.kts"), pdf, Path.of("/s/out.pdf"))
+            args.size shouldBe 7
+            args[2] shouldBe "drawing-pdf"
+            args.contains("--validate") shouldBe false
+        }
+
+        "the output check of the PDF drawing needs header and trailer" {
+            check(pdfBytes, pdf).shouldBeInstanceOf<ValidationResult.Ok>()
+            check(pdfBytes.copyOf(pdfBytes.size - 3), pdf).shouldBeInstanceOf<ValidationResult.Invalid>()
+            check("%PDF-1.7\n%%EOF\n".toByteArray(), pdf).shouldBeInstanceOf<ValidationResult.Invalid>()
+            check("<svg xmlns=\"x\"></svg>".toByteArray(), pdf).shouldBeInstanceOf<ValidationResult.Invalid>()
+            check(pdfBytes, drawing).shouldBeInstanceOf<ValidationResult.Invalid>()
+            check(pdfBytes, ExportFormat.STEP).shouldBeInstanceOf<ValidationResult.Invalid>()
+        }
+
+        "a PDF drawing above the PDF limit is refused" {
+            val dir = TestSupport.newDir()
+            try {
+                val file = dir.resolve("big.pdf")
+                RandomAccessFile(file.toFile(), "rw").use {
+                    it.write("%PDF-1.4\n".toByteArray())
+                    it.setLength(RenderLimits.DRAWING_MAX_PDF_BYTES + 1L)
+                }
+                ExportOutputValidator
+                    .validate(
+                        file,
+                        pdf,
+                    ).shouldBeInstanceOf<ValidationResult.Invalid>()
+                    .reason shouldContain
+                    "16 MiB"
+            } finally {
+                dir.toFile().deleteRecursively()
+            }
+        }
+
+        "a PDF drawing success report gives the same note as the SVG drawing" {
+            val report =
+                ExportReportParser.parse(
+                    """{"status":"success","command":"export","format":"drawing","documentFormat":"pdf",""" +
+                        """"projection":"third_angle","isoMethod":3,"instances":1,"views":[{"view":"front"}],""" +
+                        """"warnings":[],"bytes":10}""",
+                    pdf,
+                )
+            report.shouldBeInstanceOf<ExportReport.ProducedWithNote>()
+        }
     })

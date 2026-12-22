@@ -2,6 +2,7 @@ package dev.kstep.cli
 
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectionMethod
+import dev.kstep.render.drawing.DrawingFormat
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -77,5 +78,33 @@ class DrawingExportArgsTest :
             parseDrawingOptions(listOf("--views")) shouldBe null
             parseDrawingOptions(listOf("--views", ",")) shouldBe null
             parseDrawingOptions(listOf("stray")) shouldBe null
+        }
+
+        "drawing-pdf is accepted with the same flags and sets the PDF format" {
+            val pdf = arrayOf("a.kstep.kts", "--format", "drawing-pdf", "--out", "/tmp/o.pdf", "--output", "json")
+            val d = parse(*pdf, "--projection", "third", "--isometric").shouldBeInstanceOf<CliCommand.ExportDrawing>()
+            d.format shouldBe DrawingFormat.PDF
+            d.projection shouldBe ProjectionMethod.THIRD_ANGLE
+            d.addIsometric shouldBe true
+            parse(*base).shouldBeInstanceOf<CliCommand.ExportDrawing>().format shouldBe DrawingFormat.SVG
+        }
+
+        "drawing-pdf rejects validate and section view" {
+            val pdf = arrayOf("a.kstep.kts", "--format", "drawing-pdf", "--out", "/tmp/o.pdf", "--output", "json")
+            parse(*pdf, "--validate") shouldBe null
+            parse(*pdf, "--section-view", "x") shouldBe null
+            parse(*pdf, "--views", "nope") shouldBe null
+        }
+
+        "kstep drawing --out decides the format by the extension, case-insensitively" {
+            fun resolve(out: String) = resolveCommand(arrayOf("drawing", "a.kstep.kts", "--out", out))
+            resolve("o.svg").shouldBeInstanceOf<CliCommand.Drawing>().format shouldBe DrawingFormat.SVG
+            resolve("o.pdf").shouldBeInstanceOf<CliCommand.Drawing>().format shouldBe DrawingFormat.PDF
+            resolve("o.PDF").shouldBeInstanceOf<CliCommand.Drawing>().format shouldBe DrawingFormat.PDF
+            resolve("o.pdf.svg").shouldBeInstanceOf<CliCommand.Drawing>().format shouldBe DrawingFormat.SVG
+            resolve("o.txt").shouldBeInstanceOf<CliCommand.ShowUsage>()
+            resolve("o.pdf.exe").shouldBeInstanceOf<CliCommand.ShowUsage>()
+            resolve("pdf").shouldBeInstanceOf<CliCommand.ShowUsage>()
+            resolveCommand(arrayOf("drawing", "a.kstep.kts")).shouldBeInstanceOf<CliCommand.ShowUsage>()
         }
     })

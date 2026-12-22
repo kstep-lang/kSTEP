@@ -2,6 +2,7 @@ package dev.kstep.cli
 
 import dev.kstep.geometry.drawing.ProjectionMethod
 import dev.kstep.render.RenderLimits
+import dev.kstep.render.drawing.DrawingFormat
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
@@ -20,11 +21,13 @@ class DrawingWorkerResultTest :
             extra: String = "",
             warnings: String = "[]",
             instances: String = "3",
+            format: String = "svg",
+            field: String = if (format == "pdf") "pdfBase64" else "svgBase64",
         ) = (
             """{"status":"success","command":"drawing","projection":"third_angle","isoMethod":3,""" +
                 """"instances":$instances,""" +
                 """"views":[{"view":"front","direction":"front","visible":12,"hidden":4}],"warnings":$warnings,""" +
-                """"svgBase64":"$svgB64"$extra}""" + "\n"
+                """"format":"$format","$field":"$svgB64"$extra}""" + "\n"
         ).toByteArray()
 
         val invalid = DrawingWorkerResult.Error("read_failed", "the drawing worker returned an invalid result")
@@ -34,11 +37,51 @@ class DrawingWorkerResultTest :
                 decodeDrawingWorkerResult(
                     success(warnings = """["kstep drawing: one"]"""),
                 ).shouldBeInstanceOf<DrawingWorkerResult.Success>()
-            String(r.svg, Charsets.US_ASCII) shouldBe svg
+            String(r.document, Charsets.US_ASCII) shouldBe svg
             r.projection shouldBe ProjectionMethod.THIRD_ANGLE
             r.instances shouldBe 3
             r.stats shouldBe listOf(ViewStatLine("front", "front", 12, 4))
             r.warnings shouldBe listOf("kstep drawing: one")
+        }
+
+        val pdf = "%PDF-1.4\n%\u00E2\u00E3\u00CF\u00D3\n1 0 obj\nendobj\n%%EOF\n"
+
+        fun b64l(s: String) = Base64.getEncoder().encodeToString(s.toByteArray(Charsets.ISO_8859_1))
+
+        "a valid PDF answer is decoded when a PDF was requested" {
+            val r =
+                decodeDrawingWorkerResult(success(svgB64 = b64l(pdf), format = "pdf"), DrawingFormat.PDF)
+                    .shouldBeInstanceOf<DrawingWorkerResult.Success>()
+            r.format shouldBe DrawingFormat.PDF
+            String(r.document, Charsets.ISO_8859_1) shouldBe pdf
+        }
+
+        "the child's format must match the request and the field" {
+            decodeDrawingWorkerResult(success(svgB64 = b64l(pdf), format = "pdf"), DrawingFormat.SVG) shouldBe invalid
+            decodeDrawingWorkerResult(success(), DrawingFormat.PDF) shouldBe invalid
+            // a pdf format with the svg field, and the reverse
+            decodeDrawingWorkerResult(
+                success(svgB64 = b64l(pdf), format = "pdf", field = "svgBase64"),
+                DrawingFormat.PDF,
+            ) shouldBe
+                invalid
+            decodeDrawingWorkerResult(success(format = "svg", field = "pdfBase64"), DrawingFormat.SVG) shouldBe invalid
+            // no format field at all
+            decodeDrawingWorkerResult(
+                success().decodeToString().replace("\"format\":\"svg\",", "").toByteArray(),
+            ) shouldBe invalid
+        }
+
+        "PDF bodies with a wrong header, a missing trailer, a NUL byte or SVG content are invalid" {
+            fun pdfCase(body: String) =
+                decodeDrawingWorkerResult(success(svgB64 = b64l(body), format = "pdf"), DrawingFormat.PDF)
+            pdfCase(pdf.replace("%PDF-1.4", "%PDF-1.7")) shouldBe invalid
+            pdfCase(pdf.removeSuffix("%%EOF\n")) shouldBe invalid
+            pdfCase(pdf.replace("obj\n", "obj\u0000")) shouldBe invalid
+            pdfCase(svg) shouldBe invalid
+            pdfCase("") shouldBe invalid
+            val big = "A".repeat(((RenderLimits.DRAWING_MAX_PDF_BYTES + 2) / 3) * 4 + 4)
+            decodeDrawingWorkerResult(success(svgB64 = big, format = "pdf"), DrawingFormat.PDF) shouldBe invalid
         }
 
         "broken base64, an empty or non-svg body and a non-ASCII body are invalid" {

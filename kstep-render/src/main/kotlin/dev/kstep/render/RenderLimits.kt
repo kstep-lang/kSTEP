@@ -62,4 +62,7 @@ object RenderLimits {
 
     /** Maximum size of a drawing SVG (ADR-0166); the writer counts while it builds and aborts past this. */
     const val DRAWING_MAX_SVG_BYTES: Int = 16 * 1024 * 1024
+
+    /** Maximum size of a drawing PDF (ADR-0169); same cap as the SVG, the writer aborts past this. */
+    const val DRAWING_MAX_PDF_BYTES: Int = 16 * 1024 * 1024
 }

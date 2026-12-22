@@ -34,6 +34,8 @@ object ExportOutputValidator {
     private const val STL_HEADER = 80
     private const val STL_TRIANGLE = 50L
     private val step = "ISO-10303-21;".toByteArray(Charsets.US_ASCII)
+    private val pdfHeader = "%PDF-1.4\n".toByteArray(Charsets.US_ASCII)
+    private val pdfTail = "%%EOF\n".toByteArray(Charsets.US_ASCII)
     private val glb = "glTF".toByteArray(Charsets.US_ASCII)
     private val zip = byteArrayOf('P'.code.toByte(), 'K'.code.toByte(), 3, 4)
     private val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
@@ -47,6 +49,8 @@ object ExportOutputValidator {
         val maxBytes =
             if (format == ExportFormat.DRAWING_SVG) {
                 minOf(requestedMaxBytes, RenderLimits.DRAWING_MAX_SVG_BYTES.toLong())
+            } else if (format == ExportFormat.DRAWING_PDF) {
+                minOf(requestedMaxBytes, RenderLimits.DRAWING_MAX_PDF_BYTES.toLong())
             } else {
                 requestedMaxBytes
             }
@@ -74,6 +78,7 @@ object ExportOutputValidator {
                 ExportFormat.STL -> isBinaryStl(head, size) || isAsciiStl(head)
                 ExportFormat.DXF -> isDxf(head) && dxfTailOk(file, size)
                 ExportFormat.SVG, ExportFormat.DRAWING_SVG -> isSvg(head)
+                ExportFormat.DRAWING_PDF -> isPdf(head) && pdfTailOk(file, size)
             }
         return if (ok) {
             ValidationResult.Ok(
@@ -122,6 +127,27 @@ object ExportOutputValidator {
                     // fill the tail
                 }
                 DXF_END.containsMatchIn(String(buffer.array(), 0, buffer.position(), Charsets.ISO_8859_1))
+            }
+        } catch (_: IOException) {
+            false
+        }
+
+    private fun isPdf(head: ByteArray): Boolean = head.startsWith(pdfHeader)
+
+    /** A drawing PDF ends with `%%EOF` and a line feed (ADR-0169): a truncated file does not. */
+    private fun pdfTailOk(
+        file: Path,
+        size: Long,
+    ): Boolean =
+        try {
+            Files.newByteChannel(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
+                if (size < pdfTail.size) return false
+                channel.position(size - pdfTail.size)
+                val buffer = ByteBuffer.allocate(pdfTail.size)
+                while (buffer.hasRemaining() && channel.read(buffer) > 0) {
+                    // fill the tail
+                }
+                buffer.position() == pdfTail.size && buffer.array().contentEquals(pdfTail)
             }
         } catch (_: IOException) {
             false

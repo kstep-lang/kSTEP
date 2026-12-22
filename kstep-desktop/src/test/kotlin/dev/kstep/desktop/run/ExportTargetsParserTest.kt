@@ -116,6 +116,7 @@ class ExportTargetsParserTest :
 
         "a drawing target is rejected: a script cannot declare the drawing (ADR-0168)" {
             ExportTargetsParser.parse(list(entry("drawing", "a.svg"))) shouldBe ExportTargetsResult.Invalid
+            ExportTargetsParser.parse(list(entry("drawing-pdf", "a.pdf"))) shouldBe ExportTargetsResult.Invalid
             ExportTargetsParser.parse(list(entry("step", "a.step"), entry("drawing", "a-drawing.svg"))) shouldBe
                 ExportTargetsResult.Invalid
         }

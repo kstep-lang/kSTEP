@@ -26,16 +26,26 @@ data class DrawingRunRequest(
     val projection: String?,
     /** Adds the isometric view; only set when [views] is `null` (otherwise the tool already put it into [views]). */
     val addIsometric: Boolean,
+    /** Decided by the extension of `out` (`.pdf` is PDF, otherwise SVG, ADR-0169). */
+    val format: DrawingDocumentFormat = DrawingDocumentFormat.SVG,
 )
+
+/** The format of the drawing document. This module has no dependency on the render module (ADR-0024). */
+enum class DrawingDocumentFormat(
+    val id: String,
+) {
+    SVG("svg"),
+    PDF("pdf"),
+}
 
 /**
  * The runner's normalised, still hostile answer: [json] is `{"status":"success","projection","isoMethod","instances",
- * "views":[...],"warnings":[...]}` or `{"status":"error","errorKind","message"}` (optionally `"lines"`); [svg] is set
- * on success only. `null` for both means there was no readable result.
+ * "views":[...],"warnings":[...]}` or `{"status":"error","errorKind","message"}` (optionally `"lines"`); [document] (SVG or
+ * PDF bytes, as requested) is set on success only. `null` for both means there was no readable result.
  */
 class DrawingRunResponse(
     val json: JsonObject?,
-    val svg: ByteArray?,
+    val document: ByteArray?,
 )
 
 /** Lets at most one drawing worker run at a time: each may use a large heap, so parallel drawings are not allowed. */

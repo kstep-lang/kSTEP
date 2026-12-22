@@ -34,7 +34,7 @@ object ExportNaming {
             0x2029,
         )
     private val reserved = Regex("^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\\..*)?$", RegexOption.IGNORE_CASE)
-    private val knownExtensions = listOf(".step", ".stp", ".glb", ".stl", ".3mf", ".dxf", ".svg")
+    private val knownExtensions = listOf(".step", ".stp", ".glb", ".stl", ".3mf", ".dxf", ".svg", ".pdf")
 
     /** The script's name without `.kstep.kts` (else `.kts`), cleaned; [FALLBACK_STEM] if nothing is left. */
     fun stem(scriptFileName: String): String {
@@ -61,7 +61,7 @@ object ExportNaming {
         stem: String,
         format: ExportFormat,
     ): String =
-        if (format == ExportFormat.DRAWING_SVG) {
+        if (format.kind == FormatKind.DRAWING) {
             if (stem.endsWith(DRAWING_SUFFIX, ignoreCase = true)) {
                 stem
             } else {
@@ -83,10 +83,10 @@ object ExportNaming {
         to: ExportFormat,
     ): String {
         val adjusted = withExtension(userFileName, to)
-        if ((from == ExportFormat.DRAWING_SVG) == (to == ExportFormat.DRAWING_SVG)) return adjusted
+        if ((from.kind == FormatKind.DRAWING) == (to.kind == FormatKind.DRAWING)) return adjusted
         val stem = adjusted.dropLast(to.extension.length)
         val newStem =
-            if (to == ExportFormat.DRAWING_SVG) {
+            if (to.kind == FormatKind.DRAWING) {
                 forFormat(stem, to)
             } else {
                 if (stem.endsWith(DRAWING_SUFFIX, ignoreCase = true)) stem.dropLast(DRAWING_SUFFIX.length) else stem
