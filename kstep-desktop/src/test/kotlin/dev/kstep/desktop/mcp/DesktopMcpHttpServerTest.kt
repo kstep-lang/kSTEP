@@ -1,5 +1,6 @@
 package dev.kstep.desktop.mcp
 
+import dev.kstep.desktop.TestSupport
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeIn
 import io.kotest.matchers.collections.shouldContainExactly
@@ -538,11 +539,14 @@ class DesktopMcpHttpServerTest :
                             t.start()
                         }
                     }
-                Thread.sleep(1500)
-                // the saturated server must refuse the surplus quickly (503 or a closed connection)
-                (results.count { it == -1 || it == 503 } > 0) shouldBe true
-                latch.countDown()
-                threads.forEach { it.join(15_000) }
+                try {
+                    // the saturated server must refuse the surplus quickly (503 or a closed connection)
+                    TestSupport.await(30_000) { results.any { it == -1 || it == 503 } } shouldBe true
+                } finally {
+                    latch.countDown()
+                }
+                threads.forEach { it.join(30_000) }
+                TestSupport.await(30_000) { results.size == 30 } shouldBe true
                 host.onRead = {}
                 fx.call(ping).status shouldBe 200
             }

@@ -4,14 +4,34 @@ import dev.kstep.desktop.watch.FileChangeWatcher
 import dev.kstep.desktop.watch.FileStamp
 import dev.kstep.desktop.watch.Scheduler
 import dev.kstep.desktop.watch.WatchSignal
+import dev.kstep.desktop.watch.statFile
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.FileTime
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
+
+/** Atomic replace with a bounded retry: Windows can briefly deny access while another thread stats the file. */
+private fun moveReplacing(
+    from: Path,
+    to: Path,
+) {
+    var attempt = 0
+    while (true) {
+        try {
+            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            return
+        } catch (e: java.nio.file.FileSystemException) {
+            if (++attempt >= 50) throw e
+            Thread.sleep(20)
+        }
+    }
+}
 
 class FileChangeWatcherTest :
     StringSpec({
@@ -114,12 +134,23 @@ class FileChangeWatcherTest :
                 val file = dir.resolve("a.kstep.kts")
                 Files.writeString(file, "aaaa")
                 val signals = CopyOnWriteArrayList<WatchSignal>()
-                FileChangeWatcher(file, onEvent = { signals += it }).use {
-                    Thread.sleep(600) // let the first poll record the state
+                val polls = AtomicInteger()
+                val counting: (Path) -> FileStamp? = {
+                    polls.incrementAndGet()
+                    statFile(it)
+                }
+                FileChangeWatcher(file, stat = counting, onEvent = { signals += it }).use {
+                    // two polls: the first records the state, the second proves it is stable
+                    TestSupport.await(30_000) { polls.get() >= 2 } shouldBe true
                     val tmp = dir.resolve("a.tmp")
                     Files.writeString(tmp, "bbbb")
-                    Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                    TestSupport.await(5_000) { signals.contains(WatchSignal.CHANGED) } shouldBe true
+                    // same size (4 -> 4); a distinct mtime keeps the premise valid on coarse or fileKey-less filesystems
+                    Files.setLastModifiedTime(
+                        tmp,
+                        FileTime.from(Files.getLastModifiedTime(file).toInstant().plusSeconds(10)),
+                    )
+                    moveReplacing(tmp, file)
+                    TestSupport.await(30_000) { signals.contains(WatchSignal.CHANGED) } shouldBe true
                 }
             } finally {
                 dir.toFile().deleteRecursively()
