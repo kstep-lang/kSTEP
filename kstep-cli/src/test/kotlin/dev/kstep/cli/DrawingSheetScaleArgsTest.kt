@@ -96,11 +96,11 @@ class DrawingSheetScaleArgsTest :
                     scale = "1:2",
                 )
             mcpDrawingWorkerArgs(r) shouldBe
-                listOf("/w/a.step", "--sheet", "A3", "--orientation", "portrait", "--scale", "1:2")
+                listOf(Path.of("/w/a.step").toString(), "--sheet", "A3", "--orientation", "portrait", "--scale", "1:2")
             mcpScriptDrawingArgs(r.copy(stepInput = false), Path.of("/t/o.svg")).takeLast(6) shouldBe
                 listOf("--sheet", "A3", "--orientation", "portrait", "--scale", "1:2")
             mcpDrawingWorkerArgs(DrawingRunRequest(Path.of("/w/a.step"), true, null, null, false)) shouldBe
-                listOf("/w/a.step")
+                listOf(Path.of("/w/a.step").toString())
         }
 
         "the worker result echoes scale and sheet only when valid" {
