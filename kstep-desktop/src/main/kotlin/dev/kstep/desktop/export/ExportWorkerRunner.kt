@@ -115,6 +115,19 @@ class ExportWorkerRunner(
         format: ExportFormat,
         out: Path,
     ): List<String> {
+        // the drawing takes no further argument: its views and projection come from the script's drawing { } block
+        // (ADR-0168), and neither a section view (STEP only) nor the model check (solid formats only) applies
+        if (format.kind == FormatKind.DRAWING) {
+            return listOf(
+                script.toAbsolutePath().normalize().toString(),
+                "--format",
+                format.workerId,
+                "--out",
+                out.toString(),
+                "--output",
+                "json",
+            )
+        }
         val view = if (format == ExportFormat.STEP) sectionView() else null
         return listOf(
             script.toAbsolutePath().normalize().toString(),

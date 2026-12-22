@@ -151,16 +151,32 @@ internal data class DrawingWorkerArgs(
 internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
     val path = args.firstOrNull() ?: return null
     if (path.isEmpty() || path.startsWith("-") || path.any { it.isISOControl() }) return null
+    val options = parseDrawingOptions(args.drop(1)) ?: return null
+    return DrawingWorkerArgs(path, options.projection, options.views, options.isometric)
+}
+
+/** The optional drawing flags shared by the STEP worker and the script export worker (ADR-0168). */
+internal data class DrawingOptions(
+    val projection: ProjectionMethod?,
+    val views: List<DrawingView>?,
+    val isometric: Boolean,
+)
+
+/**
+ * Strict parser of `--projection first|third`, `--views a,b` (1 to 4 distinct view ids) and `--isometric`, each at most
+ * once, in any order. Any other token, a duplicate or an invalid value is `null`.
+ */
+internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
     var projection: ProjectionMethod? = null
     var views: List<DrawingView>? = null
     var isometric = false
-    var i = 1
-    while (i < args.size) {
-        when (args[i]) {
+    var i = 0
+    while (i < tail.size) {
+        when (tail[i]) {
             "--projection" -> {
                 if (projection != null) return null
                 projection =
-                    when (args.getOrNull(i + 1)) {
+                    when (tail.getOrNull(i + 1)) {
                         "first" -> ProjectionMethod.FIRST_ANGLE
                         "third" -> ProjectionMethod.THIRD_ANGLE
                         else -> return null
@@ -169,7 +185,7 @@ internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
             }
             "--views" -> {
                 if (views != null) return null
-                val value = args.getOrNull(i + 1) ?: return null
+                val value = tail.getOrNull(i + 1) ?: return null
                 val parsed = value.split(',').map { DrawingView.parse(it) ?: return null }
                 if (parsed.isEmpty() ||
                     parsed.toSet().size != parsed.size ||
@@ -188,7 +204,7 @@ internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
             else -> return null
         }
     }
-    return DrawingWorkerArgs(path, projection, views, isometric)
+    return DrawingOptions(projection, views, isometric)
 }
 
 private const val MAX_WORKER_VIEWS = 4

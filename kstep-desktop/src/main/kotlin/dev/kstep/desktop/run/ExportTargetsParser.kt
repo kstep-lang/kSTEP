@@ -2,6 +2,7 @@ package dev.kstep.desktop.run
 
 import dev.kstep.desktop.export.ExportFormat
 import dev.kstep.desktop.export.ExportNaming
+import dev.kstep.desktop.export.FormatKind
 import dev.kstep.desktop.export.ScriptExportTarget
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -47,7 +48,9 @@ object ExportTargetsParser {
             val obj = element as? JsonObject ?: return ExportTargetsResult.Invalid
             val id = stringOf(obj["format"]) ?: return ExportTargetsResult.Invalid
             val name = stringOf(obj["fileName"]) ?: return ExportTargetsResult.Invalid
-            val format = ExportFormat.ALL.firstOrNull { it.workerId == id } ?: return ExportTargetsResult.Invalid
+            val format =
+                ExportFormat.ALL.firstOrNull { it.kind != FormatKind.DRAWING && it.workerId == id }
+                    ?: return ExportTargetsResult.Invalid
             if (targets.any { it.format == format }) return ExportTargetsResult.Invalid
             if (!ExportNaming.isValidDeclaredName(name, format)) return ExportTargetsResult.Invalid
             targets += ScriptExportTarget(format, name)

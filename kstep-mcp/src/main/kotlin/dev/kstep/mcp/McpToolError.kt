@@ -513,6 +513,35 @@ fun readPmiFailedError(
     )
 }
 
+/**
+ * A `drawing` failure (ADR-0168). [errorKind] is one of `native_unavailable`, `timeout`, `drawing_no_shape`,
+ * `drawing_empty`, `drawing_failed`, `invalid_request`, `script_error`, `import_error`, `too_large_inline`, `io_error`
+ * or `invalid_result`. The message and the few detail [lines] are cut and cleaned like a `run_script` failure.
+ */
+fun drawingFailedError(
+    errorKind: String,
+    message: String,
+    lines: List<String> = emptyList(),
+): CallToolResult {
+    val cleanMessage = runErrorText(message)
+    val cleanLines = lines.take(RUN_ERROR_LINES_MAX).map { runErrorText(it) }
+    return CallToolResult(
+        content =
+            listOf(
+                TextContent(
+                    text = "drawing failed ($errorKind): $cleanMessage" + cleanLines.joinToString("") { "\n- $it" },
+                ),
+            ),
+        isError = true,
+        structuredContent =
+            buildJsonObject {
+                put("errorKind", errorKind)
+                put("message", cleanMessage)
+                if (cleanLines.isNotEmpty()) putJsonArray("details") { cleanLines.forEach { add(JsonPrimitive(it)) } }
+            },
+    )
+}
+
 fun internalError(exceptionClassName: String?): CallToolResult =
     CallToolResult(
         content =

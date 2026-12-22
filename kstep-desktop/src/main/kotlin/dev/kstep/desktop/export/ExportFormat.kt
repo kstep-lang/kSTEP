@@ -1,7 +1,10 @@
 package dev.kstep.desktop.export
 
-/** What a format draws from: [SOLID] needs the model (and OCCT for geometry), [SKETCH] only the registered sketches. */
-enum class FormatKind { SOLID, SKETCH }
+/**
+ * What a format draws from: [SOLID] needs the model (and OCCT for geometry), [DRAWING] the model's shape projected into
+ * 2D views (OCCT, ADR-0168), [SKETCH] only the registered sketches.
+ */
+enum class FormatKind { SOLID, DRAWING, SKETCH }
 
 /** The export formats of the dialog, in the fixed order of the dialog (ADR-0057, ADR-0137). [workerId] is the `--format` value. */
 enum class ExportFormat(
@@ -15,6 +18,13 @@ enum class ExportFormat(
     GLB("GLB", ".glb", "Viewing and web, triangle mesh with colors", "glb", FormatKind.SOLID),
     STL("STL", ".stl", "3D printing, triangle mesh only", "stl", FormatKind.SOLID),
     THREE_MF("3MF", ".3mf", "3D printing, mesh with units", "3mf", FormatKind.SOLID),
+    DRAWING_SVG(
+        "SVG drawing",
+        ".svg",
+        "Technical drawing: orthographic views with hidden lines, mm, scale 1:1",
+        "drawing",
+        FormatKind.DRAWING,
+    ),
     DXF("DXF R12", ".dxf", "Laser, CNC and 2D CAD, sketch contours as lines and arcs", "dxf", FormatKind.SKETCH),
     SVG("SVG", ".svg", "Drawings and web, sketch contours as vector paths", "svg", FormatKind.SKETCH),
     ;

@@ -121,7 +121,8 @@ class ExportPreferencesStore(
     ): ExportPreferences {
         val current = load()
         val scripts = LinkedHashMap(current.scripts)
-        // sketch formats are never the remembered default: a script without a sketch must not open on a disabled choice
+        // sketch formats are never the remembered default: a script without a sketch must not open on a disabled choice;
+        // the drawing (ADR-0168) is remembered per script like a solid format (its only gate is OCCT), never globally
         val solidFormat = lastFormat?.takeIf { it.kind == FormatKind.SOLID }
         val solidEntry =
             entry?.let { if (it.format?.kind == FormatKind.SKETCH) it.copy(format = null, target = null) else it }

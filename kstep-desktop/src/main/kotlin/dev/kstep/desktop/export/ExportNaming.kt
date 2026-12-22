@@ -51,7 +51,48 @@ object ExportNaming {
     fun defaultFileName(
         scriptFileName: String,
         format: ExportFormat,
-    ): String = finish(clean(stem(scriptFileName)), format.extension)
+    ): String = finish(forFormat(clean(stem(scriptFileName)), format), format.extension)
+
+    /** The suffix that tells a technical drawing from the sketch SVG of the same script (ADR-0168). */
+    const val DRAWING_SUFFIX: String = "-drawing"
+
+    /** The stem with [DRAWING_SUFFIX] for the drawing (cut first, so the suffix survives), without it otherwise. */
+    private fun forFormat(
+        stem: String,
+        format: ExportFormat,
+    ): String =
+        if (format == ExportFormat.DRAWING_SVG) {
+            if (stem.endsWith(DRAWING_SUFFIX, ignoreCase = true)) {
+                stem
+            } else {
+                cutCodePoints(stem.ifEmpty { FALLBACK_STEM }, MAX_STEM_CODE_POINTS - DRAWING_SUFFIX.length) +
+                    DRAWING_SUFFIX
+            }
+        } else {
+            stem
+        }
+
+    /**
+     * The name after the format changed from [from] to [to]: the extension is adjusted like [withExtension], and the
+     * drawing suffix is added when the drawing is chosen and removed again when it is left, so that the default name of
+     * the drawing never collides with the sketch SVG of the same script (ADR-0168).
+     */
+    fun withFormatChange(
+        userFileName: String,
+        from: ExportFormat,
+        to: ExportFormat,
+    ): String {
+        val adjusted = withExtension(userFileName, to)
+        if ((from == ExportFormat.DRAWING_SVG) == (to == ExportFormat.DRAWING_SVG)) return adjusted
+        val stem = adjusted.dropLast(to.extension.length)
+        val newStem =
+            if (to == ExportFormat.DRAWING_SVG) {
+                forFormat(stem, to)
+            } else {
+                if (stem.endsWith(DRAWING_SUFFIX, ignoreCase = true)) stem.dropLast(DRAWING_SUFFIX.length) else stem
+            }
+        return finish(newStem, to.extension)
+    }
 
     /**
      * Makes [userFileName] end with the extension of [format]: a missing one is appended, another known export extension

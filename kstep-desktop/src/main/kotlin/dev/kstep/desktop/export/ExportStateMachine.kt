@@ -231,7 +231,7 @@ object ExportStateMachine {
                         state.copy(
                             format = event.format,
                             selectedScriptTarget = null,
-                            target = state.target?.let { retarget(it, event.format) },
+                            target = state.target?.let { retarget(it, event.format, state.format) },
                             // the extension changed, so the old existing-file check is void; Start re-checks
                             overwrite = Overwrite.None,
                             notice = null,
@@ -417,9 +417,20 @@ object ExportStateMachine {
         }
     }
 
-    /** The target with the file name's extension adjusted to [format] (a name the user typed keeps its stem). */
+    /**
+     * The target with the file name's extension adjusted to [format] (a name the user typed keeps its stem). Given the
+     * format it comes [from], the drawing suffix follows the format (ADR-0168).
+     */
     fun retarget(
         target: Path,
         format: ExportFormat,
-    ): Path = target.resolveSibling(ExportNaming.withExtension(target.fileName.toString(), format))
+        from: ExportFormat? = null,
+    ): Path =
+        target.resolveSibling(
+            if (from == null) {
+                ExportNaming.withExtension(target.fileName.toString(), format)
+            } else {
+                ExportNaming.withFormatChange(target.fileName.toString(), from, format)
+            },
+        )
 }

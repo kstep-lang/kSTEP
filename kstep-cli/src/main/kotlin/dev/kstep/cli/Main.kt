@@ -125,7 +125,7 @@ Usage:
 
 sealed interface CliCommand {
     data class StartMcpServer(
-        /** `kstep mcp --allow-scripts`: also offer the `run_script` (ADR-0133) and `read_pmi` (ADR-0164 wave 6h) tools. */
+        /** `kstep mcp --allow-scripts`: also offer the `run_script` (ADR-0133), `read_pmi` (ADR-0164 wave 6h) and `drawing` (ADR-0168) tools. */
         val allowScripts: Boolean = false,
     ) : CliCommand
 
@@ -147,6 +147,18 @@ sealed interface CliCommand {
         val scriptPath: String,
         val outPath: String,
         val format: ScriptExportFormat,
+    ) : CliCommand
+
+    /**
+     * The 2D drawing views of a script as one SVG (ADR-0168). Only the desktop export worker produces it (the public
+     * CLI uses [Drawing]); the report has the export form (`errorKind`, `command: export`).
+     */
+    data class ExportDrawing(
+        val scriptPath: String,
+        val outPath: String,
+        val projection: dev.kstep.geometry.drawing.ProjectionMethod?,
+        val views: List<dev.kstep.geometry.drawing.DrawingView>?,
+        val addIsometric: Boolean,
     ) : CliCommand
 
     /** `kstep export --target/--all-targets` (ADR-0065): writes the targets a script declares in `export { }`. */
@@ -773,14 +785,15 @@ fun main(args: Array<String>) {
         is CliCommand.StartMcpServer ->
             runBlocking {
                 if (command.allowScripts) {
-                    runStdioServerWith(McpScriptRunner(), McpPmiReader())
+                    runStdioServerWith(McpScriptRunner(), McpPmiReader(), McpDrawingRunner())
                 } else {
-                    runStdioServerWith(null, null)
+                    runStdioServerWith(null, null, null)
                 }
             }
         is CliCommand.Export -> runExport(command)
         is CliCommand.ExportTargets -> runExportTargets(command)
         is CliCommand.ExportSketch -> exitProcess(DesktopExportWorker.USAGE_EXIT_CODE)
+        is CliCommand.ExportDrawing -> exitProcess(DesktopExportWorker.USAGE_EXIT_CODE)
         is CliCommand.Render -> runRender(command)
         is CliCommand.Drawing -> runDrawing(command)
         is CliCommand.Asciidoc -> runAsciidoc(command)

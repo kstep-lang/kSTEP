@@ -1,0 +1,493 @@
+package dev.kstep.tests
+
+import dev.kstep.geometry.drawing.DrawingView
+import dev.kstep.geometry.drawing.ProjectionMethod
+import dev.kstep.mcp.DrawingRunRequest
+import dev.kstep.mcp.DrawingRunResponse
+import dev.kstep.mcp.DrawingRunner
+import dev.kstep.mcp.buildServer
+import dev.kstep.mcp.tools.DRAWING_PROJECTION_IDS
+import dev.kstep.mcp.tools.DRAWING_VIEW_IDS
+import dev.kstep.mcp.tools.registerDrawingTool
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldNotContain
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import io.modelcontextprotocol.kotlin.sdk.ExperimentalMcpApi
+import io.modelcontextprotocol.kotlin.sdk.client.Client
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
+import io.modelcontextprotocol.kotlin.sdk.testing.ChannelTransport
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.nio.file.Files
+import java.nio.file.Path
+
+private class FakeDrawingRunner(
+    var response: DrawingRunResponse = DrawingRunResponse(null, null),
+) : DrawingRunner {
+    val requests = mutableListOf<DrawingRunRequest>()
+
+    override suspend fun draw(request: DrawingRunRequest): DrawingRunResponse {
+        requests.add(request)
+        return response
+    }
+}
+
+@OptIn(ExperimentalMcpApi::class)
+private suspend fun drawingClientFor(server: Server): Client {
+    val (clientTransport, serverTransport) = ChannelTransport.createLinkedPair()
+    server.createSession(serverTransport)
+    val client = Client(clientInfo = Implementation(name = "drawing-test", version = "test"))
+    client.connect(clientTransport)
+    return client
+}
+
+private fun drawingServerWith(
+    runner: DrawingRunner,
+    workDir: Path,
+): Server {
+    val server =
+        Server(
+            serverInfo = Implementation(name = "kstep-mcp", version = "test"),
+            options = ServerOptions(capabilities = ServerCapabilities(tools = ServerCapabilities.Tools())),
+        )
+    registerDrawingTool(server, runner, workDir)
+    return server
+}
+
+private fun CallToolResult.text(): String = content.joinToString("") { (it as? TextContent)?.text ?: "" }
+
+private fun CallToolResult.errorKind(): String? = structuredContent?.get("errorKind")?.jsonPrimitive?.content
+
+private fun parseJson(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
+
+private const val VIEWS_JSON = """[{"view":"front","direction":"minus_y","visible":4,"hidden":1}]"""
+
+private fun svgOf(size: Int): ByteArray {
+    val head = "<svg xmlns='http://www.w3.org/2000/svg'>"
+    val tail = "</svg>"
+    val pad = size - head.length - tail.length
+    return (head + "a".repeat(pad) + tail).toByteArray(Charsets.US_ASCII)
+}
+
+private fun ok(
+    svg: ByteArray = svgOf(200),
+    extra: String = "",
+    warnings: String = "[]",
+    views: String = VIEWS_JSON,
+): DrawingRunResponse =
+    DrawingRunResponse(
+        parseJson(
+            """{"status":"success","projection":"first_angle","isoMethod":1,"instances":1,"views":$views,""" +
+                """"warnings":$warnings$extra}""",
+        ),
+        svg,
+    )
+
+private fun err(
+    kind: String,
+    message: String = "m",
+    lines: String = "",
+): DrawingRunResponse =
+    DrawingRunResponse(
+        parseJson("""{"status":"error","errorKind":"$kind","message":"$message"$lines}"""),
+        null,
+    )
+
+/** The MCP tool `drawing` (ADR-0168), against a fake runner: path boundary, arguments, bounds, hostile answers. */
+@OptIn(ExperimentalMcpApi::class)
+class McpDrawingTest :
+    StringSpec({
+        val root = Files.createTempDirectory("kstep-mcp-drawing-test").toRealPath()
+        val script = Files.writeString(root.resolve("a.kstep.kts"), "// script")
+        val step = Files.writeString(root.resolve("a.step"), "ISO-10303-21;")
+        Files.writeString(root.resolve("b.STEP"), "ISO-10303-21;")
+        Files.writeString(root.resolve("x.KSTEP.KTS"), "// script")
+        Files.writeString(root.resolve("x.txt"), "x")
+        Files.createDirectories(root.resolve("dir.step"))
+        Files.createDirectories(root.resolve("sub"))
+        Files.writeString(root.resolve("sub/c.kstep.kts"), "// script")
+        val outside = Files.createTempDirectory("kstep-mcp-drawing-outside").toRealPath()
+        val outsideStep = Files.writeString(outside.resolve("evil.step"), "x")
+        val symlinks =
+            try {
+                Files.createSymbolicLink(root.resolve("link.step"), outsideStep)
+                Files.createSymbolicLink(root.resolve("linkdir"), outside)
+                true
+            } catch (_: Exception) {
+                false
+            }
+
+        suspend fun call(
+            runner: FakeDrawingRunner,
+            args: Map<String, Any?>,
+        ): CallToolResult = drawingClientFor(drawingServerWith(runner, root)).callTool("drawing", args)!!
+
+        suspend fun callOk(args: Map<String, Any?>): Pair<CallToolResult, FakeDrawingRunner> {
+            val runner = FakeDrawingRunner(ok())
+            return call(runner, args) to runner
+        }
+
+        "the tool is listed only with a runner" {
+            val without = drawingClientFor(buildServer()).listTools().tools.map { it.name }
+            without shouldNotContain "drawing"
+            val with =
+                drawingClientFor(
+                    buildServer(dev.kstep.mcp.EntityStore(), null, null, FakeDrawingRunner()),
+                ).listTools().tools.map {
+                    it.name
+                }
+            with shouldContain "drawing"
+            with.size shouldBe 21
+        }
+
+        "the schema and the description carry the limits and the local-code warning" {
+            val tool = drawingClientFor(drawingServerWith(FakeDrawingRunner(), root)).listTools().tools.single()
+            tool.description!! shouldContain
+                "Executes scripts as local code with your user rights; use only scripts you trust."
+            tool.description!! shouldContain "run_script with out=*.svg"
+            val props = tool.inputSchema.properties!!
+            tool.inputSchema.required shouldBe listOf("path")
+            val views = props["views"]!!.jsonObject
+            views["maxItems"]!!.jsonPrimitive.content shouldBe "4"
+            views["minItems"]!!.jsonPrimitive.content shouldBe "1"
+            views["uniqueItems"]!!.jsonPrimitive.content shouldBe "true"
+            views["items"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe DRAWING_VIEW_IDS
+            props["projection"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe
+                DRAWING_PROJECTION_IDS
+        }
+
+        "the id lists of the tool equal the ids of the drawing kernel" {
+            DRAWING_VIEW_IDS shouldBe DrawingView.entries.map { it.id }
+            DRAWING_PROJECTION_IDS shouldBe ProjectionMethod.entries.map { it.id }
+        }
+
+        "an unknown argument is rejected" {
+            val result = call(FakeDrawingRunner(), mapOf("path" to "a.step", "format" to "pdf"))
+            result.isError shouldBe true
+            result.text() shouldContain "unknown argument"
+        }
+
+        "a script and a STEP file are accepted, with the right input kind" {
+            val (r1, runner1) = callOk(mapOf("path" to "a.kstep.kts"))
+            r1.isError shouldBe null
+            runner1.requests.single().sourcePath shouldBe script
+            runner1.requests.single().stepInput shouldBe false
+            val (r2, runner2) = callOk(mapOf("path" to "b.STEP"))
+            r2.isError shouldBe null
+            runner2.requests.single().stepInput shouldBe true
+            callOk(mapOf("path" to "sub/c.kstep.kts")).first.isError shouldBe null
+            callOk(mapOf("path" to "./a.step"))
+                .second.requests
+                .single()
+                .sourcePath shouldBe step
+        }
+
+        "bad paths are rejected before any worker starts" {
+            val paths =
+                listOf(
+                    "../a.step",
+                    "x.txt",
+                    "x.KSTEP.KTS",
+                    "missing.step",
+                    "dir.step",
+                    "a\u0007.step",
+                    "a".repeat(5000) + ".step",
+                    outside.resolve("evil.step").toString(),
+                    "",
+                )
+            for (p in paths) {
+                val runner = FakeDrawingRunner()
+                val result = call(runner, mapOf("path" to p))
+                result.isError shouldBe true
+                runner.requests.size shouldBe 0
+            }
+            call(FakeDrawingRunner(), mapOf("path" to "x.txt")).text() shouldContain
+                "path must be a .kstep.kts, .step or .stp file inside the working folder"
+            if (symlinks) {
+                for (p in listOf("link.step", "linkdir/evil.step")) {
+                    val runner = FakeDrawingRunner()
+                    call(runner, mapOf("path" to p)).isError shouldBe true
+                    runner.requests.size shouldBe 0
+                }
+            }
+        }
+
+        "views are checked strictly" {
+            val bad =
+                listOf<Any?>(
+                    listOf("Front"),
+                    listOf("back"),
+                    listOf("front", "front"),
+                    listOf("front", "top", "side", "isometric", "front"),
+                    emptyList<String>(),
+                    listOf(1),
+                    "front",
+                    listOf(""),
+                )
+            for (v in bad) {
+                val runner = FakeDrawingRunner()
+                call(runner, mapOf("path" to "a.step", "views" to v)).isError shouldBe true
+                runner.requests.size shouldBe 0
+            }
+            call(FakeDrawingRunner(), mapOf("path" to "a.step", "views" to listOf("back"))).text() shouldContain
+                "unknown view: back"
+            call(FakeDrawingRunner(), mapOf("path" to "a.step", "views" to emptyList<String>())).text() shouldContain
+                "views must not be empty"
+        }
+
+        "views and projection reach the runner" {
+            val (result, runner) =
+                callOk(
+                    mapOf(
+                        "path" to "a.step",
+                        "views" to listOf("top", "front"),
+                        "projection" to "third_angle",
+                    ),
+                )
+            result.isError shouldBe null
+            runner.requests.single().views shouldBe listOf("top", "front")
+            runner.requests.single().projection shouldBe "third_angle"
+            runner.requests.single().addIsometric shouldBe false
+        }
+
+        "the projection must be a known id" {
+            for (p in listOf("first", "FIRST_ANGLE", "")) {
+                call(FakeDrawingRunner(), mapOf("path" to "a.step", "projection" to p)).isError shouldBe true
+            }
+        }
+
+        "isometric is a JSON boolean and is added to the views" {
+            call(FakeDrawingRunner(), mapOf("path" to "a.step", "isometric" to "true")).isError shouldBe true
+            val (_, bare) = callOk(mapOf("path" to "a.step", "isometric" to true))
+            bare.requests.single().addIsometric shouldBe true
+            bare.requests.single().views shouldBe null
+            val (_, withViews) = callOk(mapOf("path" to "a.step", "views" to listOf("front"), "isometric" to true))
+            withViews.requests.single().views shouldBe listOf("front", "isometric")
+            withViews.requests.single().addIsometric shouldBe false
+            val (_, noop) =
+                callOk(mapOf("path" to "a.step", "views" to listOf("isometric", "front"), "isometric" to true))
+            noop.requests.single().views shouldBe listOf("isometric", "front")
+            // all three non-isometric views plus isometric: four, never more (the schema caps views at four)
+            val (all, allRunner) =
+                callOk(mapOf("path" to "a.step", "views" to listOf("front", "top", "side"), "isometric" to true))
+            all.isError shouldBe null
+            allRunner.requests.single().views shouldBe listOf("front", "top", "side", "isometric")
+        }
+
+        "out is a new svg inside the working folder" {
+            Files.writeString(root.resolve("exists.svg"), "x")
+            Files.createDirectories(root.resolve("realdir"))
+            val bad =
+                listOf(
+                    "exists.svg",
+                    "../o.svg",
+                    "o.png",
+                    "nodir/o.svg",
+                    "a\u0007.svg",
+                    outside.resolve("o.svg").toString(),
+                )
+            for (o in bad) {
+                val runner = FakeDrawingRunner(ok())
+                call(runner, mapOf("path" to "a.step", "out" to o)).isError shouldBe true
+                runner.requests.size shouldBe 0
+            }
+            if (symlinks) {
+                call(FakeDrawingRunner(ok()), mapOf("path" to "a.step", "out" to "linkdir/o.svg")).isError shouldBe true
+            }
+        }
+
+        "with out the file is written, the answer names it relative and has no svg" {
+            val svg = svgOf(300)
+            val result = call(FakeDrawingRunner(ok(svg)), mapOf("path" to "a.step", "out" to "realdir/o1.SVG"))
+            result.isError shouldBe null
+            Files.readAllBytes(root.resolve("realdir/o1.SVG")).toList() shouldBe svg.toList()
+            val s = result.structuredContent!!
+            s["out"]!!.jsonPrimitive.content shouldBe "realdir/o1.SVG"
+            s["bytes"]!!.jsonPrimitive.content shouldBe "300"
+            (s["svg"] == null) shouldBe true
+            result.text() shouldNotContain "<svg"
+        }
+
+        "an existing out file is never replaced, also when it appears meanwhile" {
+            val runner =
+                object : DrawingRunner {
+                    override suspend fun draw(request: DrawingRunRequest): DrawingRunResponse {
+                        Files.writeString(root.resolve("race.svg"), "mine")
+                        return ok()
+                    }
+                }
+            val result =
+                drawingClientFor(drawingServerWith(runner, root)).callTool(
+                    "drawing",
+                    mapOf(
+                        "path" to "a.step",
+                        "out" to "race.svg",
+                    ),
+                )!!
+            result.isError shouldBe true
+            result.errorKind() shouldBe "io_error"
+            Files.readString(root.resolve("race.svg")) shouldBe "mine"
+        }
+
+        "an inline answer carries the svg once, in the structured content" {
+            val svg = svgOf(2000)
+            val result = call(FakeDrawingRunner(ok(svg)), mapOf("path" to "a.step"))
+            result.isError shouldBe null
+            val s = result.structuredContent!!
+            s["svg"]!!.jsonPrimitive.content shouldBe String(svg, Charsets.US_ASCII)
+            s["projection"]!!.jsonPrimitive.content shouldBe "first_angle"
+            s["isoMethod"]!!.jsonPrimitive.content shouldBe "1"
+            s["views"]!!.jsonArray.size shouldBe 1
+            result.text() shouldNotContain "<svg"
+        }
+
+        "the inline limit is exactly 49152 raw bytes" {
+            val at = call(FakeDrawingRunner(ok(svgOf(49152))), mapOf("path" to "a.step"))
+            at.isError shouldBe null
+            at.structuredContent!!["svg"] shouldNotBe null
+            val over = call(FakeDrawingRunner(ok(svgOf(49153))), mapOf("path" to "a.step"))
+            over.isError shouldBe true
+            over.errorKind() shouldBe "too_large_inline"
+            over.text() shouldContain "49153"
+            over.text() shouldContain "pass out"
+        }
+
+        "escaping and warnings are counted: the serialised answer never exceeds 64 KiB" {
+            val quoted =
+                (
+                    "<svg xmlns=\"x\">" +
+                        "<a b=\"c\" d=\"e\" f=\"g\"/>".repeat(
+                            2200,
+                        )
+                ).let { it + "</svg>" }.toByteArray(Charsets.US_ASCII)
+            (quoted.size <= 49152) shouldBe true
+            val warnings = (1..25).joinToString(",", "[", "]") { "\"" + "w".repeat(300) + "\"" }
+            val result = call(FakeDrawingRunner(ok(quoted, warnings = warnings)), mapOf("path" to "a.step"))
+            if (result.isError == true) {
+                result.errorKind() shouldBe "too_large_inline"
+            } else {
+                val size =
+                    result.structuredContent!!
+                        .toString()
+                        .toByteArray()
+                        .size + result.text().toByteArray().size
+                (size <= 65536) shouldBe true
+            }
+            result.isError shouldBe true
+        }
+
+        "warnings are cut to 20 of 300 characters and cleaned" {
+            val warnings = (1..30).joinToString(",", "[", "]") { "\"" + "w\\u0007".repeat(400) + "\"" }
+            val result =
+                call(FakeDrawingRunner(ok(warnings = warnings)), mapOf("path" to "a.step", "out" to "wcut.svg"))
+            result.isError shouldBe null
+            val list = result.structuredContent!!["warnings"]!!.jsonArray
+            list.size shouldBe 20
+            list.all {
+                it.jsonPrimitive.content.length <= 300 &&
+                    it.jsonPrimitive.content.none { c ->
+                        c.isISOControl()
+                    }
+            } shouldBe
+                true
+        }
+
+        "a hostile answer is invalid_result" {
+            val badViews =
+                (1..9).joinToString(
+                    ",",
+                    "[",
+                    "]",
+                ) { """{"view":"front","direction":"d","visible":1,"hidden":1}""" }
+            val cases =
+                listOf(
+                    DrawingRunResponse(null, null),
+                    DrawingRunResponse(parseJson("""{"projection":"first_angle"}"""), svgOf(100)),
+                    DrawingRunResponse(parseJson("""{"status":"maybe"}"""), null),
+                    ok().let {
+                        DrawingRunResponse(
+                            parseJson(it.json.toString().replace("\"isoMethod\":1", "\"isoMethod\":2")),
+                            it.svg,
+                        )
+                    },
+                    ok(views = badViews),
+                    ok(views = """[{"view":"front","direction":"d","visible":1,"hidden":-1}]"""),
+                    ok(views = """[{"view":"back","direction":"d","visible":1,"hidden":1}]"""),
+                    ok(views = """[{"view":"front","direction":"D D","visible":1,"hidden":1}]"""),
+                    ok(views = "[]"),
+                    ok(svg = "<svg>\u00e4</svg>".toByteArray(Charsets.UTF_8)),
+                    ok(svg = "<html><svg/></html>".toByteArray()),
+                    ok(svg = ByteArray(0)),
+                    DrawingRunResponse(ok().json, null),
+                    ok(warnings = "[1]"),
+                )
+            for (case in cases) {
+                val result =
+                    call(
+                        FakeDrawingRunner(case),
+                        mapOf(
+                            "path" to "a.step",
+                            "out" to "inv-${System.nanoTime()}.svg",
+                        ),
+                    )
+                result.isError shouldBe true
+                result.errorKind() shouldBe "invalid_result"
+            }
+        }
+
+        "the error kinds of the runner are mapped" {
+            suspend fun kindOf(
+                response: DrawingRunResponse,
+                path: String = "a.kstep.kts",
+            ) = call(FakeDrawingRunner(response), mapOf("path" to path))
+
+            for (k in listOf("geometry_unavailable", "native_unavailable", "OcctUnavailable")) {
+                val r = kindOf(err(k))
+                r.errorKind() shouldBe "native_unavailable"
+                r.text() shouldContain "Requires the native geometry bridge (OCCT), which is not available."
+            }
+            kindOf(err("timeout")).errorKind() shouldBe "timeout"
+            for (k in listOf("limit_exceeded", "file_too_large", "drawing_limit_exceeded")) {
+                kindOf(err(k)).errorKind() shouldBe "limit_exceeded"
+            }
+            for (k in listOf("drawing_no_shape", "drawing_empty", "drawing_failed", "invalid_request")) {
+                kindOf(err(k)).errorKind() shouldBe k
+            }
+            for (k in listOf("script_failed", "runtime_error", "no_model_produced", "validation_failed")) {
+                kindOf(err(k)).errorKind() shouldBe "script_error"
+            }
+            val compile =
+                kindOf(err("compilation_error", lines = ""","lines":["a","b","c","d","e","f","g"]"""))
+            compile.errorKind() shouldBe "script_error"
+            compile.structuredContent!!["details"]!!.jsonArray.size shouldBe 5
+            kindOf(err("not_step"), "a.step").errorKind() shouldBe "import_error"
+            kindOf(err("external_reference"), "a.step").text() shouldContain "external_reference"
+            kindOf(err("weird kind!"), "a.step").errorKind() shouldBe "invalid_result"
+            kindOf(err("not_step")).errorKind() shouldBe "invalid_result"
+        }
+
+        "a long error message is cut and has no control characters" {
+            val result =
+                call(
+                    FakeDrawingRunner(err("drawing_failed", "x\\u0007".repeat(2000))),
+                    mapOf(
+                        "path" to "a.step",
+                    ),
+                )
+            val message = result.structuredContent!!["message"]!!.jsonPrimitive.content
+            (message.length <= 500) shouldBe true
+            message.none { it.isISOControl() } shouldBe true
+        }
+    })

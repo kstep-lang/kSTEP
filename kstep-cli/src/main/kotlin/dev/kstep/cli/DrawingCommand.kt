@@ -4,6 +4,7 @@ import dev.kstep.cli.okf.ConvertFiles
 import dev.kstep.cli.okf.DisplayName
 import dev.kstep.geometry.drawing.ProjectionMethod
 import dev.kstep.preview.PreviewSource
+import dev.kstep.preview.drawing.DrawingErrorKind
 import dev.kstep.preview.drawing.DrawingOutcome
 import dev.kstep.preview.drawing.DrawingRenderer
 import dev.kstep.preview.drawing.DrawingRequest
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -210,5 +212,117 @@ private fun reportDrawingError(
     } else {
         outLine("Error ($kind): $message")
     }
+    RenderExit.exit(1)
+}
+
+private const val MAX_EXPORT_WARNINGS = 20
+private const val MAX_EXPORT_WARNING_CHARS = 300
+
+/**
+ * The desktop export worker's drawing path (ADR-0168): the script is evaluated here, in the supervised child, never in
+ * the desktop or MCP process. Prints exactly one JSON document in the export form and exits 1 on any error; nothing is
+ * written then. The warnings stay out of stderr (nobody reads it) and go into the report, cut and counted.
+ */
+internal fun runExportDrawing(command: CliCommand.ExportDrawing) {
+    val outcome =
+        DrawingRenderer.render(
+            DrawingRequest(
+                source = PreviewSource.ScriptFile(File(command.scriptPath)),
+                projection = command.projection,
+                views = command.views,
+                addIsometric = command.addIsometric,
+            ),
+        )
+    when (outcome) {
+        is DrawingOutcome.ScriptFailed -> printExportError(true, outcome.outcome, command = "export")
+        is DrawingOutcome.Failed ->
+            exportDrawingError(
+                outcome.kind.id,
+                outcome.message,
+                outcome.kind == DrawingErrorKind.GEOMETRY_UNAVAILABLE,
+            )
+        is DrawingOutcome.Rendered -> writeExportDrawing(command, outcome)
+    }
+}
+
+private fun writeExportDrawing(
+    command: CliCommand.ExportDrawing,
+    outcome: DrawingOutcome.Rendered,
+) {
+    val out =
+        try {
+            Path.of(command.outPath).toAbsolutePath().normalize()
+        } catch (_: java.nio.file.InvalidPathException) {
+            exportDrawingError("io_error", "the output path is not valid")
+        }
+    val parent = out.parent
+    val fileName = out.fileName?.toString()
+    if (parent == null || fileName == null || !Files.isDirectory(parent)) {
+        exportDrawingError("io_error", "the output folder does not exist")
+    }
+    val written =
+        try {
+            ConvertFiles.writeAtomic(parent, fileName, outcome.svg, replace = true, tempPrefix = ".kstep-drawing-")
+        } catch (_: IOException) {
+            ConvertFiles.WriteResult.Failed("the file cannot be written")
+        }
+    when (written) {
+        ConvertFiles.WriteResult.Written -> Unit
+        ConvertFiles.WriteResult.AlreadyExists -> exportDrawingError("io_error", "the output file appeared meanwhile")
+        is ConvertFiles.WriteResult.Failed -> exportDrawingError("io_error", written.message)
+    }
+    outLine(
+        buildJsonObject {
+            put("status", "success")
+            put("command", "export")
+            put("format", "drawing")
+            put("projection", outcome.projection.id)
+            put("isoMethod", outcome.projection.isoMethodNumber)
+            put("instances", outcome.instances)
+            putJsonArray("views") {
+                outcome.stats.forEach { s ->
+                    add(
+                        buildJsonObject {
+                            put("view", s.view.id)
+                            put("direction", s.directionId)
+                            put("visible", s.visible)
+                            put("hidden", s.hidden)
+                        },
+                    )
+                }
+            }
+            put(
+                "warnings",
+                buildJsonArray {
+                    outcome.warnings.take(MAX_EXPORT_WARNINGS).forEach {
+                        add(JsonPrimitive(it.filter { c -> !c.isISOControl() }.take(MAX_EXPORT_WARNING_CHARS)))
+                    }
+                },
+            )
+            put("bytes", outcome.svg.size)
+        }.toString(),
+    )
+}
+
+private fun exportDrawingError(
+    kind: String,
+    message: String,
+    occtUnavailable: Boolean = false,
+): Nothing {
+    outLine(
+        buildJsonObject {
+            put("status", "error")
+            put("command", "export")
+            put("format", "drawing")
+            put("errorKind", kind)
+            put("message", message)
+            if (occtUnavailable) {
+                putJsonObject("occt") {
+                    put("available", false)
+                    put("reason", message)
+                }
+            }
+        }.toString(),
+    )
     RenderExit.exit(1)
 }

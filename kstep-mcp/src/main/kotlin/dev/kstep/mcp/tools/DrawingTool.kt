@@ -1,0 +1,408 @@
+package dev.kstep.mcp.tools
+
+import dev.kstep.mcp.DrawingRunRequest
+import dev.kstep.mcp.DrawingRunResponse
+import dev.kstep.mcp.DrawingRunner
+import dev.kstep.mcp.ToolInputException
+import dev.kstep.mcp.drawingFailedError
+import dev.kstep.mcp.limitExceededError
+import dev.kstep.mcp.mcpToolCall
+import io.github.oshai.kotlinlogging.KotlinLogging
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+
+private val logger = KotlinLogging.logger {}
+
+private const val TOOL_NAME = "drawing"
+
+/** The raw SVG bytes an inline answer may carry (the serialised answer is measured separately). */
+internal const val MAX_INLINE_SVG_BYTES = 48 * 1024
+
+/** The bound of the whole serialised inline answer (structured content plus text). */
+internal const val MAX_DRAWING_RESPONSE_BYTES = 64 * 1024
+
+internal const val MAX_DRAWING_WARNINGS = 20
+private const val MAX_WARNING_CHARS = 300
+private const val MAX_VIEWS = 4
+private const val MAX_RESULT_VIEWS = 8
+private const val MAX_SVG_BYTES = 16 * 1024 * 1024
+private const val MAX_SCRIPT_LINES = 5
+
+/**
+ * The view ids (`DrawingView.id`) and projection ids (`ProjectionMethod.id`) of the drawing kernel. `kstep-mcp` does
+ * not depend on `kstep-geometry` (ADR-0024), so they are repeated here; a parity test in `kstep-tests` keeps them in
+ * step.
+ */
+val DRAWING_VIEW_IDS = listOf("front", "top", "side", "isometric")
+val DRAWING_PROJECTION_IDS = listOf("first_angle", "third_angle")
+
+private val STEP_SUFFIXES = listOf(".step", ".stp")
+private const val SCRIPT_SUFFIX_ARG = ".kstep.kts"
+private const val PATH_ERROR = "path must be a .kstep.kts, .step or .stp file inside the working folder"
+private val DIRECTION_SHAPE = Regex("[a-z][a-z_]{0,39}")
+private val KIND_SHAPE = Regex("[a-z][a-z_]{0,39}")
+
+private val INPUT_SCHEMA =
+    ToolSchema(
+        properties =
+            buildJsonObject {
+                putJsonObject("path") {
+                    put("type", "string")
+                    put(
+                        "description",
+                        "A *.kstep.kts script or a .step/.stp file, relative to the server's working folder.",
+                    )
+                }
+                putJsonObject("views") {
+                    put("type", "array")
+                    put("minItems", 1)
+                    put("maxItems", MAX_VIEWS)
+                    put("uniqueItems", true)
+                    putJsonObject("items") {
+                        put("type", "string")
+                        putJsonArray("enum") { DRAWING_VIEW_IDS.forEach { add(JsonPrimitive(it)) } }
+                    }
+                    put(
+                        "description",
+                        "The views to draw, in this order. Default: the script's drawing { } block, " +
+                            "else front, top, side.",
+                    )
+                }
+                putJsonObject("projection") {
+                    put("type", "string")
+                    putJsonArray("enum") { DRAWING_PROJECTION_IDS.forEach { add(JsonPrimitive(it)) } }
+                    put(
+                        "description",
+                        "first_angle (ISO method 1, the European default) or third_angle (ISO method 3).",
+                    )
+                }
+                putJsonObject("isometric") {
+                    put("type", "boolean")
+                    put("description", "Adds the isometric view to the views (at most four views in all).")
+                }
+                putJsonObject("out") {
+                    put("type", "string")
+                    put(
+                        "description",
+                        "A new .svg file in the working folder (never replaced). Without it the SVG is returned " +
+                            "in the answer if it is at most 48 KiB, otherwise the call fails and asks for out.",
+                    )
+                }
+            },
+        required = listOf("path"),
+    )
+
+/**
+ * Registers `drawing` (ADR-0168). Only called when the server was started with `--allow-scripts`. The working folder is
+ * fixed here once, as a real path; every argument is checked against it on each call.
+ */
+fun registerDrawingTool(
+    server: Server,
+    runner: DrawingRunner,
+    workDir: Path = Path.of("").toRealPath(),
+) {
+    val root = workDir.toRealPath()
+    server.addTool(
+        name = TOOL_NAME,
+        description =
+            "Draws orthographic views with hidden lines (mm, scale 1:1) of a *.kstep.kts script or a .step/.stp file " +
+                "in the working folder, in a separate, time-limited process. It needs the native geometry bridge " +
+                "(OpenCascade). Views: front, top, side, isometric (at most four); projection first_angle " +
+                "(default) or third_angle. Without out the SVG comes back in the answer if it is at most 48 KiB; " +
+                "with out a new .svg file is written and never replaces a file. A script's drawing { } block " +
+                "gives the default views and projection. For sketch contours use run_script with out=*.svg. " +
+                "Executes scripts as local code with your user rights; use only scripts you trust.",
+        inputSchema = INPUT_SCHEMA,
+    ) { request ->
+        mcpToolCall(TOOL_NAME) {
+            val args = request.arguments ?: JsonObject(emptyMap())
+            val unknown = args.keys - setOf("path", "views", "projection", "isometric", "out")
+            if (unknown.isNotEmpty()) throw ToolInputException("unknown argument: ${unknown.first().take(40)}")
+            val pathArg = strictString(args["path"], "path") ?: throw ToolInputException("path is required")
+            val (source, stepInput) = resolveDrawingSource(root, pathArg)
+            var views = parseViews(args["views"])
+            val projection = parseProjection(args["projection"])
+            val isometric = strictBoolean(args["isometric"], "isometric") ?: false
+            var addIsometric = false
+            if (isometric) {
+                if (views == null) {
+                    addIsometric = true
+                } else if ("isometric" !in views) {
+                    views = views + "isometric"
+                    if (views.size > MAX_VIEWS) throw ToolInputException("too many views (max $MAX_VIEWS)")
+                }
+            }
+            val out = strictString(args["out"], "out")?.let { resolveNewFile(root, it, "out", listOf(".svg")) }
+            logger.info { "drawing started: step=$stepInput keepOutput=${out != null}" }
+            val response = runner.draw(DrawingRunRequest(source, stepInput, views, projection, addIsometric))
+            toResult(response, stepInput, out, root)
+        }
+    }
+}
+
+private fun resolveDrawingSource(
+    root: Path,
+    arg: String,
+): Pair<Path, Boolean> {
+    // `.kstep.kts` stays case-sensitive (as for run_script), the STEP endings are not.
+    val step = arg.endsWith(".step", ignoreCase = true) || arg.endsWith(".stp", ignoreCase = true)
+    val script = arg.endsWith(SCRIPT_SUFFIX_ARG)
+    if (!step && !script) {
+        checkText(arg, "path")
+        throw ToolInputException(PATH_ERROR)
+    }
+    val suffixes = if (step) STEP_SUFFIXES else listOf(SCRIPT_SUFFIX_ARG)
+    return resolveExistingFile(root, arg, "path", suffixes, ignoreCase = step) to step
+}
+
+private fun cleanShort(text: String): String = text.filter { !it.isISOControl() }.take(20)
+
+private fun parseViews(value: JsonElement?): List<String>? {
+    if (value == null) return null
+    val array = value as? JsonArray ?: throw ToolInputException("views must be an array of strings")
+    if (array.isEmpty()) throw ToolInputException("views must not be empty")
+    if (array.size > MAX_VIEWS) throw ToolInputException("too many views (max $MAX_VIEWS)")
+    val ids = mutableListOf<String>()
+    for (element in array) {
+        val primitive = element as? JsonPrimitive
+        if (primitive == null || !primitive.isString) throw ToolInputException("views must be an array of strings")
+        val id = primitive.content
+        if (id !in DRAWING_VIEW_IDS) throw ToolInputException("unknown view: ${cleanShort(id)}")
+        if (id in ids) throw ToolInputException("duplicate view: $id")
+        ids += id
+    }
+    return ids
+}
+
+private fun parseProjection(value: JsonElement?): String? {
+    val id = strictString(value, "projection") ?: return null
+    if (id !in DRAWING_PROJECTION_IDS) throw ToolInputException("projection must be first_angle or third_angle")
+    return id
+}
+
+private fun toResult(
+    response: DrawingRunResponse,
+    stepInput: Boolean,
+    out: Path?,
+    root: Path,
+): CallToolResult =
+    when (val outcome = interpretDrawing(response, stepInput)) {
+        is DrawingOutcomeResult.Failed -> failure(outcome)
+        is DrawingOutcomeResult.Ok -> if (out != null) writeOut(outcome, out, root) else inline(outcome)
+    }
+
+private fun writeOut(
+    outcome: DrawingOutcomeResult.Ok,
+    out: Path,
+    root: Path,
+): CallToolResult {
+    try {
+        // CREATE_NEW never follows a link at the target and never replaces a file.
+        Files.write(out, outcome.svg, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+    } catch (_: FileAlreadyExistsException) {
+        // appeared meanwhile: it is not ours, so it is left alone
+        return drawingFailedError("io_error", "the output file appeared meanwhile and is never replaced")
+    } catch (_: IOException) {
+        try {
+            Files.deleteIfExists(out)
+        } catch (_: IOException) {
+            // nothing more to do
+        }
+        return drawingFailedError("io_error", "the drawing could not be written")
+    }
+    val relative = root.relativize(out).toString().replace('\\', '/')
+    val structured = outcome.statistics(outcome.svg.size, "out" to JsonPrimitive(relative))
+    return CallToolResult(
+        content = listOf(TextContent(text = outcome.summary("Wrote $relative"))),
+        structuredContent = structured,
+    )
+}
+
+private fun inline(outcome: DrawingOutcomeResult.Ok): CallToolResult {
+    val size = outcome.svg.size
+    val tooLarge =
+        "SVG is $size bytes, more than $MAX_INLINE_SVG_BYTES for an inline answer; pass out to write it to a file"
+    if (size > MAX_INLINE_SVG_BYTES) return drawingFailedError("too_large_inline", tooLarge)
+    val structured = outcome.statistics(size, "svg" to JsonPrimitive(String(outcome.svg, Charsets.US_ASCII)))
+    val text = outcome.summary("Drew")
+    // JSON escaping of the quotes makes the answer larger than the raw SVG: the serialised size is what is bounded.
+    if (structured.toString().toByteArray(Charsets.UTF_8).size + text.toByteArray(Charsets.UTF_8).size >
+        MAX_DRAWING_RESPONSE_BYTES
+    ) {
+        return drawingFailedError("too_large_inline", tooLarge)
+    }
+    return CallToolResult(content = listOf(TextContent(text = text)), structuredContent = structured)
+}
+
+private fun failure(failed: DrawingOutcomeResult.Failed): CallToolResult =
+    when (failed.kind) {
+        "limit_exceeded" -> limitExceededError(failed.message)
+        else -> drawingFailedError(failed.kind, failed.message, failed.lines)
+    }
+
+/** A checked, rebuilt worker answer. */
+internal sealed interface DrawingOutcomeResult {
+    class Ok(
+        val projection: String,
+        val isoMethod: Int,
+        val instances: Int,
+        val views: List<ViewLine>,
+        val warnings: List<String>,
+        val svg: ByteArray,
+    ) : DrawingOutcomeResult {
+        fun statistics(
+            bytes: Int,
+            extra: Pair<String, JsonElement>,
+        ): JsonObject =
+            buildJsonObject {
+                put("status", "success")
+                put("projection", projection)
+                put("isoMethod", isoMethod)
+                put("instances", instances)
+                putJsonArray("views") {
+                    views.forEach {
+                        add(
+                            buildJsonObject {
+                                put("view", it.view)
+                                put("direction", it.direction)
+                                put("visible", it.visible)
+                                put("hidden", it.hidden)
+                            },
+                        )
+                    }
+                }
+                put("warnings", buildJsonArray { warnings.forEach { add(JsonPrimitive(it)) } })
+                put("bytes", bytes)
+                put(extra.first, extra.second)
+            }
+
+        fun summary(head: String): String =
+            "$head ${views.size} view(s), $projection projection, $instances instance(s): " +
+                views.joinToString(", ") { "${it.view} ${it.visible} visible/${it.hidden} hidden" } +
+                (if (warnings.isNotEmpty()) "; ${warnings.size} warning(s)" else "") + "."
+    }
+
+    class Failed(
+        val kind: String,
+        val message: String,
+        val lines: List<String> = emptyList(),
+    ) : DrawingOutcomeResult
+}
+
+internal class ViewLine(
+    val view: String,
+    val direction: String,
+    val visible: Int,
+    val hidden: Int,
+)
+
+private fun invalid(reason: String = "the drawing worker returned an invalid result") =
+    DrawingOutcomeResult.Failed("invalid_result", reason)
+
+private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+
+private fun clean(text: String): String = text.filter { !it.isISOControl() }.take(MAX_WARNING_CHARS)
+
+/**
+ * Judges the runner's answer, which is hostile input: the runner read a script or a STEP file that can steer what the
+ * worker prints. Nothing is passed on as it is; the answer is rebuilt from checked values.
+ */
+internal fun interpretDrawing(
+    response: DrawingRunResponse,
+    stepInput: Boolean,
+): DrawingOutcomeResult {
+    val json = response.json ?: return invalid()
+    return when (json.str("status")) {
+        "error" -> mapError(json, stepInput)
+        "success" -> interpretSuccess(json, response.svg)
+        else -> invalid()
+    }
+}
+
+private fun mapError(
+    json: JsonObject,
+    stepInput: Boolean,
+): DrawingOutcomeResult {
+    val kind = json.str("errorKind") ?: return invalid()
+    val message = json.str("message")?.let { clean(it) } ?: kind
+    val lines =
+        (json["lines"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull }
+            ?.take(MAX_SCRIPT_LINES)
+            .orEmpty()
+    return when (kind) {
+        "geometry_unavailable", "native_unavailable", "OcctUnavailable" ->
+            DrawingOutcomeResult.Failed(
+                "native_unavailable",
+                "Requires the native geometry bridge (OCCT), which is not available.",
+            )
+        "timeout" ->
+            DrawingOutcomeResult.Failed("timeout", "the drawing ran longer than the limit and was stopped")
+        "limit_exceeded", "file_too_large", "drawing_limit_exceeded" ->
+            DrawingOutcomeResult.Failed("limit_exceeded", message)
+        "drawing_no_shape", "drawing_empty", "drawing_failed", "invalid_request" ->
+            DrawingOutcomeResult.Failed(kind, message)
+        "compilation_error" ->
+            DrawingOutcomeResult.Failed("script_error", "the script did not compile", lines)
+        "script_failed", "runtime_error", "no_model_produced", "validation_failed", "sketch_failed",
+        "sketch_solver_unavailable",
+        ->
+            if (stepInput) invalid() else DrawingOutcomeResult.Failed("script_error", message)
+        else ->
+            if (stepInput && KIND_SHAPE.matches(kind)) {
+                DrawingOutcomeResult.Failed("import_error", "the STEP file could not be read ($kind): $message")
+            } else {
+                invalid()
+            }
+    }
+}
+
+private fun interpretSuccess(
+    json: JsonObject,
+    svg: ByteArray?,
+): DrawingOutcomeResult {
+    val projection = json.str("projection")?.takeIf { it in DRAWING_PROJECTION_IDS } ?: return invalid()
+    val isoMethod = json.int("isoMethod") ?: return invalid()
+    if (isoMethod != (if (projection == "first_angle") 1 else 3)) return invalid()
+    val instances = json.int("instances")?.takeIf { it >= 1 } ?: return invalid()
+    val viewsJson = json["views"] as? JsonArray ?: return invalid()
+    if (viewsJson.isEmpty() || viewsJson.size > MAX_RESULT_VIEWS) return invalid()
+    val views =
+        viewsJson.map { element ->
+            val o = element as? JsonObject ?: return invalid()
+            val view = o.str("view")?.takeIf { it in DRAWING_VIEW_IDS } ?: return invalid()
+            val direction = o.str("direction")?.takeIf { DIRECTION_SHAPE.matches(it) } ?: return invalid()
+            val visible = o.int("visible")?.takeIf { it >= 0 } ?: return invalid()
+            val hidden = o.int("hidden")?.takeIf { it >= 0 } ?: return invalid()
+            ViewLine(view, direction, visible, hidden)
+        }
+    val warnings =
+        (json["warnings"] as? JsonArray ?: return invalid()).take(MAX_DRAWING_WARNINGS).map {
+            clean((it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull ?: return invalid())
+        }
+    if (svg == null || svg.isEmpty() || svg.size > MAX_SVG_BYTES) return invalid()
+    if (svg.any { it < 0 }) return invalid()
+    val head = String(svg, 0, minOf(svg.size, 5), Charsets.US_ASCII)
+    if (!head.startsWith("<?xml") && !head.startsWith("<svg")) return invalid()
+    return DrawingOutcomeResult.Ok(projection, isoMethod, instances, views, warnings, svg)
+}

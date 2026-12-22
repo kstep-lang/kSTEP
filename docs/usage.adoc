@@ -309,6 +309,23 @@ file that is STEP but cannot be examined for PMI gives `status` `not_read`, not 
 way and reported as `pmi`; if that read fails, the run still succeeds with `pmi.status` `not_read`. The models built with the `build_*` tools have no geometry
 and therefore no PMI. Without `--allow-scripts` neither `read_pmi` nor `include_pmi` exists.
 
+`kstep mcp --allow-scripts` also offers `drawing` (wave 7b, ADR-0168): orthographic views with hidden lines (millimetres,
+scale 1:1, needs OpenCascade) of a `*.kstep.kts` script or a `.step`/`.stp` file in the working folder. Arguments: `path`
+(required; a script ending is case-sensitive, `.step`/`.stp` in any case; a file outside the working folder, a link, a
+folder or another ending is refused), `views` (a JSON array of `front`, `top`, `side`, `isometric`, one to four, no
+duplicates, in drawing order), `projection` (`first_angle`, the default, or `third_angle`), `isometric` (a JSON boolean that
+adds the isometric view) and `out` (a new `.svg` in an existing folder of the working folder; an existing file is never
+replaced). Without `views` and `projection` the script's `drawing { }` block decides, then front, top and side in first
+angle. The work runs in a separate, supervised process: 120 s for a script, 60 s for a STEP file (error `timeout`), at most one
+drawing at a time; the limits of `kstep drawing` apply (2 000 faces, 400 000 points, 512 instances, 16 MiB of SVG). The answer
+has `projection`, `isoMethod`, `instances`, `views` (line counts), `warnings` (at most 20), `bytes` and either `svg` (the whole
+SVG, only if it is at most 48 KiB and the whole answer stays under 64 KiB) or, with `out`, the relative file name `out`. A
+larger drawing without `out` is the error `too_large_inline`; nothing is ever cut. Errors: `native_unavailable`, `timeout`,
+`limit_exceeded`, `drawing_no_shape`, `drawing_empty`, `drawing_failed`, `invalid_request`, `script_error` (the script did not
+compile or failed), `import_error` (the STEP file could not be read, the kind is named in the message), `too_large_inline`,
+`io_error` and `invalid_result`. Sketch contours are not drawn by this tool; use `run_script` with `out` ending in `.svg` for
+them. Like `run_script`, it executes scripts as local code with your user rights: use only scripts you trust.
+
 (M2 Welle 4) Evaluating a `DERIVE` initializer expression works exactly
 like `WhereRuleValidator.validate` above, via `DerivedAttributeEvaluator`:
 
@@ -1374,6 +1391,14 @@ sketch rows stay selectable and say "Sketch availability is known after the next
 if there is no sketch. The dialog never switches the format for you, and the model-check checkbox is not shown for DXF and SVG. DXF and SVG are not
 remembered as the default format, so the dialog opens on the last solid format.
 
+Drawing export (wave 7b, ADR-0168): between the solid formats and "Sketch (2D)" the dialog lists "Drawing (2D views)" with
+"SVG drawing" (`.svg`, orthographic views with hidden lines, millimetres, scale 1:1). It projects the shape of the saved script, needs the
+native geometry bridge (OCCT) and says so when it is missing; sketches do not matter. There are no options in the dialog: views and
+projection come from the script's `drawing { }` block (without it front, top, side, first angle), and the model-check checkbox is not
+shown. The default file name is `<script name>-drawing.svg`, so that it does not collide with the sketch SVG of the same script; the suffix
+is added or removed when you switch between the two SVG formats. A script that registers no shape fails with "The drawing could not be
+made" and nothing is written. The drawing is remembered per script, not as the default format.
+
 Exploded view (ADR-0152): the slider with the four squares in the toolbar pulls the parts of an assembly apart, from 0 % to 100 % in 5 %
 steps (with the keyboard focus: arrow keys, `Home` and `End`). Each part moves along the line from the centre of the assembly to its own
 centre; parts are moved one by one, whatever their sub-assembly. The camera and the scale stay, press `H` to fit the exploded picture (and
@@ -1716,7 +1741,8 @@ geometry is drawn. An occurrence with a non-rigid placement (scaling, reflection
 being skipped. The error `kind` can then also be one of `kstep import` (`file_not_found`, `not_step`, `external_reference`,
 `limit_exceeded`, ...). A script file must not end in `.step`.
 
-MCP, the Desktop and PDF come in later waves.
+Over MCP the same drawing is the tool `drawing` (see the MCP section, ADR-0168), and kSTEP Desktop exports it as the format
+"SVG drawing" (see the export dialog). PDF comes in a later wave.
 
 == Sweep and loft (ADR-0108)
 

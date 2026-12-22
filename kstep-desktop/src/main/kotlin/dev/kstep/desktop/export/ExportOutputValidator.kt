@@ -1,5 +1,6 @@
 package dev.kstep.desktop.export
 
+import dev.kstep.render.RenderLimits
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -40,8 +41,15 @@ object ExportOutputValidator {
     fun validate(
         file: Path,
         format: ExportFormat,
-        maxBytes: Long = DEFAULT_MAX_BYTES,
+        requestedMaxBytes: Long = DEFAULT_MAX_BYTES,
     ): ValidationResult {
+        // a drawing is never larger than the renderer's own limit (ADR-0168)
+        val maxBytes =
+            if (format == ExportFormat.DRAWING_SVG) {
+                minOf(requestedMaxBytes, RenderLimits.DRAWING_MAX_SVG_BYTES.toLong())
+            } else {
+                requestedMaxBytes
+            }
         val attrs =
             try {
                 Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
@@ -65,7 +73,7 @@ object ExportOutputValidator {
                 ExportFormat.THREE_MF -> head.startsWith(zip)
                 ExportFormat.STL -> isBinaryStl(head, size) || isAsciiStl(head)
                 ExportFormat.DXF -> isDxf(head) && dxfTailOk(file, size)
-                ExportFormat.SVG -> isSvg(head)
+                ExportFormat.SVG, ExportFormat.DRAWING_SVG -> isSvg(head)
             }
         return if (ok) {
             ValidationResult.Ok(

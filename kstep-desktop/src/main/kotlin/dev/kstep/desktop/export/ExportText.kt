@@ -86,6 +86,8 @@ object ExportText {
     }
 
     /** The label of the dialog's model-check checkbox (ADR-0133). The checkbox is only shown while configuring. */
+    const val DRAWING_VIEWS_NOTE: String =
+        "Views and projection come from the script's drawing { } block; without it: front, top, side, first angle."
     const val VALIDATE_LABEL: String = "Check the model before saving (stop on errors)"
 
     const val STOPPED_NOTICE: String = "Export stopped. Nothing was written."

@@ -1,0 +1,65 @@
+package dev.kstep.desktop.export
+
+import dev.kstep.desktop.TestSupport
+import dev.kstep.desktop.run.DesktopErrorCodes
+import dev.kstep.geometry.OcctAvailability
+import dev.kstep.geometry.OcctKernel
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
+import java.nio.file.Files
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * The "SVG drawing" export worker end to end (ADR-0168). The class name carries `Occt` so that CI's skip guard covers
+ * it; the case that runs without the native bridge carries the marker the guard allows.
+ */
+class OcctDesktopDrawingExportTest :
+    StringSpec({
+        val available = OcctKernel.availability() is OcctAvailability.Available
+
+        fun run(
+            fixture: String,
+            block: (ExportWorkerResult) -> Unit,
+        ) {
+            val dir = TestSupport.newDir()
+            try {
+                val script = TestSupport.copyFixture(dir, fixture, "model.kstep.kts")
+                block(ExportWorkerRunner(dir).run(script, ExportFormat.DRAWING_SVG, 1) { })
+            } finally {
+                dir.toFile().deleteRecursively()
+            }
+        }
+
+        "desktop exports the drawing svg of a script".config(enabled = available, timeout = 600.seconds) {
+            run("drawing-blind-hole.kstep.kts") { result ->
+                val produced = result.shouldBeInstanceOf<ExportWorkerResult.Produced>()
+                ExportOutputValidator
+                    .validate(produced.file, ExportFormat.DRAWING_SVG)
+                    .shouldBeInstanceOf<ValidationResult.Ok>()
+                Files.readString(produced.file) shouldContain "view-front"
+                produced.note!! shouldContain "Saved the drawing:"
+            }
+        }
+
+        "desktop drawing export of a script without a shape fails with a message and writes nothing".config(
+            enabled = available,
+            timeout = 600.seconds,
+        ) {
+            run("drawing-no-shape.kstep.kts") { result ->
+                val failure = result.shouldBeInstanceOf<ExportWorkerResult.Failure>()
+                failure.error.message shouldContain "The drawing could not be made"
+            }
+        }
+
+        "desktop drawing export fails predictably when the native bridge is unavailable".config(
+            enabled = !available,
+            timeout = 600.seconds,
+        ) {
+            run("drawing-blind-hole.kstep.kts") { result ->
+                result.shouldBeInstanceOf<ExportWorkerResult.Failure>().error.code shouldBe
+                    DesktopErrorCodes.EXPORT_UNAVAILABLE
+            }
+        }
+    })

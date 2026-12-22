@@ -70,12 +70,17 @@ class ExportNamingParityTest :
             )
         // Pair by id, never by position: zip would silently truncate to the shorter list.
         val scriptById = ScriptExportFormat.entries.associateBy { it.id }
+        // The drawing (ADR-0168) is no script export target: a script cannot declare it in `export { }`.
+        val scriptFormats = ExportFormat.ALL.filter { it.kind != FormatKind.DRAWING }
+        "the drawing has no script format id" {
+            scriptById.containsKey(ExportFormat.DRAWING_SVG.workerId) shouldBe false
+        }
         val pairs =
-            ExportFormat.ALL.map { desktop ->
+            scriptFormats.map { desktop ->
                 (scriptById[desktop.workerId] ?: error("no script format for ${desktop.workerId}")) to desktop
             }
         "every script format has a desktop format of the same id and the other way round" {
-            val desktopIds = ExportFormat.ALL.map { it.workerId }.toSet()
+            val desktopIds = scriptFormats.map { it.workerId }.toSet()
             scriptById.keys shouldBe desktopIds
         }
         for ((scriptFormat, desktopFormat) in pairs) {

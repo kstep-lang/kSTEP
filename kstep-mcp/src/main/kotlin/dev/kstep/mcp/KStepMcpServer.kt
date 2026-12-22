@@ -16,6 +16,7 @@ import dev.kstep.mcp.tools.registerBuildProductDefinitionFormationTool
 import dev.kstep.mcp.tools.registerBuildProductDefinitionOccurrenceTool
 import dev.kstep.mcp.tools.registerBuildProductDefinitionTool
 import dev.kstep.mcp.tools.registerBuildProductTool
+import dev.kstep.mcp.tools.registerDrawingTool
 import dev.kstep.mcp.tools.registerExportPart21Tool
 import dev.kstep.mcp.tools.registerGetEntityTool
 import dev.kstep.mcp.tools.registerListEntitiesTool
@@ -54,6 +55,7 @@ private const val BASE_TOOL_COUNT = 20
  * tools, `export_part21` (wrapping `kstep-step21`'s `Part21Writer` unmodified), and the
  * `list_entities`/`get_entity` introspection tools (plus `run_script` when a [ScriptRunner] is given, ADR-0133, and
  * `read_pmi` plus the `include_pmi` argument of `run_script` when a [PmiReader] is given, ADR-0164 wave 6h) —
+ * `drawing` when a [DrawingRunner] is given, ADR-0168) —
  * all sharing one [EntityStore], scoped to
  * this [Server] instance for its process lifetime (one store per server, reset only on restart;
  * see [EntityStore]'s own KDoc for why that's the right session boundary given what the
@@ -63,6 +65,14 @@ fun buildServer(
     store: EntityStore = EntityStore(),
     scriptRunner: ScriptRunner? = null,
     pmiReader: PmiReader? = null,
+): Server = buildServer(store, scriptRunner, pmiReader, null)
+
+/** As above, with `drawing` only when a [drawingRunner] is given (ADR-0168). */
+fun buildServer(
+    store: EntityStore,
+    scriptRunner: ScriptRunner?,
+    pmiReader: PmiReader?,
+    drawingRunner: DrawingRunner?,
 ): Server {
     val server =
         Server(
@@ -104,6 +114,12 @@ fun buildServer(
     } else {
         logger.info { "read_pmi disabled; start with 'kstep mcp --allow-scripts' to enable" }
     }
+    if (drawingRunner != null) {
+        registerDrawingTool(server, SerializingDrawingRunner(drawingRunner))
+        toolCount++
+    } else {
+        logger.info { "drawing disabled; start with 'kstep mcp --allow-scripts' to enable" }
+    }
     logger.info { "kSTEP MCP server assembled: $toolCount tools registered" }
     return server
 }
@@ -112,7 +128,7 @@ fun buildServer(
 fun buildServer(
     store: EntityStore,
     scriptRunner: ScriptRunner?,
-): Server = buildServer(store, scriptRunner, null)
+): Server = buildServer(store, scriptRunner, null, null)
 
 /**
  * Runs [server] over stdio until the session closes. `Server.createSession` returns as soon as
@@ -148,7 +164,14 @@ suspend fun runStdioServerWith(scriptRunner: ScriptRunner?) = runStdioServerWith
 suspend fun runStdioServerWith(
     scriptRunner: ScriptRunner?,
     pmiReader: PmiReader?,
-) = runStdioServer(buildServer(scriptRunner = scriptRunner, pmiReader = pmiReader))
+) = runStdioServerWith(scriptRunner, pmiReader, null)
+
+/** As above, with `drawing` only when a [drawingRunner] is given (ADR-0168). */
+suspend fun runStdioServerWith(
+    scriptRunner: ScriptRunner?,
+    pmiReader: PmiReader?,
+    drawingRunner: DrawingRunner?,
+) = runStdioServer(buildServer(EntityStore(), scriptRunner, pmiReader, drawingRunner))
 
 // Manual dev-time entry point for running this module standalone (e.g. `./gradlew
 // :kstep-mcp:run`) without going through the `kstep mcp` subcommand kstep-cli wires up

@@ -19,7 +19,7 @@ sealed interface SketchAvailability {
 
 /**
  * Which export formats the dialog offers (ADR-0137): pure and independent of the UI. A solid format needs the native
- * geometry bridge; a sketch format needs at least one sketch in the saved script, which is read from the preview run
+ * geometry bridge, and so does the drawing (ADR-0168, hidden-line removal runs on the kernel); a sketch format needs at least one sketch in the saved script, which is read from the preview run
  * (no extra probe run). `Unknown` never disables a row: the export itself fails closed with a clear message.
  */
 object ExportAvailability {
@@ -34,7 +34,7 @@ object ExportAvailability {
         sketches: SketchAvailability,
     ): String? =
         when (format.kind) {
-            FormatKind.SOLID -> if (nativeUnavailable) OCCT_REASON else null
+            FormatKind.SOLID, FormatKind.DRAWING -> if (nativeUnavailable) OCCT_REASON else null
             FormatKind.SKETCH -> if (sketches is SketchAvailability.Absent) NO_SKETCH_REASON else null
         }
 

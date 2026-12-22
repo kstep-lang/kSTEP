@@ -60,6 +60,7 @@ object ExportReportParser {
             "success" ->
                 when {
                     format.kind == FormatKind.SKETCH -> sketchSuccess(obj)
+                    format.kind == FormatKind.DRAWING -> drawingSuccess(obj)
                     format == ExportFormat.STEP -> stepSuccess(obj)
                     else -> meshSuccess(obj, lastLine, format)
                 }
@@ -82,6 +83,24 @@ object ExportReportParser {
             return ExportReport.ProducedWithNote("Saved with $sketchCount sketch(es) ($curves curve(s)).")
         }
         return ExportReport.Produced
+    }
+
+    private fun drawingSuccess(obj: JsonObject): ExportReport {
+        val projection =
+            when (obj.str("projection")) {
+                "first_angle" -> "first angle"
+                "third_angle" -> "third angle"
+                else -> return ExportReport.Unreadable("the drawing result has no valid projection")
+            }
+        val views = obj["views"] as? JsonArray ?: return ExportReport.Unreadable("the drawing result has no views")
+        if (views.isEmpty() || views.size > MAX_DRAWING_VIEWS) {
+            return ExportReport.Unreadable("the drawing result has an invalid view count")
+        }
+        val warnings = (obj["warnings"] as? JsonArray)?.size?.coerceIn(0, MAX_DRAWING_WARNINGS) ?: 0
+        return ExportReport.ProducedWithNote(
+            "Saved the drawing: ${views.size} view(s), $projection projection." +
+                (if (warnings > 0) " $warnings warning(s)." else ""),
+        )
     }
 
     private fun sketchSuccess(obj: JsonObject): ExportReport {
@@ -142,6 +161,10 @@ object ExportReportParser {
                         "message",
                     ) ?: "no verdict"}. Nothing was exported.",
                 )
+            "drawing_no_shape", "drawing_empty", "drawing_limit_exceeded", "drawing_failed", "invalid_request" ->
+                failed(
+                    "The drawing could not be made: ${obj.str("message") ?: "unknown reason"}. Nothing was exported.",
+                )
             "geometry_export_failed", "mesh_not_watertight", "mesh_export_invalid", "io_error",
             "section_view_failed", "pmi_invalid",
             ->
@@ -196,6 +219,8 @@ object ExportReportParser {
     private const val MAX_VIOLATION_LINES = 5
     private const val MAX_SKETCH_DETAIL_LINES = 3
     private const val MAX_COUNT = 1_000_000
+    private const val MAX_DRAWING_VIEWS = 8
+    private const val MAX_DRAWING_WARNINGS = 20
 
     private fun failed(message: String) =
         ExportReport.Failed(

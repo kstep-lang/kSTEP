@@ -1,0 +1,82 @@
+= ADR-0168: Drawing views over MCP and as a desktop export (wave 7b)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Related: ADR-0166 (drawing views), ADR-0167 (STEP input and assemblies), ADR-0133
+(`run_script`), ADR-0164 (`read_pmi`), ADR-0137 (sketch export formats), ADR-0057 (desktop export worker).
+
+== Context
+
+`kstep drawing` (7a, 7a-2) draws orthographic views with hidden lines as SVG, but only on the command line. Wave 7b makes
+the same drawing available to an MCP client and to the desktop's export dialog, with the same hostile-input rules as the
+other worker-backed tools: a script or a STEP file is never evaluated or read in the server or desktop process.
+
+== Decision
+
+* *D1: MCP tool `drawing`, only with `--allow-scripts`.* Arguments: `path` (a `.kstep.kts` script, case-sensitive like
+  `run_script`, or a `.step`/`.stp` file in any case, real path inside the working folder, no link), `views` (array of
+  `front|top|side|isometric`, 1 to 4, distinct), `projection` (`first_angle|third_angle`), `isometric` (JSON boolean) and
+  `out` (a new `.svg`). Unknown arguments, wrong types and unknown ids are refused. `isometric: true` adds the
+  isometric view to `views` (a no-op if present) or, without `views`, is passed on as the CLI's `--isometric`.
+* *D2: two worker paths, one normalised answer.* A STEP file runs in `DrawingWorker` (60 s, SVG as base64 on stdout, 24
+  MiB cap). A script runs in `DesktopExportWorker --format drawing` (120 s, the SVG is written to a private temp folder
+  and read back after a size check against 16 MiB), because a script must not run in the MCP server and `DrawingWorker`
+  takes STEP files only. `McpDrawingRunner` returns the same normalised JSON plus the SVG for both. Only real paths and
+  enum ids go on the command line, never content; the child's stderr is dropped.
+* *D3: the export worker accepts `drawing`.* Whitelist: after the seven base arguments only `--projection first|third`,
+  `--views a,b` and `--isometric` (the parser `parseDrawingOptions` is shared with `DrawingWorker`); `--validate` and
+  `--section-view` are refused. The desktop sends none of them (D7); the MCP runner may. The report is in the export
+  form (`command: export`, `format: drawing`, `errorKind`); without OCCT it carries `occt.available: false`.
+* *D4: answer.* Without `out` the SVG is in `structuredContent.svg` (once; the text content has only a summary) if it is
+  at most 48 KiB; larger gives `too_large_inline` and never a cut SVG. Because JSON escaping of the quotes adds 10 to 15
+  percent, the _serialised_ answer is measured as well and must stay within 64 KiB; otherwise it is also
+  `too_large_inline`. With `out` the file is created with `CREATE_NEW` (never replaces, never follows a link, no
+  move-over-target) and the answer names it relative to the working folder, without the SVG. A failed write removes only a
+  half file the call created; a file that appeared meanwhile is left alone.
+* *D5: the answer is hostile input.* The tool rebuilds it from checked values: projection and ISO method must agree,
+  1 to 8 views with known ids and non-negative counts, at most 20 warnings of at most 300 characters without control
+  characters, an ASCII SVG of 1 byte to 16 MiB starting with `<?xml` or `<svg`. Anything else is `invalid_result`.
+* *D6: error kinds.* `native_unavailable` (text: "Requires the native geometry bridge (OCCT), which is not available."),
+  `timeout`, `limit_exceeded`, `drawing_no_shape`, `drawing_empty`, `drawing_failed`, `invalid_request`, `script_error`
+  (compile errors with at most 5 diagnostic lines, runtime errors), `import_error` (STEP input, with the import kind in the
+  message), `too_large_inline`, `io_error`, `invalid_result`. The `drawing_*` kinds are an addition to the list of the
+  design draft.
+* *D7: desktop format "SVG drawing".* New `ExportFormat.DRAWING_SVG` with `FormatKind.DRAWING`, worker id `drawing`,
+  `.svg`, default name `<stem>-drawing.svg` so that it never collides with the sketch SVG of the same script. Gate: OCCT
+  only. No model check and no section view; views and projection come from the script's `drawing { }` block (default:
+  front, top, side, first angle). The dialog adds no options (open point). The retarget on a format change adds the
+  `-drawing` suffix when the drawing is chosen and removes it when it is left.
+* *D8: no change to the desktop's own MCP server* (`McpExportFormat` has its own list).
+* *D9: preferences.* The drawing is remembered per script like a solid format, never as the global last format.
+  Nothing to migrate: the value `drawing` is new, an older desktop reads it as no format.
+* *D10: the drawing is not a script export target.* `ExportTargetsParser` rejects `drawing` (the targets come from a
+  hostile script run, and an `export { }` block cannot declare it); the name-parity test with `ScriptExportFormat`
+  ignores the drawing kind.
+
+== Consequences
+
+* New in `kstep-mcp`: `DrawingRunner`, `DrawingRunRequest`, `DrawingRunResponse`, `registerDrawingTool`,
+  `drawingFailedError`, `resolveNewFile`; new overloads `buildServer(store, scriptRunner, pmiReader, drawingRunner)` and
+  `runStdioServerWith(scriptRunner, pmiReader, drawingRunner)`. The earlier signatures stay (binary compatibility).
+* New in `kstep-cli`: `McpDrawingRunner`, `CliCommand.ExportDrawing`, `runExportDrawing`, `parseDrawingOptions`.
+* `kstep-mcp` repeats the view and projection ids (it does not depend on `kstep-geometry`); a parity test keeps them
+  in step.
+* One drawing worker at a time (mutex), like `read_pmi`.
+
+== Security
+
+[cols="1,3"]
+|===
+| Paths | `path` and `out` are checked against the real working folder, no link on the way; `out` is created with `CREATE_NEW`; the script's SVG goes to a private temp folder that is always removed and is read only as a regular file below 16 MiB.
+| DoS | 60 s (STEP) and 120 s (script) wall clock, heap 2g, orphan bound, stdout caps 24 MiB and 1 MiB, SVG at most 16 MiB, answer at most 64 KiB, at most 20 warnings, one worker at a time.
+| Injection | Worker output is re-validated (D5); stderr is never passed on; no path in an error message; arguments to the child are only paths and enum ids; the export worker whitelist accepts nothing else.
+| Execution | The tool exists only with `--allow-scripts` and its description says that scripts run as local code with the user's rights.
+| Logging | The log line has no path and no content.
+|===
+
+== Open points
+
+* Dialog options for views and projection in the desktop (only on request; the script's block is the only control).
+* Whether a client that shows only `content` text needs the SVG as text content too (then with a halved inline budget).
+* The desktop's own MCP server (D8), PDF (wave 7c).

@@ -9,6 +9,14 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Drawing views over MCP and in the desktop (ADR-0168, wave 7b): `kstep mcp --allow-scripts` adds the tool `drawing`
+  (a `.kstep.kts` script or a `.step`/`.stp` file in the working folder; `views`, `projection`, `isometric`, `out`). The SVG
+  comes back in the answer if it is at most 48 KiB (and the whole answer at most 64 KiB), otherwise `out` writes a new `.svg`
+  that never replaces a file. A script runs in the supervised export worker (120 s), a STEP file in the drawing worker
+  (60 s); errors are `native_unavailable`, `timeout`, `limit_exceeded`, `drawing_*`, `script_error`, `import_error`,
+  `too_large_inline`, `io_error`, `invalid_result`. The export worker accepts `--format drawing` with optional
+  `--projection`, `--views`, `--isometric`. kSTEP Desktop's export dialog has a new format "SVG drawing" (`<name>-drawing.svg`,
+  OCCT only, views and projection from the script's `drawing { }` block). Local tests only; CI not run.
 * 2D drawing views with hidden lines (ADR-0166, wave 7a): `kstep drawing <script> --out <file.svg>` projects the script's
   shape into front, top, side and isometric views (exact hidden-line removal, hidden lines dashed) and writes one SVG in
   millimetres at scale 1:1, laid out for ISO 5456-2 method 1 (default) or 3. New script block `drawing { projection,

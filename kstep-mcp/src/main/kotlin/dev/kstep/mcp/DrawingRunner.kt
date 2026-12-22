@@ -1,0 +1,48 @@
+package dev.kstep.mcp
+
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonObject
+import java.nio.file.Path
+
+/**
+ * What the `drawing` tool needs from the outside: producing the orthographic views of a script or a STEP file in a
+ * supervised subprocess (ADR-0168). `kstep-mcp` has no dependency on the script host or the geometry kernel (ADR-0024);
+ * `kstep-cli` supplies the implementation and `kstep mcp --allow-scripts` hands it to [buildServer]. Without a runner the
+ * tool does not exist.
+ */
+fun interface DrawingRunner {
+    suspend fun draw(request: DrawingRunRequest): DrawingRunResponse
+}
+
+/** One drawing. [sourcePath] was checked by the tool: a real path inside the working folder, no links. */
+data class DrawingRunRequest(
+    val sourcePath: Path,
+    /** `.step`/`.stp` (any case): read by the STEP drawing worker; otherwise a `.kstep.kts` script (export worker). */
+    val stepInput: Boolean,
+    /** Validated view ids (`front`, `top`, `side`, `isometric`; 1 to 4, distinct), or `null` for the script's block. */
+    val views: List<String>?,
+    /** `first_angle` or `third_angle`, or `null` for the script's block. */
+    val projection: String?,
+    /** Adds the isometric view; only set when [views] is `null` (otherwise the tool already put it into [views]). */
+    val addIsometric: Boolean,
+)
+
+/**
+ * The runner's normalised, still hostile answer: [json] is `{"status":"success","projection","isoMethod","instances",
+ * "views":[...],"warnings":[...]}` or `{"status":"error","errorKind","message"}` (optionally `"lines"`); [svg] is set
+ * on success only. `null` for both means there was no readable result.
+ */
+class DrawingRunResponse(
+    val json: JsonObject?,
+    val svg: ByteArray?,
+)
+
+/** Lets at most one drawing worker run at a time: each may use a large heap, so parallel drawings are not allowed. */
+internal class SerializingDrawingRunner(
+    private val delegate: DrawingRunner,
+) : DrawingRunner {
+    private val lock = Mutex()
+
+    override suspend fun draw(request: DrawingRunRequest): DrawingRunResponse = lock.withLock { delegate.draw(request) }
+}

@@ -165,23 +165,38 @@ internal fun formatOf(out: Path): String {
 internal fun resolveOut(
     root: Path,
     arg: String,
+): Path = resolveNewFile(root, arg, "out", listOf(".step", ".stp", ".dxf", ".svg"))
+
+/**
+ * A new file for the tools that write one: ending in one of [suffixes] (any case), inside [root], directly in an existing
+ * folder without links, and never an existing file (nothing is replaced).
+ */
+internal fun resolveNewFile(
+    root: Path,
+    arg: String,
+    field: String,
+    suffixes: List<String>,
 ): Path {
-    checkText(arg, "out")
+    checkText(arg, field)
     val lower = arg.lowercase()
-    if (listOf(".step", ".stp", ".dxf", ".svg").none { lower.endsWith(it) }) {
-        throw ToolInputException("out must end with .step, .stp, .dxf or .svg")
+    if (suffixes.none { lower.endsWith(it) }) {
+        val list =
+            if (suffixes.size ==
+                1
+            ) {
+                suffixes.first()
+            } else {
+                suffixes.dropLast(1).joinToString(", ") + " or " + suffixes.last()
+            }
+        throw ToolInputException("$field must end with $list")
     }
-    val candidate = inside(root, arg, "out")
-    val parent = candidate.parent ?: throw ToolInputException("out has no folder")
+    val candidate = inside(root, arg, field)
+    val parent = candidate.parent ?: throw ToolInputException("$field has no folder")
     if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS) || parent.toRealPath() != parent) {
-        throw ToolInputException("out must be in an existing folder without links")
+        throw ToolInputException("$field must be in an existing folder without links")
     }
-    if (Files.exists(
-            candidate,
-            LinkOption.NOFOLLOW_LINKS,
-        )
-    ) {
-        throw ToolInputException("out already exists and is never replaced")
+    if (Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
+        throw ToolInputException("$field already exists and is never replaced")
     }
     return candidate
 }

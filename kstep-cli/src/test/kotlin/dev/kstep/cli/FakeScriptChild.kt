@@ -7,7 +7,7 @@ import java.util.Base64
  * tests run on every platform; lines travel base64-encoded because Windows does not escape inner quotes in arguments.
  *
  * Modes: `lines <base64>...` prints each decoded argument as one line, `exit <code> <base64>...` the same and then
- * ends with that exit code, `sleep` waits, `flood <bytes>` writes that many bytes.
+ * ends with that exit code, `errexit <code> <base64 stderr> <base64>...` also writes stderr, `sleep` waits, `flood <bytes>` writes that many bytes.
  */
 object FakeScriptChild {
     private const val SLEEP_MILLIS = 30_000L
@@ -21,6 +21,14 @@ object FakeScriptChild {
             }
             "exit" -> {
                 for (encoded in args.drop(2)) print(String(Base64.getDecoder().decode(encoded), Charsets.UTF_8) + "\n")
+                System.out.flush()
+                kotlin.system.exitProcess(args[1].toInt())
+            }
+            "errexit" -> {
+                // errexit <code> <base64 stderr text> <base64 stdout line>...
+                System.err.print(String(Base64.getDecoder().decode(args[2]), Charsets.UTF_8) + "\n")
+                System.err.flush()
+                for (encoded in args.drop(3)) print(String(Base64.getDecoder().decode(encoded), Charsets.UTF_8) + "\n")
                 System.out.flush()
                 kotlin.system.exitProcess(args[1].toInt())
             }

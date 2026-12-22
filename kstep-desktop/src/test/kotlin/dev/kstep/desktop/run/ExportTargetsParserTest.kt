@@ -114,6 +114,12 @@ class ExportTargetsParserTest :
                 )
         }
 
+        "a drawing target is rejected: a script cannot declare the drawing (ADR-0168)" {
+            ExportTargetsParser.parse(list(entry("drawing", "a.svg"))) shouldBe ExportTargetsResult.Invalid
+            ExportTargetsParser.parse(list(entry("step", "a.step"), entry("drawing", "a-drawing.svg"))) shouldBe
+                ExportTargetsResult.Invalid
+        }
+
         "an invalid list through the runner keeps the model and adds the notice" {
             val dir = TestSupport.newDir()
             try {

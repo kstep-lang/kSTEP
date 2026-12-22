@@ -11,9 +11,10 @@ import kotlin.system.exitProcess
  * that subprocess, never in the desktop's JVM.
  *
  * It accepts exactly these argument shapes and nothing else (strict whitelist, [parse]):
- * `<script> --format glb|stl|3mf|step|dxf|svg --out <path> --output json`, optionally followed by
+ * `<script> --format glb|stl|3mf|step|dxf|svg|drawing --out <path> --output json`, optionally followed by
  * `--section-view <spec>` (`step` only, [SectionViewArg], ADR-0156) and then by one final `--validate`
- * (the model check, ADR-0133; not allowed with `dxf`/`svg`, ADR-0137). Any other flag, order or count ends with [USAGE_EXIT_CODE]. The mesh formats run `kstep render` (which already fails closed for STL/3MF, ADR-0049), STEP runs
+ * (the model check, ADR-0133; not allowed with `dxf`/`svg`, ADR-0137). `drawing` (ADR-0168) takes instead only the
+ * optional `--projection first|third`, `--views a,b` and `--isometric`. Any other flag, order or count ends with [USAGE_EXIT_CODE]. The mesh formats run `kstep render` (which already fails closed for STL/3MF, ADR-0049), STEP runs
  * `kstep export`.
  *
  * The orphan watchdog is armed with [EXPORT_TIMEOUT_MILLIS] plus the grace period and deliberately ignores
@@ -49,6 +50,7 @@ object DesktopExportWorker {
             is CliCommand.Export -> runExport(command)
             is CliCommand.Render -> runRender(command, includeParts = false)
             is CliCommand.ExportSketch -> runExportSketch(command)
+            is CliCommand.ExportDrawing -> runExportDrawing(command)
             else -> exitProcess(USAGE_EXIT_CODE)
         }
     }
@@ -62,6 +64,7 @@ object DesktopExportWorker {
         val validate = args.size > BASE_ARG_COUNT && args.last() == VALIDATE_FLAG
         val rest = args.drop(BASE_ARG_COUNT).dropLast(if (validate) 1 else 0)
         if (args.size < BASE_ARG_COUNT) return null
+        if (args[2] == "drawing") return parseDrawing(args)
         val sectionView =
             when {
                 rest.isEmpty() -> null
@@ -111,6 +114,19 @@ object DesktopExportWorker {
             requireWatertight = false,
             validate = validate,
         )
+    }
+
+    /**
+     * `drawing` (ADR-0168): the base arguments, then only the drawing flags of [parseDrawingOptions] (no `--validate`,
+     * no `--section-view`; the desktop sends none, the MCP tool may send projection, views and isometric).
+     */
+    private fun parseDrawing(args: List<String>): CliCommand? {
+        val (script, formatFlag, _, outFlag, out, outputFlag, json) = args.take(BASE_ARG_COUNT)
+        if (formatFlag != "--format" || outFlag != "--out" || outputFlag != "--output" || json != "json") return null
+        if (script.isBlank() || script.startsWith("-") || out.isBlank() || out.startsWith("-")) return null
+        if (script.any { it.isISOControl() } || out.any { it.isISOControl() }) return null
+        val options = parseDrawingOptions(args.drop(BASE_ARG_COUNT)) ?: return null
+        return CliCommand.ExportDrawing(script, out, options.projection, options.views, options.isometric)
     }
 
     private const val DEFAULT_WIDTH = 1024

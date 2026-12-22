@@ -192,6 +192,11 @@ private fun ConfiguringBody(
             Text("Format", fontSize = 12.sp, color = DIM)
         }
         (if (state.sectionView) emptyList() else ExportFormat.ALL).forEach { format ->
+            if (format.kind == FormatKind.DRAWING &&
+                format == ExportFormat.ALL.first { it.kind == FormatKind.DRAWING }
+            ) {
+                Text("Drawing (2D views)", fontSize = 12.sp, color = DIM, modifier = Modifier.padding(top = 4.dp))
+            }
             if (format.kind == FormatKind.SKETCH && format == ExportFormat.ALL.first { it.kind == FormatKind.SKETCH }) {
                 Text("Sketch (2D)", fontSize = 12.sp, color = DIM, modifier = Modifier.padding(top = 4.dp))
             }
@@ -224,8 +229,10 @@ private fun ConfiguringBody(
                         Text(
                             reason,
                             fontSize = 12.sp,
-                            color = if (format.kind == FormatKind.SOLID) WARN else DIM,
+                            color = if (format.kind != FormatKind.SKETCH) WARN else DIM,
                         )
+                    } else if (format.kind == FormatKind.DRAWING && state.format == format) {
+                        Text(ExportText.DRAWING_VIEWS_NOTE, fontSize = 12.sp, color = DIM)
                     } else {
                         ExportAvailability
                             .hint(
