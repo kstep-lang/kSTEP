@@ -1,0 +1,41 @@
+= ADR-0175: Torus script function (wave 8a-2)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Amends ADR-0174 (D1, "no DSL"). Related: ADR-0036 (mirror and scale as script functions).
+
+== Context
+
+ADR-0174 added the torus as a kernel call and left open whether a `torus(...)` DSL function is wanted. The user asked for it.
+
+== Decision
+
+* New top-level function in `dev.kstep.geometry` (`ShapeOperations.kt`), available in every `.kstep.kts` through the existing
+  default import `dev.kstep.geometry.*`:
++
+[source,kotlin]
+----
+fun torus(majorRadius: Double, minorRadius: Double, center: Point3 = Point3(0.0, 0.0, 0.0), axis: Direction3 = Direction3.Z): OcctShape
+----
+* It only delegates to `OcctKernel.makeTorus`. All limits (ring torus, R at most `MAX_TORUS_MAJOR_RADIUS`, R/r at most
+  `MAX_TORUS_SLENDERNESS`, finite coordinates and direction) stay in the kernel, the single source. Typed `Point3` and
+  `Direction3` follow the `scale(..., about)` precedent; `Direction3` itself rejects NaN and zero-length vectors.
+* Torus alone is an intentional, minimal exception requested by the user. No cone, sphere or cylinder functions are added;
+  they may follow the same pattern later.
+* A script that declares a local `val torus` shadows the function; calling `torus(...)` afterwards then fails to compile.
+
+== Consequences
+
+* No migration, no format change, no new `Feature` field, no MCP entry, no new constants.
+* The import list of `KStepScript.kt` is unchanged; only its comment block gains a line. Checked by grep: no other `torus`
+  function or entity exists in the generated AP242 types or other default imports.
+
+== Verification
+
+Tests: validation without OCCT (`TorusScriptFunctionValidationTest`), script-host outcomes, and with OCCT volume and placement
+(`OcctTorusScriptFunctionTest`). Local tests only (macOS); Linux and CI not run.
+
+== Not covered
+
+The script function returns a shape, not a replayable `TorusFeature`; use the feature history for parametric rebuilds.

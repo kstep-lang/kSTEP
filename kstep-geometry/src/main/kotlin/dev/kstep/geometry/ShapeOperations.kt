@@ -1,5 +1,6 @@
 package dev.kstep.geometry
 
+import dev.kstep.geometry.select.Direction3
 import dev.kstep.geometry.select.FaceSelector
 import dev.kstep.geometry.select.Point3
 
@@ -21,6 +22,17 @@ fun scale(
     factor: Double,
     about: Point3 = Point3(0.0, 0.0, 0.0),
 ): OcctShape = OcctKernel.scale(shape, factor, about.x, about.y, about.z)
+
+/**
+ * A ring torus of [majorRadius] (centre line) and [minorRadius] (tube), centred at [center] with its axis along [axis].
+ * All limits are checked by [OcctKernel.makeTorus]; nothing is duplicated here. See ADR-0175.
+ */
+fun torus(
+    majorRadius: Double,
+    minorRadius: Double,
+    center: Point3 = Point3(0.0, 0.0, 0.0),
+    axis: Direction3 = Direction3.Z,
+): OcctShape = OcctKernel.makeTorus(majorRadius, minorRadius, center.x, center.y, center.z, axis.x, axis.y, axis.z)
 
 /**
  * A hollowed copy of [shape]: the faces [openFaces] selects are removed and the wall grows [thickness] inward (the

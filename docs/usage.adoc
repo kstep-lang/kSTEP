@@ -1686,6 +1686,8 @@ The archive needs OCCT 7.9.x at the location it was built against.
 val cone = OcctKernel.makeCone(radius1 = 10.0, radius2 = 5.0, height = 12.0)   // volume 700*pi; radius2 = 0.0 is a point
 val ball = OcctKernel.makeSphere(radius = 5.0, x = 20.0)
 val donut = OcctKernel.makeTorus(majorRadius = 10.0, minorRadius = 2.0)   // volume 2*pi^2*R*r^2
+val donut2 = torus(majorRadius = 10.0, minorRadius = 2.0)   // script function, ADR-0175
+val placed = torus(10.0, 2.0, center = Point3(0.0, 0.0, 5.0), axis = Direction3.X)
 val ring = OcctKernel.revolveProfile(
     listOf(ProfilePoint(10.0, 0.0), ProfilePoint(12.0, 0.0), ProfilePoint(12.0, 2.0), ProfilePoint(10.0, 2.0)),
     axis = RevolveAxisLine(originX = 0.0, originY = 0.0, dirX = 1.0, dirY = 1.0),   // the line y = x
@@ -1695,7 +1697,8 @@ val ring = OcctKernel.revolveProfile(
 The axis line lies in the XY plane of the profile; the sense of rotation follows the right-hand rule about its direction.
 The profile must stay on one side of it (points on the line are fine). Only full cones and spheres are built; a cone is at most 1000 times as high as its larger radius
 and a sphere radius is at most 5e6. A torus is a ring torus: the major radius must exceed the minor radius, be at most 5e6 and at most 1000 times the minor radius.
-See ADR-0107 and ADR-0174.
+In a `.kstep.kts` script the function `torus(...)` is available without import; cone and sphere are still kernel calls (ADR-0175).
+See ADR-0107, ADR-0174 and ADR-0175.
 
 == 2D drawings from the 3D model (ADR-0166)
 

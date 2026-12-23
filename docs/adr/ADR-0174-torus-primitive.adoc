@@ -10,8 +10,8 @@ B-spline surfaces on import).
 
 Wave 8a starts the "curves and surfaces" item of the roadmap with a gap analysis. Cylinder, cone and sphere are *not* DSL
 primitives: they are kernel calls (`OcctKernel.makeCylinder/makeCone/makeSphere`, reachable from a `.kstep.kts` through
-`OcctKernel`), replayable `Feature`s with a JSON codec, and JNI functions. There is no `torus(...)` DSL function to
-mirror, so the torus follows the same path as the sphere.
+`OcctKernel`), replayable `Feature`s with a JSON codec, and JNI functions. When this ADR was written there was no `torus(...)` DSL
+function, so the torus followed the same path as the sphere; ADR-0175 later added the script function.
 
 == Gap analysis
 
@@ -30,9 +30,9 @@ Verified by code grep only. The text of ISO 10303-42 is not in the repository an
 
 == Decision
 
-* *D1: kernel API, not DSL.* `OcctKernel.makeTorus(majorRadius, minorRadius, x, y, z, dirX, dirY, dirZ)`, the JNI
-  function `nativeMakeTorus` and `TorusFeature` (root feature, JSON tag `torus`). No `torus(...)` DSL function: that would
-  be a new design decision for all primitives, not made here.
+* *D1: kernel API (the "no DSL" part is reversed by ADR-0175).* `OcctKernel.makeTorus(majorRadius, minorRadius, x, y, z, dirX, dirY, dirZ)`, the JNI
+  function `nativeMakeTorus` and `TorusFeature` (root feature, JSON tag `torus`). No `torus(...)` DSL function was added here;
+  that was answered by ADR-0175.
 * *D2: limits.* Ring torus only: `majorRadius - minorRadius >= MIN_DIMENSION`. Horn (R = r) and spindle (R < r) tori are
   rejected on both the Kotlin and the native side, because OCCT would build invalid solids. `majorRadius <=
   MAX_TORUS_MAJOR_RADIUS` (5e6) and `majorRadius <= MAX_TORUS_SLENDERNESS * minorRadius` (1000) keep the mesh of thin
@@ -48,7 +48,7 @@ Verified by code grep only. The text of ISO 10303-42 is not in the repository an
 * New: `makeTorus`, `MAX_TORUS_MAJOR_RADIUS`, `MAX_TORUS_SLENDERNESS`, `nativeMakeTorus`, `TorusFeature`, the desktop
   feature tree text `torus` / `R .. · r ..`.
 * No migration: the JSON feature history gets an additive type tag; older readers reject it. No format version bump.
-* No MCP or DSL entry: none exists for sphere or cone either.
+* No MCP entry (none exists for sphere or cone either); the script function `torus(...)` came with ADR-0175.
 * The tiny-feature ladder is not extended (each rung needs its own expectations).
 
 == Verification
@@ -65,4 +65,4 @@ Not tested: fillet, shell, pocket, draft and recess on a torus; drawing views of
 . Helix and threads
 . Spline and ellipse sketch curves
 . Faceted geometry (AP242 tessellated)
-. Open question for the user: is a `torus(...)` DSL function wanted?
+. (Answered: a `torus(...)` script function is wanted, see ADR-0175.)

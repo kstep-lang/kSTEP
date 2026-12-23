@@ -1070,7 +1070,7 @@ Since ADR-0107 (v0.8.0) the geometry kernel builds cones, truncated cones and sp
 arbitrary line in the profile plane. Verified on macOS arm64 with OCCT 7.9.3; Linux only after the CI run. Full solids
 only; cone and sphere edges have no persistent names.
 
-Since ADR-0174 (wave 8a, unreleased) the geometry kernel also builds a ring torus (`OcctKernel.makeTorus`, `TorusFeature`; major radius larger than minor radius, at most 5e6, ratio at most 1000). Verified on macOS arm64 with OCCT; Linux only after the CI run. Edges have no persistent names; there is no DSL function and no MCP entry for it.
+Since ADR-0174 (wave 8a, unreleased) the geometry kernel also builds a ring torus (`OcctKernel.makeTorus`, `TorusFeature`; major radius larger than minor radius, at most 5e6, ratio at most 1000). Verified on macOS arm64 with OCCT; Linux only after the CI run. Edges have no persistent names; a script function `torus(...)` exists (ADR-0175); there is no MCP entry for it.
 
 Since ADR-0108 (v0.8.0) the geometry kernel sweeps a profile along a planar path and lofts through parallel
 sections, within documented limits. Their edges are named since ADR-0129 (v0.9.0, see below). Verified on macOS arm64

@@ -11,9 +11,11 @@ minor versions may contain breaking changes.
 
 * Torus primitive (ADR-0174, wave 8a): `OcctKernel.makeTorus(majorRadius, minorRadius, ...)` and the replayable
   `TorusFeature` build a full ring torus (volume 2*pi^2*R*r^2, one toroidal face). Limits: R larger than r (horn and
-  spindle tori are rejected), R at most 5e6, R/r at most 1000. No `torus(...)` DSL function (cone and sphere have none
-  either); the edges have no persistent names. The ADR also records a gap analysis (B-spline surfaces, helix and threads,
+  spindle tori are rejected), R at most 5e6, R/r at most 1000. The edges have no persistent names. The ADR also records a gap analysis (B-spline surfaces, helix and threads,
   spline and ellipse sketch curves, faceted geometry). Local tests only; CI not run.
+* Script function `torus(majorRadius, minorRadius, center, axis)` (ADR-0175, wave 8a-2): available in `.kstep.kts` without
+  import, delegates to `OcctKernel.makeTorus` (limits unchanged). Cone and sphere remain kernel calls. Local tests only;
+  CI not run.
 * DXF output for drawings (ADR-0173, wave 7g): `kstep drawing ... --out x.dxf`, the MCP argument `out` ending in `.dxf`
   and the desktop export format "DXF drawing" write the views, frame, title block and dimensions as DXF R12 (AC1009,
   ASCII, `LINE` and `TEXT` on the layers VISIBLE, HIDDEN, FRAME, TITLE and DIM; hidden lines dashed; y axis flipped to
