@@ -47,6 +47,7 @@ private const val MAX_VIEWS = 4
 private const val MAX_RESULT_VIEWS = 8
 private const val MAX_SVG_BYTES = 16 * 1024 * 1024
 private const val MAX_PDF_BYTES = 16 * 1024 * 1024
+private const val MAX_DXF_BYTES = 16 * 1024 * 1024
 private const val MAX_SCRIPT_LINES = 5
 
 /**
@@ -191,9 +192,10 @@ private val INPUT_SCHEMA =
                     put("type", "string")
                     put(
                         "description",
-                        "A new .svg or .pdf file in the working folder (never replaced); the extension chooses the " +
-                            "format. Without it the SVG is returned in the answer if it is at most 48 KiB, otherwise " +
-                            "the call fails and asks for out. A PDF (binary) is never returned in the answer, so it " +
+                        "A new .svg, .pdf or .dxf file in the working folder (never replaced); the " +
+                            "extension chooses the format. Without it the SVG is returned in the answer if it is at " +
+                            "most 48 KiB, otherwise " +
+                            "the call fails and asks for out. A PDF or DXF is never returned in the answer, so it " +
                             "always needs out.",
                     )
                 }
@@ -219,8 +221,9 @@ fun registerDrawingTool(
                 "in the working folder, in a separate, time-limited process. It needs the native geometry bridge " +
                 "(OpenCascade). Views: front, top, side, isometric (at most four); projection first_angle " +
                 "(default) or third_angle. Without out the SVG comes back in the answer if it is at most 48 KiB; " +
-                "with out a new .svg or vector .pdf file (the extension decides) is written and never replaces a " +
-                "file. A script's drawing { } block gives the default views and projection. " +
+                "with out a new .svg, vector .pdf or DXF R12 .dxf file (the extension " +
+                "decides) is written and never replaces a file. A script's drawing { } block gives the default views " +
+                "and projection. " +
                 "title_block adds a title block (needs sheet; otherwise ignored with a warning). " +
                 "dimensions=overall adds the overall width and height of each view (off by default). " +
                 "For sketch contours use run_script with out=*.svg. " +
@@ -264,17 +267,22 @@ fun registerDrawingTool(
             if (orientation != null && sheet == null) throw ToolInputException("orientation needs sheet")
             val titleBlock = parseTitleBlock(args["title_block"])
             val dimensions = parseEnum(args["dimensions"], "dimensions", DRAWING_DIMENSIONS_IDS)
-            val out = strictString(args["out"], "out")?.let { resolveNewFile(root, it, "out", listOf(".svg", ".pdf")) }
+            val out =
+                strictString(
+                    args["out"],
+                    "out",
+                )?.let { resolveNewFile(root, it, "out", listOf(".svg", ".pdf", ".dxf")) }
+            val outName =
+                out
+                    ?.fileName
+                    ?.toString()
+                    ?.lowercase()
+                    .orEmpty()
             val format =
-                if (out != null &&
-                    out.fileName
-                        .toString()
-                        .lowercase()
-                        .endsWith(".pdf")
-                ) {
-                    DrawingDocumentFormat.PDF
-                } else {
-                    DrawingDocumentFormat.SVG
+                when {
+                    outName.endsWith(".pdf") -> DrawingDocumentFormat.PDF
+                    outName.endsWith(".dxf") -> DrawingDocumentFormat.DXF
+                    else -> DrawingDocumentFormat.SVG
                 }
             logger.info { "drawing started: step=$stepInput keepOutput=${out != null} format=${format.id}" }
             val response =
@@ -613,6 +621,7 @@ private fun interpretSuccess(
 
 /**
  * The format check of a document that came from another process. SVG: plain ASCII starting with `<?xml` or `<svg`.
+ * DXF: 7-bit ASCII without NUL, opens with `0\nSECTION\n2\nHEADER\n`, ends with `0\nEOF\n` (ADR-0173).
  * PDF: header `%PDF-1.4\n` and trailer `%%EOF\n`, no NUL byte in the first kilobyte (the binary marker comment is fine).
  */
 private fun validDocument(
@@ -635,5 +644,15 @@ private fun validDocument(
                 bytes.copyOfRange(0, header.size).contentEquals(header) &&
                 bytes.copyOfRange(bytes.size - tail.size, bytes.size).contentEquals(tail) &&
                 (0 until minOf(bytes.size, 1024)).none { bytes[it].toInt() == 0 }
+        }
+        DrawingDocumentFormat.DXF -> {
+            val head = "0\nSECTION\n2\nHEADER\n"
+            val tail = "0\nEOF\n"
+            if (bytes.size !in (head.length + tail.length)..MAX_DXF_BYTES || bytes.any { it < 1 }) {
+                false
+            } else {
+                val text = String(bytes, Charsets.US_ASCII)
+                text.startsWith(head) && text.endsWith(tail)
+            }
         }
     }

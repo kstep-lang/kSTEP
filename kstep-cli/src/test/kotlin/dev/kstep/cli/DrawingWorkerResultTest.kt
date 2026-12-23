@@ -144,4 +144,46 @@ class DrawingWorkerResultTest :
             r.warnings.size shouldBe 100
             r.warnings.first() shouldBe "w1"
         }
+
+        val dxf = "0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n"
+
+        fun dxfCase(
+            body: String,
+            format: String = "dxf",
+            field: String = "dxfBase64",
+        ) = decodeDrawingWorkerResult(success(svgB64 = b64(body), format = format, field = field), DrawingFormat.DXF)
+
+        "a valid DXF answer is decoded when a DXF was requested" {
+            val r = dxfCase(dxf).shouldBeInstanceOf<DrawingWorkerResult.Success>()
+            r.format shouldBe DrawingFormat.DXF
+            String(r.document, Charsets.US_ASCII) shouldBe dxf
+        }
+
+        "DXF answers with the wrong field, format, header, trailer, NUL or non-ASCII byte are invalid" {
+            dxfCase(dxf, field = "svgBase64") shouldBe invalid
+            dxfCase(dxf, format = "svg") shouldBe invalid
+            dxfCase(svg) shouldBe invalid
+            dxfCase(dxf.removeSuffix("0\nEOF\n")) shouldBe invalid
+            dxfCase(dxf.replace("HEADER", "HEAD\u0000R")) shouldBe invalid
+            val nonAscii =
+                Base64.getEncoder().encodeToString(
+                    dxf.replace("HEADER", "H\u00E4").toByteArray(Charsets.ISO_8859_1),
+                )
+            decodeDrawingWorkerResult(
+                success(svgB64 = nonAscii, format = "dxf", field = "dxfBase64"),
+                DrawingFormat.DXF,
+            ) shouldBe
+                invalid
+            decodeDrawingWorkerResult(
+                success(svgB64 = b64(dxf), format = "dxf", field = "dxfBase64"),
+                DrawingFormat.PDF,
+            ) shouldBe
+                invalid
+            val big = "A".repeat(((RenderLimits.DRAWING_MAX_DXF_BYTES + 2) / 3) * 4 + 4)
+            decodeDrawingWorkerResult(
+                success(svgB64 = big, format = "dxf", field = "dxfBase64"),
+                DrawingFormat.DXF,
+            ) shouldBe
+                invalid
+        }
     })

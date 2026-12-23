@@ -314,8 +314,8 @@ scale 1:1 by default, optionally on a sheet A4 to A0 at a standard scale, needs 
 (required; a script ending is case-sensitive, `.step`/`.stp` in any case; a file outside the working folder, a link, a
 folder or another ending is refused), `views` (a JSON array of `front`, `top`, `side`, `isometric`, one to four, no
 duplicates, in drawing order), `projection` (`first_angle`, the default, or `third_angle`), `isometric` (a JSON boolean that
-adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170), `dimensions` (`overall`: adds the overall width and height of every view, off by default; ADR-0172), `title_block` (an object with the optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date`, `revision`, `documentType`, each 1 to 120 characters; draws a title block, needs `sheet`, otherwise ignored with a warning; ADR-0171) and `out` (a new `.svg` or `.pdf` in an existing folder of the working folder; an existing file is never
-replaced); the extension chooses the format, `.svg` or `.pdf` (any case, ADR-0169): a PDF is written to the file and never returned inline, so a PDF needs `out`. Without `views` and `projection` the script's `drawing { }` block decides, then front, top and side in first
+adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170), `dimensions` (`overall`: adds the overall width and height of every view, off by default; ADR-0172), `title_block` (an object with the optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date`, `revision`, `documentType`, each 1 to 120 characters; draws a title block, needs `sheet`, otherwise ignored with a warning; ADR-0171) and `out` (a new `.svg`, `.pdf` or `.dxf` in an existing folder of the working folder; an existing file is never
+replaced); the extension chooses the format, `.svg`, `.pdf` or `.dxf` (any case, ADR-0169, ADR-0173): a PDF or DXF is written to the file and never returned inline, so it needs `out`. Without `views` and `projection` the script's `drawing { }` block decides, then front, top and side in first
 angle. The work runs in a separate, supervised process: 120 s for a script, 60 s for a STEP file (error `timeout`), at most one
 drawing at a time; the limits of `kstep drawing` apply (2 000 faces, 400 000 points, 512 instances, 16 MiB of SVG). The answer
 has `projection`, `isoMethod`, `instances`, `views` (line counts), `warnings` (at most 20), `bytes` and either `svg` (the whole
@@ -1397,7 +1397,7 @@ native geometry bridge (OCCT) and says so when it is missing; sketches do not ma
 projection come from the script's `drawing { }` block (without it front, top, side, first angle), and the model-check checkbox is not
 shown. The default file name is `<script name>-drawing.svg`, so that it does not collide with the sketch SVG of the same script; the suffix
 is added or removed when you switch between the two SVG formats. A script that registers no shape fails with "The drawing could not be
-made" and nothing is written. The drawing is remembered per script, not as the default format. "PDF drawing" (`.pdf`, ADR-0169) is the same drawing as a vector PDF with the same default-name rule (`<script name>-drawing.pdf`); the suffix is kept when you switch between the two drawing formats.
+made" and nothing is written. The drawing is remembered per script, not as the default format. "PDF drawing" (`.pdf`, ADR-0169) is the same drawing as a vector PDF with the same default-name rule (`<script name>-drawing.pdf`); "DXF drawing" (`.dxf`, ADR-0173) is the same drawing as DXF R12 (`<script name>-drawing.dxf`) and is not the sketch "DXF R12" format; the suffix is kept when you switch between the drawing formats.
 
 Exploded view (ADR-0152): the slider with the four squares in the toolbar pulls the parts of an assembly apart, from 0 % to 100 % in 5 %
 steps (with the keyboard focus: arrow keys, `Home` and `End`). Each part moves along the line from the centre of the assembly to its own
@@ -1698,8 +1698,8 @@ See ADR-0107.
 
 == 2D drawings from the 3D model (ADR-0166)
 
-`kstep drawing` derives orthographic views with hidden lines from the shape of a script and writes one SVG or one vector
-PDF in millimetres, scale 1:1 by default; the extension of `--out` decides (`.svg` or `.pdf`, any case; anything else is a usage error).
+`kstep drawing` derives orthographic views with hidden lines from the shape of a script and writes one SVG, one vector
+PDF or one DXF R12 file in millimetres, scale 1:1 by default; the extension of `--out` decides (`.svg`, `.pdf` or `.dxf`, any case; anything else is a usage error).
 The PDF page is exactly the drawing size, has no text and no fonts, and the same drawing always gives the same bytes (ADR-0169). It needs OpenCascade. Do not confuse it with `svg(...)` in an `export { }` block: that one still
 draws the registered *sketches* (ADR-0136).
 
@@ -1755,7 +1755,7 @@ Limits: only `overall` exists, the extension lines start at the corner of the vi
 for a non-rectangular outline), the dimensions are those of the projected extent and not of a feature, there are no
 tolerances, and the layout values are our own (ISO 129-1 was not read, see the ADR). A script's `dimensions { overall() }`
 cannot be switched off from the command line. The desktop export has no option for it.
-The layout is our own, not the ISO 7200 grid. In the PDF the text is Helvetica in WinAnsi: other characters become `?` and
+The layout is our own, not the ISO 7200 grid. In the PDF the text is Helvetica in WinAnsi, in the DXF it is ASCII only: other characters become `?` and
 a warning names the field. On Windows, non-ASCII text on these flags depends on the console code page.
 
 The flags beat the block, the block beats the defaults. With `--output json` the report is
@@ -1764,7 +1764,9 @@ errors are `{"status":"error","kind":"drawing_does_not_fit|drawing_no_shape|geom
 Hidden lines are dashed and drawn under the visible ones; a line that lies exactly behind a visible edge is therefore
 counted as hidden but not seen. Tangent edges are not drawn.
 
-Limits: at most 2 000 faces (over all instances) and 400 000 projected points, 4 views, 512 instances, 16 MiB of SVG or PDF.
+Limits: at most 2 000 faces (over all instances) and 400 000 projected points, 4 views, 512 instances, 16 MiB of SVG, PDF or DXF.
+
+The DXF (ADR-0173) is ASCII R12 with `LINE` and `TEXT` on the layers `VISIBLE`, `HIDDEN` (dashed), `FRAME`, `TITLE` and `DIM`, y axis up. Limits: no line widths, no arcs (curves are polylines), no real dimension entities, text only in ASCII (other characters become `?` and a warning names the field), millimetres by convention (the file carries no unit). It was not opened in a CAD program.
 
 *Assemblies (ADR-0167).* If the product structure of the script places instances (`place(...)`), the whole assembly is
 drawn in one hidden-line pass, so parts hide each other; shapes outside the structure are reported and not drawn.
@@ -1778,7 +1780,7 @@ being skipped. The error `kind` can then also be one of `kstep import` (`file_no
 `limit_exceeded`, ...). A script file must not end in `.step`.
 
 Over MCP the same drawing is the tool `drawing` (see the MCP section, ADR-0168), and kSTEP Desktop exports it as the format
-"SVG drawing" and "PDF drawing" (see the export dialog). The desktop dialog has no sheet, scale or title block option yet (a title block declared in the script applies when the script also sets a sheet); a dimensions block declared in the script applies (ADR-0172).
+"SVG drawing", "PDF drawing" and "DXF drawing" (see the export dialog). The desktop dialog has no sheet, scale or title block option yet (a title block declared in the script applies when the script also sets a sheet); a dimensions block declared in the script applies (ADR-0172).
 
 == Sweep and loft (ADR-0108)
 

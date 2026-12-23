@@ -118,7 +118,14 @@ class McpDrawingRunner(
                 return error("io_error", "cannot create a temporary folder")
             }
         try {
-            val out = dir.resolve(if (request.format == DrawingDocumentFormat.PDF) "drawing.pdf" else "drawing.svg")
+            val out =
+                dir.resolve(
+                    when (request.format) {
+                        DrawingDocumentFormat.PDF -> "drawing.pdf"
+                        DrawingDocumentFormat.DXF -> "drawing.dxf"
+                        DrawingDocumentFormat.SVG -> "drawing.svg"
+                    },
+                )
             val args = mcpScriptDrawingArgs(request, out)
             val outcome =
                 try {
@@ -253,7 +260,11 @@ internal fun mcpDrawingWorkerArgs(request: DrawingRunRequest): List<String> =
     buildList {
         add(request.sourcePath.toString())
         addAll(drawingOptionArgs(request))
-        if (request.format == DrawingDocumentFormat.PDF) add("--pdf")
+        when (request.format) {
+            DrawingDocumentFormat.PDF -> add("--pdf")
+            DrawingDocumentFormat.DXF -> add("--dxf")
+            DrawingDocumentFormat.SVG -> Unit
+        }
     }
 
 /** The argv of `DesktopExportWorker --format drawing`: the real script path, the private out file, then enum ids. */
@@ -266,12 +277,10 @@ internal fun mcpScriptDrawingArgs(
         addAll(
             listOf(
                 "--format",
-                if (request.format ==
-                    DrawingDocumentFormat.PDF
-                ) {
-                    "drawing-pdf"
-                } else {
-                    "drawing"
+                when (request.format) {
+                    DrawingDocumentFormat.PDF -> "drawing-pdf"
+                    DrawingDocumentFormat.DXF -> "drawing-dxf"
+                    DrawingDocumentFormat.SVG -> "drawing"
                 },
                 "--out",
                 out.toString(),
@@ -324,4 +333,5 @@ internal fun DrawingDocumentFormat.toRender(): DrawingFormat =
     when (this) {
         DrawingDocumentFormat.SVG -> DrawingFormat.SVG
         DrawingDocumentFormat.PDF -> DrawingFormat.PDF
+        DrawingDocumentFormat.DXF -> DrawingFormat.DXF
     }

@@ -121,7 +121,7 @@ object DrawingWorker {
                             put("scale", outcome.scale)
                             outcome.sheet?.let { put("sheet", it) }
                             put(
-                                if (outcome.format == DrawingFormat.PDF) "pdfBase64" else "svgBase64",
+                                documentField(outcome.format),
                                 Base64.getEncoder().encodeToString(outcome.document),
                             )
                         }.toString(),
@@ -178,16 +178,22 @@ internal data class DrawingWorkerArgs(
 
 /**
  * Strict parser of the worker command line: exactly one path (no leading `-`, no control character), then optionally
- * `--projection first|third`, `--views a,b`, `--isometric`, `--pdf`, `--sheet`, `--orientation`, `--scale`, `--title-block-data` (ADR-0171) and `--dimensions overall` (ADR-0172), each at most once. Anything else is `null`.
+ * `--projection first|third`, `--views a,b`, `--isometric`, `--pdf` or `--dxf` (not both), `--sheet`, `--orientation`, `--scale`, `--title-block-data` (ADR-0171) and `--dimensions overall` (ADR-0172), each at most once. Anything else is `null`.
  */
 internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
     val path = args.firstOrNull() ?: return null
     if (path.isEmpty() || path.startsWith("-") || path.any { it.isISOControl() }) return null
     val tail = args.drop(1)
     val pdfCount = tail.count { it == PDF_FLAG }
-    if (pdfCount > 1) return null
-    val options = parseDrawingOptions(tail.filter { it != PDF_FLAG }) ?: return null
-    val format = if (pdfCount == 1) DrawingFormat.PDF else DrawingFormat.SVG
+    val dxfCount = tail.count { it == DXF_FLAG }
+    if (pdfCount > 1 || dxfCount > 1 || pdfCount + dxfCount > 1) return null
+    val options = parseDrawingOptions(tail.filter { it != PDF_FLAG && it != DXF_FLAG }) ?: return null
+    val format =
+        when {
+            pdfCount == 1 -> DrawingFormat.PDF
+            dxfCount == 1 -> DrawingFormat.DXF
+            else -> DrawingFormat.SVG
+        }
     return DrawingWorkerArgs(
         path,
         options.projection,
@@ -292,6 +298,7 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
 
 private const val MAX_WORKER_VIEWS = 4
 private const val PDF_FLAG = "--pdf"
+private const val DXF_FLAG = "--dxf"
 
 /** The worker's arguments, rebuilt from the already validated command (never the raw command line). */
 internal fun drawingWorkerArgs(command: CliCommand.Drawing): List<String> =
@@ -324,7 +331,11 @@ internal fun drawingWorkerArgs(command: CliCommand.Drawing): List<String> =
             add("--dimensions")
             add(DrawingDimensions.ID_OVERALL)
         }
-        if (command.format == DrawingFormat.PDF) add(PDF_FLAG)
+        when (command.format) {
+            DrawingFormat.PDF -> add(PDF_FLAG)
+            DrawingFormat.DXF -> add(DXF_FLAG)
+            DrawingFormat.SVG -> Unit
+        }
     }
 
 /** Line counts of one drawn view, as the worker reports them. */
@@ -427,7 +438,7 @@ internal fun decodeDrawingWorkerResult(
     // Never trust the child's format alone: it must be the requested one and carry the matching field.
     val declared = str(json, "format")?.let { id -> DrawingFormat.entries.firstOrNull { it.id == id } }
     if (declared != expected) return INVALID_RESULT
-    val encoded = str(json, if (expected == DrawingFormat.PDF) "pdfBase64" else "svgBase64") ?: return INVALID_RESULT
+    val encoded = str(json, documentField(expected)) ?: return INVALID_RESULT
     val maxEncoded = ((maxDrawingBytes(expected) + 2) / 3) * 4
     if (encoded.isEmpty() || encoded.length > maxEncoded) return INVALID_RESULT
     val svg =
@@ -454,11 +465,20 @@ internal fun maxDrawingBytes(format: DrawingFormat): Int =
     when (format) {
         DrawingFormat.SVG -> RenderLimits.DRAWING_MAX_SVG_BYTES
         DrawingFormat.PDF -> RenderLimits.DRAWING_MAX_PDF_BYTES
+        DrawingFormat.DXF -> RenderLimits.DRAWING_MAX_DXF_BYTES
+    }
+
+/** The JSON field that carries the base64 document of [format]. */
+internal fun documentField(format: DrawingFormat): String =
+    when (format) {
+        DrawingFormat.SVG -> "svgBase64"
+        DrawingFormat.PDF -> "pdfBase64"
+        DrawingFormat.DXF -> "dxfBase64"
     }
 
 /**
  * The shared check of a drawing document that came from another process. SVG: plain ASCII starting with `<?xml` or
- * `<svg`. PDF: header `%PDF-1.4\n`, trailer `%%EOF\n`; the binary marker comment (bytes above 0x7F) is allowed, a NUL
+ * `<svg`. DXF: ASCII without NUL, starts with `0\nSECTION\n2\nHEADER\n`, ends with `0\nEOF\n`. PDF: header `%PDF-1.4\n`, trailer `%%EOF\n`; the binary marker comment (bytes above 0x7F) is allowed, a NUL
  * byte in the first kilobyte is not. Both: not empty, within the format's size cap.
  */
 internal fun validateDrawingDocument(
@@ -479,6 +499,15 @@ internal fun validateDrawingDocument(
             if (!bytes.copyOfRange(0, header.size).contentEquals(header)) return false
             if (!bytes.copyOfRange(bytes.size - tail.size, bytes.size).contentEquals(tail)) return false
             (0 until minOf(bytes.size, 1024)).none { bytes[it].toInt() == 0 }
+        }
+        DrawingFormat.DXF -> {
+            // 7-bit clean, no NUL anywhere, DXF opening and EOF marker (ADR-0173).
+            if (bytes.any { it < 1 }) return false
+            val head = "0\nSECTION\n2\nHEADER\n"
+            val tail = "0\nEOF\n"
+            if (bytes.size < head.length + tail.length) return false
+            val text = String(bytes, Charsets.US_ASCII)
+            text.startsWith(head) && text.endsWith(tail)
         }
     }
 }

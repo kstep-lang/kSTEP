@@ -7,6 +7,7 @@ enum class DrawingFormat(
 ) {
     SVG("svg", ".svg"),
     PDF("pdf", ".pdf"),
+    DXF("dxf", ".dxf"),
     ;
 
     companion object {

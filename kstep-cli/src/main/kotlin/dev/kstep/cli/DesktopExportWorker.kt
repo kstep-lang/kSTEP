@@ -12,9 +12,9 @@ import kotlin.system.exitProcess
  * that subprocess, never in the desktop's JVM.
  *
  * It accepts exactly these argument shapes and nothing else (strict whitelist, [parse]):
- * `<script> --format glb|stl|3mf|step|dxf|svg|drawing|drawing-pdf --out <path> --output json`, optionally followed by
+ * `<script> --format glb|stl|3mf|step|dxf|svg|drawing|drawing-pdf|drawing-dxf --out <path> --output json`, optionally followed by
  * `--section-view <spec>` (`step` only, [SectionViewArg], ADR-0156) and then by one final `--validate`
- * (the model check, ADR-0133; not allowed with `dxf`/`svg`, ADR-0137). `drawing` and `drawing-pdf` (ADR-0168, ADR-0169) take instead only the
+ * (the model check, ADR-0133; not allowed with `dxf`/`svg`, ADR-0137). `drawing`, `drawing-pdf` and `drawing-dxf` (ADR-0168, ADR-0169, ADR-0173; not the sketch `dxf`) take instead only the
  * optional `--projection first|third`, `--views a,b` and `--isometric`. Any other flag, order or count ends with [USAGE_EXIT_CODE]. The mesh formats run `kstep render` (which already fails closed for STL/3MF, ADR-0049), STEP runs
  * `kstep export`.
  *
@@ -65,7 +65,7 @@ object DesktopExportWorker {
         val validate = args.size > BASE_ARG_COUNT && args.last() == VALIDATE_FLAG
         val rest = args.drop(BASE_ARG_COUNT).dropLast(if (validate) 1 else 0)
         if (args.size < BASE_ARG_COUNT) return null
-        if (args[2] == "drawing" || args[2] == "drawing-pdf") return parseDrawing(args)
+        if (args[2] == "drawing" || args[2] == "drawing-pdf" || args[2] == "drawing-dxf") return parseDrawing(args)
         val sectionView =
             when {
                 rest.isEmpty() -> null
@@ -126,7 +126,12 @@ object DesktopExportWorker {
         if (formatFlag != "--format" || outFlag != "--out" || outputFlag != "--output" || json != "json") return null
         if (script.isBlank() || script.startsWith("-") || out.isBlank() || out.startsWith("-")) return null
         if (script.any { it.isISOControl() } || out.any { it.isISOControl() }) return null
-        val format = if (formatId == "drawing-pdf") DrawingFormat.PDF else DrawingFormat.SVG
+        val format =
+            when (formatId) {
+                "drawing-pdf" -> DrawingFormat.PDF
+                "drawing-dxf" -> DrawingFormat.DXF
+                else -> DrawingFormat.SVG
+            }
         val options = parseDrawingOptions(args.drop(BASE_ARG_COUNT)) ?: return null
         return CliCommand.ExportDrawing(
             script,

@@ -34,7 +34,22 @@ class TitleBlockLayout(
             if (count > 0) "title block field '${t.id}': $count character(s) outside WinAnsi replaced by '?'" else null
         }
 
+    /** Warnings for user text that cannot be written to the DXF (ASCII only, ADR-0173); never echoes the text. */
+    fun nonAsciiWarnings(): List<String> =
+        texts.filter { it.userSupplied }.mapNotNull { t ->
+            val count = countNonAscii(t.text)
+            if (count > 0) "title block field '${t.id}': $count character(s) outside ASCII replaced by '?'" else null
+        }
+
     companion object {
+        /** Number of code points outside 0x20..0x7E. */
+        fun countNonAscii(text: String): Int =
+            text
+                .codePoints()
+                .filter { it !in 0x20..0x7E }
+                .count()
+                .toInt()
+
         private val CP1252: Charset = Charset.forName("windows-1252")
         private val UNDEFINED_1252 = setOf(0x81, 0x8D, 0x8F, 0x90, 0x9D)
 

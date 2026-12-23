@@ -9,6 +9,12 @@ minor versions may contain breaking changes.
 
 === Added
 
+* DXF output for drawings (ADR-0173, wave 7g): `kstep drawing ... --out x.dxf`, the MCP argument `out` ending in `.dxf`
+  and the desktop export format "DXF drawing" write the views, frame, title block and dimensions as DXF R12 (AC1009,
+  ASCII, `LINE` and `TEXT` on the layers VISIBLE, HIDDEN, FRAME, TITLE and DIM; hidden lines dashed; y axis flipped to
+  the DXF convention). No line weights, no arcs, text limited to ASCII (other characters become `?` with a warning),
+  millimetres by convention (no `$INSUNITS`). SVG and PDF output is unchanged. Not the same as the sketch DXF of
+  `export { dxf(...) }`. Local tests only; CI not run; the file was not opened in a CAD program.
 * Opt-in automatic overall dimensions for drawing views (ADR-0172, wave 7f): `drawing { dimensions { overall() } }`,
   `kstep drawing ... --dimensions overall` and the MCP argument `dimensions` (`overall`) add, for every view, a horizontal
   and a vertical dimension (extension lines, dimension line, filled arrowheads, the true model size in mm as text; SVG and

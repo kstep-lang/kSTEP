@@ -247,4 +247,57 @@ class ExportDrawingFormatTest :
                 )
             report.shouldBeInstanceOf<ExportReport.ProducedWithNote>()
         }
+
+        val dxfDrawing = ExportFormat.DRAWING_DXF
+        val dxfBytes = "0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n".toByteArray(Charsets.US_ASCII)
+
+        "the DXF drawing is distinct from the sketch DXF: own worker id, drawing kind" {
+            dxfDrawing.workerId shouldBe "drawing-dxf"
+            dxfDrawing.extension shouldBe ".dxf"
+            dxfDrawing.kind shouldBe FormatKind.DRAWING
+            ExportFormat.DXF.workerId shouldBe "dxf"
+            ExportFormat.DXF.kind shouldBe FormatKind.SKETCH
+            ExportFormat.ALL
+                .map { it.workerId }
+                .toSet()
+                .size shouldBe ExportFormat.ALL.size
+        }
+
+        "names of the DXF drawing keep the drawing suffix, the sketch DXF does not" {
+            ExportNaming.defaultFileName("part.kstep.kts", dxfDrawing) shouldBe "part-drawing.dxf"
+            ExportNaming.withFormatChange("part.dxf", ExportFormat.DXF, dxfDrawing) shouldBe "part-drawing.dxf"
+            ExportNaming.withFormatChange("part-drawing.dxf", dxfDrawing, ExportFormat.DXF) shouldBe "part.dxf"
+            ExportNaming.withFormatChange("part-drawing.pdf", pdf, dxfDrawing) shouldBe "part-drawing.dxf"
+        }
+
+        "the worker arguments of the DXF drawing carry the drawing-dxf id" {
+            val runner = ExportWorkerRunner(Path.of("unused"), validateModel = { true }, sectionView = { null })
+            val args = runner.workerArguments(Path.of("/w/a.kstep.kts"), dxfDrawing, Path.of("/s/out.dxf"))
+            args[2] shouldBe "drawing-dxf"
+            args.contains("--validate") shouldBe false
+        }
+
+        "the output check of the DXF drawing needs opening and EOF and applies by format" {
+            check(dxfBytes, dxfDrawing).shouldBeInstanceOf<ValidationResult.Ok>()
+            check(dxfBytes.copyOf(dxfBytes.size - 3), dxfDrawing).shouldBeInstanceOf<ValidationResult.Invalid>()
+            check(pdfBytes, dxfDrawing).shouldBeInstanceOf<ValidationResult.Invalid>()
+            check("<svg xmlns=\"x\"></svg>".toByteArray(), dxfDrawing).shouldBeInstanceOf<ValidationResult.Invalid>()
+        }
+
+        "a DXF drawing above the DXF limit is refused" {
+            val dir = TestSupport.newDir()
+            try {
+                val file = dir.resolve("big.dxf")
+                RandomAccessFile(file.toFile(), "rw").use {
+                    it.write("0\nSECTION\n".toByteArray())
+                    it.setLength(RenderLimits.DRAWING_MAX_DXF_BYTES + 1L)
+                }
+                ExportOutputValidator
+                    .validate(file, dxfDrawing)
+                    .shouldBeInstanceOf<ValidationResult.Invalid>()
+                    .reason shouldContain "16 MiB"
+            } finally {
+                dir.toFile().deleteRecursively()
+            }
+        }
     })

@@ -269,4 +269,39 @@ class McpDrawingRunnerTest :
                 ).draw(scriptRequest.copy(format = DrawingDocumentFormat.PDF))
             response.document shouldBe null
         }
+
+        "the argv of a DXF drawing names the drawing-dxf format and the STEP worker gets --dxf" {
+            val dxfRequest = scriptRequest.copy(format = DrawingDocumentFormat.DXF)
+            val out = Path.of("/t/drawing.dxf")
+            val args = mcpScriptDrawingArgs(dxfRequest, out)
+            args[args.indexOf("--format") + 1] shouldBe "drawing-dxf"
+            args[args.indexOf("--out") + 1] shouldBe out.toString()
+            mcpDrawingWorkerArgs(stepRequest.copy(format = DrawingDocumentFormat.DXF)).last() shouldBe "--dxf"
+        }
+
+        "a script DXF run reads drawing.dxf and checks head and tail" {
+            val dxfText = "0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n"
+            val dxfRequest = scriptRequest.copy(format = DrawingDocumentFormat.DXF)
+            val good =
+                McpDrawingRunner(
+                    supervisorFactory =
+                        lines(scriptSuccess) { command ->
+                            val out = Path.of(command[command.indexOf("--out") + 1])
+                            out.fileName.toString() shouldBe "drawing.dxf"
+                            Files.write(out, dxfText.toByteArray())
+                        },
+                ).draw(dxfRequest)
+            status(good) shouldBe "success"
+            String(good.document!!) shouldBe dxfText
+            for (bad in listOf(svg.toByteArray(), dxfText.removeSuffix("0\nEOF\n").toByteArray())) {
+                val response =
+                    McpDrawingRunner(
+                        supervisorFactory =
+                            lines(scriptSuccess) { command ->
+                                Files.write(Path.of(command[command.indexOf("--out") + 1]), bad)
+                            },
+                    ).draw(dxfRequest)
+                response.document shouldBe null
+            }
+        }
     })

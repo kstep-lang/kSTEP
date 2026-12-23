@@ -107,4 +107,19 @@ class DrawingExportArgsTest :
             resolve("pdf").shouldBeInstanceOf<CliCommand.ShowUsage>()
             resolveCommand(arrayOf("drawing", "a.kstep.kts")).shouldBeInstanceOf<CliCommand.ShowUsage>()
         }
+
+        "drawing-dxf is accepted and sets the DXF format, the sketch dxf stays a sketch export" {
+            val dxf = arrayOf("a.kstep.kts", "--format", "drawing-dxf", "--out", "/tmp/o.dxf", "--output", "json")
+            parse(*dxf, "--isometric").shouldBeInstanceOf<CliCommand.ExportDrawing>().format shouldBe DrawingFormat.DXF
+            parse(*dxf, "--validate") shouldBe null
+            val sketch = arrayOf("a.kstep.kts", "--format", "dxf", "--out", "/tmp/o.dxf", "--output", "json")
+            parse(*sketch).shouldBeInstanceOf<CliCommand.ExportSketch>()
+        }
+
+        "kstep drawing --out selects DXF by the extension" {
+            fun resolve(out: String) = resolveCommand(arrayOf("drawing", "a.kstep.kts", "--out", out))
+            resolve("o.dxf").shouldBeInstanceOf<CliCommand.Drawing>().format shouldBe DrawingFormat.DXF
+            resolve("o.DXF").shouldBeInstanceOf<CliCommand.Drawing>().format shouldBe DrawingFormat.DXF
+            resolve("o.dxfx").shouldBeInstanceOf<CliCommand.ShowUsage>()
+        }
     })

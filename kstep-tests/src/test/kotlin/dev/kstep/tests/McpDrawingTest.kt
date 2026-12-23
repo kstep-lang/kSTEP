@@ -576,6 +576,54 @@ class McpDrawingTest :
                 "invalid_result"
         }
 
+        val dxfDoc = "0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n".toByteArray(Charsets.US_ASCII)
+
+        "out with .dxf or .DXF writes a DXF file and the answer never carries its content" {
+            Files.createDirectories(root.resolve("dxfdir"))
+            for (name in listOf("dxfdir/o1.dxf", "dxfdir/o2.DXF")) {
+                val runner = FakeDrawingRunner(ok(dxfDoc))
+                val result = call(runner, mapOf("path" to "a.step", "out" to name))
+                result.isError shouldBe null
+                runner.requests.single().format shouldBe dev.kstep.mcp.DrawingDocumentFormat.DXF
+                Files.readAllBytes(root.resolve(name)).toList() shouldBe dxfDoc.toList()
+                val st = result.structuredContent!!
+                st["out"]!!.jsonPrimitive.content shouldBe name
+                st["format"]!!.jsonPrimitive.content shouldBe "dxf"
+                (st["svg"] == null) shouldBe true
+                result.text() shouldNotContain "SECTION"
+                st.toString() shouldNotContain "SECTION"
+            }
+        }
+
+        "the schema mentions dxf and bad DXF out paths are rejected before any worker starts" {
+            val tool = drawingClientFor(drawingServerWith(FakeDrawingRunner(), root)).listTools().tools.single()
+            tool.inputSchema.properties!!["out"]!!
+                .jsonObject["description"]!!
+                .jsonPrimitive.content shouldContain
+                ".dxf"
+            Files.writeString(root.resolve("exists.dxf"), "x")
+            for (o in listOf("exists.dxf", "../o.dxf", "o.dxfx", "o.dxf.exe", "nodir/o.dxf")) {
+                val runner = FakeDrawingRunner(ok(dxfDoc))
+                call(runner, mapOf("path" to "a.step", "out" to o)).isError shouldBe true
+                runner.requests.size shouldBe 0
+            }
+        }
+
+        "a runner answer that is no valid DXF is invalid_result and writes nothing" {
+            call(FakeDrawingRunner(ok(svgOf(200))), mapOf("path" to "a.step", "out" to "bad1.dxf")).errorKind() shouldBe
+                "invalid_result"
+            Files.exists(root.resolve("bad1.dxf")) shouldBe false
+            val truncated = dxfDoc.copyOf(dxfDoc.size - 3)
+            call(FakeDrawingRunner(ok(truncated)), mapOf("path" to "a.step", "out" to "bad2.dxf")).errorKind() shouldBe
+                "invalid_result"
+            val nul = dxfDoc.copyOf().also { it[10] = 0 }
+            call(FakeDrawingRunner(ok(nul)), mapOf("path" to "a.step", "out" to "bad3.dxf")).errorKind() shouldBe
+                "invalid_result"
+            val high = dxfDoc.copyOf().also { it[10] = 0xE4.toByte() }
+            call(FakeDrawingRunner(ok(high)), mapOf("path" to "a.step", "out" to "bad4.dxf")).errorKind() shouldBe
+                "invalid_result"
+        }
+
         "the sheet, orientation and scale ids equal the drawing kernel's (ADR-0170)" {
             DRAWING_SHEET_IDS shouldBe SheetSize.entries.map { it.id }
             DRAWING_ORIENTATION_IDS shouldBe SheetOrientation.entries.map { it.id }

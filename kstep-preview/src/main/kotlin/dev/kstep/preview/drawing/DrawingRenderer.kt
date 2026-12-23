@@ -19,6 +19,7 @@ import dev.kstep.preview.PreviewSource
 import dev.kstep.render.drawing.DrawingDoesNotFitException
 import dev.kstep.render.drawing.DrawingFormat
 import dev.kstep.render.drawing.DrawingLayout
+import dev.kstep.render.dxf.DrawingDxfWriter
 import dev.kstep.render.pdf.DrawingPdfWriter
 import dev.kstep.render.svg.DrawingSvgWriter
 import dev.kstep.script.KStepModel
@@ -76,7 +77,7 @@ enum class DrawingErrorKind(
 
 sealed interface DrawingOutcome {
     class Rendered(
-        /** The encoded drawing: UTF-8 SVG or a PDF, according to [format]. */
+        /** The encoded drawing: UTF-8 SVG, a PDF or an ASCII DXF, according to [format]. */
         val document: ByteArray,
         val format: DrawingFormat,
         val projection: ProjectionMethod,
@@ -423,6 +424,7 @@ object DrawingRenderer {
                     when (format) {
                         DrawingFormat.SVG -> DrawingSvgWriter.write(layout).toByteArray(Charsets.UTF_8)
                         DrawingFormat.PDF -> DrawingPdfWriter.write(layout)
+                        DrawingFormat.DXF -> DrawingDxfWriter.write(layout)
                     }
                 } catch (e: DrawingDoesNotFitException) {
                     return DrawingOutcome.Failed(DrawingErrorKind.DOES_NOT_FIT, clean(e.message))
@@ -439,15 +441,11 @@ object DrawingRenderer {
                 method,
                 stats,
                 warnings + laidOut?.warnings.orEmpty() +
-                    (
-                        if (format ==
-                            DrawingFormat.PDF
-                        ) {
-                            laidOut?.titleBlock?.nonWinAnsiWarnings().orEmpty()
-                        } else {
-                            emptyList()
-                        }
-                    ),
+                    when (format) {
+                        DrawingFormat.PDF -> laidOut?.titleBlock?.nonWinAnsiWarnings().orEmpty()
+                        DrawingFormat.DXF -> laidOut?.titleBlock?.nonAsciiWarnings().orEmpty()
+                        DrawingFormat.SVG -> emptyList()
+                    },
                 instances.size,
                 laidOut?.scale?.toString() ?: "1:1",
                 laidOut?.sheet?.label,

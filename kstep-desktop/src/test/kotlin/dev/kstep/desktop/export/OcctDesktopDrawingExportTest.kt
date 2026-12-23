@@ -85,4 +85,27 @@ class OcctDesktopDrawingExportTest :
                     DesktopErrorCodes.EXPORT_UNAVAILABLE
             }
         }
+
+        "desktop exports the drawing dxf of a script".config(enabled = available, timeout = 600.seconds) {
+            run("drawing-blind-hole.kstep.kts", ExportFormat.DRAWING_DXF) { result ->
+                val produced = result.shouldBeInstanceOf<ExportWorkerResult.Produced>()
+                ExportOutputValidator
+                    .validate(produced.file, ExportFormat.DRAWING_DXF)
+                    .shouldBeInstanceOf<ValidationResult.Ok>()
+                val text = String(Files.readAllBytes(produced.file), Charsets.US_ASCII)
+                text.startsWith("0\nSECTION") shouldBe true
+                text.endsWith("0\nEOF\n") shouldBe true
+                text shouldContain "HIDDEN"
+            }
+        }
+
+        "desktop dxf drawing export fails predictably when the native bridge is unavailable".config(
+            enabled = !available,
+            timeout = 600.seconds,
+        ) {
+            run("drawing-blind-hole.kstep.kts", ExportFormat.DRAWING_DXF) { result ->
+                result.shouldBeInstanceOf<ExportWorkerResult.Failure>().error.code shouldBe
+                    DesktopErrorCodes.EXPORT_UNAVAILABLE
+            }
+        }
     })

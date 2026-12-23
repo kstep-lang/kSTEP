@@ -79,4 +79,14 @@ class DrawingWorkerArgsTest :
             parseDrawingWorkerArgs(listOf("a.step"))?.format shouldBe DrawingFormat.SVG
             parseDrawingWorkerArgs(listOf("a.step", "--pdf", "--pdf")).shouldBeNull()
         }
+
+        "the --dxf flag selects the DXF format, alone and at most once, never with --pdf" {
+            parseDrawingWorkerArgs(listOf("a.step", "--dxf"))?.format shouldBe DrawingFormat.DXF
+            parseDrawingWorkerArgs(listOf("a.step", "--isometric", "--dxf"))?.format shouldBe DrawingFormat.DXF
+            parseDrawingWorkerArgs(listOf("a.step", "--dxf", "--pdf")).shouldBeNull()
+            parseDrawingWorkerArgs(listOf("a.step", "--dxf", "--dxf")).shouldBeNull()
+            val command = CliCommand.Drawing("x.step", "x.dxf", null, null, false, false, true, DrawingFormat.DXF)
+            drawingWorkerArgs(command) shouldBe listOf("x.step", "--dxf")
+            parseDrawingWorkerArgs(drawingWorkerArgs(command))?.format shouldBe DrawingFormat.DXF
+        }
     })

@@ -1,0 +1,75 @@
+= ADR-0173: DXF R12 for the drawing views (wave 7g)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Related: ADR-0166 (drawing views), ADR-0169 (vector PDF), ADR-0171 (title block),
+ADR-0172 (overall dimensions), ADR-0136/0137 (sketch DXF export).
+
+== Context
+
+A drawing is often continued in a 2D CAD program. SVG and PDF are not editable there, so wave 7g adds a DXF file with
+the same content. The sketch DXF of `export { dxf(...) }` (`SketchDxfWriter`, contours as lines and arcs) is a different
+thing and stays as it is.
+
+== Decision
+
+* *D1: own writer, no dependency.* `DrawingDxfWriter` (kstep-render, OCCT-free) writes ASCII DXF R12 (`$ACADVER` =
+  `AC1009`). LF line ends, every pair as `code LF value LF` with an unpadded code, no handles, no timestamps, so the same
+  drawing always gives the same bytes. Numbers have at most six decimals, `Locale.ROOT`, no exponent, no `-0`.
+  Section order is fixed: HEADER, TABLES, BLOCKS (empty), ENTITIES, `EOF`. The existing `SketchDxfWriter` uses CRLF;
+  the two writers differ on purpose here (the desktop validator accepts both).
+* *D2: entities.* Only `LINE` and `TEXT`. Layers: `VISIBLE`, `HIDDEN` (linetype `DASHED`, pattern 3 / -0.75 like the
+  PDF), `FRAME`, `TITLE`, `DIM`; linetypes `CONTINUOUS` and `DASHED`; one text style `STANDARD`. Per view the hidden
+  lines are written first. Curves are polylines in the projection, so they are lines here too. The filled arrowheads
+  of the dimensions are drawn as closed outlines of three `LINE`s (no `SOLID`). Line widths do not exist in R12; the
+  SVG/PDF widths are lost, only the dashed/continuous difference survives.
+* *D3: y axis.* The layout is y down, DXF is y up. Every y of every entity is written as `heightMm - y`, x is unchanged.
+  Dimension text that reads bottom to top (rotation -90 on the sheet) is written with rotation `+90` (group 50).
+  Text height is the font size in mm.
+* *D4: units.* Millimetres by convention. `$INSUNITS` and `$MEASUREMENT` belong to R2000 and later and are not written,
+  so the file is unitless to a reader. `$EXTMIN` and `$EXTMAX` are the sheet.
+* *D5: text.* ASCII only: every code point outside 0x20..0x7E (including CR, LF, NUL and all non-ASCII characters) is
+  written as `?`, so no value can inject a group code. R12 text is in the code page of the reading program, so Latin-1
+  would not be portable. A `%%` is written as `%%%` so a reader does not take it for a control code (`%%d`, `%%c`,
+  `%%p`). Strings are cut at 255 characters. The renderer reports a warning per title block field with non-ASCII
+  characters (`TitleBlockLayout.nonAsciiWarnings`, never echoing the text).
+* *D6: integration.* `DrawingFormat.DXF`; the extension of `--out` decides (`kstep drawing x --out a.dxf`, any case).
+  Limit `RenderLimits.DRAWING_MAX_DXF_BYTES` (16 MiB), counted while building. CLI: STEP input runs in the
+  `DrawingWorker` with the strict flag `--dxf` (never together with `--pdf`) and answers with `dxfBase64`; the document is
+  re-checked (7-bit ASCII, no NUL, opens with `0 SECTION 2 HEADER`, ends with `0 EOF`). MCP: `out` ending in `.dxf`,
+  file only, never returned inline. Desktop: new format "DXF drawing" (`ExportFormat.DRAWING_DXF`, worker id
+  `drawing-dxf`, kind DRAWING, default name `<stem>-drawing.dxf`), distinct from the sketch "DXF R12" (worker id `dxf`,
+  kind SKETCH); the export worker parses `drawing-dxf` before the sketch ids. A drawing is not a script export target.
+
+== Consequences
+
+* New: `DrawingDxfWriter`, `RenderLimits.DRAWING_MAX_DXF_BYTES`, `DrawingFormat.DXF`, `DrawingDocumentFormat.DXF`,
+  `ExportFormat.DRAWING_DXF`, the worker flag `--dxf`, the export worker id `drawing-dxf`.
+* SVG and PDF output is unchanged (byte-parity tests stay green).
+* No line weights, no arcs, no real dimension entities, ASCII text only.
+
+== Verification
+
+Verified (our own tests, local only; CI not run):
+
+* Structure: section order, well-formed group code pairs, `EOF`, y flip on every entity kind, the text rotation sign,
+  number formatting and locale independence, layer and linetype tables, hostile text, size caps, determinism.
+* The group codes used were written from the AutoCAD 2012 DXF Reference (HEADER, TABLES and ENTITIES sections of R12),
+  by reading only.
+
+Not verified:
+
+* The file was *never opened in a CAD program* (no CAD software available). Whether a given reader accepts the minimal
+  `STYLE` and empty `BLOCKS` sections is unknown.
+* The `%%%` escape for a percent pair.
+* How `DASHED` renders and what `$EXTMIN`/`$EXTMAX` do in a reader.
+* The code page behaviour of readers for text.
+
+== Open points
+
+* `ARC` and `CIRCLE` entities (curves are polylines now), real `DIMENSION` entities.
+* `SOLID` arrowheads and hatching.
+* R2000 or later (units, line weights, Unicode text).
+* ACI colours per layer, line weights.
+* An option for a Latin-1 / `$DWGCODEPAGE` text mode.

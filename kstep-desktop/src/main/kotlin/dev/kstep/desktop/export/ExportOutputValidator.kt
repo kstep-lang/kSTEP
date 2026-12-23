@@ -51,6 +51,8 @@ object ExportOutputValidator {
                 minOf(requestedMaxBytes, RenderLimits.DRAWING_MAX_SVG_BYTES.toLong())
             } else if (format == ExportFormat.DRAWING_PDF) {
                 minOf(requestedMaxBytes, RenderLimits.DRAWING_MAX_PDF_BYTES.toLong())
+            } else if (format == ExportFormat.DRAWING_DXF) {
+                minOf(requestedMaxBytes, RenderLimits.DRAWING_MAX_DXF_BYTES.toLong())
             } else {
                 requestedMaxBytes
             }
@@ -76,7 +78,7 @@ object ExportOutputValidator {
                 ExportFormat.GLB -> head.startsWith(glb)
                 ExportFormat.THREE_MF -> head.startsWith(zip)
                 ExportFormat.STL -> isBinaryStl(head, size) || isAsciiStl(head)
-                ExportFormat.DXF -> isDxf(head) && dxfTailOk(file, size)
+                ExportFormat.DXF, ExportFormat.DRAWING_DXF -> isDxf(head) && dxfTailOk(file, size)
                 ExportFormat.SVG, ExportFormat.DRAWING_SVG -> isSvg(head)
                 ExportFormat.DRAWING_PDF -> isPdf(head) && pdfTailOk(file, size)
             }

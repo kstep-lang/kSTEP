@@ -26,7 +26,7 @@ data class DrawingRunRequest(
     val projection: String?,
     /** Adds the isometric view; only set when [views] is `null` (otherwise the tool already put it into [views]). */
     val addIsometric: Boolean,
-    /** Decided by the extension of `out` (`.pdf` is PDF, otherwise SVG, ADR-0169). */
+    /** Decided by the extension of `out` (`.pdf` is PDF, `.dxf` is DXF, otherwise SVG, ADR-0169, ADR-0173). */
     val format: DrawingDocumentFormat = DrawingDocumentFormat.SVG,
     /** `A4`..`A0` (validated by the tool), or `null` for the script's block, then no sheet (ADR-0170). */
     val sheet: String? = null,
@@ -74,12 +74,13 @@ enum class DrawingDocumentFormat(
 ) {
     SVG("svg"),
     PDF("pdf"),
+    DXF("dxf"),
 }
 
 /**
  * The runner's normalised, still hostile answer: [json] is `{"status":"success","projection","isoMethod","instances",
- * "views":[...],"warnings":[...]}` or `{"status":"error","errorKind","message"}` (optionally `"lines"`); [document] (SVG or
- * PDF bytes, as requested) is set on success only. `null` for both means there was no readable result.
+ * "views":[...],"warnings":[...]}` or `{"status":"error","errorKind","message"}` (optionally `"lines"`); [document] (SVG, PDF or
+ * DXF bytes, as requested) is set on success only. `null` for both means there was no readable result.
  */
 class DrawingRunResponse(
     val json: JsonObject?,

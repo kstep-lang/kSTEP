@@ -6,23 +6,24 @@ import io.kotest.matchers.string.shouldNotContain
 
 class ExportFormatNamingTest :
     StringSpec({
-        "the formats are STEP, GLB, STL, 3MF, two drawings, DXF, SVG in this order with STEP as the default" {
+        "the formats are STEP, GLB, STL, 3MF, three drawings, DXF, SVG in this order with STEP as the default" {
             ExportFormat.ALL.map { it.label } shouldBe
-                listOf("STEP AP242", "GLB", "STL", "3MF", "SVG drawing", "PDF drawing", "DXF R12", "SVG")
+                listOf("STEP AP242", "GLB", "STL", "3MF", "SVG drawing", "PDF drawing", "DXF drawing", "DXF R12", "SVG")
             ExportFormat.ALL.map { it.extension } shouldBe
-                listOf(".step", ".glb", ".stl", ".3mf", ".svg", ".pdf", ".dxf", ".svg")
+                listOf(".step", ".glb", ".stl", ".3mf", ".svg", ".pdf", ".dxf", ".dxf", ".svg")
             ExportFormat.ALL.map { it.workerId } shouldBe
-                listOf("step", "glb", "stl", "3mf", "drawing", "drawing-pdf", "dxf", "svg")
+                listOf("step", "glb", "stl", "3mf", "drawing", "drawing-pdf", "drawing-dxf", "dxf", "svg")
             ExportFormat.DEFAULT shouldBe ExportFormat.STEP
         }
 
-        "the first four formats are solid, then the two drawings, DXF and SVG are sketch formats" {
+        "the first four formats are solid, then the three drawings, DXF and SVG are sketch formats" {
             ExportFormat.ALL.map { it.kind } shouldBe
                 listOf(
                     FormatKind.SOLID,
                     FormatKind.SOLID,
                     FormatKind.SOLID,
                     FormatKind.SOLID,
+                    FormatKind.DRAWING,
                     FormatKind.DRAWING,
                     FormatKind.DRAWING,
                     FormatKind.SKETCH,
