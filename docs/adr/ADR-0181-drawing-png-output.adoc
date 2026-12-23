@@ -1,0 +1,73 @@
+= ADR-0181: PNG output for the drawing views (wave 7m)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Related: ADR-0166 (drawing views), ADR-0169 (vector PDF), ADR-0173 (DXF R12),
+ADR-0180 (centre lines).
+
+== Context
+
+SVG, PDF and DXF are not what social platforms, slide tools and chat accept. Wave 7m adds a raster PNG of the same
+drawing. The 3D preview PNG (`TriangleRasterizer`, ADR-0105) is a different thing and is unchanged.
+
+== Decision
+
+* *D1: writer.* `DrawingPngWriter` (kstep-render) draws the `LaidOutDrawing` with `java.awt` (`Graphics2D`, headless)
+  and encodes with `javax.imageio`. No new dependency. The element order mirrors the SVG writer.
+* *D2: selection and width.* The extension `.png` of `--out` (any case) selects `DrawingFormat.PNG`. The width is 3600
+  pixels by default; `--png-width <px>` (CLI), `png_width` (MCP) and the worker flag `--png-width` set 800 to 8000. The
+  height is `round(width * heightMm / widthMm)`. Without a sheet the sheet size is the fitted drawing size, as in the SVG.
+  A width with any other format is a usage error (CLI) or `invalid_request`.
+* *D3: raster.* 8-bit greyscale (`TYPE_BYTE_GRAY`), white background, anti-aliased. One byte per pixel keeps 64 million
+  pixels at about 64 MB; a colour raster would need 256 MB. Drawings are black on white, so nothing is lost.
+* *D4: strokes.* Widths keep the SVG values in millimetres (the graphics context is scaled), dashes too, caps and joins
+  are round. A stroke is never thinner than 1.5 pixels (`MIN_STROKE_PX`), so 0.25 mm lines stay visible on a large sheet
+  at a small width.
+* *D5: limits.* `RenderLimits`: 64 000 000 pixels in total and 16 384 per side, both checked on `Long` arithmetic before
+  the raster is allocated; 16 MiB of output, enforced by a bounded output stream that aborts the encoding. A violation is
+  `IllegalArgumentException`, which the renderer reports as `drawing_limit_exceeded`; the message asks for a lower width.
+  The base64 of 16 MiB (about 22.4 MiB) fits the worker's 24 MiB stdout cap (a test asserts it).
+* *D6: text and fonts.* Logical `SansSerif` at the SVG font size, left baseline, rotated -90 degrees for vertical dimension
+  text. `java.awt.headless` is set in the writer before AWT loads. If the JVM has no usable font, the lines are drawn,
+  the text is omitted and the result carries the warning "PNG text omitted: no usable font in this JVM". Characters the
+  font cannot show become `?` with one warning. Warnings never echo user text.
+* *D7: determinism.* No metadata chunk (no `tIME`, no text). The same drawing gives the same bytes on the same JVM and
+  platform. It is not byte-identical across platforms because font rendering differs.
+* *D8: process boundaries.* STEP input: worker flag `--png` (exclusive with `--pdf` and `--dxf`), answer field `pngBase64`.
+  The supervisor re-checks the document from the header only: signature, `IHDR` first, `IEND` last, width and height in
+  range, product at most 64 million; the image is never decoded. The script export worker takes the id `drawing-png`
+  and an optional `--png-width`, which is cut out before the shared strict option parser (that parser does not know it).
+  MCP: `out` ending in `.png`, file only, never inline, with the same header check.
+* *D9: desktop.* Not done: no `ExportFormat.DRAWING_PNG`. The dialog has no width input, and the entry touches the
+  validator, the MCP export format and several parity tests. A follow-up.
+
+== Consequences
+
+* New: `DrawingFormat.PNG`, `DrawingPngWriter`, `RenderLimits.DRAWING_*PNG*`, `DrawingRequest.pngWidth`,
+  `CliCommand.Drawing.pngWidth`, `DrawingDocumentFormat.PNG`, the MCP argument `png_width`.
+* SVG, PDF and DXF output is unchanged (their existing byte tests stay green).
+
+== Verification
+
+Verified (our tests plus a visual check on macOS arm64, JDK 21; CI not run):
+
+* Writer: decoded size at several widths, grey type, dark pixels on a line and on a frame corner, white background,
+  dashed hidden line, visible line at the minimum width, determinism, container structure without metadata chunks,
+  every limit (before allocation), the font path without a crash.
+* Plumbing: CLI flag rules, worker round trip and strictness, desktop worker ids, MCP schema, validation and write, header
+  checks against hostile `IHDR` sizes, stdout cap.
+* End to end with OpenCascade: a cylinder with a cross hole, a section and centre lines at two widths (hatching and
+  centre lines add ink, not filled), the muffler script as PNG.
+* Visual: the muffler drawing at 3600 pixels (frame, hatching, dashed hidden lines, centre lines, arrows, title block text).
+
+Not verified:
+
+* Other operating systems and JVMs: fonts and glyph metrics differ; a minimal Linux image without fonts or fontconfig is
+  untested apart from the fallback logic.
+* No external viewer comparison beyond the Read check.
+
+== Not done, follow-ups
+
+* Desktop export entry (D9); transparent background; resolution (`pHYs`) metadata; a dpi or scale option instead of the
+  width; the website text (kstep.dev) mentions SVG, PDF and DXF and was not changed in this wave.

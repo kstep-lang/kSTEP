@@ -668,7 +668,7 @@ class CliMainTest :
                     arrayOf("drawing"),
                     arrayOf("drawing", "a.kts"),
                     arrayOf("drawing", "--out", "a.svg"),
-                    arrayOf("drawing", "a.kts", "--out", "a.png"),
+                    arrayOf("drawing", "a.kts", "--out", "a.gif"),
                     arrayOf("drawing", "a.kts", "--out"),
                     arrayOf("drawing", "a.kts", "--out", "a.svg", "--projection", "second"),
                     arrayOf("drawing", "a.kts", "--out", "a.svg", "--projection"),

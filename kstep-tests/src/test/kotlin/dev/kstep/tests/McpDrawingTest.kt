@@ -300,7 +300,7 @@ class McpDrawingTest :
                 listOf(
                     "exists.svg",
                     "../o.svg",
-                    "o.png",
+                    "o.gif",
                     "nodir/o.svg",
                     "a\u0007.svg",
                     outside.resolve("o.svg").toString(),
@@ -964,5 +964,89 @@ class McpDrawingTest :
             for (extra in badSections) {
                 call(FakeDrawingRunner(ok(extra = extra)), mapOf("path" to "a.step")).isError shouldBe true
             }
+        }
+    })
+
+private fun smallPng(): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val image = java.awt.image.BufferedImage(4, 4, java.awt.image.BufferedImage.TYPE_BYTE_GRAY)
+    javax.imageio.ImageIO.write(image, "png", out)
+    return out.toByteArray()
+}
+
+/** PNG output of the MCP tool `drawing` (ADR-0181), against a fake runner. */
+@OptIn(ExperimentalMcpApi::class)
+class McpDrawingPngTest :
+    StringSpec({
+        val root = Files.createTempDirectory("kstep-mcp-drawing-png-test").toRealPath()
+        Files.writeString(root.resolve("a.kstep.kts"), "// script")
+        val png = smallPng()
+
+        suspend fun call(
+            runner: FakeDrawingRunner,
+            args: Map<String, Any?>,
+        ): CallToolResult = drawingClientFor(drawingServerWith(runner, root)).callTool("drawing", args)!!
+
+        "the schema has png_width with its bounds and out lists .png" {
+            val tool = drawingClientFor(drawingServerWith(FakeDrawingRunner(), root)).listTools().tools.single()
+            val w = tool.inputSchema.properties!!["png_width"]!!.jsonObject
+            w["type"]!!.jsonPrimitive.content shouldBe "integer"
+            w["minimum"]!!.jsonPrimitive.content shouldBe "800"
+            w["maximum"]!!.jsonPrimitive.content shouldBe "8000"
+            tool.inputSchema.properties!!["out"]!!
+                .jsonObject["description"]!!
+                .jsonPrimitive.content shouldContain ".png"
+        }
+
+        "a .png out is written, the width reaches the runner and the answer never carries the content" {
+            val runner = FakeDrawingRunner(ok(png))
+            val result = call(runner, mapOf("path" to "a.kstep.kts", "out" to "o1.png", "png_width" to 1200))
+            result.isError shouldBe null
+            val req = runner.requests.single()
+            req.format shouldBe dev.kstep.mcp.DrawingDocumentFormat.PNG
+            req.pngWidth shouldBe 1200
+            Files.readAllBytes(root.resolve("o1.png")).toList() shouldBe png.toList()
+            result.structuredContent!!["format"]!!.jsonPrimitive.content shouldBe "png"
+            (result.structuredContent!!["svg"] == null) shouldBe true
+            val noWidth = FakeDrawingRunner(ok(png))
+            call(noWidth, mapOf("path" to "a.kstep.kts", "out" to "o2.PNG")).isError shouldBe null
+            noWidth.requests.single().pngWidth shouldBe null
+        }
+
+        "png_width without a .png out, or with a bad value, is rejected before any worker starts" {
+            val bad =
+                listOf<Map<String, Any?>>(
+                    mapOf("path" to "a.kstep.kts", "png_width" to 1200),
+                    mapOf("path" to "a.kstep.kts", "out" to "p.svg", "png_width" to 1200),
+                    mapOf("path" to "a.kstep.kts", "out" to "p.png", "png_width" to "1200"),
+                    mapOf("path" to "a.kstep.kts", "out" to "p.png", "png_width" to 1200.5),
+                    mapOf("path" to "a.kstep.kts", "out" to "p.png", "png_width" to 799),
+                    mapOf("path" to "a.kstep.kts", "out" to "p.png", "png_width" to 8001),
+                    mapOf("path" to "a.kstep.kts", "out" to "p.png", "png_width" to true),
+                )
+            for (args in bad) {
+                val runner = FakeDrawingRunner(ok(png))
+                call(runner, args).isError shouldBe true
+                runner.requests.size shouldBe 0
+            }
+            Files.exists(root.resolve("p.png")) shouldBe false
+        }
+
+        "a runner answer that is no valid PNG is invalid_result and writes nothing" {
+            val svgAnswer = FakeDrawingRunner(ok(svgOf(200)))
+            val args1 = mapOf("path" to "a.kstep.kts", "out" to "bad1.png")
+            call(svgAnswer, args1).errorKind() shouldBe "invalid_result"
+            val truncated = FakeDrawingRunner(ok(png.copyOf(png.size - 2)))
+            val args2 = mapOf("path" to "a.kstep.kts", "out" to "bad2.png")
+            call(truncated, args2).errorKind() shouldBe "invalid_result"
+            Files.exists(root.resolve("bad1.png")) shouldBe false
+            Files.exists(root.resolve("bad2.png")) shouldBe false
+        }
+
+        "a .png out never replaces a file" {
+            Files.writeString(root.resolve("there.png"), "x")
+            val runner = FakeDrawingRunner(ok(png))
+            call(runner, mapOf("path" to "a.kstep.kts", "out" to "there.png")).isError shouldBe true
+            runner.requests.size shouldBe 0
         }
     })

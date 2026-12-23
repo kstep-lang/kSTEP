@@ -124,6 +124,7 @@ class McpDrawingRunner(
                     when (request.format) {
                         DrawingDocumentFormat.PDF -> "drawing.pdf"
                         DrawingDocumentFormat.DXF -> "drawing.dxf"
+                        DrawingDocumentFormat.PNG -> "drawing.png"
                         DrawingDocumentFormat.SVG -> "drawing.svg"
                     },
                 )
@@ -273,6 +274,13 @@ internal fun mcpDrawingWorkerArgs(request: DrawingRunRequest): List<String> =
         when (request.format) {
             DrawingDocumentFormat.PDF -> add("--pdf")
             DrawingDocumentFormat.DXF -> add("--dxf")
+            DrawingDocumentFormat.PNG -> {
+                add("--png")
+                request.pngWidth?.let {
+                    add(PNG_WIDTH_FLAG)
+                    add(it.toString())
+                }
+            }
             DrawingDocumentFormat.SVG -> Unit
         }
     }
@@ -290,6 +298,7 @@ internal fun mcpScriptDrawingArgs(
                 when (request.format) {
                     DrawingDocumentFormat.PDF -> "drawing-pdf"
                     DrawingDocumentFormat.DXF -> "drawing-dxf"
+                    DrawingDocumentFormat.PNG -> "drawing-png"
                     DrawingDocumentFormat.SVG -> "drawing"
                 },
                 "--out",
@@ -299,6 +308,12 @@ internal fun mcpScriptDrawingArgs(
             ),
         )
         addAll(drawingOptionArgs(request))
+        if (request.format == DrawingDocumentFormat.PNG) {
+            request.pngWidth?.let {
+                add(PNG_WIDTH_FLAG)
+                add(it.toString())
+            }
+        }
     }
 
 private fun drawingOptionArgs(request: DrawingRunRequest): List<String> =
@@ -349,4 +364,5 @@ internal fun DrawingDocumentFormat.toRender(): DrawingFormat =
         DrawingDocumentFormat.SVG -> DrawingFormat.SVG
         DrawingDocumentFormat.PDF -> DrawingFormat.PDF
         DrawingDocumentFormat.DXF -> DrawingFormat.DXF
+        DrawingDocumentFormat.PNG -> DrawingFormat.PNG
     }

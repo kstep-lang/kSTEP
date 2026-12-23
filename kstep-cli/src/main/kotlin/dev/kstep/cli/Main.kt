@@ -106,8 +106,8 @@ Usage:
       --tag <tag>                          Extra note tag, repeatable (--to okf only; "kstep" is always set)
                                             A folder converts every matching file in it (one level unless --recursive, no links).
                                             Never runs a script. Exit 1 on any error; nothing is written then.
-  kstep drawing <script.kstep.kts|file.step> --out <file.svg|file.pdf|file.dxf> [opts]
-                                            Derive a 2D drawing (SVG, vector PDF or DXF R12 by the --out extension; millimetres,
+  kstep drawing <script.kstep.kts|file.step> --out <file.svg|file.pdf|file.dxf|file.png> [opts]
+                                            Derive a 2D drawing (SVG, vector PDF, DXF R12 or greyscale PNG by the --out extension; millimetres,
                                             scale 1:1 by default, PDF page = drawing size, no text) from the script's
                                             shape or assembly, or from a STEP file (.step/.stp, read in a supervised
                                             worker): orthographic views with hidden lines (dashed), not the sketch
@@ -133,6 +133,8 @@ Usage:
                                             lines, arrows, true model size in mm; default off, then the output is
                                             unchanged); the space is reserved, so the scale may shrink or the drawing
                                             may not fit. Only "overall" is available
+      --png-width <px>                     Pixel width of a .png output, 800..8000 (default 3600); the height follows the
+                                            drawing's aspect ratio. Only with a .png --out
       --centerlines                        Add centre lines (long-dash-dot, ADR-0180) along every hole, shaft, cone and
                                             sphere axis where it lies in the view plane, and a centre mark where it is
                                             seen end-on; default off, then the output is unchanged. Isometric views get
@@ -146,7 +148,7 @@ Usage:
                                             plane appears in a top/front/side view that must be among the views. Needs
                                             the plane to cut the part; at most 64 placed instances
       --output json                        Emit the result as a JSON document instead of text
-                                            Exit 1 on any error; --out must be a new or regular .svg, .pdf or .dxf file.
+                                            Exit 1 on any error; --out must be a new or regular .svg, .pdf, .dxf or .png file.
   kstep desktop [<script.kstep.kts|note.md|folder>]
                                             Start the packaged kSTEP Desktop app (macOS) and open the path;
                                             exit 1 if the app is not found
@@ -190,7 +192,7 @@ sealed interface CliCommand {
         val projection: dev.kstep.geometry.drawing.ProjectionMethod?,
         val views: List<dev.kstep.geometry.drawing.DrawingView>?,
         val addIsometric: Boolean,
-        /** `drawing` is SVG, `drawing-pdf` is PDF (ADR-0169), `drawing-dxf` is DXF (ADR-0173). */
+        /** `drawing` is SVG, `drawing-pdf` is PDF (ADR-0169), `drawing-dxf` is DXF (ADR-0173), `drawing-png` is PNG (ADR-0181). */
         val format: dev.kstep.render.drawing.DrawingFormat = dev.kstep.render.drawing.DrawingFormat.SVG,
         /** Sheet format (ADR-0170); `null` = the script's block, then no sheet. */
         val sheet: dev.kstep.geometry.drawing.DrawingSheet? = null,
@@ -204,6 +206,8 @@ sealed interface CliCommand {
         val sections: List<dev.kstep.geometry.drawing.DrawingSection> = emptyList(),
         /** `--centerlines` (ADR-0180); `false` = the script's block, then none. */
         val centerlines: Boolean = false,
+        /** `--png-width` (ADR-0181); only with PNG, `null` = 3600. */
+        val pngWidth: Int? = null,
     ) : CliCommand
 
     /** `kstep export --target/--all-targets` (ADR-0065): writes the targets a script declares in `export { }`. */
@@ -248,7 +252,7 @@ sealed interface CliCommand {
         val jsonOutput: Boolean,
         /** The input is a STEP file (ending `.step` or `.stp`, any case), read in the supervised drawing worker. */
         val stepInput: Boolean = false,
-        /** Decided by the `--out` extension (`.svg`, `.pdf` or `.dxf`, ADR-0169, ADR-0173). */
+        /** Decided by the `--out` extension (`.svg`, `.pdf`, `.dxf` or `.png`, ADR-0169, ADR-0173, ADR-0181). */
         val format: dev.kstep.render.drawing.DrawingFormat = dev.kstep.render.drawing.DrawingFormat.SVG,
         /** `--sheet`/`--orientation` (ADR-0170); `null` = the script's block, then no sheet. */
         val sheet: dev.kstep.geometry.drawing.DrawingSheet? = null,
@@ -262,6 +266,8 @@ sealed interface CliCommand {
         val sections: List<dev.kstep.geometry.drawing.DrawingSection> = emptyList(),
         /** `--centerlines` (ADR-0180); `false` = the script's block, then none. */
         val centerlines: Boolean = false,
+        /** `--png-width` (ADR-0181); only with a `.png` output, `null` = 3600. */
+        val pngWidth: Int? = null,
     ) : CliCommand
 
     data class Import(
@@ -545,7 +551,7 @@ private fun resolveDesktopCommand(rest: List<String>): CliCommand =
         else -> CliCommand.ShowUsage(1)
     }
 
-// `drawing <script> --out <file.svg|file.pdf|file.dxf> [--projection first|third|1|3] [--views a,b,c] [--isometric]
+// `drawing <script> --out <file.svg|file.pdf|file.dxf|file.png> [--png-width 800..8000] [--projection first|third|1|3] [--views a,b,c] [--isometric]
 // [--sheet A4..A0 [--orientation landscape|portrait]] [--scale auto|1:2|...] [--title-block] [--title T]
 // [--drawing-number N] [--owner O] [--creator C] [--approver A] [--date D] [--revision R] [--document-type T]
 // [--output json]`;
@@ -567,9 +573,15 @@ private fun resolveDrawingCommand(
     var dimensions: dev.kstep.geometry.drawing.DrawingDimensions? = null
     val sections = ArrayList<dev.kstep.geometry.drawing.DrawingSection>()
     var centerlines = false
+    var pngWidth: Int? = null
     var i = 0
     while (i < rest.size) {
         when (rest[i]) {
+            "--png-width" -> {
+                if (pngWidth != null) return CliCommand.ShowUsage(1)
+                pngWidth = parsePngWidth(rest.getOrNull(i + 1)) ?: return CliCommand.ShowUsage(1)
+                i += 2
+            }
             "--centerlines" -> {
                 if (centerlines) return CliCommand.ShowUsage(1)
                 centerlines = true
@@ -682,6 +694,7 @@ private fun resolveDrawingCommand(
     val format =
         dev.kstep.render.drawing.DrawingFormat
             .fromFileName(out) ?: return CliCommand.ShowUsage(1)
+    if (pngWidth != null && format != dev.kstep.render.drawing.DrawingFormat.PNG) return CliCommand.ShowUsage(1)
     val stepInput = script.endsWith(".step", ignoreCase = true) || script.endsWith(".stp", ignoreCase = true)
     if (orientation != null && sheetSize == null) return CliCommand.ShowUsage(1)
     val sheet =
@@ -712,8 +725,21 @@ private fun resolveDrawingCommand(
         dimensions,
         sections,
         centerlines,
+        pngWidth,
     )
 }
+
+/** `--png-width` value (ADR-0181): one to five digits and within the writer's range, else `null`. */
+internal fun parsePngWidth(value: String?): Int? {
+    if (value == null || !PNG_WIDTH_PATTERN.matches(value)) return null
+    val n = value.toIntOrNull() ?: return null
+    return n.takeIf {
+        it in
+            dev.kstep.render.RenderLimits.DRAWING_PNG_MIN_WIDTH..dev.kstep.render.RenderLimits.DRAWING_PNG_MAX_WIDTH
+    }
+}
+
+private val PNG_WIDTH_PATTERN = Regex("[0-9]{1,5}")
 
 private const val DEFAULT_RENDER_WIDTH = 1024
 private const val DEFAULT_RENDER_HEIGHT = 768

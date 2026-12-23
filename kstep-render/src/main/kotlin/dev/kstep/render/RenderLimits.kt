@@ -68,4 +68,22 @@ object RenderLimits {
 
     /** Maximum size of a drawing DXF (ADR-0173); same cap as the PDF, the writer aborts past this. */
     const val DRAWING_MAX_DXF_BYTES: Int = 16 * 1024 * 1024
+
+    /** Smallest accepted pixel width of a drawing PNG (ADR-0181). */
+    const val DRAWING_PNG_MIN_WIDTH: Int = 800
+
+    /** Largest accepted pixel width of a drawing PNG (ADR-0181). */
+    const val DRAWING_PNG_MAX_WIDTH: Int = 8000
+
+    /** Pixel width of a drawing PNG when none is requested (ADR-0181). */
+    const val DRAWING_PNG_DEFAULT_WIDTH: Int = 3600
+
+    /** Maximum pixels of a drawing PNG; checked before the raster is allocated (8-bit grey, so about 64 MB). */
+    const val DRAWING_MAX_PNG_PIXELS: Long = 64_000_000L
+
+    /** Maximum pixels along either side of a drawing PNG. */
+    const val DRAWING_MAX_PNG_DIMENSION: Int = 16_384
+
+    /** Maximum size of a drawing PNG (ADR-0181); same cap as the PDF/DXF, the writer aborts past this. */
+    const val DRAWING_MAX_PNG_BYTES: Int = 16 * 1024 * 1024
 }

@@ -15,6 +15,12 @@ minor versions may contain breaking changes.
 
 === Added
 
+* PNG output for drawings (ADR-0181, wave 7m): `kstep drawing ... --out x.png` writes the drawing as an 8-bit greyscale PNG
+  (3600 pixels wide by default, height from the drawing's aspect ratio). `--png-width <px>` (800 to 8000, only with a
+  `.png` output) and the MCP argument `png_width` choose the width; the MCP `out` accepts `.png` (a PNG is never returned
+  inline). Strokes keep their millimetre widths but never get thinner than 1.5 pixels. Limits: 64 million pixels (checked
+  before allocation), 16 384 per side, 16 MiB. SVG, PDF and DXF output is unchanged. The desktop export dialog has no PNG
+  drawing entry yet.
 * Opt-in automatic centre lines for drawings (ADR-0180, wave 7l): `--centerlines`, `centerlines()` in a script's
   `drawing { }` block and the MCP argument `centerlines` draw a long-dash-dot line along the axis of every cylinder, cone,
   sphere and full torus in the views where it lies in the view plane, and a centre mark where it is seen end-on, also in

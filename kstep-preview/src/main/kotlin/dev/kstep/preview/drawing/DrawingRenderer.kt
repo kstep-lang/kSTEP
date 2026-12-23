@@ -22,6 +22,7 @@ import dev.kstep.geometry.drawing.ScaleChoice
 import dev.kstep.geometry.drawing.SectionAxis
 import dev.kstep.geometry.drawing.TitleBlock
 import dev.kstep.preview.PreviewSource
+import dev.kstep.render.RenderLimits
 import dev.kstep.render.drawing.CenterlineInput
 import dev.kstep.render.drawing.DrawingDoesNotFitException
 import dev.kstep.render.drawing.DrawingFormat
@@ -29,6 +30,7 @@ import dev.kstep.render.drawing.DrawingLayout
 import dev.kstep.render.drawing.SectionInput
 import dev.kstep.render.dxf.DrawingDxfWriter
 import dev.kstep.render.pdf.DrawingPdfWriter
+import dev.kstep.render.png.DrawingPngWriter
 import dev.kstep.render.svg.DrawingSvgWriter
 import dev.kstep.script.KStepModel
 import dev.kstep.script.KStepScriptHost
@@ -68,6 +70,8 @@ data class DrawingRequest(
     val sections: List<DrawingSection> = emptyList(),
     /** Automatic centre lines (ADR-0180); `null` falls back to the script's block, then none. */
     val centerlines: Boolean? = null,
+    /** PNG pixel width (ADR-0181); only valid with [format] PNG, `null` means the default of 3600. */
+    val pngWidth: Int? = null,
 )
 
 /** Line counts of one drawn view. */
@@ -103,7 +107,7 @@ enum class DrawingErrorKind(
 
 sealed interface DrawingOutcome {
     class Rendered(
-        /** The encoded drawing: UTF-8 SVG, a PDF or an ASCII DXF, according to [format]. */
+        /** The encoded drawing: UTF-8 SVG, a PDF, an ASCII DXF or a greyscale PNG, according to [format]. */
         val document: ByteArray,
         val format: DrawingFormat,
         val projection: ProjectionMethod,
@@ -145,6 +149,7 @@ private const val OCCT_UNAVAILABLE_EXCEPTION_CLASS = "dev.kstep.geometry.OcctUna
 object DrawingRenderer {
     fun render(request: DrawingRequest): DrawingOutcome {
         checkViews(request.views)?.let { return it }
+        checkPngWidth(request.format, request.pngWidth)?.let { return it }
         val evaluation = evalSource(request.source)
         return when (val outcome = evaluation.outcome) {
             is KStepScriptOutcome.Success -> renderModel(request, outcome.model)
@@ -175,6 +180,23 @@ object DrawingRenderer {
                     source.displayName,
                     source.scriptDir,
                 )
+        }
+
+    private fun checkPngWidth(
+        format: DrawingFormat,
+        pngWidth: Int?,
+    ): DrawingOutcome.Failed? =
+        when {
+            pngWidth == null -> null
+            format != DrawingFormat.PNG ->
+                DrawingOutcome.Failed(DrawingErrorKind.INVALID_REQUEST, "a PNG width needs PNG output")
+            pngWidth !in RenderLimits.DRAWING_PNG_MIN_WIDTH..RenderLimits.DRAWING_PNG_MAX_WIDTH ->
+                DrawingOutcome.Failed(
+                    DrawingErrorKind.INVALID_REQUEST,
+                    "the PNG width must be ${RenderLimits.DRAWING_PNG_MIN_WIDTH}.." +
+                        "${RenderLimits.DRAWING_PNG_MAX_WIDTH} pixels",
+                )
+            else -> null
         }
 
     private fun checkViews(views: List<DrawingView>?): DrawingOutcome.Failed? =
@@ -220,8 +242,10 @@ object DrawingRenderer {
         dimensions: DrawingDimensions? = null,
         sections: List<DrawingSection> = emptyList(),
         centerlines: Boolean = false,
+        pngWidth: Int? = null,
     ): DrawingOutcome {
         checkViews(views)?.let { return it }
+        checkPngWidth(format, pngWidth)?.let { return it }
         val (method, resolved) = resolveViews(projection, views, addIsometric, null)
         val warnings = mutableListOf<String>()
         val instances = mutableListOf<DrawingInstance>()
@@ -261,6 +285,7 @@ object DrawingRenderer {
             dimensions,
             sections,
             centerlines,
+            pngWidth,
         )
     }
 
@@ -351,6 +376,7 @@ object DrawingRenderer {
                 request.dimensions ?: spec?.dimensions,
                 request.sections.ifEmpty { spec?.sections.orEmpty() },
                 request.centerlines ?: spec?.centerlines ?: false,
+                request.pngWidth,
             )
         } finally {
             model.shapes.forEach { runCatching { it.shape.close() } }
@@ -373,7 +399,9 @@ object DrawingRenderer {
         dimensions: DrawingDimensions? = null,
         sections: List<DrawingSection> = emptyList(),
         centerlines: Boolean = false,
+        pngWidth: Int? = null,
     ): DrawingOutcome {
+        checkPngWidth(format, pngWidth)?.let { return it }
         if (sections.isNotEmpty()) {
             DrawingSections.validate(sections)?.let {
                 return DrawingOutcome.Failed(DrawingErrorKind.INVALID_REQUEST, it)
@@ -530,6 +558,7 @@ object DrawingRenderer {
                     )
             }
             var laidOut: dev.kstep.render.drawing.LaidOutDrawing? = null
+            var pngWarnings: List<String> = emptyList()
             val document =
                 try {
                     val layout =
@@ -548,6 +577,11 @@ object DrawingRenderer {
                         DrawingFormat.SVG -> DrawingSvgWriter.write(layout).toByteArray(Charsets.UTF_8)
                         DrawingFormat.PDF -> DrawingPdfWriter.write(layout)
                         DrawingFormat.DXF -> DrawingDxfWriter.write(layout)
+                        DrawingFormat.PNG ->
+                            DrawingPngWriter
+                                .write(layout, pngWidth ?: RenderLimits.DRAWING_PNG_DEFAULT_WIDTH)
+                                .also { pngWarnings = it.warnings }
+                                .bytes
                     }
                 } catch (e: DrawingDoesNotFitException) {
                     return DrawingOutcome.Failed(DrawingErrorKind.DOES_NOT_FIT, clean(e.message))
@@ -567,6 +601,7 @@ object DrawingRenderer {
                     when (format) {
                         DrawingFormat.PDF -> laidOut?.titleBlock?.nonWinAnsiWarnings().orEmpty()
                         DrawingFormat.DXF -> laidOut?.titleBlock?.nonAsciiWarnings().orEmpty()
+                        DrawingFormat.PNG -> pngWarnings
                         DrawingFormat.SVG -> emptyList()
                     },
                 instances.size,

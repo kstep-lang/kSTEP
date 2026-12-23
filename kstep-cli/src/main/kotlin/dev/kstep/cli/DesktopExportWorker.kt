@@ -12,9 +12,9 @@ import kotlin.system.exitProcess
  * that subprocess, never in the desktop's JVM.
  *
  * It accepts exactly these argument shapes and nothing else (strict whitelist, [parse]):
- * `<script> --format glb|stl|3mf|step|dxf|svg|drawing|drawing-pdf|drawing-dxf --out <path> --output json`, optionally followed by
+ * `<script> --format glb|stl|3mf|step|dxf|svg|drawing|drawing-pdf|drawing-dxf|drawing-png --out <path> --output json`, optionally followed by
  * `--section-view <spec>` (`step` only, [SectionViewArg], ADR-0156) and then by one final `--validate`
- * (the model check, ADR-0133; not allowed with `dxf`/`svg`, ADR-0137). `drawing`, `drawing-pdf` and `drawing-dxf` (ADR-0168, ADR-0169, ADR-0173; not the sketch `dxf`) take instead only the
+ * (the model check, ADR-0133; not allowed with `dxf`/`svg`, ADR-0137). `drawing`, `drawing-pdf`, `drawing-dxf` and `drawing-png` (ADR-0168, ADR-0169, ADR-0173, ADR-0181; not the sketch `dxf`) take instead only the
  * optional `--projection first|third`, `--views a,b` and `--isometric`. Any other flag, order or count ends with [USAGE_EXIT_CODE]. The mesh formats run `kstep render` (which already fails closed for STL/3MF, ADR-0049), STEP runs
  * `kstep export`.
  *
@@ -65,7 +65,13 @@ object DesktopExportWorker {
         val validate = args.size > BASE_ARG_COUNT && args.last() == VALIDATE_FLAG
         val rest = args.drop(BASE_ARG_COUNT).dropLast(if (validate) 1 else 0)
         if (args.size < BASE_ARG_COUNT) return null
-        if (args[2] == "drawing" || args[2] == "drawing-pdf" || args[2] == "drawing-dxf") return parseDrawing(args)
+        if (args[2] == "drawing" ||
+            args[2] == "drawing-pdf" ||
+            args[2] == "drawing-dxf" ||
+            args[2] == "drawing-png"
+        ) {
+            return parseDrawing(args)
+        }
         val sectionView =
             when {
                 rest.isEmpty() -> null
@@ -130,9 +136,19 @@ object DesktopExportWorker {
             when (formatId) {
                 "drawing-pdf" -> DrawingFormat.PDF
                 "drawing-dxf" -> DrawingFormat.DXF
+                "drawing-png" -> DrawingFormat.PNG
                 else -> DrawingFormat.SVG
             }
-        val options = parseDrawingOptions(args.drop(BASE_ARG_COUNT)) ?: return null
+        // `--png-width n` (ADR-0181) is cut out before the strict shared parser and is only valid with `drawing-png`.
+        var tail = args.drop(BASE_ARG_COUNT)
+        var pngWidth: Int? = null
+        val widthAt = tail.indexOf(PNG_WIDTH_FLAG)
+        if (widthAt >= 0) {
+            if (format != DrawingFormat.PNG || tail.count { it == PNG_WIDTH_FLAG } > 1) return null
+            pngWidth = parsePngWidth(tail.getOrNull(widthAt + 1)) ?: return null
+            tail = tail.filterIndexed { idx, _ -> idx != widthAt && idx != widthAt + 1 }
+        }
+        val options = parseDrawingOptions(tail) ?: return null
         return CliCommand.ExportDrawing(
             script,
             out,
@@ -146,6 +162,7 @@ object DesktopExportWorker {
             options.dimensions,
             options.sections,
             options.centerlines,
+            pngWidth,
         )
     }
 

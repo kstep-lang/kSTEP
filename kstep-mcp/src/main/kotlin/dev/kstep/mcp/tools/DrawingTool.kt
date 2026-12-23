@@ -55,6 +55,11 @@ private const val MAX_RESULT_SECTIONS = 4
 private const val MAX_SVG_BYTES = 16 * 1024 * 1024
 private const val MAX_PDF_BYTES = 16 * 1024 * 1024
 private const val MAX_DXF_BYTES = 16 * 1024 * 1024
+private const val MAX_PNG_BYTES = 16 * 1024 * 1024
+private const val MIN_PNG_WIDTH = 800
+private const val MAX_PNG_WIDTH = 8000
+private const val MAX_PNG_DIMENSION = 16_384
+private const val MAX_PNG_PIXELS = 64_000_000L
 private const val MAX_SCRIPT_LINES = 5
 
 /**
@@ -189,6 +194,16 @@ private val INPUT_SCHEMA =
                             "The isometric view gets none; quarter-turn fillets never produce one.",
                     )
                 }
+                putJsonObject("png_width") {
+                    put("type", "integer")
+                    put("minimum", MIN_PNG_WIDTH)
+                    put("maximum", MAX_PNG_WIDTH)
+                    put(
+                        "description",
+                        "Pixel width of a PNG, default 3600; the height follows the drawing's aspect ratio. " +
+                            "Only with out ending in .png.",
+                    )
+                }
                 putJsonObject("section") {
                     putJsonArray("oneOf") {
                         add(sectionObjectSchema())
@@ -239,10 +254,11 @@ private val INPUT_SCHEMA =
                     put("type", "string")
                     put(
                         "description",
-                        "A new .svg, .pdf or .dxf file in the working folder (never replaced); the " +
+                        "A new .svg, .pdf, .dxf or .png file in the working folder (never replaced); the " +
                             "extension chooses the format. Without it the SVG is returned in the answer if it is at " +
                             "most 48 KiB, otherwise " +
-                            "the call fails and asks for out. A PDF or DXF is never returned in the answer, so it " +
+                            "the call fails and asks for out. A PDF, DXF or PNG is never returned in the answer, " +
+                            "so it " +
                             "always needs out.",
                     )
                 }
@@ -269,7 +285,7 @@ fun registerDrawingTool(
                 "in the working folder, in a separate, time-limited process. It needs the native geometry bridge " +
                 "(OpenCascade). Views: front, top, side, isometric (at most four); projection first_angle " +
                 "(default) or third_angle. Without out the SVG comes back in the answer if it is at most 48 KiB; " +
-                "with out a new .svg, vector .pdf or DXF R12 .dxf file (the extension " +
+                "with out a new .svg, vector .pdf, DXF R12 .dxf or greyscale .png file (the extension " +
                 "decides) is written and never replaces a file. A script's drawing { } block gives the default views " +
                 "and projection. " +
                 "title_block adds a title block (needs sheet; otherwise ignored with a warning). " +
@@ -296,6 +312,7 @@ fun registerDrawingTool(
                         "title_block",
                         "dimensions",
                         "centerlines",
+                        "png_width",
                         "section",
                         "out",
                     )
@@ -322,11 +339,12 @@ fun registerDrawingTool(
             val dimensions = parseEnum(args["dimensions"], "dimensions", DRAWING_DIMENSIONS_IDS)
             val centerlines = strictBoolean(args["centerlines"], "centerlines") ?: false
             val sections = parseSections(args["section"])
+            val pngWidth = strictInt(args["png_width"], "png_width", MIN_PNG_WIDTH, MAX_PNG_WIDTH)
             val out =
                 strictString(
                     args["out"],
                     "out",
-                )?.let { resolveNewFile(root, it, "out", listOf(".svg", ".pdf", ".dxf")) }
+                )?.let { resolveNewFile(root, it, "out", listOf(".svg", ".pdf", ".dxf", ".png")) }
             val outName =
                 out
                     ?.fileName
@@ -337,8 +355,12 @@ fun registerDrawingTool(
                 when {
                     outName.endsWith(".pdf") -> DrawingDocumentFormat.PDF
                     outName.endsWith(".dxf") -> DrawingDocumentFormat.DXF
+                    outName.endsWith(".png") -> DrawingDocumentFormat.PNG
                     else -> DrawingDocumentFormat.SVG
                 }
+            if (pngWidth != null && format != DrawingDocumentFormat.PNG) {
+                throw ToolInputException("png_width needs out ending in .png")
+            }
             logger.info { "drawing started: step=$stepInput keepOutput=${out != null} format=${format.id}" }
             val response =
                 runner.draw(
@@ -356,6 +378,7 @@ fun registerDrawingTool(
                         dimensions,
                         sections,
                         centerlines,
+                        pngWidth,
                     ),
                 )
             toResult(response, stepInput, format, out, root)
@@ -844,6 +867,7 @@ private fun interpretSuccess(
  * The format check of a document that came from another process. SVG: plain ASCII starting with `<?xml` or `<svg`.
  * DXF: 7-bit ASCII without NUL, opens with `0\nSECTION\n2\nHEADER\n`, ends with `0\nEOF\n` (ADR-0173).
  * PDF: header `%PDF-1.4\n` and trailer `%%EOF\n`, no NUL byte in the first kilobyte (the binary marker comment is fine).
+ * PNG: signature, IHDR first, IEND last, sane dimensions read from the header (never decoded; ADR-0181).
  */
 private fun validDocument(
     bytes: ByteArray,
@@ -876,4 +900,23 @@ private fun validDocument(
                 text.startsWith(head) && text.endsWith(tail)
             }
         }
+        DrawingDocumentFormat.PNG -> validPng(bytes)
     }
+
+private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+private val PNG_IEND = byteArrayOf(0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE.toByte(), 0x42, 0x60, 0x82.toByte())
+
+private fun validPng(bytes: ByteArray): Boolean {
+    if (bytes.size !in (8 + 25 + 12)..MAX_PNG_BYTES) return false
+    if (!bytes.copyOfRange(0, 8).contentEquals(PNG_SIGNATURE)) return false
+    if (!bytes.copyOfRange(bytes.size - 12, bytes.size).contentEquals(PNG_IEND)) return false
+    if (String(bytes, 12, 4, Charsets.US_ASCII) != "IHDR") return false
+
+    fun u32(at: Int): Long =
+        ((bytes[at].toLong() and 0xFF) shl 24) or ((bytes[at + 1].toLong() and 0xFF) shl 16) or
+            ((bytes[at + 2].toLong() and 0xFF) shl 8) or (bytes[at + 3].toLong() and 0xFF)
+    if (u32(8) != 13L) return false
+    val w = u32(16)
+    val h = u32(20)
+    return w in 1..MAX_PNG_DIMENSION && h in 1..MAX_PNG_DIMENSION && w * h <= MAX_PNG_PIXELS
+}

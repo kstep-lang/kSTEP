@@ -314,8 +314,8 @@ scale 1:1 by default, optionally on a sheet A4 to A0 at a standard scale, needs 
 (required; a script ending is case-sensitive, `.step`/`.stp` in any case; a file outside the working folder, a link, a
 folder or another ending is refused), `views` (a JSON array of `front`, `top`, `side`, `isometric`, one to four, no
 duplicates, in drawing order), `projection` (`first_angle`, the default, or `third_angle`), `isometric` (a JSON boolean that
-adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170), `centerlines` (a JSON boolean: centre lines of holes, shafts and spheres, off by default; ADR-0180), `dimensions` (`overall`: adds the overall width and height of every view, off by default; ADR-0172), `section` (an object `{name, plane, offset}` or an array of up to four of them: hatched full section views; ADR-0176, ADR-0178), `title_block` (an object with the optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date` (the value `today` becomes the current date as `YYYY-MM-DD`; ADR-0179), `revision`, `documentType`, each 1 to 120 characters; draws a title block, needs `sheet`, otherwise ignored with a warning; ADR-0171) and `out` (a new `.svg`, `.pdf` or `.dxf` in an existing folder of the working folder; an existing file is never
-replaced); the extension chooses the format, `.svg`, `.pdf` or `.dxf` (any case, ADR-0169, ADR-0173): a PDF or DXF is written to the file and never returned inline, so it needs `out`. Without `views` and `projection` the script's `drawing { }` block decides, then front, top and side in first
+adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170), `centerlines` (a JSON boolean: centre lines of holes, shafts and spheres, off by default; ADR-0180), `dimensions` (`overall`: adds the overall width and height of every view, off by default; ADR-0172), `section` (an object `{name, plane, offset}` or an array of up to four of them: hatched full section views; ADR-0176, ADR-0178), `title_block` (an object with the optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date` (the value `today` becomes the current date as `YYYY-MM-DD`; ADR-0179), `revision`, `documentType`, each 1 to 120 characters; draws a title block, needs `sheet`, otherwise ignored with a warning; ADR-0171) and `png_width` (a JSON integer from 800 to 8000, only with a `.png` `out`; ADR-0181) and `out` (a new `.svg`, `.pdf`, `.dxf` or `.png` in an existing folder of the working folder; an existing file is never
+replaced); the extension chooses the format, `.svg`, `.pdf`, `.dxf` or `.png` (any case, ADR-0169, ADR-0173, ADR-0181): a PDF, DXF or PNG is written to the file and never returned inline, so it needs `out`. Without `views` and `projection` the script's `drawing { }` block decides, then front, top and side in first
 angle. The work runs in a separate, supervised process: 120 s for a script, 60 s for a STEP file (error `timeout`), at most one
 drawing at a time; the limits of `kstep drawing` apply (2 000 faces, 400 000 points, 512 instances, 16 MiB of SVG). The answer
 has `projection`, `isoMethod`, `instances`, `views` (line counts), `warnings` (at most 20), `bytes` and either `svg` (the whole
@@ -1703,7 +1703,7 @@ See ADR-0107, ADR-0174 and ADR-0175.
 == 2D drawings from the 3D model (ADR-0166)
 
 `kstep drawing` derives orthographic views with hidden lines from the shape of a script and writes one SVG, one vector
-PDF or one DXF R12 file in millimetres, scale 1:1 by default; the extension of `--out` decides (`.svg`, `.pdf` or `.dxf`, any case; anything else is a usage error).
+PDF, one DXF R12 file or one greyscale PNG (ADR-0181) in millimetres, scale 1:1 by default; the extension of `--out` decides (`.svg`, `.pdf`, `.dxf` or `.png`, any case; anything else is a usage error).
 The PDF page is exactly the drawing size, has no text and no fonts, and the same drawing always gives the same bytes (ADR-0169). It needs OpenCascade. Do not confuse it with `svg(...)` in an `export { }` block: that one still
 draws the registered *sketches* (ADR-0136).
 
@@ -1732,6 +1732,8 @@ kstep drawing bracket.kstep.kts --out bracket.svg
 kstep drawing bracket.kstep.kts --out bracket.svg --projection third --views front,top --isometric --output json
 kstep drawing supplier-part.step --out supplier-part.svg     # a STEP file (ADR-0167)
 kstep drawing bracket.kstep.kts --out bracket.pdf             # vector PDF (ADR-0169)
+kstep drawing bracket.kstep.kts --out bracket.png             # greyscale PNG, 3600 px wide (ADR-0181)
+kstep drawing bracket.kstep.kts --out bracket.png --png-width 2400   # 800 to 8000 px, only with .png
 kstep drawing bracket.kstep.kts --out bracket.pdf --sheet A3 --scale 1:2   # on an A3 sheet at 1:2 (ADR-0170)
 kstep drawing bracket.kstep.kts --out bracket.pdf --sheet A4 --orientation portrait   # largest standard scale that fits
 ----
@@ -1802,7 +1804,16 @@ errors are `{"status":"error","kind":"drawing_does_not_fit|drawing_no_shape|geom
 Hidden lines are dashed and drawn under the visible ones; a line that lies exactly behind a visible edge is therefore
 counted as hidden but not seen. Tangent edges are not drawn.
 
-Limits: at most 2 000 faces (over all instances) and 400 000 projected points, 4 views, 512 instances, 16 MiB of SVG, PDF or DXF.
+Limits: at most 2 000 faces (over all instances) and 400 000 projected points, 4 views, 512 instances, 16 MiB of SVG, PDF, DXF or PNG.
+
+*PNG (ADR-0181).* `--out x.png` writes an 8-bit greyscale PNG with `java.awt` in headless mode (no new dependency). The width is
+3600 pixels unless `--png-width <px>` (800 to 8000, a decimal integer, once, only with a `.png` output; MCP `png_width`) says otherwise; the height
+follows the aspect ratio of the sheet (or of the fitted drawing without a sheet). The picture is black on white, anti-aliased, with the same draw order as the
+SVG. Line widths keep their millimetre values but never fall below 1.5 pixels, so thin lines stay visible on a large sheet at a small width. Limits: 64 million
+pixels in total (checked before the raster is allocated), 16 384 pixels per side, 16 MiB of file; a drawing over a limit fails with `drawing_limit_exceeded` and
+the message asks for a lower width. The text uses the logical `SansSerif` font of the JVM; if the JVM has no usable font the lines are drawn and the text is
+omitted with a warning. Fonts differ between operating systems, so the PNG is byte-identical for the same drawing on the same JVM and platform, not across
+platforms. A PNG carries no metadata (no timestamp, no resolution). The desktop export dialog has no PNG drawing entry yet.
 
 The DXF (ADR-0173) is ASCII R12 with `LINE` and `TEXT` on the layers `VISIBLE`, `HIDDEN` (dashed), `FRAME`, `TITLE` and `DIM`, y axis up. Limits: no line widths, no arcs (curves are polylines), no real dimension entities, text only in ASCII (other characters become `?` and a warning names the field), millimetres by convention (the file carries no unit). It was not opened in a CAD program.
 
@@ -1829,6 +1840,7 @@ Two example scripts under `kstep-tests/src/test/resources/examples/` show shell,
 ----
 kstep drawing kstep-tests/src/test/resources/examples/muffler.kstep.kts --out muffler.svg
 kstep drawing kstep-tests/src/test/resources/examples/muffler.kstep.kts --out muffler.pdf
+kstep drawing kstep-tests/src/test/resources/examples/muffler.kstep.kts --out muffler-drawing.png   # 3600 px wide
 kstep render kstep-tests/src/test/resources/examples/muffler-cutaway.kstep.kts -f png --out muffler-cutaway.png
 ----
 

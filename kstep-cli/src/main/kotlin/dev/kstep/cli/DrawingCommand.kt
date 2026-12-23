@@ -20,7 +20,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * `kstep drawing <script|file.step> --out <file.svg|file.pdf|file.dxf>` (ADR-0166, ADR-0167, ADR-0169): projects the script's shape
+ * `kstep drawing <script|file.step> --out <file.svg|file.pdf|file.dxf|file.png>` (ADR-0166, ADR-0167, ADR-0169): projects the script's shape
  * or assembly, or the placed geometry of a STEP file, into 2D views with hidden lines and writes one SVG or vector PDF
  * (the `--out` extension decides) in millimetres, scale 1:1 by default, optionally on an ISO sheet A4..A0 at a standard scale (ADR-0170).
  * Distinct from the sketch drawing of `export { svg(...) }` (ADR-0136). A STEP file is never read in this process:
@@ -46,6 +46,7 @@ internal fun runDrawing(command: CliCommand.Drawing) {
                 dimensions = command.dimensions,
                 sections = command.sections,
                 centerlines = command.centerlines.takeIf { it },
+                pngWidth = command.pngWidth,
             ),
         )
     when (outcome) {
@@ -279,6 +280,7 @@ internal fun runExportDrawing(command: CliCommand.ExportDrawing) {
                 dimensions = command.dimensions,
                 sections = command.sections,
                 centerlines = command.centerlines.takeIf { it },
+                pngWidth = command.pngWidth,
             ),
         )
     when (outcome) {

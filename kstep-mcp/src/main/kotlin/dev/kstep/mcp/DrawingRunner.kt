@@ -26,7 +26,7 @@ data class DrawingRunRequest(
     val projection: String?,
     /** Adds the isometric view; only set when [views] is `null` (otherwise the tool already put it into [views]). */
     val addIsometric: Boolean,
-    /** Decided by the extension of `out` (`.pdf` is PDF, `.dxf` is DXF, otherwise SVG, ADR-0169, ADR-0173). */
+    /** Decided by the extension of `out` (`.pdf` is PDF, `.dxf` is DXF, `.png` is PNG, otherwise SVG, ADR-0169, ADR-0173, ADR-0181). */
     val format: DrawingDocumentFormat = DrawingDocumentFormat.SVG,
     /** `A4`..`A0` (validated by the tool), or `null` for the script's block, then no sheet (ADR-0170). */
     val sheet: String? = null,
@@ -42,6 +42,8 @@ data class DrawingRunRequest(
     val sections: List<DrawingSectionArg> = emptyList(),
     /** Automatic centre lines (ADR-0180); `false` = the script's block, then none. */
     val centerlines: Boolean = false,
+    /** PNG pixel width, 800..8000 (ADR-0181); only with [format] PNG, `null` = 3600. */
+    val pngWidth: Int? = null,
 )
 
 /** The `section` argument of the `drawing` tool: [name] one capital letter, [plane] an id of `DRAWING_SECTION_PLANE_IDS`. */
@@ -86,6 +88,7 @@ enum class DrawingDocumentFormat(
     SVG("svg"),
     PDF("pdf"),
     DXF("dxf"),
+    PNG("png"),
 }
 
 /**

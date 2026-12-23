@@ -100,6 +100,7 @@ object DrawingWorker {
                         args.dimensions,
                         args.sections,
                         args.centerlines,
+                        args.pngWidth,
                     )
             ) {
                 is DrawingOutcome.Rendered -> {
@@ -183,11 +184,12 @@ internal data class DrawingWorkerArgs(
     val dimensions: DrawingDimensions? = null,
     val sections: List<DrawingSection> = emptyList(),
     val centerlines: Boolean = false,
+    val pngWidth: Int? = null,
 )
 
 /**
  * Strict parser of the worker command line: exactly one path (no leading `-`, no control character), then optionally
- * `--projection first|third`, `--views a,b`, `--isometric`, `--pdf` or `--dxf` (not both), `--sheet`, `--orientation`, `--scale`, `--title-block-data` (ADR-0171) and `--dimensions overall` (ADR-0172) and `--centerlines` (ADR-0180), each at most once. Anything else is `null`.
+ * `--projection first|third`, `--views a,b`, `--isometric`, `--pdf`, `--dxf` or `--png` (at most one; `--png-width n` only with `--png`), `--sheet`, `--orientation`, `--scale`, `--title-block-data` (ADR-0171) and `--dimensions overall` (ADR-0172) and `--centerlines` (ADR-0180), each at most once. Anything else is `null`.
  */
 internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
     val path = args.firstOrNull() ?: return null
@@ -195,12 +197,22 @@ internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
     val tail = args.drop(1)
     val pdfCount = tail.count { it == PDF_FLAG }
     val dxfCount = tail.count { it == DXF_FLAG }
-    if (pdfCount > 1 || dxfCount > 1 || pdfCount + dxfCount > 1) return null
-    val options = parseDrawingOptions(tail.filter { it != PDF_FLAG && it != DXF_FLAG }) ?: return null
+    val pngCount = tail.count { it == PNG_FLAG }
+    if (pdfCount > 1 || dxfCount > 1 || pngCount > 1 || pdfCount + dxfCount + pngCount > 1) return null
+    val widthAt = tail.indexOf(PNG_WIDTH_FLAG)
+    var pngWidth: Int? = null
+    var rest = tail
+    if (widthAt >= 0) {
+        if (pngCount != 1 || tail.count { it == PNG_WIDTH_FLAG } > 1) return null
+        pngWidth = parsePngWidth(tail.getOrNull(widthAt + 1)) ?: return null
+        rest = tail.filterIndexed { idx, _ -> idx != widthAt && idx != widthAt + 1 }
+    }
+    val options = parseDrawingOptions(rest.filter { it != PDF_FLAG && it != DXF_FLAG && it != PNG_FLAG }) ?: return null
     val format =
         when {
             pdfCount == 1 -> DrawingFormat.PDF
             dxfCount == 1 -> DrawingFormat.DXF
+            pngCount == 1 -> DrawingFormat.PNG
             else -> DrawingFormat.SVG
         }
     return DrawingWorkerArgs(
@@ -215,6 +227,7 @@ internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
         options.dimensions,
         options.sections,
         options.centerlines,
+        pngWidth,
     )
 }
 
@@ -325,6 +338,8 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
 private const val MAX_WORKER_VIEWS = 4
 private const val PDF_FLAG = "--pdf"
 private const val DXF_FLAG = "--dxf"
+private const val PNG_FLAG = "--png"
+internal const val PNG_WIDTH_FLAG = "--png-width"
 
 /** The worker's arguments, rebuilt from the already validated command (never the raw command line). */
 internal fun drawingWorkerArgs(command: CliCommand.Drawing): List<String> =
@@ -365,6 +380,13 @@ internal fun drawingWorkerArgs(command: CliCommand.Drawing): List<String> =
         when (command.format) {
             DrawingFormat.PDF -> add(PDF_FLAG)
             DrawingFormat.DXF -> add(DXF_FLAG)
+            DrawingFormat.PNG -> {
+                add(PNG_FLAG)
+                command.pngWidth?.let {
+                    add(PNG_WIDTH_FLAG)
+                    add(it.toString())
+                }
+            }
             DrawingFormat.SVG -> Unit
         }
     }
@@ -577,6 +599,7 @@ internal fun maxDrawingBytes(format: DrawingFormat): Int =
         DrawingFormat.SVG -> RenderLimits.DRAWING_MAX_SVG_BYTES
         DrawingFormat.PDF -> RenderLimits.DRAWING_MAX_PDF_BYTES
         DrawingFormat.DXF -> RenderLimits.DRAWING_MAX_DXF_BYTES
+        DrawingFormat.PNG -> RenderLimits.DRAWING_MAX_PNG_BYTES
     }
 
 /** The JSON field that carries the base64 document of [format]. */
@@ -585,11 +608,12 @@ internal fun documentField(format: DrawingFormat): String =
         DrawingFormat.SVG -> "svgBase64"
         DrawingFormat.PDF -> "pdfBase64"
         DrawingFormat.DXF -> "dxfBase64"
+        DrawingFormat.PNG -> "pngBase64"
     }
 
 /**
  * The shared check of a drawing document that came from another process. SVG: plain ASCII starting with `<?xml` or
- * `<svg`. DXF: ASCII without NUL, starts with `0\nSECTION\n2\nHEADER\n`, ends with `0\nEOF\n`. PDF: header `%PDF-1.4\n`, trailer `%%EOF\n`; the binary marker comment (bytes above 0x7F) is allowed, a NUL
+ * `<svg`. DXF: ASCII without NUL, starts with `0\nSECTION\n2\nHEADER\n`, ends with `0\nEOF\n`. PNG: signature, an IHDR first chunk with sane dimensions and the IEND chunk at the end (the header is read, the image is never decoded). PDF: header `%PDF-1.4\n`, trailer `%%EOF\n`; the binary marker comment (bytes above 0x7F) is allowed, a NUL
  * byte in the first kilobyte is not. Both: not empty, within the format's size cap.
  */
 internal fun validateDrawingDocument(
@@ -620,5 +644,27 @@ internal fun validateDrawingDocument(
             val text = String(bytes, Charsets.US_ASCII)
             text.startsWith(head) && text.endsWith(tail)
         }
+        DrawingFormat.PNG -> validPngDocument(bytes)
     }
+}
+
+private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+private val PNG_IEND = byteArrayOf(0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE.toByte(), 0x42, 0x60, 0x82.toByte())
+private const val PNG_MIN_BYTES = 8 + 25 + 12
+
+/** Structure check of a PNG from another process (ADR-0181); reads the IHDR numbers only, never decodes. */
+internal fun validPngDocument(bytes: ByteArray): Boolean {
+    if (bytes.size < PNG_MIN_BYTES) return false
+    if (!bytes.copyOfRange(0, 8).contentEquals(PNG_SIGNATURE)) return false
+    if (!bytes.copyOfRange(bytes.size - 12, bytes.size).contentEquals(PNG_IEND)) return false
+    if (String(bytes, 12, 4, Charsets.US_ASCII) != "IHDR") return false
+
+    fun u32(at: Int): Long =
+        ((bytes[at].toLong() and 0xFF) shl 24) or ((bytes[at + 1].toLong() and 0xFF) shl 16) or
+            ((bytes[at + 2].toLong() and 0xFF) shl 8) or (bytes[at + 3].toLong() and 0xFF)
+    if (u32(8) != 13L) return false
+    val w = u32(16)
+    val h = u32(20)
+    val max = RenderLimits.DRAWING_MAX_PNG_DIMENSION
+    return w in 1..max && h in 1..max && w * h <= RenderLimits.DRAWING_MAX_PNG_PIXELS
 }

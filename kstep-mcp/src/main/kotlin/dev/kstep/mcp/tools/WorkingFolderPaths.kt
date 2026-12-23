@@ -29,6 +29,22 @@ internal fun strictBoolean(
     return value.booleanOrNull ?: throw ToolInputException("$field must be a JSON boolean")
 }
 
+/** An integer argument: a genuine JSON integer (not a string, not a decimal or exponent form) within [min]..[max]. */
+internal fun strictInt(
+    value: JsonElement?,
+    field: String,
+    min: Int,
+    max: Int,
+): Int? {
+    if (value == null) return null
+    if (value !is JsonPrimitive || value.isString) throw ToolInputException("$field must be a JSON integer")
+    val n = value.content.takeIf { INTEGER_TEXT.matches(it) }?.toIntOrNull()
+    if (n == null || n < min || n > max) throw ToolInputException("$field must be an integer from $min to $max")
+    return n
+}
+
+private val INTEGER_TEXT = Regex("[0-9]{1,9}")
+
 internal fun checkText(
     text: String,
     field: String,
