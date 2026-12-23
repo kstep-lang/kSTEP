@@ -288,7 +288,7 @@ class OcctDrawingCenterlinesTest :
             enabled = !available,
             timeout = timeout,
         ) {
-            val shape = OcctKernel.makeBox(1.0, 1.0, 1.0)
-            shouldThrow<OcctUnavailableException> { OcctKernel.revolutionAxes(shape) }
+            // without the native bridge even building the box throws, so everything runs inside shouldThrow
+            shouldThrow<OcctUnavailableException> { OcctKernel.revolutionAxes(OcctKernel.makeBox(1.0, 1.0, 1.0)) }
         }
     })
