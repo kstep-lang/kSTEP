@@ -49,6 +49,19 @@ defaults taken are recorded for correction.
 * *D9: limits.* At most 256 round faces are read over all instances; if the cap is reached the drawing carries a warning.
   Every double from the native side is checked for finiteness in C++ and again in Kotlin.
 
+* *D10: spokes (wave 7l-2).* Opposite holes of a perforated tube are collinear through the tube axis and merge into one axis
+  whose extent spans the empty bore (about 30 mm each way), although only the wall (about 1.5 mm) is material. Such an axis
+  would be drawn as a "spoke" across the bore. Every axis therefore carries `maxRun`, the longest continuous run of material on
+  it (the merged intervals of its faces, gaps up to 0.01 mm bridged; a sphere on the axis adds its diameter). An axis is a
+  _spoke candidate_ if a host axis exists that is perpendicular (within one degree), has a larger radius (by more than 0.01 mm),
+  intersects it (line distance at most 0.01 mm) and contains both end points of the candidate within its radius (plus 0.01 mm):
+  the axis of a radial hole. The first host decides. The `Line` item carries `spokeRunMm` (the `maxRun`, `null` if no
+  candidate); `CenterLines.build` drops a line with `f * spokeRunMm < MIN_SPOKE_PAPER_MM` (6.0 mm, exactly 6.0 is kept). 6 mm is
+  the dash length of the chain pattern (`6 0.75 0.125 0.75`): a shorter run cannot show the pattern. The rule is
+  view-independent, so the front view and sections lose the vertical dashes too. The geometry of kept lines is unchanged and
+  centre marks (crosses) are not touched. The golden `cylinder-cross-hole-centerlines.svg` is unchanged (the hole through the
+  solid cylinder has one run of about the diameter).
+
 == Known simplifications
 
 * No hand-placed centre or symmetry lines; no symmetry lines for prismatic parts (boxes).
@@ -56,10 +69,19 @@ defaults taken are recorded for correction.
 * No axes in oblique or isometric views, no arc centre line of a tube bend (a partial torus is dropped by D3).
 * The overshoot of 3 mm is not reserved in the layout footprint; the sheet margins absorb it (checked on the muffler).
 * An axis hidden behind material is drawn as well as a visible one (no hidden-line logic for centre lines).
+* A cross hole through a hollow shaft whose wall is thinner than 6 mm of paper gets no axis (D10). Drafting practice would draw
+  one; here the line would cross the empty bore and falsely suggest a through-bore. A hole at a chord offset (axis not
+  meeting the host axis) is no spoke candidate and keeps its line.
+* Two equal projected lines deduplicate by coordinates; the `spokeRunMm` of the first wins.
+
+== Rejected alternatives (D10)
+
+* A pure paper-length filter: the spokes are 30 mm long, so it misses them, and it would remove legitimate short baffle stubs.
+* Splitting merged axes into one piece per hole in the axis builder: changes the front and top views too, out of scope.
 
 == Follow-ups
 
-Hand-placed symmetry lines, symmetry of prismatic parts, centre marks of fillet arcs, holes in non-analytic faces, axes in
+Merging collinear holes across gaps (e.g. the baffle line of the muffler as two stubs), Hand-placed symmetry lines, symmetry of prismatic parts, centre marks of fillet arcs, holes in non-analytic faces, axes in
 oblique and isometric views, arc centre lines of tube bends, PNG output (wave 7m).
 
 == Consequences
@@ -71,7 +93,7 @@ oblique and isometric views, arc centre lines of tube bends, PNG output (wave 7m
 
 == Tests
 
-`RevolutionAxesTest` (tolerances, filters, merge, cap, projection of every direction, sections), `CenterLinesTest`,
+`RevolutionAxesTest` (runs and spoke detection, tolerances, filters, merge, cap, projection of every direction, sections), `CenterLinesTest`,
 `DrawingCenterLinesWritersTest` (SVG, PDF, DXF counts for the four combinations, golden `cylinder-cross-hole-centerlines.svg`,
 byte identity without the option, chain suppression), `DrawingCenterlinesArgsTest` (CLI, worker, export worker, MCP runner),
 `KStepDrawingBlockTest` (DSL), `McpDrawingTest` (MCP), `OcctDrawingCenterlinesTest` (real shapes: cylinder, plate with a hole,

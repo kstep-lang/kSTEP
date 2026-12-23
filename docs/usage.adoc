@@ -1774,7 +1774,7 @@ drawn over the hatching; a centre line that lies on a cutting-plane mark is drop
 share one line. At most 256 round faces are read (a warning appears when the cap is reached). SVG group `centerlines`, DXF
 layer `CENTERLINES` with the linetype `CENTER`. Off by default; without it the output is unchanged. Limits: no hand-placed
 or symmetry lines, no marks for fillet arcs or holes in B-spline faces, a hidden axis is drawn like a visible one, and the
-values are our own (ISO 128-20 was not read). A script's `centerlines()` cannot be switched off from the command line.
+values are our own (ISO 128-20 was not read). A script's `centerlines()` cannot be switched off from the command line. The axis of a radial hole whose material (the wall of a tube) is shorter than 6 mm of paper gets no line, because it would only cross the empty bore (ADR-0180 D10).
 
 *Full section (ADR-0176).* `--section A:y=20` (or `section("A", SectionAxis.Y, 20.0)` / `section("A", DrawingView.TOP, 20.0)`
 in the block, or the MCP argument `section {name, plane, offset}`) cuts the part with the plane `plane = offset` (model mm;

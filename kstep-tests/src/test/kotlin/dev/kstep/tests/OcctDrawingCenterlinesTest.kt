@@ -16,6 +16,7 @@ import dev.kstep.geometry.drawing.ViewDirection
 import dev.kstep.preview.drawing.DrawingInstance
 import dev.kstep.preview.drawing.DrawingOutcome
 import dev.kstep.preview.drawing.DrawingRenderer
+import dev.kstep.render.drawing.CenterLines
 import dev.kstep.render.drawing.DrawingFormat
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
@@ -24,6 +25,9 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -236,6 +240,42 @@ class OcctDrawingCenterlinesTest :
             OcctKernel.revolutionAxes(part).size shouldBe OcctKernel.MAX_REVOLUTION_FACES
             val r = render(part, true).shouldBeInstanceOf<DrawingOutcome.Rendered>()
             r.warnings.any { it.contains("first 256 round faces") } shouldBe true
+        }
+
+        "perforations in a thin tube give no spokes, the main axis and its cross stay (ADR-0180 D10)".config(
+            enabled = available,
+            timeout = timeout,
+        ) {
+            val outer = OcctKernel.makeCylinder(30.0, 100.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+            val bore = OcctKernel.makeCylinder(28.5, 102.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+            var tube = OcctKernel.cut(outer, bore)
+            for (k in 0 until 8) {
+                val a = k * PI / 4
+                val dy = cos(a)
+                val dz = sin(a)
+                val drill = OcctKernel.makeCylinder(2.0, 70.0, 50.0, -35.0 * dy, -35.0 * dz, 0.0, dy, dz)
+                tube = OcctKernel.cut(tube, drill)
+            }
+            for (f in listOf(0.5, 1.0)) {
+                val end = CenterLines.build(items(tube, ViewDirection.LEFT), 0.0, 0.0, f)
+                // only the four arms of the main-axis cross, no radial dashes across the bore
+                end.segments.size shouldBe 4
+                val front = CenterLines.build(items(tube, ViewDirection.FRONT), 0.0, 0.0, f)
+                front.segments.size shouldBe 1
+                val main = front.segments.single()
+                kotlin.math.abs(main[1] - main[3]) shouldBe (0.0 plusOrMinus 1e-6)
+                kotlin.math.abs(main[2] - main[0]) shouldBe (100.0 * f + 2 * CenterLines.OVERSHOOT plusOrMinus 1e-3)
+            }
+        }
+
+        "the axis of a hole through a solid cylinder is no spoke and stays".config(
+            enabled = available,
+            timeout = timeout,
+        ) {
+            val body = OcctKernel.makeCylinder(15.0, 60.0)
+            val hole = OcctKernel.makeCylinder(4.0, 40.0, -20.0, 0.0, 30.0, 1.0, 0.0, 0.0)
+            val part = OcctKernel.cut(body, hole)
+            CenterLines.build(items(part, ViewDirection.FRONT), 0.0, 0.0, 1.0).segments.size shouldBe 2
         }
 
         "a closed shape raises IllegalStateException".config(enabled = available, timeout = timeout) {

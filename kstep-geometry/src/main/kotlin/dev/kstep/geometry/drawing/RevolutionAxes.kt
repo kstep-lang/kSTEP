@@ -11,7 +11,9 @@ import kotlin.math.sqrt
  * One merged axis of revolution of a part (ADR-0180). `(px, py, pz)` is the reference point on the axis, `(dx, dy, dz)`
  * its canonical unit direction (the first non-zero component is positive) and the axis extends from `p + tMin * d`
  * to `p + tMax * d`. [rMax] is the largest radius of the faces on it. A sphere that lies on no other axis is a
- * standalone sphere: [isSphereOnly], a zero-length extent and the sphere radius as [rMax].
+ * standalone sphere: [isSphereOnly], a zero-length extent and the sphere radius as [rMax]. [maxRun] is the longest
+ * continuous run of material on the axis in millimetres (the merged face intervals, gaps up to
+ * [RevolutionAxes.DIST_TOL_MM] bridged); it is at most `tMax - tMin`, and much shorter when opposite faces were merged.
  */
 class RevolutionAxis(
     val px: Double,
@@ -24,6 +26,7 @@ class RevolutionAxis(
     val tMax: Double,
     val rMax: Double,
     val isSphereOnly: Boolean,
+    val maxRun: Double = tMax - tMin,
 )
 
 /** An automatic centre-line item of one view, in view millimetres (x right, y up). */
@@ -34,6 +37,11 @@ sealed class ViewCenterItem {
         val y1: Double,
         val x2: Double,
         val y2: Double,
+        /**
+         * `null`: not a spoke candidate. Otherwise the axis is perpendicular to a larger host axis it meets (a radial
+         * hole) and this is the longest material run on it in view millimetres (ADR-0180 D10).
+         */
+        val spokeRunMm: Double? = null,
     ) : ViewCenterItem()
 
     /** A centre mark (cross) at an axis seen end-on; [rMm] is the radius of the feature in view millimetres. */
@@ -87,6 +95,9 @@ object RevolutionAxes {
     const val LINE_SIN: Double = 0.01745240643728351
     const val CROSS_COS: Double = 0.9998476951563913
 
+    /** How far an axis may miss the host axis, and how far its ends may stick out of the host radius, to count as radial. */
+    const val SPOKE_HOST_TOL_MM: Double = DIST_TOL_MM
+
     private class Acc(
         val px: Double,
         val py: Double,
@@ -99,6 +110,27 @@ object RevolutionAxes {
         var tMax = Double.NEGATIVE_INFINITY
         var rMax = 0.0
         var sphereOnly = false
+        val runs = ArrayList<DoubleArray>()
+
+        /** Longest continuous merged interval of [runs]; gaps up to [DIST_TOL_MM] are bridged. */
+        fun maxRun(): Double {
+            if (runs.isEmpty()) return 0.0
+            val sorted = runs.sortedBy { it[0] }
+            var best = 0.0
+            var curLo = sorted[0][0]
+            var curHi = sorted[0][1]
+            for (i in 1 until sorted.size) {
+                val r = sorted[i]
+                if (r[0] <= curHi + DIST_TOL_MM) {
+                    curHi = max(curHi, r[1])
+                } else {
+                    best = max(best, curHi - curLo)
+                    curLo = r[0]
+                    curHi = r[1]
+                }
+            }
+            return max(best, curHi - curLo)
+        }
     }
 
     fun build(faces: List<RevolutionFace>): List<RevolutionAxis> {
@@ -140,6 +172,7 @@ object RevolutionAxes {
             acc.tMin = min(acc.tMin, lo + shift)
             acc.tMax = max(acc.tMax, hi + shift)
             acc.rMax = max(acc.rMax, f.rMax)
+            acc.runs += doubleArrayOf(lo + shift, hi + shift)
         }
         // Spheres last: a sphere on an existing axis only extends it, otherwise it stands alone.
         val standalone = ArrayList<Acc>()
@@ -150,6 +183,7 @@ object RevolutionAxes {
                 onAxis.tMin = min(onAxis.tMin, t - s.rMax)
                 onAxis.tMax = max(onAxis.tMax, t + s.rMax)
                 onAxis.rMax = max(onAxis.rMax, s.rMax)
+                onAxis.runs += doubleArrayOf(t - s.rMax, t + s.rMax)
                 continue
             }
             val same =
@@ -173,7 +207,21 @@ object RevolutionAxes {
         return (axes + standalone)
             .filter { it.tMin.isFinite() && it.tMax.isFinite() }
             .take(MAX_AXES)
-            .map { RevolutionAxis(it.px, it.py, it.pz, it.dx, it.dy, it.dz, it.tMin, it.tMax, it.rMax, it.sphereOnly) }
+            .map {
+                RevolutionAxis(
+                    it.px,
+                    it.py,
+                    it.pz,
+                    it.dx,
+                    it.dy,
+                    it.dz,
+                    it.tMin,
+                    it.tMax,
+                    it.rMax,
+                    it.sphereOnly,
+                    if (it.sphereOnly) 0.0 else it.maxRun(),
+                )
+            }
     }
 
     /**
@@ -224,7 +272,14 @@ object RevolutionAxes {
                     ) {
                         continue
                     }
-                    addLine(result, px(x1, y1, z1), py(x1, y1, z1), px(x2, y2, z2), py(x2, y2, z2))
+                    addLine(
+                        result,
+                        px(x1, y1, z1),
+                        py(x1, y1, z1),
+                        px(x2, y2, z2),
+                        py(x2, y2, z2),
+                        spokeRun(a, axes),
+                    )
                 }
                 an >= CROSS_COS -> {
                     if (cut != null &&
@@ -246,6 +301,7 @@ object RevolutionAxes {
         y1: Double,
         x2: Double,
         y2: Double,
+        spokeRunMm: Double? = null,
     ) {
         if (!(x1.isFinite() && y1.isFinite() && x2.isFinite() && y2.isFinite())) return
         val dup =
@@ -256,7 +312,41 @@ object RevolutionAxes {
                             (close(it.x1, x2) && close(it.y1, y2) && close(it.x2, x1) && close(it.y2, y1))
                     )
             }
-        if (!dup) into += ViewCenterItem.Line(x1, y1, x2, y2)
+        if (!dup) into += ViewCenterItem.Line(x1, y1, x2, y2, spokeRunMm)
+    }
+
+    /**
+     * The longest material run of [a] when it is a radial spoke, otherwise `null` (ADR-0180 D10). A spoke is an axis
+     * perpendicular (within a degree) to a host axis of larger radius that it intersects (within [SPOKE_HOST_TOL_MM])
+     * and whose end points both lie inside the host radius: the axis of a hole through a tube wall. Its extent spans
+     * the empty bore, so only [RevolutionAxis.maxRun] says how much material there really is. The first host decides.
+     */
+    private fun spokeRun(
+        a: RevolutionAxis,
+        axes: List<RevolutionAxis>,
+    ): Double? {
+        val ax1 = a.px + a.tMin * a.dx
+        val ay1 = a.py + a.tMin * a.dy
+        val az1 = a.pz + a.tMin * a.dz
+        val ax2 = a.px + a.tMax * a.dx
+        val ay2 = a.py + a.tMax * a.dy
+        val az2 = a.pz + a.tMax * a.dz
+        for (h in axes) {
+            if (h === a || h.isSphereOnly || h.rMax <= a.rMax + SPOKE_HOST_TOL_MM) continue
+            if (abs(a.dx * h.dx + a.dy * h.dy + a.dz * h.dz) > LINE_SIN) continue
+            val cx = a.dy * h.dz - a.dz * h.dy
+            val cy = a.dz * h.dx - a.dx * h.dz
+            val cz = a.dx * h.dy - a.dy * h.dx
+            val cn = sqrt(cx * cx + cy * cy + cz * cz)
+            if (cn < 1e-9) continue
+            val gap = abs((a.px - h.px) * cx + (a.py - h.py) * cy + (a.pz - h.pz) * cz) / cn
+            if (!gap.isFinite() || gap > SPOKE_HOST_TOL_MM) continue
+            val limit = h.rMax + SPOKE_HOST_TOL_MM
+            if (lineDistance(h.px, h.py, h.pz, h.dx, h.dy, h.dz, ax1, ay1, az1) > limit) continue
+            if (lineDistance(h.px, h.py, h.pz, h.dx, h.dy, h.dz, ax2, ay2, az2) > limit) continue
+            return a.maxRun
+        }
+        return null
     }
 
     private fun addCross(
@@ -300,6 +390,26 @@ object RevolutionAxes {
         val cz = a.dx * dy - a.dy * dx
         if (sqrt(cx * cx + cy * cy + cz * cz) > DIR_TOL) return false
         return distanceToLine(a, px, py, pz) <= DIST_TOL_MM
+    }
+
+    private fun lineDistance(
+        px: Double,
+        py: Double,
+        pz: Double,
+        dx: Double,
+        dy: Double,
+        dz: Double,
+        x: Double,
+        y: Double,
+        z: Double,
+    ): Double {
+        val vx = x - px
+        val vy = y - py
+        val vz = z - pz
+        val cx = vy * dz - vz * dy
+        val cy = vz * dx - vx * dz
+        val cz = vx * dy - vy * dx
+        return sqrt(cx * cx + cy * cy + cz * cz)
     }
 
     private fun distanceToLine(

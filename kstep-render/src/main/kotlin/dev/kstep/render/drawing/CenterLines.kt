@@ -34,6 +34,13 @@ object CenterLines {
     const val MIN_LINE_LEN_MM: Double = 1.0
     const val MIN_RADIUS_MM: Double = 0.5
 
+    /**
+     * A radial axis (spoke, see [ViewCenterItem.Line.spokeRunMm]) whose longest material run is shorter than this on
+     * paper is dropped. 6.0 equals the dash length of [DASH_SVG]: a shorter run cannot show the chain pattern, and the
+     * line would only cross the empty bore (ADR-0180 D10).
+     */
+    const val MIN_SPOKE_PAPER_MM: Double = 6.0
+
     /** An arm no longer than this (paper mm) is shorter than one dash and is drawn solid. */
     const val SOLID_ARM_MM: Double = 6.75
 
@@ -58,6 +65,7 @@ object CenterLines {
         for (item in items) {
             when (item) {
                 is ViewCenterItem.Line -> {
+                    item.spokeRunMm?.let { if (f * it < MIN_SPOKE_PAPER_MM) continue }
                     var x1 = offsetX + f * item.x1
                     var y1 = offsetY - f * item.y1
                     var x2 = offsetX + f * item.x2

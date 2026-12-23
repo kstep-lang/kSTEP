@@ -7,6 +7,12 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Fixed
+
+* Radial hole axes whose material is shorter than 6 mm of paper (e.g. perforations in a thin tube) no longer get a centre
+  line; previously they showed as spokes across the bore. This applies to the main views and to the section views (ADR-0180
+  D10, wave 7l-2). Centre marks, parallel and non-radial axes and the output without `--centerlines` are unchanged.
+
 === Added
 
 * Opt-in automatic centre lines for drawings (ADR-0180, wave 7l): `--centerlines`, `centerlines()` in a script's

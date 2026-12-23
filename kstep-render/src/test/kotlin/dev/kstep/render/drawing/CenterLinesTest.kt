@@ -70,4 +70,28 @@ class CenterLinesTest :
             CenterLines.build(emptyList(), 0.0, 0.0, 1.0).isEmpty shouldBe true
             CenterLines.build(listOf(ViewCenterItem.Cross(Double.NaN, 0.0, 5.0)), 0.0, 0.0, 1.0).isEmpty shouldBe true
         }
+
+        "a spoke whose material run is under six millimetres of paper is dropped" {
+            fun spoke(run: Double) = ViewCenterItem.Line(0.0, 0.0, 30.0, 0.0, run)
+            CenterLines.build(listOf(spoke(11.9)), 0.0, 0.0, 0.5).isEmpty shouldBe true
+            CenterLines.build(listOf(spoke(12.0)), 0.0, 0.0, 0.5).isEmpty shouldBe false
+            CenterLines.build(listOf(spoke(12.0)), 0.0, 0.0, 1.0).isEmpty shouldBe false
+        }
+
+        "a line that is no spoke candidate is kept however short" {
+            CenterLines.build(listOf(ViewCenterItem.Line(0.0, 0.0, 4.0, 0.0)), 0.0, 0.0, 0.5).isEmpty shouldBe false
+        }
+
+        "a cross is not touched by the spoke rule" {
+            CenterLines.build(listOf(ViewCenterItem.Cross(0.0, 0.0, 10.0)), 0.0, 0.0, 0.5).isEmpty shouldBe false
+        }
+
+        "the spoke limit equals the first dash of the chain pattern" {
+            CenterLines.MIN_SPOKE_PAPER_MM shouldBe
+                CenterLines.DASH_SVG
+                    .split(" ")
+                    .first()
+                    .toDouble()
+            CenterLines.MIN_SPOKE_PAPER_MM shouldBe 6.0
+        }
     })

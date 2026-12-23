@@ -205,4 +205,78 @@ class RevolutionAxesTest :
             val gone = RevolutionAxes.build(listOf(cyl(d = doubleArrayOf(0.0, 1.0, 0.0), lo = -9.0, hi = -3.0)))
             RevolutionAxes.inView(gone, ViewDirection.FRONT, cut).size shouldBe 0
         }
+
+        // --- ADR-0180 D10: spokes ---
+        val xDir = doubleArrayOf(1.0, 0.0, 0.0)
+        val xDirNeg = doubleArrayOf(-1.0, 0.0, 0.0)
+
+        fun host(r: Double = 30.0) = cyl(r = r, lo = 0.0, hi = 100.0)
+
+        fun wallPair(
+            py: Double = 0.0,
+            r: Double = 2.0,
+            lo: Double = 28.5,
+            hi: Double = 30.0,
+        ) = listOf(
+            cyl(py = py, pz = 50.0, d = xDir, r = r, lo = lo, hi = hi),
+            cyl(py = py, pz = 50.0, d = xDirNeg, r = r, lo = lo, hi = hi),
+        )
+
+        fun spokeOf(faces: List<RevolutionFace>): ViewCenterItem.Line? =
+            RevolutionAxes
+                .inView(RevolutionAxes.build(faces), ViewDirection.FRONT)
+                .filterIsInstance<ViewCenterItem.Line>()
+                .firstOrNull { it.y1 == 50.0 && it.y2 == 50.0 }
+
+        "opposite wall faces merge into one long axis with a short material run" {
+            val axes = RevolutionAxes.build(wallPair())
+            axes.size shouldBe 1
+            axes[0].tMin shouldBe (-30.0).plusOrMinus(1e-12)
+            axes[0].tMax shouldBe 30.0
+            axes[0].maxRun shouldBe 1.5.plusOrMinus(1e-12)
+        }
+
+        "one continuous face has the full length as run" {
+            val axes = RevolutionAxes.build(listOf(cyl(lo = 0.0, hi = 10.0)))
+            axes[0].maxRun shouldBe 10.0
+        }
+
+        "a gap of 0.005 is one run, a gap of 0.02 is two runs" {
+            val one = RevolutionAxes.build(listOf(cyl(lo = 0.0, hi = 4.0), cyl(lo = 4.005, hi = 10.0)))
+            one[0].maxRun shouldBe 10.0.plusOrMinus(1e-9)
+            val two = RevolutionAxes.build(listOf(cyl(lo = 0.0, hi = 4.0), cyl(lo = 4.02, hi = 10.0)))
+            two[0].maxRun shouldBe 5.98.plusOrMinus(1e-9)
+        }
+
+        "a sphere on an axis extends the runs" {
+            val axes = RevolutionAxes.build(listOf(cyl(lo = 0.0, hi = 10.0), sphere(0.0, 0.0, 12.0, 4.0)))
+            axes[0].maxRun shouldBe 16.0.plusOrMinus(1e-9)
+        }
+
+        "a standalone sphere has no run" {
+            RevolutionAxes.build(listOf(sphere(1.0, 2.0, 3.0)))[0].maxRun shouldBe 0.0
+        }
+
+        "a radial hole axis inside a larger host is a spoke with its material run" {
+            val line = spokeOf(listOf(host()) + wallPair()).shouldBeInstanceOf<ViewCenterItem.Line>()
+            line.spokeRunMm!! shouldBe 1.5.plusOrMinus(1e-12)
+            // geometry of the line itself is unchanged: the full extent
+            line.x1 shouldBe (-30.0).plusOrMinus(1e-12)
+            line.x2 shouldBe 30.0.plusOrMinus(1e-12)
+        }
+
+        "the host axis and a lone axis are no spoke candidates" {
+            val items = RevolutionAxes.inView(RevolutionAxes.build(listOf(host()) + wallPair()), ViewDirection.FRONT)
+            items.filterIsInstance<ViewCenterItem.Line>().count { it.spokeRunMm == null } shouldBe 1
+            spokeOf(wallPair()).shouldBeInstanceOf<ViewCenterItem.Line>().spokeRunMm shouldBe null
+        }
+
+        "no spoke: parallel axis, chord offset, host not larger, ends beyond the host" {
+            val parallel = cyl(px = 10.0, r = 2.0, lo = 20.0, hi = 60.0)
+            val p = RevolutionAxes.inView(RevolutionAxes.build(listOf(host(), parallel)), ViewDirection.FRONT)
+            p.filterIsInstance<ViewCenterItem.Line>().all { it.spokeRunMm == null } shouldBe true
+            spokeOf(listOf(host()) + wallPair(py = 5.0))!!.spokeRunMm shouldBe null
+            spokeOf(listOf(host(r = 2.0)) + wallPair())!!.spokeRunMm shouldBe null
+            spokeOf(listOf(host()) + wallPair(lo = 28.5, hi = 31.0))!!.spokeRunMm shouldBe null
+        }
     })
