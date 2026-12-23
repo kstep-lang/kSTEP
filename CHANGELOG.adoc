@@ -9,6 +9,12 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Muffler showcase example (ADR-0177, wave 7i): `muffler.kstep.kts` (revolved shell, baffles with offset holes, perforated
+  inner tube, pipes, torus rims; A2 drawing with front, top, side, isometric, title block and section A-A) and
+  `muffler-cutaway.kstep.kts` under `kstep-tests/src/test/resources/examples/`. The isometric cutaway image is built from real
+  cut geometry and `kstep render`, not from a viewer clip plane (no render option exists), and has no hatching; a second
+  section B-B is not possible (one section per drawing). Illustrative geometry, not an engineered muffler. Local tests
+  only; CI not run.
 * Full section view for drawings (ADR-0176, wave 7h): `kstep drawing ... --section A:y=20`, `drawing { section("A",
   SectionAxis.Y, 20.0) }` and the MCP argument `section {name, plane, offset}` cut the part with the plane `axis =
   offset`, remove the material on the viewer's side and draw the cut faces hatched (45 degrees, 2.5 mm on the sheet, holes

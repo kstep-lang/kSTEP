@@ -1,0 +1,71 @@
+= ADR-0177: Muffler showcase example (wave 7i)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Verified by local tests only; CI not run. Related: ADR-0166 (drawing views),
+ADR-0170 (sheets), ADR-0171 (title block), ADR-0174 and ADR-0175 (torus), ADR-0176 (section view).
+
+== Context
+
+The drawing, section and torus features were only shown on boxes and cylinders. This wave adds one larger example that
+uses them together: a muffler, drawn on a sheet with a title block, four views and a longitudinal section A-A, plus an
+isometric image of the cut-open part. *The geometry is illustrative showcase geometry. It is not an
+engineering-validated muffler: no acoustic, flow or pressure-drop claims are made and all dimensions are invented.*
+
+== Decision
+
+* *D1: location.* There is no `examples/` directory in the repo. The scripts live in
+  `kstep-tests/src/test/resources/examples/` (`muffler.kstep.kts`, `muffler-cutaway.kstep.kts`) so that tests load them from
+  the classpath. A repo-root `examples/` directory would need extra Gradle resource wiring and was not done (open question).
+* *D2: geometry* (all values are named `val`s at the top, mm): one revolve about the X axis for the shell with end caps
+  (`revolveProfile`, `RevolveAxis.X`); three baffles (discs a little larger than the inner wall, each with one offset hole
+  alternating between +z and -z and a central opening); a perforated inner tube (3 rows of 8 radial holes, one cut each);
+  inlet and outlet pipes; a torus rim (`torus(...)`) at each cap. Overlaps are used instead of tangent faces.
+  Two kernel limits shaped the script: a boolean result must be one solid, and an internal void is rejected. Therefore the
+  parts are fused to the shell one at a time, and the baffle and tube holes are cut _before_ fusing (otherwise the baffles
+  would enclose voids).
+* *D3: drawing.* A2 sheet (landscape, auto scale 1:2), views front, top, side and isometric (the maximum of 4), title
+  block, `section("A", SectionAxis.Y, 0.0)` through the axis. On A3 the scale was 1:5 and the 2 mm walls were drawn
+  thinner than the outline strokes, so the hatch was not visible; A2 shows it.
+* *D4: isometric view with section cut.* There is *no* CLI option that renders a 3D image with a cut plane.
+  `kstep drawing --section` makes only the 2D hatched section view; the drawing's isometric view never has a cut plane;
+  `--section-view` only stores an AP242 view in the STEP file; `kstep render` has no clip option (the 3D section of
+  ADR-0155 is a desktop viewer feature). Workaround without a core change: `muffler-cutaway.kstep.kts` removes the y > 0,
+  z > 0 quarter with `OcctKernel.cut`, and `kstep render ... -f png|svg` draws it. The default render camera is isometric
+  and shows the interior (checked by looking at the PNG). *This is real cut geometry, not the viewer's clip plane, has no
+  hatching and is not a saved section view.* The geometry block is duplicated in both scripts because scripts cannot import
+  each other (a test checks that both copies are identical).
+* *D5: cross section B-B is not possible.* `MAX_DRAWING_SECTIONS = 1` (ADR-0176). Only the longitudinal section A-A is drawn.
+* *D6: tests.* `OcctMufflerShowcaseTest` (OCCT needed; the class name carries `Occt` for the CI skip gate) and
+  `MufflerScriptFileTest` (text checks only, no OCCT; it does *not* parse or compile the scripts).
+
+== Verification
+
+Verified locally on macOS arm64 (OCCT 8.0.2 through the Homebrew build), tests run with
+`./gradlew :kstep-tests:test --tests 'dev.kstep.tests.OcctMufflerShowcaseTest' --tests 'dev.kstep.tests.MufflerScriptFileTest'`:
+
+* the muffler script builds one solid (about 3 s), volume within a wide plausible range;
+* the drawing renders as SVG with `<g id="cutting-plane-A">`, `<g id="section-A-hatch"`, the text `A-A`, the drawing number
+  `MUF-001` and four view statistics; the CLI run reports a cut area of 3404.2 mm2 and 340 hatch lines (the drawing takes
+  about 25 s because of hidden-line removal);
+* the cutaway builds one solid with less volume than the full part;
+* the skip-guard test `the muffler script resolves; fails predictably when the native bridge is unavailable` (it only reads
+  the resource when OCCT is present).
+
+The PNG of the cutaway and the SVG of the drawing were looked at (rsvg-convert render); the PDF was written but not
+opened in a PDF viewer.
+
+*Not verified:* CI, Linux and Windows, the PDF in a viewer, any engineering validity, the STEP file in another CAD program.
+
+== Consequences
+
+* Two example scripts and their tests live in the test resources; they are not shipped.
+* A second hidden-line pass of about 25 s in the test suite (limit 180 s in the test).
+
+== Follow-ups, not in this wave
+
+* Several sections per drawing (B-B), which needs a core change.
+* A `kstep render --section` clip option so the cutaway needs no second script.
+* Hatching on the 3D cutaway.
+* A repo-root `examples/` directory.

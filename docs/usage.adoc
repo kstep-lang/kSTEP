@@ -1800,6 +1800,22 @@ being skipped. The error `kind` can then also be one of `kstep import` (`file_no
 Over MCP the same drawing is the tool `drawing` (see the MCP section, ADR-0168), and kSTEP Desktop exports it as the format
 "SVG drawing", "PDF drawing" and "DXF drawing" (see the export dialog). The desktop dialog has no sheet, scale or title block option yet (a title block declared in the script applies when the script also sets a sheet); a dimensions block declared in the script applies (ADR-0172).
 
+=== Showcase: muffler (ADR-0177)
+
+Two example scripts under `kstep-tests/src/test/resources/examples/` show shell, baffles, a perforated tube, pipes and torus rims
+(illustrative geometry, not an engineered muffler):
+
+[source,shell]
+----
+kstep drawing kstep-tests/src/test/resources/examples/muffler.kstep.kts --out muffler.svg
+kstep drawing kstep-tests/src/test/resources/examples/muffler.kstep.kts --out muffler.pdf
+kstep render kstep-tests/src/test/resources/examples/muffler-cutaway.kstep.kts -f png --out muffler-cutaway.png
+----
+
+The drawing (A2, four views, title block, section A-A) takes about 30 s. The cutaway is a separate script because
+`kstep render` has no clip or section option: the script removes a quarter of the part with `OcctKernel.cut`, so the image is
+real cut geometry without hatching. Only one section per drawing is possible (ADR-0176).
+
 == Sweep and loft (ADR-0108)
 
 An arc of a sweep path has to continue the previous tangent exactly (to 1e-7), so compute its points instead of
