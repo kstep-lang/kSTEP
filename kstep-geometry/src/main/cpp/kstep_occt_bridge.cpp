@@ -102,6 +102,7 @@
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRepPrimAPI_MakeTorus.hxx>
 #include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
 #include <BRep_Tool.hxx>
 #include <gp_Pnt2d.hxx>
 #include <Geom2d_Curve.hxx>
@@ -5830,6 +5831,355 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeHiddenLineViews(
         throwJava(env, "java/lang/IllegalStateException", "Unknown native error computing hidden-line views");
     }
     return nullptr;
+}
+
+// ------------------------------------------------------------------------------------------
+// ADR-0176 (wave 7h): full section for 2D drawings. Cuts a shape with the half space on the removed side of a plane
+// and returns (a) the kept shape (a compound is allowed: several solids or a void do not matter, it is only projected)
+// and (b) the boundary loops of the cut faces projected into the section view's coordinates.
+//
+// Return value: handle of the kept shape, 0 if everything lies on the removed side. outLoops[0] receives
+// [faceCount, per face: loopCount, per loop: pointCount, x0, y0, ...]; [0] if the plane does not touch the material.
+// NOT built on nativeBooleanOp: that one insists on exactly one solid without a void and caps at 200 faces.
+//
+// DoS: the face cap is checked BEFORE the boolean; the point cap is enforced while sampling (early abort).
+// ------------------------------------------------------------------------------------------
+namespace {
+constexpr int kMaxSectionFaces = 1000;
+constexpr int kMaxSectionLoopPoints = 100000;
+
+void sampleSectionFace(
+    const TopoDS_Face& face, const gp_Dir& xDir, const gp_Dir& yDir, double chord, long long maxPoints,
+    long long& pointCount, std::vector<double>& out) {
+    std::vector<std::vector<double>> loops;
+    for (TopExp_Explorer wx(face, TopAbs_WIRE); wx.More(); wx.Next()) {
+        const TopoDS_Wire& wire = TopoDS::Wire(wx.Current());
+        std::vector<gp_Pnt> pts;
+        for (BRepTools_WireExplorer we(wire, face); we.More(); we.Next()) {
+            const TopoDS_Edge& edge = we.Current();
+            if (BRep_Tool::Degenerated(edge)) {
+                continue;
+            }
+            BRepAdaptor_Curve curve(edge);
+            std::vector<gp_Pnt> e;
+            if (curve.GetType() == GeomAbs_Line) {
+                e.push_back(curve.Value(curve.FirstParameter()));
+                e.push_back(curve.Value(curve.LastParameter()));
+            } else {
+                GCPnts_TangentialDeflection td(curve, 0.1, chord);
+                for (int i = 1; i <= td.NbPoints(); ++i) {
+                    e.push_back(td.Value(i));
+                }
+            }
+            if (edge.Orientation() == TopAbs_REVERSED) {
+                std::reverse(e.begin(), e.end());
+            }
+            for (const gp_Pnt& p : e) {
+                if (pts.empty() || pts.back().Distance(p) > 1e-9) {
+                    pts.push_back(p);
+                }
+            }
+        }
+        while (pts.size() > 1 && pts.back().Distance(pts.front()) <= 1e-9) {
+            pts.pop_back();
+        }
+        if (pts.size() < 3) {
+            throw std::runtime_error("degenerate loop in a cut face");
+        }
+        pointCount += static_cast<long long>(pts.size());
+        if (pointCount > maxPoints) {
+            throw DrawingLimitError{"section exceeds " + std::to_string(maxPoints) + " loop points"};
+        }
+        std::vector<double> loop;
+        loop.push_back(static_cast<double>(pts.size()));
+        for (const gp_Pnt& p : pts) {
+            const double x = p.X() * xDir.X() + p.Y() * xDir.Y() + p.Z() * xDir.Z();
+            const double y = p.X() * yDir.X() + p.Y() * yDir.Y() + p.Z() * yDir.Z();
+            if (!std::isfinite(x) || !std::isfinite(y)) {
+                throw std::runtime_error("non-finite coordinate in a cut face loop");
+            }
+            loop.push_back(x);
+            loop.push_back(y);
+        }
+        loops.push_back(std::move(loop));
+    }
+    if (loops.empty()) {
+        throw std::runtime_error("cut face without a loop");
+    }
+    out.push_back(static_cast<double>(loops.size()));
+    for (const auto& l : loops) {
+        out.insert(out.end(), l.begin(), l.end());
+    }
+}
+}  // namespace
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeSectionCut(
+    JNIEnv* env, jobject /*self*/, jlong handle, jdoubleArray planeAxes, jdouble chordToleranceMm, jint maxInputFaces,
+    jint maxLoopPoints, jobjectArray outLoops) {
+    if (planeAxes == nullptr) {
+        throwJava(env, "java/lang/NullPointerException", "nativeSectionCut: planeAxes must not be null");
+        return 0;
+    }
+    if (!checkHistoryHolder(env, outLoops, "nativeSectionCut")) {
+        return 0;
+    }
+    if (env->GetArrayLength(planeAxes) != 9) {
+        throwJava(env, "java/lang/IllegalArgumentException", "nativeSectionCut: planeAxes must hold 9 doubles");
+        return 0;
+    }
+    if (!std::isfinite(chordToleranceMm) || chordToleranceMm <= 0.0) {
+        throwJava(env, "java/lang/IllegalArgumentException", "nativeSectionCut: chord tolerance must be finite and > 0");
+        return 0;
+    }
+    if (maxInputFaces < 1 || maxLoopPoints < 1) {
+        throwJava(env, "java/lang/IllegalArgumentException", "nativeSectionCut: caps must be >= 1");
+        return 0;
+    }
+    double a[9];
+    env->GetDoubleArrayRegion(planeAxes, 0, 9, a);
+    if (env->ExceptionCheck()) {
+        return 0;
+    }
+    for (int i = 0; i < 9; ++i) {
+        if (!std::isfinite(a[i])) {
+            throwJava(env, "java/lang/IllegalArgumentException", "nativeSectionCut: plane values must be finite");
+            return 0;
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (std::abs(a[i]) > 1e7) {
+            throwJava(env, "java/lang/IllegalArgumentException", "nativeSectionCut: plane point is out of range");
+            return 0;
+        }
+    }
+    {
+        const double nl = std::sqrt(a[3] * a[3] + a[4] * a[4] + a[5] * a[5]);
+        const double xl = std::sqrt(a[6] * a[6] + a[7] * a[7] + a[8] * a[8]);
+        const double dot = a[3] * a[6] + a[4] * a[7] + a[5] * a[8];
+        if (std::abs(nl - 1.0) > 1e-6 || std::abs(xl - 1.0) > 1e-6 || std::abs(dot) > 1e-6) {
+            throwJava(
+                env, "java/lang/IllegalArgumentException",
+                "nativeSectionCut: removed normal and x axis must be unit length and orthogonal");
+            return 0;
+        }
+    }
+    const double chord = std::min(1.0, std::max(1e-3, static_cast<double>(chordToleranceMm)));
+    const int faceCap = std::min(static_cast<int>(maxInputFaces), kMaxDrawingInputFaces);
+    const long long pointCap = std::min(static_cast<int>(maxLoopPoints), kMaxSectionLoopPoints);
+
+    bool found = true;
+    bool tooManyFaces = false;
+    long long totalFaces = 0;
+    std::string limitMessage;
+    std::string failMessage;
+    std::vector<double> payload;
+    TopoDS_Shape kept;
+    bool hasKept = false;
+    try {
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            TopoDS_Shape* s = findShapeLocked(handle);
+            found = s != nullptr;
+            if (found) {
+                TopTools_IndexedMapOfShape inputFaces;
+                TopExp::MapShapes(*s, TopAbs_FACE, inputFaces);
+                totalFaces = inputFaces.Extent();
+                tooManyFaces = totalFaces > faceCap;
+            }
+            if (found && !tooManyFaces) {
+                payload.push_back(0.0);
+                Bnd_Box box;
+                BRepBndLib::Add(*s, box);
+                if (box.IsVoid()) {
+                    failMessage = "the shape has an empty bounding box";
+                } else {
+                    double x0, y0, z0, x1, y1, z1;
+                    box.Get(x0, y0, z0, x1, y1, z1);
+                    const gp_Pnt centre((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+                    const double diag = std::sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0));
+                    const gp_Dir nDir(a[3], a[4], a[5]);
+                    const gp_Dir xDir(a[6], a[7], a[8]);
+                    const gp_Dir yDir = nDir.Crossed(xDir);
+                    const gp_Pnt planePoint(a[0], a[1], a[2]);
+                    // The plane point nearest the shape's centre keeps the tool box small and central.
+                    const double d = (centre.X() - planePoint.X()) * nDir.X() + (centre.Y() - planePoint.Y()) * nDir.Y() +
+                                     (centre.Z() - planePoint.Z()) * nDir.Z();
+                    const gp_Pnt base(centre.X() - d * nDir.X(), centre.Y() - d * nDir.Y(), centre.Z() - d * nDir.Z());
+                    const double L = diag + 1.0;
+                    // Signed distance of the bounding box from the plane along the removed normal. A box entirely on
+                    // one side needs no boolean (and a tool box reaching a far-away part would be huge).
+                    double sMin = std::numeric_limits<double>::infinity();
+                    double sMax = -std::numeric_limits<double>::infinity();
+                    for (int cx = 0; cx < 2; ++cx) {
+                        for (int cy = 0; cy < 2; ++cy) {
+                            for (int cz = 0; cz < 2; ++cz) {
+                                const double px = (cx ? x1 : x0) - planePoint.X();
+                                const double py = (cy ? y1 : y0) - planePoint.Y();
+                                const double pz = (cz ? z1 : z0) - planePoint.Z();
+                                const double sd = px * nDir.X() + py * nDir.Y() + pz * nDir.Z();
+                                sMin = std::min(sMin, sd);
+                                sMax = std::max(sMax, sd);
+                            }
+                        }
+                    }
+                    if (sMin >= 0.0) {
+                        // everything lies on the removed side: no kept shape, empty payload
+                    } else if (sMax <= 0.0) {
+                        kept = *s;
+                        hasKept = true;
+                    } else {
+                    const gp_Pnt corner(
+                        base.X() - L * xDir.X() - L * yDir.X(), base.Y() - L * xDir.Y() - L * yDir.Y(),
+                        base.Z() - L * xDir.Z() - L * yDir.Z());
+                    BRepPrimAPI_MakeBox maker(gp_Ax2(corner, nDir, xDir), 2 * L, 2 * L, L);
+                    maker.Build();
+                    if (!maker.IsDone()) {
+                        failMessage = "the section tool box could not be built";
+                    } else {
+                        const TopoDS_Shape tool = maker.Shape();
+                        TopoDS_Face toolFace;
+                        for (TopExp_Explorer fx(tool, TopAbs_FACE); fx.More(); fx.Next()) {
+                            BRepAdaptor_Surface surf(TopoDS::Face(fx.Current()));
+                            if (surf.GetType() != GeomAbs_Plane) continue;
+                            const gp_Pln pl = surf.Plane();
+                            const gp_Dir pn = pl.Axis().Direction();
+                            const gp_Pnt loc = pl.Location();
+                            const double dist = (loc.X() - base.X()) * nDir.X() + (loc.Y() - base.Y()) * nDir.Y() +
+                                                (loc.Z() - base.Z()) * nDir.Z();
+                            if (std::abs(pn.Dot(nDir)) > 1.0 - 1e-9 && std::abs(dist) < 1e-7 * L) {
+                                toolFace = TopoDS::Face(fx.Current());
+                            }
+                        }
+                        BRepAlgoAPI_Cut cut;
+                        TopTools_ListOfShape args;
+                        TopTools_ListOfShape tools;
+                        args.Append(*s);
+                        tools.Append(tool);
+                        cut.SetArguments(args);
+                        cut.SetTools(tools);
+                        cut.SetRunParallel(Standard_False);
+                        cut.Build();
+                        if (toolFace.IsNull()) {
+                            failMessage = "the section tool box has no face on the cutting plane";
+                        } else if (cut.HasErrors() || !cut.IsDone()) {
+                            failMessage = "BRepAlgoAPI_Cut failed";
+                        } else {
+                            // Merge split coplanar faces so no seam shows up as a visible line; the history below
+                            // is read AFTER this call.
+                            cut.SimplifyResult();
+                            TopoDS_Shape result = cut.Shape();
+                            GProp_GProps p0;
+                            BRepGProp::VolumeProperties(*s, p0);
+                            const double vOrig = p0.Mass();
+                            double vKept = 0.0;
+                            if (countSolids(result) > 0) {
+                                GProp_GProps p1;
+                                BRepGProp::VolumeProperties(result, p1);
+                                vKept = p1.Mass();
+                            }
+                            if (!(vOrig > Precision::Confusion())) {
+                                failMessage = "the shape has no volume";
+                            } else if (vKept <= 1e-9 * vOrig) {
+                                // everything lies on the removed side: no kept shape, empty payload
+                            } else if (vKept >= (1.0 - 1e-9) * vOrig) {
+                                // the plane does not cut into the material (or only touches a boundary face)
+                                kept = *s;
+                                hasKept = true;
+                            } else {
+                                TopTools_IndexedMapOfShape resultFaces;
+                                TopExp::MapShapes(result, TopAbs_FACE, resultFaces);
+                                TopTools_IndexedMapOfShape cutFaces;
+                                for (const TopoDS_Shape& m : cut.Modified(toolFace)) {
+                                    if (m.ShapeType() == TopAbs_FACE && resultFaces.Contains(m)) {
+                                        cutFaces.Add(m);
+                                    }
+                                }
+                                if (cutFaces.Extent() == 0) {
+                                    // Fallback: planar result faces lying in the cutting plane.
+                                    for (int i = 1; i <= resultFaces.Extent(); ++i) {
+                                        BRepAdaptor_Surface surf(TopoDS::Face(resultFaces(i)));
+                                        if (surf.GetType() != GeomAbs_Plane) continue;
+                                        const gp_Pln pl = surf.Plane();
+                                        const gp_Pnt loc = pl.Location();
+                                        const double dist = (loc.X() - base.X()) * nDir.X() + (loc.Y() - base.Y()) * nDir.Y() +
+                                                            (loc.Z() - base.Z()) * nDir.Z();
+                                        if (std::abs(pl.Axis().Direction().Dot(nDir)) > 1.0 - 1e-9 &&
+                                            std::abs(dist) < 1e-7 * L) {
+                                            cutFaces.Add(resultFaces(i));
+                                        }
+                                    }
+                                }
+                                if (cutFaces.Extent() == 0) {
+                                    failMessage = "the cut produced no face on the cutting plane";
+                                } else if (cutFaces.Extent() > kMaxSectionFaces) {
+                                    limitMessage = "section has more than " + std::to_string(kMaxSectionFaces) + " cut faces";
+                                } else {
+                                    long long pointCount = 0;
+                                    std::vector<double> faces;
+                                    try {
+                                        for (int i = 1; i <= cutFaces.Extent(); ++i) {
+                                            sampleSectionFace(
+                                                TopoDS::Face(cutFaces(i)), xDir, yDir, chord, pointCap, pointCount, faces);
+                                        }
+                                        payload.clear();
+                                        payload.push_back(static_cast<double>(cutFaces.Extent()));
+                                        payload.insert(payload.end(), faces.begin(), faces.end());
+                                        kept = result;
+                                        hasKept = true;
+                                    } catch (const DrawingLimitError& e) {
+                                        limitMessage = e.message;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    }
+                }
+            }
+        }  // g_mutex released
+        if (!found) {
+            throwUnknownHandle(env, handle);
+            return 0;
+        }
+        if (tooManyFaces) {
+            throwJava(
+                env, "java/lang/IllegalArgumentException",
+                "nativeSectionCut: input has " + std::to_string(totalFaces) + " faces, limit is " +
+                    std::to_string(faceCap));
+            return 0;
+        }
+        if (!limitMessage.empty()) {
+            throwJava(env, "java/lang/IllegalArgumentException", "nativeSectionCut: " + limitMessage);
+            return 0;
+        }
+        if (!failMessage.empty()) {
+            throwJava(env, "java/lang/IllegalStateException", "nativeSectionCut: " + failMessage);
+            return 0;
+        }
+        jdoubleArray arr = env->NewDoubleArray(static_cast<jsize>(payload.size()));
+        if (arr == nullptr) {
+            return 0;
+        }
+        env->SetDoubleArrayRegion(arr, 0, static_cast<jsize>(payload.size()), payload.data());
+        if (env->ExceptionCheck()) {
+            return 0;
+        }
+        env->SetObjectArrayElement(outLoops, 0, arr);
+        env->DeleteLocalRef(arr);
+        if (env->ExceptionCheck()) {
+            return 0;
+        }
+        return hasKept ? registerShape(std::move(kept)) : 0;
+    } catch (const Standard_Failure& e) {
+        throwJava(
+            env, "java/lang/IllegalStateException", std::string("OCCT error computing a section: ") + e.GetMessageString());
+    } catch (const std::exception& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("Native error computing a section: ") + e.what());
+    } catch (...) {
+        throwJava(env, "java/lang/IllegalStateException", "Unknown native error computing a section");
+    }
+    return 0;
 }
 
 // ------------------------------------------------------------------------------------------

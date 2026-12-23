@@ -144,6 +144,7 @@ object DesktopExportWorker {
             options.scale,
             options.titleBlock,
             options.dimensions,
+            options.section,
         )
     }
 

@@ -2,9 +2,13 @@ package dev.kstep.render.pdf
 
 import dev.kstep.geometry.drawing.LineKind
 import dev.kstep.render.RenderLimits
+import dev.kstep.render.drawing.CuttingPlaneMarks
 import dev.kstep.render.drawing.LaidOutDrawing
 import dev.kstep.render.drawing.OverallDimensions
+import dev.kstep.render.drawing.PlacedCuttingPlane
 import dev.kstep.render.drawing.PlacedDimension
+import dev.kstep.render.drawing.PlacedSection
+import dev.kstep.render.drawing.SectionHatching
 import dev.kstep.render.drawing.TitleBlockLayout
 import dev.kstep.render.svg.DrawingSvgWriter
 import java.io.ByteArrayOutputStream
@@ -21,6 +25,7 @@ object DrawingPdfWriter {
     private const val VISIBLE_WIDTH = "0.5"
     private const val HIDDEN_WIDTH = "0.25"
     private const val HIDDEN_DASH = "[3 0.75] 0 d"
+    private const val CHAIN_DASH = "[6 0.75 0.125 0.75] 0 d"
     private const val FRAME_WIDTH = "0.7"
 
     fun write(
@@ -58,7 +63,7 @@ object DrawingPdfWriter {
             ),
         )
         val tb = drawing.titleBlock
-        val needsFont = tb != null || drawing.dimensions.isNotEmpty()
+        val needsFont = tb != null || drawing.dimensions.isNotEmpty() || drawing.sections.isNotEmpty()
         val objects = if (needsFont) 5 else 4
         val offsets = IntArray(objects)
         offsets[0] = out.size
@@ -105,26 +110,76 @@ object DrawingPdfWriter {
             add("$FRAME_WIDTH w [] 0 d ${n(f.x)} ${n(f.y)} ${n(f.w)} ${n(f.h)} re S\n")
         }
         drawing.titleBlock?.let { titleBlock(it, ::add) }
-        for (view in drawing.views) {
-            for (kind in listOf(LineKind.HIDDEN, LineKind.VISIBLE)) {
-                val lines = view.projected.polylines.filter { it.kind == kind && it.xy.size >= 4 }
-                if (lines.isEmpty()) continue
-                if (kind == LineKind.HIDDEN) add("$HIDDEN_WIDTH w $HIDDEN_DASH\n") else add("$VISIBLE_WIDTH w [] 0 d\n")
-                for (line in lines) {
-                    var i = 0
-                    while (i + 1 < line.xy.size) {
-                        val x = DrawingSvgWriter.num(view.offsetX + view.scale * line.xy[i])
-                        val y = DrawingSvgWriter.num(view.offsetY - view.scale * line.xy[i + 1])
-                        add("$x $y ${if (i == 0) "m" else "l"}\n")
-                        i += 2
-                    }
-                    add("S\n")
-                }
-            }
-        }
+        for (view in drawing.views) viewLines(view.projected, view.offsetX, view.offsetY, view.scale, ::add)
+        for (plane in drawing.cuttingPlanes) cuttingPlane(plane, ::add)
+        for (section in drawing.sections) section(section, ::add)
         if (drawing.dimensions.isNotEmpty()) dimensions(drawing.dimensions, ::add)
         add("Q")
         return sb.toString()
+    }
+
+    private fun viewLines(
+        projected: dev.kstep.geometry.drawing.ProjectedView,
+        offsetX: Double,
+        offsetY: Double,
+        scale: Double,
+        add: (String) -> Unit,
+    ) {
+        for (kind in listOf(LineKind.HIDDEN, LineKind.VISIBLE)) {
+            val lines = projected.polylines.filter { it.kind == kind && it.xy.size >= 4 }
+            if (lines.isEmpty()) continue
+            if (kind == LineKind.HIDDEN) add("$HIDDEN_WIDTH w $HIDDEN_DASH\n") else add("$VISIBLE_WIDTH w [] 0 d\n")
+            for (line in lines) {
+                var i = 0
+                while (i + 1 < line.xy.size) {
+                    val x = DrawingSvgWriter.num(offsetX + scale * line.xy[i])
+                    val y = DrawingSvgWriter.num(offsetY - scale * line.xy[i + 1])
+                    add("$x $y ${if (i == 0) "m" else "l"}\n")
+                    i += 2
+                }
+                add("S\n")
+            }
+        }
+    }
+
+    private fun text(
+        t: dev.kstep.render.drawing.DimensionTextItem,
+        add: (String) -> Unit,
+    ) {
+        val n = DrawingSvgWriter::num
+        val fs = n(t.fontSizeMm)
+        add("BT /F1 1 Tf $fs 0 0 -$fs ${n(t.x)} ${n(t.y)} Tm (${pdfString(t.text)}) Tj ET\n")
+    }
+
+    private fun cuttingPlane(
+        plane: PlacedCuttingPlane,
+        add: (String) -> Unit,
+    ) {
+        val n = DrawingSvgWriter::num
+        plane.chain?.let { c ->
+            add("${n(CuttingPlaneMarks.CHAIN_W)} w $CHAIN_DASH\n${n(c[0])} ${n(c[1])} m ${n(c[2])} ${n(c[3])} l S\n")
+        }
+        add("${n(CuttingPlaneMarks.THICK_W)} w [] 0 d\n")
+        for (e in plane.thickEnds) add("${n(e[0])} ${n(e[1])} m ${n(e[2])} ${n(e[3])} l S\n")
+        for (a in plane.arrows) {
+            add("${n(a[0])} ${n(a[1])} m ${n(a[2])} ${n(a[3])} l ${n(a[4])} ${n(a[5])} l h f\n")
+        }
+        for (t in plane.letters) text(t, add)
+        add("[] 0 d\n")
+    }
+
+    private fun section(
+        section: PlacedSection,
+        add: (String) -> Unit,
+    ) {
+        val n = DrawingSvgWriter::num
+        if (section.hatch.isNotEmpty()) {
+            add("${n(SectionHatching.LINE_W)} w [] 0 d\n")
+            for (h in section.hatch) add("${n(h[0])} ${n(h[1])} m ${n(h[2])} ${n(h[3])} l S\n")
+        }
+        viewLines(section.projected, section.offsetX, section.offsetY, section.scale, add)
+        add("[] 0 d\n")
+        text(section.label, add)
     }
 
     private fun dimensions(

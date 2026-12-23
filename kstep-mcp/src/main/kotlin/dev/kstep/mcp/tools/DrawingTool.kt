@@ -4,6 +4,7 @@ import dev.kstep.mcp.DrawingDocumentFormat
 import dev.kstep.mcp.DrawingRunRequest
 import dev.kstep.mcp.DrawingRunResponse
 import dev.kstep.mcp.DrawingRunner
+import dev.kstep.mcp.DrawingSectionArg
 import dev.kstep.mcp.DrawingTitleBlock
 import dev.kstep.mcp.ToolInputException
 import dev.kstep.mcp.drawingFailedError
@@ -30,6 +31,7 @@ import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import kotlin.math.roundToInt
 
 private val logger = KotlinLogging.logger {}
 
@@ -45,6 +47,7 @@ internal const val MAX_DRAWING_WARNINGS = 20
 private const val MAX_WARNING_CHARS = 300
 private const val MAX_VIEWS = 4
 private const val MAX_RESULT_VIEWS = 8
+private const val MAX_RESULT_SECTIONS = 1
 private const val MAX_SVG_BYTES = 16 * 1024 * 1024
 private const val MAX_PDF_BYTES = 16 * 1024 * 1024
 private const val MAX_DXF_BYTES = 16 * 1024 * 1024
@@ -62,6 +65,12 @@ val DRAWING_PROJECTION_IDS = listOf("first_angle", "third_angle")
 val DRAWING_SHEET_IDS = listOf("A4", "A3", "A2", "A1", "A0")
 val DRAWING_ORIENTATION_IDS = listOf("landscape", "portrait")
 val DRAWING_DIMENSIONS_IDS = listOf("overall")
+
+/** The cutting planes of the `section` argument (ADR-0176): the model axes and the standard view names. */
+val DRAWING_SECTION_PLANE_IDS = listOf("x", "y", "z", "front", "top", "side")
+
+/** The largest absolute section offset in model mm, as in the geometry module. */
+private const val MAX_SECTION_OFFSET = 1e7
 val TITLE_BLOCK_FIELD_IDS =
     listOf("title", "drawingNumber", "owner", "creator", "approver", "date", "revision", "documentType")
 const val MAX_TITLE_BLOCK_CHARS = 120
@@ -166,6 +175,38 @@ private val INPUT_SCHEMA =
                             "is unchanged. The space is reserved, so the scale may shrink or the drawing may not fit.",
                     )
                 }
+                putJsonObject("section") {
+                    put("type", "object")
+                    put("additionalProperties", false)
+                    putJsonObject("properties") {
+                        putJsonObject("name") {
+                            put("type", "string")
+                            put("pattern", "^[A-Z]$")
+                        }
+                        putJsonObject("plane") {
+                            put("type", "string")
+                            putJsonArray("enum") { DRAWING_SECTION_PLANE_IDS.forEach { add(JsonPrimitive(it)) } }
+                        }
+                        putJsonObject("offset") {
+                            put("type", "number")
+                            put("minimum", -MAX_SECTION_OFFSET)
+                            put("maximum", MAX_SECTION_OFFSET)
+                        }
+                    }
+                    putJsonArray("required") {
+                        add(JsonPrimitive("name"))
+                        add(JsonPrimitive("plane"))
+                        add(JsonPrimitive("offset"))
+                    }
+                    put(
+                        "description",
+                        "One full section view: the plane axis = offset (model mm) cuts the part, the material on " +
+                            "the viewer's side is removed, the cut faces are hatched and the view is drawn below " +
+                            "the others, labelled A-A. plane is x, y, z or front (y), top (z), side (x). The plane " +
+                            "must cut the part, and a view that shows the cutting plane (front, top or side) must " +
+                            "be among the views. At most 64 placed instances. Default: the script's block, else none.",
+                    )
+                }
                 putJsonObject("title_block") {
                     put("type", "object")
                     put("additionalProperties", false)
@@ -226,6 +267,7 @@ fun registerDrawingTool(
                 "and projection. " +
                 "title_block adds a title block (needs sheet; otherwise ignored with a warning). " +
                 "dimensions=overall adds the overall width and height of each view (off by default). " +
+                "section {name, plane, offset} adds one hatched full section view with its cutting-plane marks. " +
                 "For sketch contours use run_script with out=*.svg. " +
                 "Executes scripts as local code with your user rights; use only scripts you trust.",
         inputSchema = INPUT_SCHEMA,
@@ -244,6 +286,7 @@ fun registerDrawingTool(
                         "scale",
                         "title_block",
                         "dimensions",
+                        "section",
                         "out",
                     )
             if (unknown.isNotEmpty()) throw ToolInputException("unknown argument: ${unknown.first().take(40)}")
@@ -267,6 +310,7 @@ fun registerDrawingTool(
             if (orientation != null && sheet == null) throw ToolInputException("orientation needs sheet")
             val titleBlock = parseTitleBlock(args["title_block"])
             val dimensions = parseEnum(args["dimensions"], "dimensions", DRAWING_DIMENSIONS_IDS)
+            val section = parseSection(args["section"])
             val out =
                 strictString(
                     args["out"],
@@ -299,6 +343,7 @@ fun registerDrawingTool(
                         scale,
                         titleBlock,
                         dimensions,
+                        section,
                     ),
                 )
             toResult(response, stepInput, format, out, root)
@@ -390,6 +435,29 @@ private fun cleanTitleText(text: String): Boolean {
     return true
 }
 
+/** Strict: an object with exactly `name` (one capital letter), `plane` (an id) and `offset` (a finite JSON number). */
+private fun parseSection(value: JsonElement?): DrawingSectionArg? {
+    if (value == null) return null
+    val obj = value as? JsonObject ?: throw ToolInputException("section must be an object")
+    val unknown = obj.keys - setOf("name", "plane", "offset")
+    if (unknown.isNotEmpty()) throw ToolInputException("unknown section field: ${cleanShort(unknown.first())}")
+    val name = strictString(obj["name"], "section.name") ?: throw ToolInputException("section.name is required")
+    if (name.length != 1 ||
+        name[0] !in 'A'..'Z'
+    ) {
+        throw ToolInputException("section.name must be one capital letter A-Z")
+    }
+    val plane = parseEnum(obj["plane"], "section.plane", DRAWING_SECTION_PLANE_IDS)
+    if (plane == null) throw ToolInputException("section.plane is required")
+    val offsetElement = obj["offset"] ?: throw ToolInputException("section.offset is required")
+    val primitive = offsetElement as? JsonPrimitive
+    val offset = primitive?.takeIf { !it.isString }?.content?.toDoubleOrNull()
+    if (offset == null || !offset.isFinite() || kotlin.math.abs(offset) > MAX_SECTION_OFFSET) {
+        throw ToolInputException("section.offset must be a number between -1e7 and 1e7 (mm)")
+    }
+    return DrawingSectionArg(name, plane, offset)
+}
+
 private fun parseProjection(value: JsonElement?): String? {
     val id = strictString(value, "projection") ?: return null
     if (id !in DRAWING_PROJECTION_IDS) throw ToolInputException("projection must be first_angle or third_angle")
@@ -469,6 +537,7 @@ internal sealed interface DrawingOutcomeResult {
         val format: DrawingDocumentFormat = DrawingDocumentFormat.SVG,
         val scale: String = "1:1",
         val sheet: String? = null,
+        val sections: List<SectionLine> = emptyList(),
     ) : DrawingOutcomeResult {
         fun statistics(
             bytes: Int,
@@ -494,6 +563,23 @@ internal sealed interface DrawingOutcomeResult {
                     }
                 }
                 put("warnings", buildJsonArray { warnings.forEach { add(JsonPrimitive(it)) } })
+                if (sections.isNotEmpty()) {
+                    putJsonArray("sections") {
+                        sections.forEach {
+                            add(
+                                buildJsonObject {
+                                    put("name", it.name)
+                                    put("direction", it.direction)
+                                    put("parent", it.parent)
+                                    put("visible", it.visible)
+                                    put("hidden", it.hidden)
+                                    put("hatchLines", it.hatchLines)
+                                    put("cutAreaMm2", it.cutAreaMm2)
+                                },
+                            )
+                        }
+                    }
+                }
                 put("bytes", bytes)
                 put("format", format.id)
                 put(extra.first, extra.second)
@@ -503,6 +589,9 @@ internal sealed interface DrawingOutcomeResult {
             "$head ${views.size} view(s), $projection projection, scale $scale" +
                 (if (sheet != null) ", sheet $sheet" else "") + ", $instances instance(s): " +
                 views.joinToString(", ") { "${it.view} ${it.visible} visible/${it.hidden} hidden" } +
+                sections.joinToString(
+                    "",
+                ) { ", section ${it.name}-${it.name} cut area ${it.cutAreaMm2.roundToInt()} mm2" } +
                 (if (warnings.isNotEmpty()) "; ${warnings.size} warning(s)" else "") + "."
     }
 
@@ -512,6 +601,16 @@ internal sealed interface DrawingOutcomeResult {
         val lines: List<String> = emptyList(),
     ) : DrawingOutcomeResult
 }
+
+internal class SectionLine(
+    val name: String,
+    val direction: String,
+    val parent: String,
+    val visible: Int,
+    val hidden: Int,
+    val hatchLines: Int,
+    val cutAreaMm2: Double,
+)
 
 internal class ViewLine(
     val view: String,
@@ -608,6 +707,30 @@ private fun interpretSuccess(
         (json["warnings"] as? JsonArray ?: return invalid()).take(MAX_DRAWING_WARNINGS).map {
             clean((it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull ?: return invalid())
         }
+    val sectionsJson = json["sections"]
+    val sections =
+        if (sectionsJson == null) {
+            emptyList()
+        } else {
+            val array = sectionsJson as? JsonArray ?: return invalid()
+            if (array.size > MAX_RESULT_SECTIONS) return invalid()
+            array.map { element ->
+                val o = element as? JsonObject ?: return invalid()
+                val name = o.str("name")?.takeIf { it.length == 1 && it[0] in 'A'..'Z' } ?: return invalid()
+                val direction = o.str("direction")?.takeIf { DIRECTION_SHAPE.matches(it) } ?: return invalid()
+                val parent = o.str("parent")?.takeIf { it in DRAWING_VIEW_IDS } ?: return invalid()
+                val visible = o.int("visible")?.takeIf { it >= 0 } ?: return invalid()
+                val hidden = o.int("hidden")?.takeIf { it >= 0 } ?: return invalid()
+                val hatch = o.int("hatchLines")?.takeIf { it >= 0 } ?: return invalid()
+                val area =
+                    (o["cutAreaMm2"] as? JsonPrimitive)
+                        ?.takeIf { !it.isString }
+                        ?.content
+                        ?.toDoubleOrNull()
+                        ?.takeIf { it.isFinite() && it >= 0.0 } ?: return invalid()
+                SectionLine(name, direction, parent, visible, hidden, hatch, area)
+            }
+        }
     if (document == null || !validDocument(document, format)) return invalid()
     // The echoed scale and sheet are only used when they are in the allowed sets; anything else is dropped.
     val scale = json.str("scale")?.takeIf { it in DRAWING_SCALE_IDS && it != "auto" } ?: "1:1"
@@ -616,7 +739,18 @@ private fun interpretSuccess(
             val parts = label.split(' ')
             parts.size == 2 && parts[0] in DRAWING_SHEET_IDS && parts[1] in DRAWING_ORIENTATION_IDS
         }
-    return DrawingOutcomeResult.Ok(projection, isoMethod, instances, views, warnings, document, format, scale, sheet)
+    return DrawingOutcomeResult.Ok(
+        projection,
+        isoMethod,
+        instances,
+        views,
+        warnings,
+        document,
+        format,
+        scale,
+        sheet,
+        sections,
+    )
 }
 
 /**

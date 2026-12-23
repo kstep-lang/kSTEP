@@ -10,6 +10,7 @@ import dev.kstep.geometry.drawing.ScaleChoice
 import dev.kstep.geometry.drawing.SheetSize
 import dev.kstep.geometry.drawing.TitleBlock
 import dev.kstep.geometry.drawing.ViewDirection
+import dev.kstep.render.dxf.DrawingDxfWriter
 import dev.kstep.render.pdf.DrawingPdfWriter
 import dev.kstep.render.svg.DrawingSvgWriter
 import io.kotest.core.spec.style.StringSpec
@@ -63,16 +64,19 @@ class DrawingSheetGoldenTest :
                     },
             )
         for ((tag, build) in cases) {
-            "no dimensions: $tag SVG and PDF are byte-identical to the pre-7f golden files" {
+            "no dimensions: $tag SVG, PDF and DXF are byte-identical to the pre-7f golden files" {
                 val d = build()
                 val svg = DrawingSvgWriter.write(d).toByteArray(Charsets.US_ASCII)
                 val pdf = DrawingPdfWriter.write(d)
+                val dxf = DrawingDxfWriter.write(d)
                 if (writeDir != null) {
+                    Files.write(Path.of(writeDir, "sheet-$tag.dxf"), dxf)
                     Files.write(Path.of(writeDir, "sheet-$tag.svg"), svg)
                     Files.write(Path.of(writeDir, "sheet-$tag.pdf"), pdf)
                 } else {
                     svg shouldBe golden("sheet-$tag.svg")
                     pdf shouldBe golden("sheet-$tag.pdf")
+                    dxf shouldBe golden("sheet-$tag.dxf")
                 }
             }
         }

@@ -4,6 +4,7 @@ import dev.kstep.geometry.drawing.DrawingLimits
 import dev.kstep.geometry.drawing.ProjectedView
 import dev.kstep.geometry.drawing.ViewDirection
 import dev.kstep.geometry.drawing.decodeHiddenLineViews
+import dev.kstep.geometry.drawing.decodeSectionLoops
 import dev.kstep.geometry.occt.OcctBridge
 import dev.kstep.geometry.occt.OcctNativeLibrary
 import dev.kstep.geometry.select.Direction3
@@ -815,6 +816,103 @@ object OcctKernel {
                 throw OcctGeometryException("OCCT returned an inconsistent hidden-line payload", e)
             }
         }
+    }
+
+    /**
+     * Cuts [shape] with the half space on the removed side of a plane for a full section view (ADR-0176) and returns the
+     * kept shape together with the boundary loops of the cut faces, projected into the section view's coordinates
+     * (`x = p . view.xAxis`, `y = p . view.yAxis()`). Deliberately not built on [boolean]: a cut through a U or a fork
+     * legitimately yields several solids or a void, and the drawing face cap (not the boolean cap) applies.
+     *
+     * @param planePoint a point on the plane (model mm).
+     * @param removedNormal the unit normal that points into the removed half.
+     * @param view the viewing direction of the section view; its normal should equal [removedNormal].
+     * @param toleranceMm sampling chord for curved cut edges; `null` = bounding-box diagonal / 2000, clamped to
+     *   `[0.001, 1.0]`.
+     * @throws IllegalArgumentException for invalid input or when a cap is exceeded.
+     * @throws IllegalStateException if [shape] is closed.
+     * @throws OcctUnavailableException if the native bridge is not available.
+     * @throws OcctGeometryException if OCCT fails.
+     */
+    fun sectionCut(
+        shape: OcctShape,
+        planePoint: DoubleArray,
+        removedNormal: DoubleArray,
+        view: ViewDirection,
+        toleranceMm: Double? = null,
+        maxInputFaces: Int = DrawingLimits.MAX_DRAWING_INPUT_FACES,
+        maxLoopPoints: Int = DrawingLimits.MAX_SECTION_LOOP_POINTS,
+    ): SectionCut {
+        requireAvailable()
+        require(planePoint.size == 3 && planePoint.all { it.isFinite() && abs(it) <= MAX_ABS_COORDINATE }) {
+            "planePoint must be 3 finite values within +/-$MAX_ABS_COORDINATE"
+        }
+        require(
+            removedNormal.size == 3 && removedNormal.all { it.isFinite() },
+        ) { "removedNormal must be 3 finite values" }
+        require(toleranceMm == null || (toleranceMm.isFinite() && toleranceMm > 0.0)) {
+            "toleranceMm must be finite and > 0, got $toleranceMm"
+        }
+        require(maxInputFaces >= 1 && maxLoopPoints >= 1) { "caps must be >= 1" }
+        val chord =
+            toleranceMm ?: shape.boundingBox?.let {
+                val dx = it.maxX - it.minX
+                val dy = it.maxY - it.minY
+                val dz = it.maxZ - it.minZ
+                Math.sqrt(dx * dx + dy * dy + dz * dz) / 2000.0
+            } ?: 0.1
+        val axes = DoubleArray(9)
+        planePoint.copyInto(axes, 0)
+        removedNormal.copyInto(axes, 3)
+        view.xAxis.copyInto(axes, 6)
+        val holder = arrayOfNulls<DoubleArray>(1)
+        val handle =
+            shape.withHandle { h ->
+                try {
+                    OcctBridge.nativeSectionCut(
+                        h,
+                        axes,
+                        chord.coerceIn(1e-3, 1.0),
+                        minOf(maxInputFaces, DrawingLimits.MAX_DRAWING_INPUT_FACES),
+                        minOf(maxLoopPoints, DrawingLimits.MAX_SECTION_LOOP_POINTS),
+                        holder,
+                    )
+                } catch (e: IllegalArgumentException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to compute the section: ${e.message}", e)
+                }
+            }
+        val kept = if (handle != 0L) OcctShape(handle) else null
+        try {
+            val raw = holder[0] ?: throw OcctGeometryException("OCCT returned no section payload")
+            val faces =
+                try {
+                    decodeSectionLoops(raw)
+                } catch (e: IllegalStateException) {
+                    throw OcctGeometryException("OCCT returned an inconsistent section payload", e)
+                }
+            var area = 0.0
+            for (f in faces) {
+                var faceArea = 0.0
+                for (l in f.loops) faceArea += signedArea(l)
+                area += abs(faceArea)
+            }
+            return SectionCut(kept, faces, area)
+        } catch (e: Throwable) {
+            kept?.close()
+            throw e
+        }
+    }
+
+    private fun signedArea(xy: DoubleArray): Double {
+        val n = xy.size / 2
+        var sum = 0.0
+        for (i in 0 until n) {
+            val j = (i + 1) % n
+            sum += xy[2 * i] * xy[2 * j + 1] - xy[2 * j] * xy[2 * i + 1]
+        }
+        return sum / 2.0
     }
 
     /**

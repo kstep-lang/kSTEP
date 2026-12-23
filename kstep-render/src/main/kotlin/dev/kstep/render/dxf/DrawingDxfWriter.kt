@@ -2,6 +2,7 @@ package dev.kstep.render.dxf
 
 import dev.kstep.geometry.drawing.LineKind
 import dev.kstep.render.RenderLimits
+import dev.kstep.render.drawing.DimensionTextItem
 import dev.kstep.render.drawing.LaidOutDrawing
 import dev.kstep.render.drawing.PlacedDimension
 import java.util.Locale
@@ -17,6 +18,8 @@ object DrawingDxfWriter {
     const val LAYER_FRAME = "FRAME"
     const val LAYER_TITLE = "TITLE"
     const val LAYER_DIM = "DIM"
+    const val LAYER_HATCH = "HATCH"
+    const val LAYER_SECTION = "SECTION"
 
     private const val MAX_TEXT = 255
 
@@ -53,9 +56,11 @@ object DrawingDxfWriter {
             y1: Double,
             x2: Double,
             y2: Double,
+            linetype: String? = null,
         ) {
             pair(0, "LINE")
             pair(8, layer)
+            if (linetype != null) pair(6, linetype)
             pair(10, fmt(x1))
             pair(20, fmt(fy(y1)))
             pair(30, "0")
@@ -84,9 +89,11 @@ object DrawingDxfWriter {
             height: Double,
             value: String,
             rotation: Double,
+            linetype: String? = null,
         ) {
             pair(0, "TEXT")
             pair(8, layer)
+            if (linetype != null) pair(6, linetype)
             pair(10, fmt(x))
             pair(20, fmt(fy(y)))
             pair(30, "0")
@@ -115,10 +122,11 @@ object DrawingDxfWriter {
         pair(30, "0")
         endsec()
 
+        val withSections = drawing.sections.isNotEmpty()
         section("TABLES")
         pair(0, "TABLE")
         pair(2, "LTYPE")
-        pair(70, "2")
+        pair(70, if (withSections) "3" else "2")
         pair(0, "LTYPE")
         pair(2, "CONTINUOUS")
         pair(70, "0")
@@ -135,17 +143,33 @@ object DrawingDxfWriter {
         pair(40, "3.75")
         pair(49, "3")
         pair(49, "-0.75")
+        if (withSections) {
+            pair(0, "LTYPE")
+            pair(2, "DASHDOT")
+            pair(70, "0")
+            pair(3, "Long dash dot (cutting plane)")
+            pair(72, "65")
+            pair(73, "4")
+            pair(40, "7.625")
+            pair(49, "6")
+            pair(49, "-0.75")
+            pair(49, "0.125")
+            pair(49, "-0.75")
+        }
         pair(0, "ENDTAB")
         pair(0, "TABLE")
         pair(2, "LAYER")
-        pair(70, "5")
-        for ((name, lt) in listOf(
-            LAYER_VISIBLE to "CONTINUOUS",
-            LAYER_HIDDEN to "DASHED",
-            LAYER_FRAME to "CONTINUOUS",
-            LAYER_TITLE to "CONTINUOUS",
-            LAYER_DIM to "CONTINUOUS",
-        )) {
+        val layers =
+            listOf(
+                LAYER_VISIBLE to "CONTINUOUS",
+                LAYER_HIDDEN to "DASHED",
+                LAYER_FRAME to "CONTINUOUS",
+                LAYER_TITLE to "CONTINUOUS",
+                LAYER_DIM to "CONTINUOUS",
+            ) +
+                (if (withSections) listOf(LAYER_HATCH to "CONTINUOUS", LAYER_SECTION to "DASHDOT") else emptyList())
+        pair(70, layers.size.toString())
+        for ((name, lt) in layers) {
             pair(0, "LAYER")
             pair(2, name)
             pair(70, "0")
@@ -189,23 +213,48 @@ object DrawingDxfWriter {
             }
             for (t in tb.texts) text(LAYER_TITLE, t.x, t.y, t.fontSizeMm, t.text, 0.0)
         }
-        for (view in drawing.views) {
+
+        fun polylines(
+            projected: dev.kstep.geometry.drawing.ProjectedView,
+            offsetX: Double,
+            offsetY: Double,
+            scale: Double,
+        ) {
             for (kind in listOf(LineKind.HIDDEN, LineKind.VISIBLE)) {
                 val layer = if (kind == LineKind.HIDDEN) LAYER_HIDDEN else LAYER_VISIBLE
-                for (pl in view.projected.polylines.filter { it.kind == kind && it.xy.size >= 4 }) {
+                for (pl in projected.polylines.filter { it.kind == kind && it.xy.size >= 4 }) {
                     var i = 0
                     while (i + 3 < pl.xy.size) {
                         line(
                             layer,
-                            view.offsetX + view.scale * pl.xy[i],
-                            view.offsetY - view.scale * pl.xy[i + 1],
-                            view.offsetX + view.scale * pl.xy[i + 2],
-                            view.offsetY - view.scale * pl.xy[i + 3],
+                            offsetX + scale * pl.xy[i],
+                            offsetY - scale * pl.xy[i + 1],
+                            offsetX + scale * pl.xy[i + 2],
+                            offsetY - scale * pl.xy[i + 3],
                         )
                         i += 2
                     }
                 }
             }
+        }
+        for (view in drawing.views) polylines(view.projected, view.offsetX, view.offsetY, view.scale)
+        // Sections (ADR-0176). R12 has no HATCH entity: the hatching is written as plain LINEs (non-associative).
+        val solid = "CONTINUOUS"
+        for (plane in drawing.cuttingPlanes) {
+            plane.chain?.let { line(LAYER_SECTION, it[0], it[1], it[2], it[3]) }
+            for (e in plane.thickEnds) line(LAYER_SECTION, e[0], e[1], e[2], e[3], solid)
+            for (a in plane.arrows) {
+                line(LAYER_SECTION, a[0], a[1], a[2], a[3], solid)
+                line(LAYER_SECTION, a[2], a[3], a[4], a[5], solid)
+                line(LAYER_SECTION, a[4], a[5], a[0], a[1], solid)
+            }
+            for (t in plane.letters) text(LAYER_SECTION, t.x, t.y, t.fontSizeMm, t.text, 0.0, solid)
+        }
+        for (sec in drawing.sections) {
+            for (h in sec.hatch) line(LAYER_HATCH, h[0], h[1], h[2], h[3])
+            polylines(sec.projected, sec.offsetX, sec.offsetY, sec.scale)
+            val t: DimensionTextItem = sec.label
+            text(LAYER_SECTION, t.x, t.y, t.fontSizeMm, t.text, 0.0, solid)
         }
         for (d in drawing.dimensions) dimension(d, ::line) { x, y, hh, v, r -> text(LAYER_DIM, x, y, hh, v, r) }
         endsec()

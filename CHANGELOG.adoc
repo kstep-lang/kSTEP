@@ -9,6 +9,14 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Full section view for drawings (ADR-0176, wave 7h): `kstep drawing ... --section A:y=20`, `drawing { section("A",
+  SectionAxis.Y, 20.0) }` and the MCP argument `section {name, plane, offset}` cut the part with the plane `axis =
+  offset`, remove the material on the viewer's side and draw the cut faces hatched (45 degrees, 2.5 mm on the sheet, holes
+  stay empty) in an extra view `A-A` below the others, with a cutting-plane mark (chain line, thick ends, arrows, letters)
+  in a view that shows the plane. SVG, PDF and DXF (the hatch as exploded `LINE` entities). Assemblies are cut per
+  instance (at most 64). A plane outside the part is `invalid_request`, a plane that cuts no material is `drawing_empty`.
+  The report gains a `sections` array. One section per drawing; off by default and byte-identical output without it. The
+  values are our own (ISO 128 was not read); local tests only, CI not run; the DXF was not opened in a CAD program.
 * Torus primitive (ADR-0174, wave 8a): `OcctKernel.makeTorus(majorRadius, minorRadius, ...)` and the replayable
   `TorusFeature` build a full ring torus (volume 2*pi^2*R*r^2, one toroidal face). Limits: R larger than r (horn and
   spindle tori are rejected), R at most 5e6, R/r at most 1000. The edges have no persistent names. The ADR also records a gap analysis (B-spline surfaces, helix and threads,

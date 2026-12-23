@@ -19,4 +19,19 @@ object DrawingLimits {
      * lower it. The face cap limits realistic assemblies more strongly.
      */
     const val MAX_DRAWING_INSTANCES: Int = 512
+
+    /** Maximum sections per drawing (ADR-0176): one full section. */
+    const val MAX_DRAWING_SECTIONS: Int = 1
+
+    /** Maximum placed instances of a drawing with a section; each one needs its own (lock-holding) boolean cut. */
+    const val MAX_SECTION_INSTANCES: Int = 64
+
+    /** Maximum cut faces of a section. */
+    const val MAX_SECTION_FACES: Int = 1_000
+
+    /** Maximum sampled loop points over all cut faces of a section. */
+    const val MAX_SECTION_LOOP_POINTS: Int = 100_000
+
+    /** Maximum hatch segments of a section. */
+    const val MAX_HATCH_SEGMENTS: Int = 20_000
 }

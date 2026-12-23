@@ -9,10 +9,12 @@ import dev.kstep.core.ap242.productDefinitionFormation
 import dev.kstep.core.getOrThrow
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.geometry.drawing.DrawingDimensions
+import dev.kstep.geometry.drawing.DrawingSection
 import dev.kstep.geometry.drawing.DrawingSheet
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectionMethod
 import dev.kstep.geometry.drawing.ScaleChoice
+import dev.kstep.geometry.drawing.SectionAxis
 import dev.kstep.geometry.drawing.SheetOrientation
 import dev.kstep.geometry.drawing.SheetSize
 import dev.kstep.geometry.drawing.TitleBlock
@@ -170,6 +172,44 @@ class KStepDrawingBlockTest :
             declared { titleBlock() }.drawing!!.titleBlock shouldBe TitleBlock()
             declared { titleBlock { } }.drawing!!.titleBlock shouldBe TitleBlock()
             declared().drawing!!.titleBlock shouldBe null
+        }
+
+        "section(...) lands in the spec through both overloads; default null (ADR-0176)" {
+            declared { section("A", SectionAxis.Y, 20.0) }.drawing!!.section shouldBe
+                DrawingSection("A", SectionAxis.Y, 20.0)
+            declared { section("B", DrawingView.TOP, -3.5) }.drawing!!.section shouldBe
+                DrawingSection("B", SectionAxis.Z, -3.5)
+            declared { section("C", DrawingView.SIDE, 0.0) }.drawing!!.section shouldBe
+                DrawingSection("C", SectionAxis.X, 0.0)
+            declared().drawing!!.section shouldBe null
+        }
+
+        "section(...) rejects a repeat, the isometric view, a bad name and a bad offset with clear messages" {
+            val twice =
+                shouldThrow<IllegalArgumentException> {
+                    declared {
+                        section("A", SectionAxis.Y, 1.0)
+                        section("B", SectionAxis.X, 1.0)
+                    }
+                }
+            twice.message shouldBe "section(...) may be declared only once in a drawing { } block"
+            val iso = shouldThrow<IllegalArgumentException> { declared { section("A", DrawingView.ISOMETRIC, 1.0) } }
+            iso.message shouldBe "section(...) has no plane for the isometric view; use front, top or side"
+            for (name in listOf("a", "AB", "", "1")) {
+                shouldThrow<IllegalArgumentException> {
+                    declared {
+                        section(
+                            name,
+                            SectionAxis.Y,
+                            1.0,
+                        )
+                    }
+                }.message shouldBe
+                    "section(...) name must be one capital letter A-Z, got '$name'"
+            }
+            for (offset in listOf(Double.NaN, Double.POSITIVE_INFINITY, 1e8)) {
+                shouldThrow<IllegalArgumentException> { declared { section("A", SectionAxis.Y, offset) } }
+            }
         }
 
         "dimensions { overall() } lands in the spec; default null; empty and repeated blocks fail (ADR-0172)" {

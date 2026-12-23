@@ -2,11 +2,17 @@ package dev.kstep.render.svg
 
 import dev.kstep.geometry.drawing.LineKind
 import dev.kstep.geometry.drawing.ProjectedPolyline
+import dev.kstep.geometry.drawing.ProjectedView
 import dev.kstep.render.RenderLimits
+import dev.kstep.render.drawing.CuttingPlaneMarks
+import dev.kstep.render.drawing.DimensionTextItem
 import dev.kstep.render.drawing.LaidOutDrawing
 import dev.kstep.render.drawing.OverallDimensions
+import dev.kstep.render.drawing.PlacedCuttingPlane
 import dev.kstep.render.drawing.PlacedDimension
+import dev.kstep.render.drawing.PlacedSection
 import dev.kstep.render.drawing.PlacedView
+import dev.kstep.render.drawing.SectionHatching
 import dev.kstep.render.drawing.TitleBlockLayout
 import java.util.Locale
 
@@ -49,9 +55,69 @@ object DrawingSvgWriter {
             writeKind(out, view, LineKind.VISIBLE)
             out.append("</g>\n")
         }
+        for (plane in drawing.cuttingPlanes) writeCuttingPlane(out, plane)
+        for (section in drawing.sections) writeSection(out, section)
         if (drawing.dimensions.isNotEmpty()) writeDimensions(out, drawing.dimensions)
         out.append("</g>\n</svg>\n")
         return out.toString()
+    }
+
+    private fun writeCuttingPlane(
+        out: BoundedBuilder,
+        plane: PlacedCuttingPlane,
+    ) {
+        out.append("<g id=\"cutting-plane-${plane.name}\">\n")
+        plane.chain?.let { c ->
+            out.append(
+                "<path stroke-width=\"${num(CuttingPlaneMarks.CHAIN_W)}\" " +
+                    "stroke-dasharray=\"${CuttingPlaneMarks.CHAIN_DASH_SVG}\" " +
+                    "d=\"M${num(c[0])} ${num(c[1])} L${num(c[2])} ${num(c[3])}\"/>\n",
+            )
+        }
+        for (e in plane.thickEnds) {
+            out.append(
+                "<path stroke-width=\"${num(CuttingPlaneMarks.THICK_W)}\" " +
+                    "d=\"M${num(e[0])} ${num(e[1])} L${num(e[2])} ${num(e[3])}\"/>\n",
+            )
+        }
+        for (a in plane.arrows) {
+            out.append(
+                "<path fill=\"#000\" stroke=\"none\" d=\"M${num(a[0])} ${num(a[1])} " +
+                    "L${num(a[2])} ${num(a[3])} L${num(a[4])} ${num(a[5])} Z\"/>\n",
+            )
+        }
+        for (t in plane.letters) writeText(out, t)
+        out.append("</g>\n")
+    }
+
+    private fun writeSection(
+        out: BoundedBuilder,
+        section: PlacedSection,
+    ) {
+        out.append("<g id=\"section-${section.name}\">\n")
+        if (section.hatch.isNotEmpty()) {
+            out.append("<g id=\"section-${section.name}-hatch\" stroke-width=\"${num(SectionHatching.LINE_W)}\">\n")
+            out.append("<path d=\"")
+            section.hatch.forEachIndexed { i, h ->
+                if (i > 0) out.append(" ")
+                out.append("M${num(h[0])} ${num(h[1])} L${num(h[2])} ${num(h[3])}")
+            }
+            out.append("\"/>\n</g>\n")
+        }
+        writeKind(out, section.projected, section.offsetX, section.offsetY, section.scale, LineKind.HIDDEN)
+        writeKind(out, section.projected, section.offsetX, section.offsetY, section.scale, LineKind.VISIBLE)
+        writeText(out, section.label)
+        out.append("</g>\n")
+    }
+
+    private fun writeText(
+        out: BoundedBuilder,
+        t: DimensionTextItem,
+    ) {
+        out.append(
+            "<text x=\"${num(t.x)}\" y=\"${num(t.y)}\" font-size=\"${num(t.fontSizeMm)}\" " +
+                "font-family=\"$FONT_FAMILY\" fill=\"#000\" stroke=\"none\">${xmlText(t.text)}</text>\n",
+        )
     }
 
     private fun writeDimensions(
@@ -148,8 +214,17 @@ object DrawingSvgWriter {
         out: BoundedBuilder,
         view: PlacedView,
         kind: LineKind,
+    ) = writeKind(out, view.projected, view.offsetX, view.offsetY, view.scale, kind)
+
+    private fun writeKind(
+        out: BoundedBuilder,
+        projected: ProjectedView,
+        offsetX: Double,
+        offsetY: Double,
+        scale: Double,
+        kind: LineKind,
     ) {
-        val lines = view.projected.polylines.filter { it.kind == kind }
+        val lines = projected.polylines.filter { it.kind == kind }
         if (lines.isEmpty()) return
         val attrs =
             if (kind == LineKind.HIDDEN) {
@@ -159,7 +234,7 @@ object DrawingSvgWriter {
             }
         for (line in lines) {
             out.append("<path $attrs d=\"")
-            appendPath(out, line, view)
+            appendPath(out, line, offsetX, offsetY, scale)
             out.append("\"/>\n")
         }
     }
@@ -167,14 +242,16 @@ object DrawingSvgWriter {
     private fun appendPath(
         out: BoundedBuilder,
         line: ProjectedPolyline,
-        view: PlacedView,
+        offsetX: Double,
+        offsetY: Double,
+        scale: Double,
     ) {
         var i = 0
         while (i < line.xy.size) {
             out.append(if (i == 0) "M" else " L")
-            out.append(num(view.offsetX + view.scale * line.xy[i]))
+            out.append(num(offsetX + scale * line.xy[i]))
             out.append(" ")
-            out.append(num(view.offsetY - view.scale * line.xy[i + 1]))
+            out.append(num(offsetY - scale * line.xy[i + 1]))
             i += 2
         }
     }

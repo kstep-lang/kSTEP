@@ -778,4 +778,89 @@ class McpDrawingTest :
                 runner.requests.size shouldBe 0
             }
         }
+
+        "the section plane ids match the geometry ids and the schema carries the object (ADR-0176)" {
+            dev.kstep.mcp.tools.DRAWING_SECTION_PLANE_IDS shouldBe dev.kstep.geometry.drawing.SectionAxis.IDS
+            val tool = drawingClientFor(drawingServerWith(FakeDrawingRunner(), root)).listTools().tools.single()
+            val sec = tool.inputSchema.properties!!["section"]!!.jsonObject
+            sec["type"]!!.jsonPrimitive.content shouldBe "object"
+            sec["additionalProperties"]!!.jsonPrimitive.content shouldBe "false"
+            sec["required"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe listOf("name", "plane", "offset")
+            val props = sec["properties"]!!.jsonObject
+            props["name"]!!.jsonObject["pattern"]!!.jsonPrimitive.content shouldBe "^[A-Z]$"
+            props["plane"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe
+                dev.kstep.geometry.drawing.SectionAxis.IDS
+            props["offset"]!!.jsonObject["type"]!!.jsonPrimitive.content shouldBe "number"
+        }
+
+        "section reaches the runner; absent stays null" {
+            val section = mapOf("name" to "A", "plane" to "front", "offset" to 12.5)
+            val (result, runner) = callOk(mapOf("path" to "a.step", "section" to section))
+            result.isError shouldNotBe true
+            runner.requests.single().section shouldBe dev.kstep.mcp.DrawingSectionArg("A", "front", 12.5)
+            callOk(mapOf("path" to "a.step"))
+                .second.requests
+                .single()
+                .section shouldBe null
+        }
+
+        "invalid section values are rejected before the runner" {
+            fun s(
+                name: Any? = "A",
+                plane: Any? = "y",
+                offset: Any? = 1.0,
+            ) = mapOf("section" to mapOf("name" to name, "plane" to plane, "offset" to offset))
+            val bad =
+                listOf(
+                    mapOf("section" to "A:y=1"),
+                    mapOf("section" to emptyMap<String, Any>()),
+                    mapOf("section" to mapOf("name" to "A", "plane" to "y")),
+                    mapOf("section" to mapOf("name" to "A", "offset" to 1.0)),
+                    mapOf("section" to mapOf("plane" to "y", "offset" to 1.0)),
+                    mapOf("section" to mapOf("name" to "A", "plane" to "y", "offset" to 1.0, "extra" to 1)),
+                    s(name = "a"),
+                    s(name = "AB"),
+                    s(name = ""),
+                    s(name = 1),
+                    s(plane = "w"),
+                    s(plane = "Y"),
+                    s(plane = 1),
+                    s(offset = "12"),
+                    s(offset = 1e8),
+                    s(offset = -1e8),
+                    s(offset = null),
+                    s(offset = true),
+                )
+            for (extra in bad) {
+                val runner = FakeDrawingRunner(ok())
+                call(runner, mapOf("path" to "a.step") + extra).isError shouldBe true
+                runner.requests.size shouldBe 0
+            }
+        }
+
+        "section statistics are rebuilt from checked values and hostile ones are rejected" {
+            val good =
+                ""","sections":[{"name":"A","direction":"front","parent":"top","visible":4,"hidden":0,""" +
+                    """"hatchLines":30,"cutAreaMm2":1000.0}]"""
+            val result = call(FakeDrawingRunner(ok(extra = good)), mapOf("path" to "a.step"))
+            result.isError shouldNotBe true
+            val text = result.structuredContent.toString()
+            text shouldContain "\"sections\""
+            text shouldContain "\"cutAreaMm2\":1000.0"
+            (result.content.single() as TextContent).text shouldContain "section A-A cut area 1000 mm2"
+            val badSections =
+                listOf(
+                    ""","sections":"x"""",
+                    ""","sections":[1]""",
+                    ""","sections":[{"name":"a","direction":"front","parent":"top","visible":1,"hidden":0,"hatchLines":1,"cutAreaMm2":1.0}]""",
+                    ""","sections":[{"name":"A","direction":"front","parent":"nope","visible":1,"hidden":0,"hatchLines":1,"cutAreaMm2":1.0}]""",
+                    ""","sections":[{"name":"A","direction":"front","parent":"top","visible":-1,"hidden":0,"hatchLines":1,"cutAreaMm2":1.0}]""",
+                    ""","sections":[{"name":"A","direction":"front","parent":"top","visible":1,"hidden":0,"hatchLines":1,"cutAreaMm2":"1"}]""",
+                    ""","sections":[{"name":"A","direction":"front","parent":"top","visible":1,"hidden":0,"hatchLines":1,"cutAreaMm2":-1.0}]""",
+                    ""","sections":[{"name":"A","direction":"front","parent":"top","visible":1,"hidden":0,"hatchLines":1,"cutAreaMm2":1.0},{"name":"B","direction":"top","parent":"front","visible":1,"hidden":0,"hatchLines":1,"cutAreaMm2":1.0}]""",
+                )
+            for (extra in badSections) {
+                call(FakeDrawingRunner(ok(extra = extra)), mapOf("path" to "a.step")).isError shouldBe true
+            }
+        }
     })

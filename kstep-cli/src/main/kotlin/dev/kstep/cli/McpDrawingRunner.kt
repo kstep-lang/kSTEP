@@ -90,6 +90,7 @@ class McpDrawingRunner(
                                 put("instances", result.instances)
                                 put("scale", result.scale)
                                 result.sheet?.let { put("sheet", it) }
+                                if (result.sections.isNotEmpty()) put("sections", sectionLinesJson(result.sections))
                                 putJsonArray("views") {
                                     result.stats.forEach {
                                         add(
@@ -164,7 +165,16 @@ class McpDrawingRunner(
         val normalised =
             buildJsonObject {
                 put("status", "success")
-                for (key in listOf("projection", "isoMethod", "instances", "scale", "sheet", "views", "warnings")) {
+                for (key in listOf(
+                    "projection",
+                    "isoMethod",
+                    "instances",
+                    "scale",
+                    "sheet",
+                    "views",
+                    "warnings",
+                    "sections",
+                )) {
                     json[key]?.let { put(key, it) }
                 }
             }
@@ -317,6 +327,10 @@ private fun drawingOptionArgs(request: DrawingRunRequest): List<String> =
         request.dimensions?.let {
             add("--dimensions")
             add(it)
+        }
+        request.section?.let {
+            add("--section")
+            add("${it.name}:${it.plane}=${it.offset}")
         }
         request.titleBlock?.let {
             add(TitleBlockCodec.FLAG)

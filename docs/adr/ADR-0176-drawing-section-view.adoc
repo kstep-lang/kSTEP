@@ -1,0 +1,135 @@
+= ADR-0176: Full section view in 2D drawings (wave 7h)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Verified by local tests only; CI not run. Related: ADR-0166 (drawing views), ADR-0168
+(MCP and desktop), ADR-0169 (vector PDF), ADR-0170 (sheet formats and scales), ADR-0171 (title block), ADR-0172 (overall
+dimensions), ADR-0173 (DXF).
+
+== Context
+
+A drawing of a part with an inner cavity shows it only as hidden lines. A section view cuts the part with a plane, removes
+the material on the viewer's side and shows the cut faces hatched. This wave adds *one full section* per drawing. The
+open questions of the plan were decided as listed below (F1 to F8); nobody could be asked while the wave was built, so the
+plan's defaults were taken and are recorded here for correction. *The values (hatch spacing, mark sizes, line widths) are
+our own; the texts of ISO 128-40, 128-44 and 128-50 were not read and conformance is not claimed* (see Verification).
+
+== Decision
+
+* *D1: model.* `DrawingSection(name, axis, offset)` in `dev.kstep.geometry.drawing` (OCCT-free). The plane is `axis = offset`
+  in model mm. Axis ids `x|y|z|front|top|side` (`front` is y, `top` is z, `side` is x; `SectionAxis.IDS`). The name is one
+  capital letter A to Z (F7: no letters are excluded). The offset is finite with `abs(offset) <= 1e7`. Exactly one section
+  per drawing (`MAX_DRAWING_SECTIONS = 1`); more is a follow-up.
+* *D2: viewing direction and removed side.* Y is seen as FRONT, Z as TOP, X as the SIDE direction of the projection method,
+  so first and third angle look at the cut face from opposite sides for X. The removed material is the half between the
+  plane and the viewer.
+* *D3: parent view.* The view that shows the cutting plane as a line: Y uses TOP, then SIDE; Z uses FRONT, then SIDE; X uses
+  FRONT, then TOP, taken from the requested views. If none was requested the call fails with `invalid_request`
+  (for a y plane: `section A: needs a top or side view to show the cutting plane`).
+* *D4: DSL.* `drawing { section("A", SectionAxis.Y, 20.0) }` or `section("A", DrawingView.TOP, 20.0)`. Once only; the
+  isometric view has no plane; name and offset are checked. `DrawingSpec.section` is a new last parameter, default `null`.
+* *D5: native cut.* `OcctKernel.sectionCut` (bridge `nativeSectionCut`) builds a tool box on the removed side, runs
+  `BRepAlgoAPI_Cut` with `SimplifyResult`, finds the cut faces through `Modified(toolFace)` with a geometric fallback,
+  checks the volume and samples each cut face as outer and inner loops (tangential deflection, wire explorer). A bounding
+  box shortcut avoids a boolean when the plane does not cross the box. It does *not* reuse `OcctKernel.boolean` (single
+  solid, 200-face cap). Caps: 1000 cut faces (`MAX_SECTION_FACES`, F5 asked for 2000 and the smaller value is used),
+  100000 loop points. The kept half is projected with hidden-line removal in the viewing direction (F1: hidden lines are
+  drawn in the section view).
+* *D6: assemblies (F4).* Every placed instance is cut on its own (at most 64, `MAX_SECTION_INSTANCES`); all cut faces are
+  hatched identically. Material-specific hatching is a follow-up.
+* *D7: checks and errors.* The plane must lie strictly inside the union bounding box along its axis
+  (`max(1e-6, 1e-6 * extent)`): `invalid_request` `section A: the plane y = 120 mm lies outside the part (y 0 .. 40 mm)`.
+  No cut face: `drawing_empty` `section A: the cutting plane at y = 15 mm cuts no material` (a plane through a gap or
+  exactly on a face). More than 64 instances or any cap: `drawing_limit_exceeded`. A kernel failure: `drawing_failed`
+  `section A: cut failed: ...`. Without a section the renderer makes no extra call, so the output is byte-identical.
+* *D8: hatching.* `SectionHatching`: parallel lines at 45 degrees (rising to the right on the y-down sheet), spacing
+  2.5 mm on the sheet (F6; independent of the scale), reduced for small faces down to 0.7 mm, line width 0.25. A scanline
+  algorithm with the even-odd rule leaves holes empty, is deterministic and anchored at the sheet origin so adjacent
+  faces hatch in register. At most 20000 segments (`MAX_HATCH_SEGMENTS`). A face whose scanline crossings are odd
+  (numerically, for example coplanar overlapping faces) fails with `drawing_limit_exceeded` (the renderer maps the layout's `IllegalArgumentException` like the other layout limits) instead of drawing a wrong hatch.
+* *D9: cutting-plane marks.* In the parent view: a chain line (dash pattern `6 0.75 0.125 0.75`, width 0.25) through the
+  part with a 3 mm overshoot, thick end strokes (5 mm long, 0.7 wide), arrows (4 mm, half width 1) pointing in the viewing
+  direction and the letter at both ends (5 mm high). The marks are additive extras of the parent view (they reserve space
+  but may overlap overall dimensions, which are not moved).
+* *D10: layout (F2, F3).* The section view gets its own row below the lower row, left-aligned to the leftmost placed
+  view, with the label `A-A` (letter height 5, reserve `LETTER_H + 3`). It takes part in the common scale search and the
+  fit check (`drawing_does_not_fit`). No overall dimensions are drawn on the section view itself.
+* *D11: writers.* SVG: `<g id="cutting-plane-A">`, `<g id="section-A">` with `<g id="section-A-hatch" stroke-width="0.250">`.
+  PDF: the same elements as vector lines; the font object is also written with a section. DXF R12 has no HATCH entity, so
+  the hatch is written as exploded `LINE` entities on the layer HATCH, the section view on SECTION and the marks as
+  DASHDOT lines; the layer and linetype tables grow only when a section exists (LTYPE 2 to 3, LAYER 5 to 7). Without a
+  section the three formats are byte-identical to wave 7g (goldens captured before the change).
+* *D12: transport.* CLI `--section NAME:PLANE=OFFSET` (once only, strict, a bad value is a usage error); the STEP worker
+  and the export worker take the same flag (the argument is rebuilt from the validated command, the offset keeps full
+  `Double` precision); MCP argument `section {name, plane, offset}` (`additionalProperties: false`, name pattern `^[A-Z]$`,
+  plane enum, finite offset within 1e7). Precedence: `request.section ?: spec.section`. The report gains a `sections` array
+  (name, direction, parent, visible, hidden, hatchLines, cutAreaMm2) only when a section exists; the worker answers are
+  decoded strictly (at most one entry, all fields typed and range-checked).
+* *D13: desktop.* Default off, no dialog; a block in the script applies.
+
+== Verification
+
+The standards were *not available* and *not read*. Everything below is "not verified".
+
+[cols="3,1,3"]
+|===
+|Claim |State |Note
+
+|Hatch at 45 degrees, spacing about 2.5 mm, thinner lines
+|not verified
+|Our values; ISO 128-50 is expected to ask for 45 degrees and a spacing that depends on the face size
+
+|Cutting plane drawn as chain line with thick ends, arrows and letters (ISO 128-40/-44)
+|not verified
+|Our sizes; the dash pattern is our own
+
+|Section label `A-A` and the letter placement
+|not verified
+|Common practice
+
+|DXF with the hatch as exploded lines and the DASHDOT linetype
+|not verified
+|Not opened in a CAD program; structural tests only
+
+|Cut area (sum of the signed loop areas per face)
+|tested
+|Against analytical areas (block with hole, tube, U shape)
+|===
+
+== Known simplifications
+
+* One full section only; no half, offset, aligned or revolved sections, no detail views.
+* One hatch for all material; no material-specific hatching.
+* The cut faces are hatched as the kernel returns them; coplanar overlapping faces of an assembly can make the even-odd
+  rule fail (the call then fails with `drawing_limit_exceeded` rather than drawing a wrong hatch, a misleading error kind that a follow-up should refine).
+* The marks and overall dimensions of the parent view can overlap visually.
+* No dimensions on the section view; the section is not placed in projection position, always in its own row.
+
+== Consequences
+
+* A drawing with a section needs one more row; the auto scale can become smaller and a fixed scale can fail.
+* The native bridge gains `nativeSectionCut`; drawings without a section do not call it.
+* A DXF or PDF with a section gains layers, a linetype or a font object as described.
+
+== Tests
+
+`DrawingSectionTest`, `SectionLoopsDecodeTest` (model and payload), `OcctSectionCutTest` and
+`OcctSectionCutNativeHostileInputTest` (areas, holes, caps), `SectionHatchingTest`, `CuttingPlaneMarksTest`,
+`DrawingLayoutSectionTest` (layout, writers, goldens `section-first.svg/.pdf/.dxf`), `DrawingSheetGoldenTest` (byte
+identical goldens without a section, now with DXF), `KStepDrawingBlockTest`, `DrawingSectionArgsTest`, `McpDrawingTest`
+and the OCCT end-to-end tests `OcctDrawingSectionTest`, `CliDrawingOcctIntegrationTest`,
+`CliDrawingStepOcctIntegrationTest` and `OcctMcpDrawingTest`.
+
+== Security
+
+The only new text is the section letter, restricted to A to Z everywhere (parser, DSL, worker answers, MCP). The offset is
+a bounded finite number. The cut runs on hostile STEP input inside the existing supervised worker, with face, loop-point,
+instance and hatch caps; kept shapes are closed in `finally`. Worker answers are decoded strictly and every text is
+re-checked. No new dependencies.
+
+== Not in this wave
+
+Half, offset, aligned and revolved sections, several sections per drawing, detail views, material-specific hatching,
+dimensions on the section view, placing the section in projection position, a desktop chooser, section arrows pointing
+along a different direction than the default.

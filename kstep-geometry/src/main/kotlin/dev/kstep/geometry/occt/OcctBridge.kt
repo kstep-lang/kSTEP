@@ -976,6 +976,24 @@ object OcctBridge {
         maxPoints: Int,
     ): DoubleArray
 
+    /**
+     * Full-section cut for 2D drawings (ADR-0176). [planeAxes] holds 9 doubles: a point on the plane, the unit normal
+     * that points into the removed half and the unit x axis of the view (orthogonal to the normal). Returns the handle
+     * of the kept shape, or 0 if everything lies on the removed side. `outLoops[0]` receives
+     * `[faceCount, per face: loopCount, per loop: pointCount, x0, y0, ...]` (`[0]` if the plane does not cut).
+     *
+     * @throws IllegalArgumentException if a cap is exceeded or an argument is invalid.
+     * @throws IllegalStateException for an unknown handle or an OCCT failure.
+     */
+    external fun nativeSectionCut(
+        shape: Long,
+        planeAxes: DoubleArray,
+        chordToleranceMm: Double,
+        maxInputFaces: Int,
+        maxLoopPoints: Int,
+        outLoops: Array<DoubleArray?>,
+    ): Long
+
     /** Number of shapes currently registered in the native handle registry (test-only handle hygiene). */
     external fun nativeLiveShapeCount(): Int
 }

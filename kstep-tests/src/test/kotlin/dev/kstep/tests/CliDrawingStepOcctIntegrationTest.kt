@@ -417,4 +417,63 @@ class CliDrawingStepOcctIntegrationTest :
                 json(n.stdout)["warnings"].toString() shouldContain "title block needs a sheet; ignored"
                 none.readText() shouldNotContain "title-block"
             }
+
+        "a STEP file gets a section through the supervised worker (ADR-0176)".config(
+            enabled = available,
+            timeout = timeout,
+        ) {
+            val step = fixture("export-golden-box.step")
+            val out = File(workDir, "box-section.svg").apply { delete() }
+            val r =
+                runner.run(
+                    "drawing",
+                    "--output",
+                    "json",
+                    step.name,
+                    "--out",
+                    out.name,
+                    "--views",
+                    "front,top",
+                    "--section",
+                    "A:y=15",
+                )
+            r.exitCode shouldBe 0
+            val j = json(r.stdout)
+            val section = j["sections"]!!.jsonArray.single().jsonObject
+            section["name"]?.jsonPrimitive?.content shouldBe "A"
+            section["direction"]?.jsonPrimitive?.content shouldBe "front"
+            section["parent"]?.jsonPrimitive?.content shouldBe "top"
+            section["cutAreaMm2"]!!
+                .jsonPrimitive.content
+                .toDouble()
+                .shouldBe(800.0.plusOrMinus(0.5))
+            val ids = groupIds(parse(out))
+            (ids.contains("section-A") && ids.contains("cutting-plane-A")) shouldBe true
+        }
+
+        "a STEP section whose plane misses the part fails with a clear message and writes nothing".config(
+            enabled = available,
+            timeout = timeout,
+        ) {
+            val step = fixture("export-golden-box.step")
+            val out = File(workDir, "box-section-miss.svg").apply { delete() }
+            val r =
+                runner.run(
+                    "drawing",
+                    "--output",
+                    "json",
+                    step.name,
+                    "--out",
+                    out.name,
+                    "--views",
+                    "front,top",
+                    "--section",
+                    "A:y=120",
+                )
+            r.exitCode shouldBe 1
+            json(r.stdout)["kind"]?.jsonPrimitive?.content shouldBe "invalid_request"
+            json(r.stdout)["message"]?.jsonPrimitive?.content shouldContain
+                "section A: the plane y = 120 mm lies outside the part"
+            out.exists() shouldBe false
+        }
     })

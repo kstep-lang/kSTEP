@@ -9,16 +9,19 @@ import dev.kstep.geometry.OcctUnavailableException
 import dev.kstep.geometry.Placement
 import dev.kstep.geometry.drawing.DrawingDimensions
 import dev.kstep.geometry.drawing.DrawingLimits
+import dev.kstep.geometry.drawing.DrawingSection
 import dev.kstep.geometry.drawing.DrawingSheet
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectedView
 import dev.kstep.geometry.drawing.ProjectionMethod
 import dev.kstep.geometry.drawing.ScaleChoice
+import dev.kstep.geometry.drawing.SectionAxis
 import dev.kstep.geometry.drawing.TitleBlock
 import dev.kstep.preview.PreviewSource
 import dev.kstep.render.drawing.DrawingDoesNotFitException
 import dev.kstep.render.drawing.DrawingFormat
 import dev.kstep.render.drawing.DrawingLayout
+import dev.kstep.render.drawing.SectionInput
 import dev.kstep.render.dxf.DrawingDxfWriter
 import dev.kstep.render.pdf.DrawingPdfWriter
 import dev.kstep.render.svg.DrawingSvgWriter
@@ -53,6 +56,8 @@ data class DrawingRequest(
     val titleBlock: TitleBlock? = null,
     /** Automatic dimensions (ADR-0172); `null` falls back to the script's block, then none. */
     val dimensions: DrawingDimensions? = null,
+    /** One full section view (ADR-0176); `null` falls back to the script's block, then none. */
+    val section: DrawingSection? = null,
 )
 
 /** Line counts of one drawn view. */
@@ -61,6 +66,17 @@ data class DrawingViewStats(
     val directionId: String,
     val visible: Int,
     val hidden: Int,
+)
+
+/** What the section of a drawing consists of (ADR-0176). */
+data class DrawingSectionStats(
+    val name: String,
+    val directionId: String,
+    val parentView: DrawingView,
+    val visible: Int,
+    val hidden: Int,
+    val hatchLines: Int,
+    val cutAreaMm2: Double,
 )
 
 enum class DrawingErrorKind(
@@ -89,6 +105,8 @@ sealed interface DrawingOutcome {
         val scale: String = "1:1",
         /** The sheet label such as `A3 landscape`, or `null` without a sheet. */
         val sheet: String? = null,
+        /** The section (ADR-0176); empty unless one was requested. */
+        val sections: List<DrawingSectionStats> = emptyList(),
     ) : DrawingOutcome
 
     data class ScriptFailed(
@@ -190,6 +208,7 @@ object DrawingRenderer {
         scale: ScaleChoice? = null,
         titleBlock: TitleBlock? = null,
         dimensions: DrawingDimensions? = null,
+        section: DrawingSection? = null,
     ): DrawingOutcome {
         checkViews(views)?.let { return it }
         val (method, resolved) = resolveViews(projection, views, addIsometric, null)
@@ -219,7 +238,18 @@ object DrawingRenderer {
         if (instances.isEmpty()) {
             return DrawingOutcome.Failed(DrawingErrorKind.NO_SHAPE, "the STEP file has no placed geometry")
         }
-        return renderInstances(instances, method, resolved, warnings, format, sheet, scale, titleBlock, dimensions)
+        return renderInstances(
+            instances,
+            method,
+            resolved,
+            warnings,
+            format,
+            sheet,
+            scale,
+            titleBlock,
+            dimensions,
+            section,
+        )
     }
 
     private fun renderModel(
@@ -307,6 +337,7 @@ object DrawingRenderer {
                 request.scale ?: spec?.scale,
                 request.titleBlock ?: spec?.titleBlock,
                 request.dimensions ?: spec?.dimensions,
+                request.section ?: spec?.section,
             )
         } finally {
             model.shapes.forEach { runCatching { it.shape.close() } }
@@ -327,7 +358,24 @@ object DrawingRenderer {
         scale: ScaleChoice? = null,
         titleBlock: TitleBlock? = null,
         dimensions: DrawingDimensions? = null,
+        section: DrawingSection? = null,
     ): DrawingOutcome {
+        if (section != null) {
+            if (section.parentView(views) == null) {
+                return DrawingOutcome.Failed(
+                    DrawingErrorKind.INVALID_REQUEST,
+                    "section ${section.name}: needs a ${section.parentCandidates().joinToString(" or ") { it.id }} " +
+                        "view to show the cutting plane",
+                )
+            }
+            if (instances.size > DrawingLimits.MAX_SECTION_INSTANCES) {
+                return DrawingOutcome.Failed(
+                    DrawingErrorKind.LIMIT_EXCEEDED,
+                    "a drawing with a section may have at most ${DrawingLimits.MAX_SECTION_INSTANCES} instances, " +
+                        "got ${instances.size}",
+                )
+            }
+        }
         if (instances.size > DrawingLimits.MAX_DRAWING_INSTANCES) {
             return DrawingOutcome.Failed(
                 DrawingErrorKind.LIMIT_EXCEEDED,
@@ -342,6 +390,7 @@ object DrawingRenderer {
         }
         val directions = views.map { it.direction(method) }
         val copies = mutableListOf<OcctShape>()
+        val cuts = mutableListOf<dev.kstep.geometry.SectionCut>()
         try {
             // Face pre-check over the whole assembly, before any copy: faces per distinct shape times its instances.
             val facesOf = IdentityHashMap<OcctShape, Int>()
@@ -409,6 +458,15 @@ object DrawingRenderer {
                         "hidden-line projection failed: ${clean(e.message)}",
                     )
                 }
+            val sectionOutput: SectionOutput? =
+                if (section == null) {
+                    null
+                } else {
+                    when (val r = computeSection(section, placed, method, views, projected, cuts)) {
+                        is SectionResult.Failed -> return r.outcome
+                        is SectionResult.Ok -> r.output
+                    }
+                }
             val byView = LinkedHashMap<DrawingView, ProjectedView>()
             views.forEachIndexed { i, v -> byView[v] = projected[i] }
             byView.forEach { (v, p) ->
@@ -419,7 +477,16 @@ object DrawingRenderer {
             var laidOut: dev.kstep.render.drawing.LaidOutDrawing? = null
             val document =
                 try {
-                    val layout = DrawingLayout.arrange(byView, method, sheet, scale, titleBlock, dimensions)
+                    val layout =
+                        DrawingLayout.arrange(
+                            byView,
+                            method,
+                            sheet,
+                            scale,
+                            titleBlock,
+                            dimensions,
+                            sectionOutput?.input,
+                        )
                     laidOut = layout
                     when (format) {
                         DrawingFormat.SVG -> DrawingSvgWriter.write(layout).toByteArray(Charsets.UTF_8)
@@ -449,10 +516,186 @@ object DrawingRenderer {
                 instances.size,
                 laidOut?.scale?.toString() ?: "1:1",
                 laidOut?.sheet?.label,
+                sectionOutput?.let { so ->
+                    val placedSection = laidOut?.sections?.firstOrNull()
+                    val p = so.input.projected
+                    listOf(
+                        DrawingSectionStats(
+                            so.input.section.name,
+                            p.direction.name.lowercase(),
+                            so.input.parent,
+                            p.visibleCount,
+                            p.hiddenCount,
+                            placedSection?.hatch?.size ?: 0,
+                            so.cutAreaMm2,
+                        ),
+                    )
+                } ?: emptyList(),
             )
         } finally {
+            cuts.forEach { runCatching { it.close() } }
             copies.forEach { runCatching { it.close() } }
         }
+    }
+
+    private class SectionOutput(
+        val input: SectionInput,
+        val cutAreaMm2: Double,
+    )
+
+    private sealed interface SectionResult {
+        class Ok(
+            val output: SectionOutput,
+        ) : SectionResult
+
+        class Failed(
+            val outcome: DrawingOutcome.Failed,
+        ) : SectionResult
+    }
+
+    private fun fail(
+        kind: DrawingErrorKind,
+        message: String,
+    ) = SectionResult.Failed(DrawingOutcome.Failed(kind, message))
+
+    private fun mmText(v: Double): String =
+        java.math
+            .BigDecimal(v)
+            .setScale(3, java.math.RoundingMode.HALF_UP)
+            .stripTrailingZeros()
+            .toPlainString()
+
+    /**
+     * The section of a drawing (ADR-0176): checks the plane against the part, cuts every placed instance, projects the
+     * kept shapes into the section view and builds the layout input. The [cuts] list receives every native result so the
+     * caller can close them on every path.
+     */
+    private fun computeSection(
+        section: DrawingSection,
+        placed: List<OcctShape>,
+        method: ProjectionMethod,
+        views: List<DrawingView>,
+        mainProjected: List<ProjectedView>,
+        cuts: MutableList<dev.kstep.geometry.SectionCut>,
+    ): SectionResult {
+        val parent =
+            section.parentView(views)
+                ?: return fail(
+                    DrawingErrorKind.INVALID_REQUEST,
+                    "section ${section.name}: no view shows the cutting plane",
+                )
+        val axisIndex =
+            when (section.axis) {
+                SectionAxis.X -> 0
+                SectionAxis.Y -> 1
+                SectionAxis.Z -> 2
+            }
+        val axisName = section.axis.id
+        var lo = Double.POSITIVE_INFINITY
+        var hi = Double.NEGATIVE_INFINITY
+        for (shape in placed) {
+            val b =
+                try {
+                    shape.boundingBox
+                } catch (e: IllegalStateException) {
+                    return fail(DrawingErrorKind.FAILED, "a shape is already closed")
+                } catch (e: OcctUnavailableException) {
+                    return fail(DrawingErrorKind.GEOMETRY_UNAVAILABLE, "the native geometry kernel is unavailable")
+                } ?: continue
+            lo = minOf(lo, doubleArrayOf(b.minX, b.minY, b.minZ)[axisIndex])
+            hi = maxOf(hi, doubleArrayOf(b.maxX, b.maxY, b.maxZ)[axisIndex])
+        }
+        if (!lo.isFinite() || !hi.isFinite()) {
+            return fail(DrawingErrorKind.FAILED, "section ${section.name}: the part has no extent")
+        }
+        val eps = maxOf(1e-6, 1e-6 * (hi - lo))
+        if (!(section.offset > lo + eps && section.offset < hi - eps)) {
+            return fail(
+                DrawingErrorKind.INVALID_REQUEST,
+                "section ${section.name}: the plane $axisName = ${mmText(section.offset)} mm lies outside the part " +
+                    "($axisName ${mmText(lo)} .. ${mmText(hi)} mm)",
+            )
+        }
+        val direction = section.viewDirection(method)
+        val faces = ArrayList<dev.kstep.geometry.drawing.SectionFace>()
+        val kept = ArrayList<OcctShape>()
+        var area = 0.0
+        var loopPoints = 0
+        for (shape in placed) {
+            val cut =
+                try {
+                    OcctKernel.sectionCut(
+                        shape,
+                        section.planePoint(),
+                        section.removedNormal(method),
+                        direction,
+                        maxLoopPoints = DrawingLimits.MAX_SECTION_LOOP_POINTS - loopPoints,
+                    )
+                } catch (e: OcctUnavailableException) {
+                    return fail(DrawingErrorKind.GEOMETRY_UNAVAILABLE, "the native geometry kernel is unavailable")
+                } catch (e: IllegalArgumentException) {
+                    return fail(DrawingErrorKind.LIMIT_EXCEEDED, "section ${section.name}: ${clean(e.message)}")
+                } catch (e: OcctGeometryException) {
+                    return fail(DrawingErrorKind.FAILED, "section ${section.name}: cut failed: ${clean(e.message)}")
+                } catch (e: IllegalStateException) {
+                    return fail(DrawingErrorKind.FAILED, "section ${section.name}: cut failed: ${clean(e.message)}")
+                }
+            cuts += cut
+            cut.kept?.let { kept += it }
+            faces += cut.faces
+            area += cut.cutAreaMm2
+            loopPoints += cut.faces.sumOf { f -> f.loops.sumOf { it.size / 2 } }
+            if (faces.size > DrawingLimits.MAX_SECTION_FACES) {
+                return fail(
+                    DrawingErrorKind.LIMIT_EXCEEDED,
+                    "section ${section.name} has more than ${DrawingLimits.MAX_SECTION_FACES} cut faces",
+                )
+            }
+        }
+        if (faces.isEmpty() || kept.isEmpty()) {
+            return fail(
+                DrawingErrorKind.EMPTY,
+                "section ${section.name}: the cutting plane at $axisName = ${mmText(
+                    section.offset,
+                )} mm cuts no material",
+            )
+        }
+        val used = mainProjected.sumOf { v -> v.polylines.sumOf { it.pointCount } }
+        val budget = DrawingLimits.MAX_DRAWING_POINTS - used
+        if (budget < 1) {
+            return fail(
+                DrawingErrorKind.LIMIT_EXCEEDED,
+                "the drawing exceeds ${DrawingLimits.MAX_DRAWING_POINTS} projected points",
+            )
+        }
+        val sectionView =
+            try {
+                OcctKernel.projectHiddenLines(kept, listOf(direction), maxPoints = budget).single()
+            } catch (e: OcctUnavailableException) {
+                return fail(DrawingErrorKind.GEOMETRY_UNAVAILABLE, "the native geometry kernel is unavailable")
+            } catch (e: IllegalArgumentException) {
+                return fail(DrawingErrorKind.LIMIT_EXCEEDED, "section ${section.name}: ${clean(e.message)}")
+            } catch (e: OcctGeometryException) {
+                return fail(
+                    DrawingErrorKind.FAILED,
+                    "section ${section.name}: hidden-line projection failed: ${clean(e.message)}",
+                )
+            } catch (e: IllegalStateException) {
+                return fail(
+                    DrawingErrorKind.FAILED,
+                    "section ${section.name}: hidden-line projection failed: ${clean(e.message)}",
+                )
+            }
+        if (sectionView.isEmpty) {
+            return fail(DrawingErrorKind.EMPTY, "section ${section.name}: the section view has no lines")
+        }
+        val trace =
+            try {
+                section.traceIn(parent.direction(method), method)
+            } catch (e: IllegalArgumentException) {
+                return fail(DrawingErrorKind.INVALID_REQUEST, "section ${section.name}: ${clean(e.message)}")
+            }
+        return SectionResult.Ok(SectionOutput(SectionInput(section, sectionView, faces, parent, trace), area))
     }
 
     private fun unavailable() =

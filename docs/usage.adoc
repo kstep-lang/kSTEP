@@ -314,7 +314,7 @@ scale 1:1 by default, optionally on a sheet A4 to A0 at a standard scale, needs 
 (required; a script ending is case-sensitive, `.step`/`.stp` in any case; a file outside the working folder, a link, a
 folder or another ending is refused), `views` (a JSON array of `front`, `top`, `side`, `isometric`, one to four, no
 duplicates, in drawing order), `projection` (`first_angle`, the default, or `third_angle`), `isometric` (a JSON boolean that
-adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170), `dimensions` (`overall`: adds the overall width and height of every view, off by default; ADR-0172), `title_block` (an object with the optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date`, `revision`, `documentType`, each 1 to 120 characters; draws a title block, needs `sheet`, otherwise ignored with a warning; ADR-0171) and `out` (a new `.svg`, `.pdf` or `.dxf` in an existing folder of the working folder; an existing file is never
+adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170), `dimensions` (`overall`: adds the overall width and height of every view, off by default; ADR-0172), `section` (an object `{name, plane, offset}`: one hatched full section view; ADR-0176), `title_block` (an object with the optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date`, `revision`, `documentType`, each 1 to 120 characters; draws a title block, needs `sheet`, otherwise ignored with a warning; ADR-0171) and `out` (a new `.svg`, `.pdf` or `.dxf` in an existing folder of the working folder; an existing file is never
 replaced); the extension chooses the format, `.svg`, `.pdf` or `.dxf` (any case, ADR-0169, ADR-0173): a PDF or DXF is written to the file and never returned inline, so it needs `out`. Without `views` and `projection` the script's `drawing { }` block decides, then front, top and side in first
 angle. The work runs in a separate, supervised process: 120 s for a script, 60 s for a STEP file (error `timeout`), at most one
 drawing at a time; the limits of `kstep drawing` apply (2 000 faces, 400 000 points, 512 instances, 16 MiB of SVG). The answer
@@ -1719,6 +1719,7 @@ stepFile(fileName = "bracket.step") {
         sheet(SheetSize.A3)                          // optional: ISO sheet with a frame (ADR-0170)
         titleBlock { title = "Bracket"; drawingNumber = "B-100" }   // optional: title block, needs a sheet (ADR-0171)
         dimensions { overall() }                     // optional: overall width and height of every view (ADR-0172)
+        section("A", SectionAxis.Y, 20.0)            // optional: one full section view A-A (ADR-0176)
         scale("1:2")                                 // optional: ISO 5455 scale; autoScale() picks the largest that fits
     }
 }
@@ -1759,6 +1760,19 @@ Limits: only `overall` exists, the extension lines start at the corner of the vi
 for a non-rectangular outline), the dimensions are those of the projected extent and not of a feature, there are no
 tolerances, and the layout values are our own (ISO 129-1 was not read, see the ADR). A script's `dimensions { overall() }`
 cannot be switched off from the command line. The desktop export has no option for it.
+
+*Full section (ADR-0176).* `--section A:y=20` (or `section("A", SectionAxis.Y, 20.0)` / `section("A", DrawingView.TOP, 20.0)`
+in the block, or the MCP argument `section {name, plane, offset}`) cuts the part with the plane `plane = offset` (model mm;
+`x|y|z` or `side|front|top`, `front` is y). The material on the viewer's side is removed and the cut faces are hatched
+(45 degrees, 2.5 mm on the sheet, holes stay empty) in an extra view labelled `A-A` below the other views. The cutting plane
+is drawn in a view that shows it (chain line, thick ends, arrows, the letter); that view (front, top or side as fitting)
+must be among the views, else the call fails with `invalid_request`. The name is one capital letter; the plane must cut
+the part (`invalid_request` outside, `drawing_empty` when it cuts no material); an assembly is cut per instance (at most
+64). With `--output json` and the MCP answer a `sections` array (`name`, `direction`, `parent`, `visible`, `hidden`,
+`hatchLines`, `cutAreaMm2`) appears only when a section exists. DXF has no hatch entity, so the hatch is written as lines.
+Limits: one section per drawing, no half or offset sections, one hatch for all material, no dimensions on the section view,
+the marks can overlap overall dimensions, and the values are our own (ISO 128 was not read, see the ADR). A script's
+section can be replaced but not switched off from the command line. The desktop export has no option for it.
 The layout is our own, not the ISO 7200 grid. In the PDF the text is Helvetica in WinAnsi, in the DXF it is ASCII only: other characters become `?` and
 a warning names the field. On Windows, non-ASCII text on these flags depends on the console code page.
 

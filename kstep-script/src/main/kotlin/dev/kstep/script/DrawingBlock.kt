@@ -3,10 +3,12 @@ package dev.kstep.script
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.geometry.drawing.DrawingDimensions
 import dev.kstep.geometry.drawing.DrawingLimits
+import dev.kstep.geometry.drawing.DrawingSection
 import dev.kstep.geometry.drawing.DrawingSheet
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectionMethod
 import dev.kstep.geometry.drawing.ScaleChoice
+import dev.kstep.geometry.drawing.SectionAxis
 import dev.kstep.geometry.drawing.SheetOrientation
 import dev.kstep.geometry.drawing.SheetSize
 import dev.kstep.geometry.drawing.TitleBlock
@@ -29,6 +31,8 @@ data class DrawingSpec(
     val titleBlock: TitleBlock? = null,
     /** Automatic dimensions (ADR-0172), or `null` for none (the default). */
     val dimensions: DrawingDimensions? = null,
+    /** One full section view (ADR-0176), or `null` for none (the default). */
+    val section: DrawingSection? = null,
 ) {
     companion object {
         /** Views used when the script says nothing: front, top and side. */
@@ -105,6 +109,41 @@ class DrawingBlockBuilder internal constructor() {
         declaredDimensions = DimensionsBuilder().apply(block).build()
     }
 
+    private var declaredSection: DrawingSection? = null
+
+    /**
+     * Adds one full section view (ADR-0176), e.g. `section("A", SectionAxis.Y, 20.0)`: the plane `y = 20` (model mm)
+     * cuts the part, the material on the viewer's side is removed and the cut faces are hatched; the section view is
+     * drawn in its own row labelled "A-A" and the cutting plane appears in a parent view, which must be among the
+     * declared views. [name] is one capital letter. Once only.
+     */
+    fun section(
+        name: String,
+        plane: SectionAxis,
+        offset: Double,
+    ) {
+        require(declaredSection == null) { "section(...) may be declared only once in a drawing { } block" }
+        require(DrawingSection.isValidName(name)) { "section(...) name must be one capital letter A-Z, got '$name'" }
+        require(offset.isFinite() && kotlin.math.abs(offset) <= DrawingSection.MAX_ABS_OFFSET) {
+            "section(...) offset must be finite and within +/-${DrawingSection.MAX_ABS_OFFSET.toLong()} mm, got $offset"
+        }
+        declaredSection = DrawingSection(name, plane, offset)
+    }
+
+    /** As [section], with the plane of a standard view: front is `y = offset`, top `z = offset`, side `x = offset`. */
+    fun section(
+        name: String,
+        view: DrawingView,
+        offset: Double,
+    ) {
+        val axis =
+            SectionAxis.of(view)
+                ?: throw IllegalArgumentException(
+                    "section(...) has no plane for the ${view.id} view; use front, top or side",
+                )
+        section(name, axis, offset)
+    }
+
     /** Adds the isometric view to whatever views are declared (or to the default front/top/side). */
     fun isometric() {
         wantsIsometric = true
@@ -116,7 +155,16 @@ class DrawingBlockBuilder internal constructor() {
         require(all.size <= DrawingLimits.MAX_DRAWING_VIEWS) {
             "a drawing has at most ${DrawingLimits.MAX_DRAWING_VIEWS} views, got ${all.size}"
         }
-        return DrawingSpec(projection, all, part, declaredSheet, declaredScale, declaredTitleBlock, declaredDimensions)
+        return DrawingSpec(
+            projection,
+            all,
+            part,
+            declaredSheet,
+            declaredScale,
+            declaredTitleBlock,
+            declaredDimensions,
+            declaredSection,
+        )
     }
 }
 

@@ -44,6 +44,7 @@ internal fun runDrawing(command: CliCommand.Drawing) {
                 scale = command.scale,
                 titleBlock = command.titleBlock,
                 dimensions = command.dimensions,
+                section = command.section,
             ),
         )
     when (outcome) {
@@ -61,6 +62,17 @@ internal fun runDrawing(command: CliCommand.Drawing) {
                 outcome.warnings,
                 outcome.scale,
                 outcome.sheet,
+                outcome.sections.map {
+                    SectionStatLine(
+                        it.name,
+                        it.directionId,
+                        it.parentView.id,
+                        it.visible,
+                        it.hidden,
+                        it.hatchLines,
+                        it.cutAreaMm2,
+                    )
+                },
             )
         }
     }
@@ -103,6 +115,7 @@ private fun runStepDrawing(command: CliCommand.Drawing) {
                         result.warnings,
                         result.scale,
                         result.sheet,
+                        result.sections,
                     )
                 }
             }
@@ -118,6 +131,7 @@ private fun writeAndReport(
     warnings: List<String>,
     scale: String = "1:1",
     sheet: String? = null,
+    sections: List<SectionStatLine> = emptyList(),
 ) {
     val shownOut = DisplayName.escaped(command.outPath)
     val out = Path.of(command.outPath).toAbsolutePath().normalize()
@@ -170,6 +184,7 @@ private fun writeAndReport(
                         )
                     }
                 }
+                if (sections.isNotEmpty()) put("sections", sectionLinesJson(sections))
                 put("bytes", document.size)
                 put("warnings", buildJsonArray { warnings.forEach { add(JsonPrimitive(it)) } })
             }.toString(),
@@ -181,6 +196,15 @@ private fun writeAndReport(
         sheet?.let { outLine("  sheet: $it") }
         outLine("  scale: $scale")
         stats.forEach { outLine("  ${it.view}: ${it.visible} visible, ${it.hidden} hidden line(s)") }
+        sections.forEach {
+            outLine(
+                "  section ${it.name}-${it.name} (${it.direction}, cut in ${it.parent}): ${it.visible} visible, " +
+                    "${it.hidden} hidden line(s), ${it.hatchLines} hatch line(s), cut area ${"%.1f".format(
+                        java.util.Locale.ROOT,
+                        it.cutAreaMm2,
+                    )} mm2",
+            )
+        }
     }
 }
 
@@ -252,6 +276,7 @@ internal fun runExportDrawing(command: CliCommand.ExportDrawing) {
                 scale = command.scale,
                 titleBlock = command.titleBlock,
                 dimensions = command.dimensions,
+                section = command.section,
             ),
         )
     when (outcome) {
@@ -323,6 +348,7 @@ private fun writeExportDrawing(
                     }
                 },
             )
+            if (outcome.sections.isNotEmpty()) put("sections", sectionsJson(outcome.sections))
             put("bytes", outcome.document.size)
         }.toString(),
     )

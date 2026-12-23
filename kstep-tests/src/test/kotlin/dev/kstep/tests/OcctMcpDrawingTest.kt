@@ -177,4 +177,68 @@ class OcctMcpDrawingTest :
             result.isError shouldBe true
             result.structuredContent!!["errorKind"]!!.jsonPrimitive.content shouldBe "native_unavailable"
         }
+
+        "drawing tool draws a section of a step file and of a script (ADR-0176)".config(
+            enabled = available,
+            timeout = 180.seconds,
+        ) {
+            copyFixture("export-golden-box.step")
+            copyFixture("drawing-blind-hole.kstep.kts")
+            val c = client()
+            val section = mapOf("name" to "A", "plane" to "front", "offset" to 15.0)
+            val step =
+                c.callTool(
+                    "drawing",
+                    mapOf(
+                        "path" to "export-golden-box.step",
+                        "views" to listOf("front", "top"),
+                        "section" to section,
+                        "out" to "step-section.svg",
+                    ),
+                )!!
+            step.isError shouldBe null
+            val sec =
+                step.structuredContent!!["sections"]!!
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            sec["name"]!!.jsonPrimitive.content shouldBe "A"
+            sec["parent"]!!.jsonPrimitive.content shouldBe "top"
+            (kotlin.math.abs(sec["cutAreaMm2"]!!.jsonPrimitive.content.toDouble() - 800.0) < 0.5) shouldBe true
+            Files.readString(root.resolve("step-section.svg")) shouldContain "id=\"section-A\""
+
+            val script =
+                c.callTool(
+                    "drawing",
+                    mapOf(
+                        "path" to "drawing-blind-hole.kstep.kts",
+                        "views" to listOf("front", "top"),
+                        "section" to mapOf("name" to "B", "plane" to "x", "offset" to 5.0),
+                        "out" to "script-section.svg",
+                    ),
+                )!!
+            script.isError shouldBe null
+            script.structuredContent!!["sections"]!!
+                .jsonArray
+                .single()
+                .jsonObject["name"]!!
+                .jsonPrimitive.content shouldBe
+                "B"
+            Files.readString(root.resolve("script-section.svg")) shouldContain "id=\"section-B\""
+        }
+
+        "drawing tool reports a section plane outside the part".config(enabled = available, timeout = 180.seconds) {
+            copyFixture("export-golden-box.step")
+            val r =
+                client().callTool(
+                    "drawing",
+                    mapOf(
+                        "path" to "export-golden-box.step",
+                        "views" to listOf("front", "top"),
+                        "section" to mapOf("name" to "A", "plane" to "y", "offset" to 500.0),
+                    ),
+                )!!
+            r.isError shouldBe true
+            r.structuredContent!!["message"]!!.jsonPrimitive.content shouldContain "section A"
+        }
     })

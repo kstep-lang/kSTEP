@@ -3,8 +3,10 @@ package dev.kstep.tests
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -15,6 +17,7 @@ import java.nio.file.Files
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.time.Duration.Companion.seconds
+import io.kotest.matchers.collections.shouldContain as shouldContainItem
 
 /** Subprocess coverage of `kstep drawing` (ADR-0166). The class name carries `Occt` for the CI skip gate. */
 class CliDrawingOcctIntegrationTest :
@@ -212,5 +215,49 @@ class CliDrawingOcctIntegrationTest :
             val b = json(runner.run("drawing", "--output", "json", script.name, "--out", pdf.name).stdout)
             a["views"] shouldBe b["views"]
             assertWellFormedPdf(pdf)
+        }
+
+        "a script section: the block's declaration, the flag overriding it, and the section lines in the report (ADR-0176)"
+            .config(
+                enabled = available,
+                timeout = timeout,
+            ) {
+                val script = fixture("drawing-section-block.kstep.kts")
+                val declared = File(workDir, "sec-declared.svg").apply { delete() }
+                val a = runner.run("drawing", "--output", "json", script.name, "--out", declared.name)
+                a.exitCode shouldBe 0
+                val sectionA = json(a.stdout)["sections"]!!.jsonArray.single().jsonObject
+                sectionA["name"]?.jsonPrimitive?.content shouldBe "A"
+                sectionA["cutAreaMm2"]!!.jsonPrimitive.content.toDouble() shouldBe
+                    (1000.0.plusOrMinus(10.0))
+                groupIds(parse(declared)) shouldContainItem "section-A"
+
+                val over = File(workDir, "sec-override.svg").apply { delete() }
+                val b = runner.run("drawing", "--output", "json", script.name, "--out", over.name, "--section", "B:y=5")
+                b.exitCode shouldBe 0
+                json(b.stdout)["sections"]!!
+                    .jsonArray
+                    .single()
+                    .jsonObject["name"]
+                    ?.jsonPrimitive
+                    ?.content shouldBe "B"
+                groupIds(parse(over)) shouldContainItem "section-B"
+
+                val text = File(workDir, "sec-text.pdf").apply { delete() }
+                val c = runner.run("drawing", script.name, "--out", text.name)
+                c.exitCode shouldBe 0
+                c.stdout shouldContain "section A-A (front, cut in top)"
+            }
+
+        "drawing without a section keeps the report free of section output".config(
+            enabled = available,
+            timeout = timeout,
+        ) {
+            val script = fixture("drawing-blind-hole.kstep.kts")
+            val out = File(workDir, "nosec.svg").apply { delete() }
+            val r = runner.run("drawing", "--output", "json", script.name, "--out", out.name)
+            r.exitCode shouldBe 0
+            json(r.stdout).containsKey("sections") shouldBe false
+            out.readText() shouldNotContain "section-"
         }
     })
