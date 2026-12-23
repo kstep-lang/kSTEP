@@ -133,6 +133,10 @@ Usage:
                                             lines, arrows, true model size in mm; default off, then the output is
                                             unchanged); the space is reserved, so the scale may shrink or the drawing
                                             may not fit. Only "overall" is available
+      --centerlines                        Add centre lines (long-dash-dot, ADR-0180) along every hole, shaft, cone and
+                                            sphere axis where it lies in the view plane, and a centre mark where it is
+                                            seen end-on; default off, then the output is unchanged. Isometric views get
+                                            none; quarter-turn fillets never do
       --section <A:y=12.5>                 One full section (ADR-0176); may be repeated, up to 4 sections (ADR-0178),
                                             each with its own name and plane, side by side below the other views.
                                             NAME:PLANE=OFFSET, NAME one capital letter,
@@ -198,6 +202,8 @@ sealed interface CliCommand {
         val dimensions: dev.kstep.geometry.drawing.DrawingDimensions? = null,
         /** The full sections (ADR-0176, up to four since ADR-0178); empty = the script's block, then none. */
         val sections: List<dev.kstep.geometry.drawing.DrawingSection> = emptyList(),
+        /** `--centerlines` (ADR-0180); `false` = the script's block, then none. */
+        val centerlines: Boolean = false,
     ) : CliCommand
 
     /** `kstep export --target/--all-targets` (ADR-0065): writes the targets a script declares in `export { }`. */
@@ -254,6 +260,8 @@ sealed interface CliCommand {
         val dimensions: dev.kstep.geometry.drawing.DrawingDimensions? = null,
         /** `--section A:y=12.5`, repeatable up to four times (ADR-0176, ADR-0178); empty = the script's block, then none. */
         val sections: List<dev.kstep.geometry.drawing.DrawingSection> = emptyList(),
+        /** `--centerlines` (ADR-0180); `false` = the script's block, then none. */
+        val centerlines: Boolean = false,
     ) : CliCommand
 
     data class Import(
@@ -558,9 +566,15 @@ private fun resolveDrawingCommand(
     val titleBlock = TitleBlockAccumulator(clock)
     var dimensions: dev.kstep.geometry.drawing.DrawingDimensions? = null
     val sections = ArrayList<dev.kstep.geometry.drawing.DrawingSection>()
+    var centerlines = false
     var i = 0
     while (i < rest.size) {
         when (rest[i]) {
+            "--centerlines" -> {
+                if (centerlines) return CliCommand.ShowUsage(1)
+                centerlines = true
+                i += 1
+            }
             "--section" -> {
                 sections +=
                     dev.kstep.geometry.drawing.DrawingSection
@@ -697,6 +711,7 @@ private fun resolveDrawingCommand(
         block,
         dimensions,
         sections,
+        centerlines,
     )
 }
 

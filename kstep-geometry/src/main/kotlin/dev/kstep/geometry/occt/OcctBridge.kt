@@ -640,6 +640,12 @@ object OcctBridge {
     /** Face counts per `GeomAbs_SurfaceType` ordinal 0..10 (Plane .. OtherSurface), ADR-0038. */
     external fun nativeShapeSurfaceTypeCounts(handle: Long): IntArray
 
+    /**
+     * The axis of every analytic surface of revolution (cylinder, cone, sphere, torus), at most 256 faces, 12 doubles
+     * each: `[type, px, py, pz, dx, dy, dz, rMin, rMax, uSpan, axMin, axMax]`, ADR-0180.
+     */
+    external fun nativeShapeRevolutionAxes(handle: Long): DoubleArray
+
     /** `[volume, faceCount]` for every solid of the shape (at most 1024 solids), ADR-0032. */
     external fun nativeSolidSummaries(handle: Long): DoubleArray
 

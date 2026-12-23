@@ -179,6 +179,16 @@ private val INPUT_SCHEMA =
                             "is unchanged. The space is reserved, so the scale may shrink or the drawing may not fit.",
                     )
                 }
+                putJsonObject("centerlines") {
+                    put("type", "boolean")
+                    put(
+                        "description",
+                        "Adds centre lines (long-dash-dot) along every hole, shaft, cone and sphere axis where it " +
+                            "lies in the view plane, and a centre mark where it is seen end-on. Default false " +
+                            "(then the script's block decides, else none; without it the output is unchanged). " +
+                            "The isometric view gets none; quarter-turn fillets never produce one.",
+                    )
+                }
                 putJsonObject("section") {
                     putJsonArray("oneOf") {
                         add(sectionObjectSchema())
@@ -264,6 +274,7 @@ fun registerDrawingTool(
                 "and projection. " +
                 "title_block adds a title block (needs sheet; otherwise ignored with a warning). " +
                 "dimensions=overall adds the overall width and height of each view (off by default). " +
+                "centerlines=true adds centre lines of holes, shafts and spheres (off by default). " +
                 "section {name, plane, offset} (or an array of up to 4) adds hatched full section views with their " +
                 "cutting-plane marks. " +
                 "For sketch contours use run_script with out=*.svg. " +
@@ -284,6 +295,7 @@ fun registerDrawingTool(
                         "scale",
                         "title_block",
                         "dimensions",
+                        "centerlines",
                         "section",
                         "out",
                     )
@@ -308,6 +320,7 @@ fun registerDrawingTool(
             if (orientation != null && sheet == null) throw ToolInputException("orientation needs sheet")
             val titleBlock = parseTitleBlock(args["title_block"], clock)
             val dimensions = parseEnum(args["dimensions"], "dimensions", DRAWING_DIMENSIONS_IDS)
+            val centerlines = strictBoolean(args["centerlines"], "centerlines") ?: false
             val sections = parseSections(args["section"])
             val out =
                 strictString(
@@ -342,6 +355,7 @@ fun registerDrawingTool(
                         titleBlock,
                         dimensions,
                         sections,
+                        centerlines,
                     ),
                 )
             toResult(response, stepInput, format, out, root)

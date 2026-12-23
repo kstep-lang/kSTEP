@@ -136,6 +136,7 @@ stepFile(fileName = "muffler.step") {
         }
         section("A", SectionAxis.Y, 0.0) // longitudinal plane through the axis; shown as A-A
         section("B", SectionAxis.X, 150.0) // cross plane through the middle baffle; shown as B-B
+        centerlines() // axis of the shell, the pipes and the perforations; the section line wins over it in the parents
         autoScale()
     }
 }

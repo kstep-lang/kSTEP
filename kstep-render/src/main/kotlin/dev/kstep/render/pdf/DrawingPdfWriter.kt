@@ -2,6 +2,7 @@ package dev.kstep.render.pdf
 
 import dev.kstep.geometry.drawing.LineKind
 import dev.kstep.render.RenderLimits
+import dev.kstep.render.drawing.CenterLines
 import dev.kstep.render.drawing.CuttingPlaneMarks
 import dev.kstep.render.drawing.LaidOutDrawing
 import dev.kstep.render.drawing.OverallDimensions
@@ -113,6 +114,7 @@ object DrawingPdfWriter {
         for (view in drawing.views) viewLines(view.projected, view.offsetX, view.offsetY, view.scale, ::add)
         for (plane in drawing.cuttingPlanes) cuttingPlane(plane, ::add)
         for (section in drawing.sections) section(section, ::add)
+        if (drawing.centerlines.any { !it.isEmpty }) centerLines(drawing.centerlines, ::add)
         if (drawing.dimensions.isNotEmpty()) dimensions(drawing.dimensions, ::add)
         add("Q")
         return sb.toString()
@@ -165,6 +167,24 @@ object DrawingPdfWriter {
             add("${n(a[0])} ${n(a[1])} m ${n(a[2])} ${n(a[3])} l ${n(a[4])} ${n(a[5])} l h f\n")
         }
         for (t in plane.letters) text(t, add)
+        add("[] 0 d\n")
+    }
+
+    private fun centerLines(
+        lines: List<dev.kstep.render.drawing.PlacedCenterLines>,
+        add: (String) -> Unit,
+    ) {
+        val n = DrawingSvgWriter::num
+        val dashed = lines.flatMap { it.segments }
+        val solid = lines.flatMap { it.solidSegments }
+        if (dashed.isNotEmpty()) {
+            add("${n(CenterLines.LINE_W)} w $CHAIN_DASH\n")
+            for (l in dashed) add("${n(l[0])} ${n(l[1])} m ${n(l[2])} ${n(l[3])} l S\n")
+        }
+        if (solid.isNotEmpty()) {
+            add("${n(CenterLines.LINE_W)} w [] 0 d\n")
+            for (l in solid) add("${n(l[0])} ${n(l[1])} m ${n(l[2])} ${n(l[3])} l S\n")
+        }
         add("[] 0 d\n")
     }
 

@@ -36,6 +36,8 @@ data class DrawingSpec(
     val dimensions: DrawingDimensions? = null,
     /** The full section views (ADR-0176; up to four since ADR-0178), in declaration order; empty for none (the default). */
     val sections: List<DrawingSection> = emptyList(),
+    /** Automatic centre lines of holes, shafts and spheres (ADR-0180); `false` (the default) draws none. */
+    val centerlines: Boolean = false,
 ) {
     companion object {
         /** Views used when the script says nothing: front, top and side. */
@@ -114,6 +116,18 @@ class DrawingBlockBuilder internal constructor(
         declaredDimensions = DimensionsBuilder().apply(block).build()
     }
 
+    private var declaredCenterlines = false
+
+    /**
+     * Adds automatic centre lines (ADR-0180): a long-dash-dot line along every axis of revolution (holes, shafts,
+     * cones) in the views where the axis lies in the view plane, and a centre mark where it is seen end-on. Off by
+     * default; once only.
+     */
+    fun centerlines() {
+        require(!declaredCenterlines) { "centerlines() may be declared only once in a drawing { } block" }
+        declaredCenterlines = true
+    }
+
     private val declaredSections = ArrayList<DrawingSection>()
 
     /**
@@ -172,6 +186,7 @@ class DrawingBlockBuilder internal constructor(
             declaredTitleBlock,
             declaredDimensions,
             declaredSections.toList(),
+            declaredCenterlines,
         )
     }
 }

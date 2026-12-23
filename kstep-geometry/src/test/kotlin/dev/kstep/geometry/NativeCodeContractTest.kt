@@ -68,6 +68,18 @@ class NativeCodeContractTest :
             }
         }
 
+        "the revolution axes symbol and cap match the native bridge source" {
+            val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
+            val declared =
+                dev.kstep.geometry.occt.OcctBridge::class.java.declaredMethods
+                    .map { it.name }
+                    .toSet()
+            ("nativeShapeRevolutionAxes" in declared) shouldBe true
+            cpp.contains("Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeRevolutionAxes(") shouldBe true
+            Regex("""constexpr int kMaxRevolutionFaces = ([0-9]+);""").find(cpp)!!.groupValues[1].toInt() shouldBe
+                OcctKernel.MAX_REVOLUTION_FACES
+        }
+
         "recess constants match the native bridge source" {
             val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
 

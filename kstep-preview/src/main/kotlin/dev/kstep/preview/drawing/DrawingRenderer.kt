@@ -7,6 +7,8 @@ import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.OcctShape
 import dev.kstep.geometry.OcctUnavailableException
 import dev.kstep.geometry.Placement
+import dev.kstep.geometry.RevolutionFace
+import dev.kstep.geometry.drawing.CutSide
 import dev.kstep.geometry.drawing.DrawingDimensions
 import dev.kstep.geometry.drawing.DrawingLimits
 import dev.kstep.geometry.drawing.DrawingSection
@@ -15,10 +17,12 @@ import dev.kstep.geometry.drawing.DrawingSheet
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectedView
 import dev.kstep.geometry.drawing.ProjectionMethod
+import dev.kstep.geometry.drawing.RevolutionAxes
 import dev.kstep.geometry.drawing.ScaleChoice
 import dev.kstep.geometry.drawing.SectionAxis
 import dev.kstep.geometry.drawing.TitleBlock
 import dev.kstep.preview.PreviewSource
+import dev.kstep.render.drawing.CenterlineInput
 import dev.kstep.render.drawing.DrawingDoesNotFitException
 import dev.kstep.render.drawing.DrawingFormat
 import dev.kstep.render.drawing.DrawingLayout
@@ -62,6 +66,8 @@ data class DrawingRequest(
      * to the script's block, then none.
      */
     val sections: List<DrawingSection> = emptyList(),
+    /** Automatic centre lines (ADR-0180); `null` falls back to the script's block, then none. */
+    val centerlines: Boolean? = null,
 )
 
 /** Line counts of one drawn view. */
@@ -213,6 +219,7 @@ object DrawingRenderer {
         titleBlock: TitleBlock? = null,
         dimensions: DrawingDimensions? = null,
         sections: List<DrawingSection> = emptyList(),
+        centerlines: Boolean = false,
     ): DrawingOutcome {
         checkViews(views)?.let { return it }
         val (method, resolved) = resolveViews(projection, views, addIsometric, null)
@@ -253,6 +260,7 @@ object DrawingRenderer {
             titleBlock,
             dimensions,
             sections,
+            centerlines,
         )
     }
 
@@ -342,6 +350,7 @@ object DrawingRenderer {
                 request.titleBlock ?: spec?.titleBlock,
                 request.dimensions ?: spec?.dimensions,
                 request.sections.ifEmpty { spec?.sections.orEmpty() },
+                request.centerlines ?: spec?.centerlines ?: false,
             )
         } finally {
             model.shapes.forEach { runCatching { it.shape.close() } }
@@ -363,6 +372,7 @@ object DrawingRenderer {
         titleBlock: TitleBlock? = null,
         dimensions: DrawingDimensions? = null,
         sections: List<DrawingSection> = emptyList(),
+        centerlines: Boolean = false,
     ): DrawingOutcome {
         if (sections.isNotEmpty()) {
             DrawingSections.validate(sections)?.let {
@@ -483,6 +493,42 @@ object DrawingRenderer {
                     return DrawingOutcome.Failed(DrawingErrorKind.EMPTY, "the ${v.id} view has no lines (empty shape?)")
                 }
             }
+            val centerWarnings = ArrayList<String>()
+            var centerInput: CenterlineInput? = null
+            if (centerlines) {
+                val faces = ArrayList<RevolutionFace>()
+                try {
+                    for (shape in placed) {
+                        val room = RevolutionAxes.MAX_AXES - faces.size
+                        if (room <= 0) break
+                        faces += OcctKernel.revolutionAxes(shape).take(room)
+                    }
+                } catch (e: OcctUnavailableException) {
+                    return unavailable()
+                } catch (e: IllegalStateException) {
+                    return DrawingOutcome.Failed(
+                        DrawingErrorKind.FAILED,
+                        "reading the axes failed: ${clean(e.message)}",
+                    )
+                }
+                if (faces.size >= RevolutionAxes.MAX_AXES) {
+                    centerWarnings +=
+                        "kstep drawing: centre lines use only the first ${RevolutionAxes.MAX_AXES} round faces."
+                }
+                val axes = RevolutionAxes.build(faces)
+                centerInput =
+                    CenterlineInput(
+                        byView.mapValues { (v, _) -> RevolutionAxes.inView(axes, v.direction(method)) },
+                        sectionOutputs.associate { so ->
+                            so.input.section.name to
+                                RevolutionAxes.inView(
+                                    axes,
+                                    so.input.section.viewDirection(method),
+                                    CutSide(so.input.section.planePoint(), so.input.section.removedNormal(method)),
+                                )
+                        },
+                    )
+            }
             var laidOut: dev.kstep.render.drawing.LaidOutDrawing? = null
             val document =
                 try {
@@ -495,6 +541,7 @@ object DrawingRenderer {
                             titleBlock,
                             dimensions,
                             sectionOutputs.map { it.input },
+                            centerInput,
                         )
                     laidOut = layout
                     when (format) {
@@ -516,7 +563,7 @@ object DrawingRenderer {
                 format,
                 method,
                 stats,
-                warnings + laidOut?.warnings.orEmpty() +
+                warnings + laidOut?.warnings.orEmpty() + centerWarnings +
                     when (format) {
                         DrawingFormat.PDF -> laidOut?.titleBlock?.nonWinAnsiWarnings().orEmpty()
                         DrawingFormat.DXF -> laidOut?.titleBlock?.nonAsciiWarnings().orEmpty()

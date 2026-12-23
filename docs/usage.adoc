@@ -314,7 +314,7 @@ scale 1:1 by default, optionally on a sheet A4 to A0 at a standard scale, needs 
 (required; a script ending is case-sensitive, `.step`/`.stp` in any case; a file outside the working folder, a link, a
 folder or another ending is refused), `views` (a JSON array of `front`, `top`, `side`, `isometric`, one to four, no
 duplicates, in drawing order), `projection` (`first_angle`, the default, or `third_angle`), `isometric` (a JSON boolean that
-adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170), `dimensions` (`overall`: adds the overall width and height of every view, off by default; ADR-0172), `section` (an object `{name, plane, offset}` or an array of up to four of them: hatched full section views; ADR-0176, ADR-0178), `title_block` (an object with the optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date` (the value `today` becomes the current date as `YYYY-MM-DD`; ADR-0179), `revision`, `documentType`, each 1 to 120 characters; draws a title block, needs `sheet`, otherwise ignored with a warning; ADR-0171) and `out` (a new `.svg`, `.pdf` or `.dxf` in an existing folder of the working folder; an existing file is never
+adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170), `centerlines` (a JSON boolean: centre lines of holes, shafts and spheres, off by default; ADR-0180), `dimensions` (`overall`: adds the overall width and height of every view, off by default; ADR-0172), `section` (an object `{name, plane, offset}` or an array of up to four of them: hatched full section views; ADR-0176, ADR-0178), `title_block` (an object with the optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date` (the value `today` becomes the current date as `YYYY-MM-DD`; ADR-0179), `revision`, `documentType`, each 1 to 120 characters; draws a title block, needs `sheet`, otherwise ignored with a warning; ADR-0171) and `out` (a new `.svg`, `.pdf` or `.dxf` in an existing folder of the working folder; an existing file is never
 replaced); the extension chooses the format, `.svg`, `.pdf` or `.dxf` (any case, ADR-0169, ADR-0173): a PDF or DXF is written to the file and never returned inline, so it needs `out`. Without `views` and `projection` the script's `drawing { }` block decides, then front, top and side in first
 angle. The work runs in a separate, supervised process: 120 s for a script, 60 s for a STEP file (error `timeout`), at most one
 drawing at a time; the limits of `kstep drawing` apply (2 000 faces, 400 000 points, 512 instances, 16 MiB of SVG). The answer
@@ -1720,6 +1720,7 @@ stepFile(fileName = "bracket.step") {
         titleBlock { title = "Bracket"; drawingNumber = "B-100"; date = today() }   // optional: title block, needs a sheet (ADR-0171, ADR-0179)
         dimensions { overall() }                     // optional: overall width and height of every view (ADR-0172)
         section("A", SectionAxis.Y, 20.0)            // optional: full section view A-A (ADR-0176); up to four (ADR-0178)
+        centerlines()                                // optional: centre lines of holes, shafts, cones, spheres (ADR-0180)
         scale("1:2")                                 // optional: ISO 5455 scale; autoScale() picks the largest that fits
     }
 }
@@ -1763,6 +1764,17 @@ Limits: only `overall` exists, the extension lines start at the corner of the vi
 for a non-rectangular outline), the dimensions are those of the projected extent and not of a feature, there are no
 tolerances, and the layout values are our own (ISO 129-1 was not read, see the ADR). A script's `dimensions { overall() }`
 cannot be switched off from the command line. The desktop export has no option for it.
+
+*Centre lines (ADR-0180).* `--centerlines` (or `centerlines()` in the block, or the MCP argument `centerlines`, a JSON
+boolean) draws a long-dash-dot line (0.25 mm) along the axis of every cylinder, cone, sphere and full torus face where the
+axis lies in the view plane (within one degree), 3 mm of paper longer than the feature at both ends, and a centre mark (a
+cross; solid arms when it is small) where the axis is seen end-on. Only faces that span at least half a turn count, so
+fillets never get one; the isometric view and oblique axes get none. In a section view only axes on the kept side appear,
+drawn over the hatching; a centre line that lies on a cutting-plane mark is dropped (the section line wins). Coaxial faces
+share one line. At most 256 round faces are read (a warning appears when the cap is reached). SVG group `centerlines`, DXF
+layer `CENTERLINES` with the linetype `CENTER`. Off by default; without it the output is unchanged. Limits: no hand-placed
+or symmetry lines, no marks for fillet arcs or holes in B-spline faces, a hidden axis is drawn like a visible one, and the
+values are our own (ISO 128-20 was not read). A script's `centerlines()` cannot be switched off from the command line.
 
 *Full section (ADR-0176).* `--section A:y=20` (or `section("A", SectionAxis.Y, 20.0)` / `section("A", DrawingView.TOP, 20.0)`
 in the block, or the MCP argument `section {name, plane, offset}`) cuts the part with the plane `plane = offset` (model mm;

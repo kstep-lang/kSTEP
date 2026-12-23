@@ -99,6 +99,7 @@ object DrawingWorker {
                         args.titleBlock,
                         args.dimensions,
                         args.sections,
+                        args.centerlines,
                     )
             ) {
                 is DrawingOutcome.Rendered -> {
@@ -181,11 +182,12 @@ internal data class DrawingWorkerArgs(
     val titleBlock: TitleBlock? = null,
     val dimensions: DrawingDimensions? = null,
     val sections: List<DrawingSection> = emptyList(),
+    val centerlines: Boolean = false,
 )
 
 /**
  * Strict parser of the worker command line: exactly one path (no leading `-`, no control character), then optionally
- * `--projection first|third`, `--views a,b`, `--isometric`, `--pdf` or `--dxf` (not both), `--sheet`, `--orientation`, `--scale`, `--title-block-data` (ADR-0171) and `--dimensions overall` (ADR-0172), each at most once. Anything else is `null`.
+ * `--projection first|third`, `--views a,b`, `--isometric`, `--pdf` or `--dxf` (not both), `--sheet`, `--orientation`, `--scale`, `--title-block-data` (ADR-0171) and `--dimensions overall` (ADR-0172) and `--centerlines` (ADR-0180), each at most once. Anything else is `null`.
  */
 internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
     val path = args.firstOrNull() ?: return null
@@ -212,6 +214,7 @@ internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
         options.titleBlock,
         options.dimensions,
         options.sections,
+        options.centerlines,
     )
 }
 
@@ -225,6 +228,7 @@ internal data class DrawingOptions(
     val titleBlock: TitleBlock? = null,
     val dimensions: DrawingDimensions? = null,
     val sections: List<DrawingSection> = emptyList(),
+    val centerlines: Boolean = false,
 )
 
 /**
@@ -241,6 +245,7 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
     var scale: ScaleChoice? = null
     var titleBlock: TitleBlock? = null
     var dimensions: DrawingDimensions? = null
+    var centerlines = false
     val sections = ArrayList<DrawingSection>()
     var i = 0
     while (i < tail.size) {
@@ -299,6 +304,11 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
                 dimensions = DrawingDimensions.parse(tail.getOrNull(i + 1) ?: return null) ?: return null
                 i += 2
             }
+            "--centerlines" -> {
+                if (centerlines) return null
+                centerlines = true
+                i += 1
+            }
             TitleBlockCodec.FLAG -> {
                 if (titleBlock != null) return null
                 titleBlock = TitleBlockCodec.decode(tail.getOrNull(i + 1) ?: return null) ?: return null
@@ -309,7 +319,7 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
     }
     if (orientation != null && sheetSize == null) return null
     val sheet = sheetSize?.let { DrawingSheet(it, orientation ?: SheetOrientation.LANDSCAPE) }
-    return DrawingOptions(projection, views, isometric, sheet, scale, titleBlock, dimensions, sections)
+    return DrawingOptions(projection, views, isometric, sheet, scale, titleBlock, dimensions, sections, centerlines)
 }
 
 private const val MAX_WORKER_VIEWS = 4
@@ -351,6 +361,7 @@ internal fun drawingWorkerArgs(command: CliCommand.Drawing): List<String> =
             add("--section")
             add(it.toSpec())
         }
+        if (command.centerlines) add("--centerlines")
         when (command.format) {
             DrawingFormat.PDF -> add(PDF_FLAG)
             DrawingFormat.DXF -> add(DXF_FLAG)

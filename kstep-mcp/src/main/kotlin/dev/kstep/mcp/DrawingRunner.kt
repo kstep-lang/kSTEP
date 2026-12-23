@@ -40,6 +40,8 @@ data class DrawingRunRequest(
     val dimensions: String? = null,
     /** Up to four full sections (ADR-0176, ADR-0178), validated by the tool; empty for the script's block, then none. */
     val sections: List<DrawingSectionArg> = emptyList(),
+    /** Automatic centre lines (ADR-0180); `false` = the script's block, then none. */
+    val centerlines: Boolean = false,
 )
 
 /** The `section` argument of the `drawing` tool: [name] one capital letter, [plane] an id of `DRAWING_SECTION_PLANE_IDS`. */

@@ -4208,6 +4208,45 @@ object OcctKernel {
         return SURFACE_TYPE_KEYS.indices.filter { raw[it] > 0 }.associate { SURFACE_TYPE_KEYS[it] to raw[it] }
     }
 
+    /** The most revolution faces [revolutionAxes] reads from one shape (the native cap), ADR-0180. */
+    const val MAX_REVOLUTION_FACES: Int = 256
+
+    /**
+     * The axes of the analytic surfaces of revolution of [shape] (cylinder, cone, sphere, torus), at most
+     * [MAX_REVOLUTION_FACES] faces in face-map order, for the automatic centre lines (ADR-0180). Every value is finite.
+     */
+    fun revolutionAxes(shape: OcctShape): List<RevolutionFace> {
+        requireAvailable()
+        val raw = shape.withHandle { OcctBridge.nativeShapeRevolutionAxes(it) }
+        check(raw.size % REVOLUTION_STRIDE == 0) { "unexpected native revolution axes payload" }
+        val faces = ArrayList<RevolutionFace>(raw.size / REVOLUTION_STRIDE)
+        var i = 0
+        while (i < raw.size) {
+            for (k in 0 until REVOLUTION_STRIDE) check(raw[i + k].isFinite()) { "non-finite revolution axis value" }
+            val kind = raw[i].toInt()
+            check(kind in 1..4) { "unexpected revolution surface kind" }
+            faces +=
+                RevolutionFace(
+                    kind,
+                    raw[i + 1],
+                    raw[i + 2],
+                    raw[i + 3],
+                    raw[i + 4],
+                    raw[i + 5],
+                    raw[i + 6],
+                    raw[i + 7],
+                    raw[i + 8],
+                    raw[i + 9],
+                    raw[i + 10],
+                    raw[i + 11],
+                )
+            i += REVOLUTION_STRIDE
+        }
+        return faces
+    }
+
+    private const val REVOLUTION_STRIDE = 12
+
     private fun requireFilletArguments(
         edgeIndices: Collection<Int>,
         radius: Double,

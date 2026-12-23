@@ -20,6 +20,7 @@ object DrawingDxfWriter {
     const val LAYER_DIM = "DIM"
     const val LAYER_HATCH = "HATCH"
     const val LAYER_SECTION = "SECTION"
+    const val LAYER_CENTERLINES = "CENTERLINES"
 
     private const val MAX_TEXT = 255
 
@@ -123,10 +124,11 @@ object DrawingDxfWriter {
         endsec()
 
         val withSections = drawing.sections.isNotEmpty()
+        val withCenter = drawing.centerlines.any { !it.isEmpty }
         section("TABLES")
         pair(0, "TABLE")
         pair(2, "LTYPE")
-        pair(70, if (withSections) "3" else "2")
+        pair(70, (2 + (if (withSections) 1 else 0) + (if (withCenter) 1 else 0)).toString())
         pair(0, "LTYPE")
         pair(2, "CONTINUOUS")
         pair(70, "0")
@@ -156,6 +158,19 @@ object DrawingDxfWriter {
             pair(49, "0.125")
             pair(49, "-0.75")
         }
+        if (withCenter) {
+            pair(0, "LTYPE")
+            pair(2, "CENTER")
+            pair(70, "0")
+            pair(3, "Long dash dot (centre line)")
+            pair(72, "65")
+            pair(73, "4")
+            pair(40, "7.625")
+            pair(49, "6")
+            pair(49, "-0.75")
+            pair(49, "0.125")
+            pair(49, "-0.75")
+        }
         pair(0, "ENDTAB")
         pair(0, "TABLE")
         pair(2, "LAYER")
@@ -167,7 +182,8 @@ object DrawingDxfWriter {
                 LAYER_TITLE to "CONTINUOUS",
                 LAYER_DIM to "CONTINUOUS",
             ) +
-                (if (withSections) listOf(LAYER_HATCH to "CONTINUOUS", LAYER_SECTION to "DASHDOT") else emptyList())
+                (if (withSections) listOf(LAYER_HATCH to "CONTINUOUS", LAYER_SECTION to "DASHDOT") else emptyList()) +
+                (if (withCenter) listOf(LAYER_CENTERLINES to "CENTER") else emptyList())
         pair(70, layers.size.toString())
         for ((name, lt) in layers) {
             pair(0, "LAYER")
@@ -255,6 +271,10 @@ object DrawingDxfWriter {
             polylines(sec.projected, sec.offsetX, sec.offsetY, sec.scale)
             val t: DimensionTextItem = sec.label
             text(LAYER_SECTION, t.x, t.y, t.fontSizeMm, t.text, 0.0, solid)
+        }
+        for (c in drawing.centerlines) {
+            for (l in c.segments) line(LAYER_CENTERLINES, l[0], l[1], l[2], l[3])
+            for (l in c.solidSegments) line(LAYER_CENTERLINES, l[0], l[1], l[2], l[3], "CONTINUOUS")
         }
         for (d in drawing.dimensions) dimension(d, ::line) { x, y, hh, v, r -> text(LAYER_DIM, x, y, hh, v, r) }
         endsec()

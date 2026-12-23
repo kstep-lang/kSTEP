@@ -328,6 +328,7 @@ private fun drawingOptionArgs(request: DrawingRunRequest): List<String> =
             add("--dimensions")
             add(it)
         }
+        if (request.centerlines) add("--centerlines")
         request.sections.forEach {
             add("--section")
             add("${it.name}:${it.plane}=${it.offset}")

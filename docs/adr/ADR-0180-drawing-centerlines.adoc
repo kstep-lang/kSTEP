@@ -1,0 +1,89 @@
+= ADR-0180: Automatic centre lines in drawings (wave 7l)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Verified by local tests only; CI not run. Extends ADR-0166 (views), ADR-0172 (opt-in
+style of a drawing option) and ADR-0176 (section views). kSTEP has no database, so no migration is involved.
+
+== Context
+
+A technical drawing of a round part needs centre lines: the axis of a shaft or a hole drawn as a long-dash-dot line in the
+views where it lies in the drawing plane, and a centre mark (a cross) where it is seen end-on. Until now they had to be
+omitted or drawn by hand. The wish is an opt-in, so existing output does not change. The values below are our own, guided
+by ISO 128-20 as far as it is known without the standard text. Nothing was asked of the user while the wave was built; the
+defaults taken are recorded for correction.
+
+== Decision
+
+* *D1: option.* Off by default. `--centerlines` (CLI, once), `centerlines()` in the `drawing { }` block (once) and the
+  boolean `centerlines` in the MCP `drawing` tool. Without it no native call is made and no writer emits a group, a layer or
+  a linetype, so all earlier output is byte-identical (the existing golden files run unchanged).
+* *D2: axes come only from analytic faces.* A new native query `nativeShapeRevolutionAxes` reads the axis of every cylinder,
+  cone, sphere and torus face (point, direction, radius range, axial range, angular span), at most 256 faces. Faces of
+  other surface types never give an axis.
+* *D3: arc filter.* A cylinder or cone face counts only if it spans at least half a turn, a sphere likewise, a torus only if it
+  is a full turn (2 pi minus 0.001). Quarter-turn fillets therefore never get a centre line. A hole that the kernel
+  splits into four quarter faces would be dropped; a hole made of two half faces or of one full face is kept.
+* *D4: tolerances.* Coaxial faces are merged when the cross product of their unit directions is at most 1e-4 and the distance
+  of their lines is at most 0.01 mm. A sphere whose centre lies within 0.01 mm of a kept axis extends that axis by plus and
+  minus the radius; otherwise it is a standalone sphere, drawn as a centre mark in every orthographic view. An axis is a
+  line in a view if it is within one degree of the view plane, a centre mark if it is within one degree of the view normal;
+  anything between (an oblique axis) gives nothing. The isometric view never gets items.
+* *D5: sheet geometry.* The overshoot beyond the feature is 3 mm of paper at every scale. A line shorter than 1 mm of paper
+  and a mark of a radius below 0.5 mm of paper are skipped. A centre mark is written as four half segments that start at
+  the centre; if the arm (radius plus overshoot) is at most 6.75 mm of paper, it is drawn solid, since a dash pattern would
+  not fit. Line width 0.25 mm, dash pattern `6 0.75 0.125 0.75` (the same as the cutting-plane chain line).
+* *D6: section views.* The centre lines of a section view use the section's own direction. Only axes that have material on
+  the kept side count: a line needs its whole extent on the kept side (within 0.01 mm), a mark needs part of the axis on the
+  kept side. (The first plan drew every axis that is parallel to the cutting plane; an axis in the removed half is not in
+  the section view, so it is left out.) The lines are drawn after the hatching and the section outline, so they stand over
+  the hatch.
+* *D7: precedence.* A centre line that lies on a cutting-plane mark (the chain line or a thick end; angle at most 1e-3, normal
+  distance at most 0.05 mm of paper) is dropped, so the parent view shows only the section line. This is the rule of ISO 128-20
+  that the section line has precedence, as far as known.
+* *D8: writers.* SVG: group `centerlines` (dashed, with a `<title>`) and `centerlines-solid` after all section groups and
+  before the dimensions. PDF: each segment its own subpath, the dash is reset afterwards, no new objects. DXF R12: a new
+  linetype `CENTER` and a layer `CENTERLINES` (colour 7) only when centre lines exist; the table counts are
+  `2 + sections + centre lines` for the linetypes; the solid short arms carry an explicit `CONTINUOUS` linetype.
+* *D9: limits.* At most 256 round faces are read over all instances; if the cap is reached the drawing carries a warning.
+  Every double from the native side is checked for finiteness in C++ and again in Kotlin.
+
+== Known simplifications
+
+* No hand-placed centre or symmetry lines; no symmetry lines for prismatic parts (boxes).
+* No centre marks for fillet arcs, no centre lines for holes in non-analytic (B-spline) faces.
+* No axes in oblique or isometric views, no arc centre line of a tube bend (a partial torus is dropped by D3).
+* The overshoot of 3 mm is not reserved in the layout footprint; the sheet margins absorb it (checked on the muffler).
+* An axis hidden behind material is drawn as well as a visible one (no hidden-line logic for centre lines).
+
+== Follow-ups
+
+Hand-placed symmetry lines, symmetry of prismatic parts, centre marks of fillet arcs, holes in non-analytic faces, axes in
+oblique and isometric views, arc centre lines of tube bends, PNG output (wave 7m).
+
+== Consequences
+
+* New optional parameters `centerlines` on `DrawingRenderer.renderInstances`/`renderImported`, `DrawingRequest`,
+  `DrawingRunRequest`, `DrawingSpec`, `CliCommand.Drawing`/`ExportDrawing` and `DrawingLayout.arrange` (all defaulted).
+* New native function `nativeShapeRevolutionAxes` and the constant `OcctKernel.MAX_REVOLUTION_FACES`, pinned against the C++
+  source by `NativeCodeContractTest`.
+
+== Tests
+
+`RevolutionAxesTest` (tolerances, filters, merge, cap, projection of every direction, sections), `CenterLinesTest`,
+`DrawingCenterLinesWritersTest` (SVG, PDF, DXF counts for the four combinations, golden `cylinder-cross-hole-centerlines.svg`,
+byte identity without the option, chain suppression), `DrawingCenterlinesArgsTest` (CLI, worker, export worker, MCP runner),
+`KStepDrawingBlockTest` (DSL), `McpDrawingTest` (MCP), `OcctDrawingCenterlinesTest` (real shapes: cylinder, plate with a hole,
+sphere, rounded box, cross hole, three sections, the 256 cap, closed shape, the inverse-gated unavailable case) and
+`OcctMufflerShowcaseTest`.
+
+== Security
+
+The native query takes only a handle, validates it like every other function and returns at most 256 x 12 doubles; non-finite
+and degenerate values are skipped in C++ and rejected in Kotlin. The option is a flag with no value; every parser is strict
+and rejects duplicates. No new text reaches a writer except fixed ASCII ids. No new dependencies.
+
+== Not in this wave
+
+See the simplifications and follow-ups above.

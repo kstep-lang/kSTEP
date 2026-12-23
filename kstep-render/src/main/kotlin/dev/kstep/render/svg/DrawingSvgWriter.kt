@@ -4,10 +4,12 @@ import dev.kstep.geometry.drawing.LineKind
 import dev.kstep.geometry.drawing.ProjectedPolyline
 import dev.kstep.geometry.drawing.ProjectedView
 import dev.kstep.render.RenderLimits
+import dev.kstep.render.drawing.CenterLines
 import dev.kstep.render.drawing.CuttingPlaneMarks
 import dev.kstep.render.drawing.DimensionTextItem
 import dev.kstep.render.drawing.LaidOutDrawing
 import dev.kstep.render.drawing.OverallDimensions
+import dev.kstep.render.drawing.PlacedCenterLines
 import dev.kstep.render.drawing.PlacedCuttingPlane
 import dev.kstep.render.drawing.PlacedDimension
 import dev.kstep.render.drawing.PlacedSection
@@ -57,9 +59,39 @@ object DrawingSvgWriter {
         }
         for (plane in drawing.cuttingPlanes) writeCuttingPlane(out, plane)
         for (section in drawing.sections) writeSection(out, section)
+        if (drawing.centerlines.any { !it.isEmpty }) writeCenterLines(out, drawing.centerlines)
         if (drawing.dimensions.isNotEmpty()) writeDimensions(out, drawing.dimensions)
         out.append("</g>\n</svg>\n")
         return out.toString()
+    }
+
+    private fun writeCenterLines(
+        out: BoundedBuilder,
+        lines: List<PlacedCenterLines>,
+    ) {
+        val dashed = lines.flatMap { it.segments }
+        val solid = lines.flatMap { it.solidSegments }
+        if (dashed.isNotEmpty()) {
+            out.append(
+                "<g id=\"centerlines\" stroke-width=\"${num(CenterLines.LINE_W)}\" " +
+                    "stroke-dasharray=\"${CenterLines.DASH_SVG}\">\n<title>Centre lines</title>\n",
+            )
+            for (l in dashed) {
+                out.append("<line x1=\"${num(l[0])}\" y1=\"${num(l[1])}\" x2=\"${num(l[2])}\" y2=\"${num(l[3])}\"/>\n")
+            }
+            out.append("</g>\n")
+        }
+        if (solid.isNotEmpty()) {
+            out.append(
+                "<g id=\"centerlines-solid\" stroke-width=\"${num(
+                    CenterLines.LINE_W,
+                )}\">\n<title>Centre lines</title>\n",
+            )
+            for (l in solid) {
+                out.append("<line x1=\"${num(l[0])}\" y1=\"${num(l[1])}\" x2=\"${num(l[2])}\" y2=\"${num(l[3])}\"/>\n")
+            }
+            out.append("</g>\n")
+        }
     }
 
     private fun writeCuttingPlane(

@@ -244,6 +244,19 @@ class KStepDrawingBlockTest :
             twice.message shouldBe "dimensions { } may be declared only once in a drawing { } block"
         }
 
+        "centerlines() lands in the spec; default false; a second call fails (ADR-0180)" {
+            declared { centerlines() }.drawing!!.centerlines shouldBe true
+            declared().drawing!!.centerlines shouldBe false
+            val twice =
+                shouldThrow<IllegalArgumentException> {
+                    declared {
+                        centerlines()
+                        centerlines()
+                    }
+                }
+            twice.message shouldBe "centerlines() may be declared only once in a drawing { } block"
+        }
+
         "date = today() and date = \"today\" resolve to the ISO date of the injected clock (ADR-0179)" {
             val clock =
                 java.time.Clock.fixed(java.time.Instant.parse("2026-12-23T23:59:59Z"), java.time.ZoneOffset.UTC)

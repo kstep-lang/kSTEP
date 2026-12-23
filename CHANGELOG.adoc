@@ -9,6 +9,13 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Opt-in automatic centre lines for drawings (ADR-0180, wave 7l): `--centerlines`, `centerlines()` in a script's
+  `drawing { }` block and the MCP argument `centerlines` draw a long-dash-dot line along the axis of every cylinder, cone,
+  sphere and full torus in the views where it lies in the view plane, and a centre mark where it is seen end-on, also in
+  section views (over the hatching, only for axes on the kept side). Quarter-turn fillets never get one, the isometric view
+  none, and a line on a cutting-plane mark is dropped (the section line has precedence). SVG, PDF and DXF (new `CENTER`
+  linetype, `CENTERLINES` layer, only when used). New native function `nativeShapeRevolutionAxes` (at most 256 faces). The
+  muffler showcase enables it. Without the option the output is byte-identical. Local tests only; CI not run.
 * Opt-in `today` for the title block date (ADR-0179, wave 7k): `--date today`, `date = today()` (or `"today"`) in a script's
   `titleBlock { }` and `title_block.date = "today"` over MCP are replaced by the date of the run as `YYYY-MM-DD` (local
   date of the machine). The keyword is exact and case-sensitive and is resolved once in the front end; the worker transport

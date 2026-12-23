@@ -45,6 +45,7 @@ internal fun runDrawing(command: CliCommand.Drawing) {
                 titleBlock = command.titleBlock,
                 dimensions = command.dimensions,
                 sections = command.sections,
+                centerlines = command.centerlines.takeIf { it },
             ),
         )
     when (outcome) {
@@ -277,6 +278,7 @@ internal fun runExportDrawing(command: CliCommand.ExportDrawing) {
                 titleBlock = command.titleBlock,
                 dimensions = command.dimensions,
                 sections = command.sections,
+                centerlines = command.centerlines.takeIf { it },
             ),
         )
     when (outcome) {

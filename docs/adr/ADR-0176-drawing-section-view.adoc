@@ -133,3 +133,8 @@ re-checked. No new dependencies.
 Half, offset, aligned and revolved sections, several sections per drawing, detail views, material-specific hatching,
 dimensions on the section view, placing the section in projection position, a desktop chooser, section arrows pointing
 along a different direction than the default.
+
+== Later: centre lines
+
+ADR-0180 (wave 7l): with centre lines enabled the cutting-plane mark has precedence; a centre line that lies on it is not
+drawn in the parent view, and the section view gets its own centre lines over the hatching.

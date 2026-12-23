@@ -6686,6 +6686,100 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeSurfaceTypeCounts(JNIEnv* env
 }
 
 JNIEXPORT jdoubleArray JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeRevolutionAxes(JNIEnv* env, jobject /*self*/, jlong handle) {
+    // Wave 7l (ADR-0180): the axis of every analytic surface of revolution. 12 doubles per face, at most 256 faces:
+    // [type (1 cylinder, 2 cone, 3 sphere, 4 torus), px, py, pz, dx, dy, dz, rMin, rMax, uSpan, axMin, axMax].
+    // axMin/axMax are the axial extent measured from (px, py, pz) along d. uSpan is the angular span in radians (<= 2 pi).
+    constexpr int kMaxRevolutionFaces = 256;
+    std::vector<double> out;
+    bool found = false;
+    try {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        TopoDS_Shape* shape = findShapeLocked(handle);
+        if (shape != nullptr) {
+            found = true;
+            TopTools_IndexedMapOfShape faces;
+            TopExp::MapShapes(*shape, TopAbs_FACE, faces);
+            for (int i = 1; i <= faces.Extent() && static_cast<int>(out.size()) < kMaxRevolutionFaces * 12; ++i) {
+                const TopoDS_Face face = TopoDS::Face(faces(i));
+                BRepAdaptor_Surface surf(face);
+                const GeomAbs_SurfaceType st = surf.GetType();
+                double type = 0.0;
+                gp_Ax1 axis;
+                double rMin = 0.0, rMax = 0.0, axMin = 0.0, axMax = 0.0;
+                double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+                BRepTools::UVBounds(face, u0, u1, v0, v1);
+                if (st == GeomAbs_Cylinder) {
+                    const gp_Cylinder c = surf.Cylinder();
+                    type = 1.0;
+                    axis = c.Axis();
+                    rMin = rMax = c.Radius();
+                    axMin = std::min(v0, v1);
+                    axMax = std::max(v0, v1);
+                } else if (st == GeomAbs_Cone) {
+                    const gp_Cone c = surf.Cone();
+                    type = 2.0;
+                    axis = c.Axis();
+                    const double sa = c.SemiAngle();
+                    const double r0 = c.RefRadius() + v0 * std::sin(sa);
+                    const double r1 = c.RefRadius() + v1 * std::sin(sa);
+                    rMin = std::min(std::fabs(r0), std::fabs(r1));
+                    rMax = std::max(std::fabs(r0), std::fabs(r1));
+                    axMin = std::min(v0, v1) * std::cos(sa);
+                    axMax = std::max(v0, v1) * std::cos(sa);
+                } else if (st == GeomAbs_Sphere) {
+                    const gp_Sphere sp = surf.Sphere();
+                    type = 3.0;
+                    axis = gp_Ax1(sp.Location(), gp_Dir(0.0, 0.0, 1.0));
+                    rMin = rMax = sp.Radius();
+                    axMin = -sp.Radius();
+                    axMax = sp.Radius();
+                } else if (st == GeomAbs_Torus) {
+                    const gp_Torus t = surf.Torus();
+                    type = 4.0;
+                    axis = t.Axis();
+                    rMin = std::max(0.0, t.MajorRadius() - t.MinorRadius());
+                    rMax = t.MajorRadius() + t.MinorRadius();
+                    axMin = -t.MinorRadius();
+                    axMax = t.MinorRadius();
+                } else {
+                    continue;
+                }
+                const gp_Pnt p = axis.Location();
+                const gp_Dir d = axis.Direction();
+                const double span = std::min(u1 - u0, 2.0 * M_PI);
+                const double vals[12] = {type, p.X(), p.Y(), p.Z(), d.X(), d.Y(), d.Z(),
+                                         rMin, rMax, span, axMin, axMax};
+                bool ok = true;
+                for (double v : vals) {
+                    if (!std::isfinite(v)) ok = false;
+                }
+                const double norm = std::sqrt(d.X() * d.X() + d.Y() * d.Y() + d.Z() * d.Z());
+                if (!ok || norm < 1e-12 || span <= 0.0) continue;
+                for (double v : vals) out.push_back(v);
+            }
+        }
+    } catch (const Standard_Failure& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("OCCT error reading revolution axes: ") + e.GetMessageString());
+        return nullptr;
+    } catch (const std::exception& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("Native error reading revolution axes: ") + e.what());
+        return nullptr;
+    } catch (...) {
+        throwJava(env, "java/lang/IllegalStateException", "Unknown native error reading revolution axes");
+        return nullptr;
+    }
+    if (!found) {
+        throwUnknownHandle(env, handle);
+        return nullptr;
+    }
+    jdoubleArray result = env->NewDoubleArray(static_cast<jsize>(out.size()));
+    if (result == nullptr) return nullptr;
+    if (!out.empty()) env->SetDoubleArrayRegion(result, 0, static_cast<jsize>(out.size()), out.data());
+    return result;
+}
+
+JNIEXPORT jdoubleArray JNICALL
 Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeBoundingBox(JNIEnv* env, jobject /*self*/, jlong handle) {
     bool found = false;
     bool isVoid = true;

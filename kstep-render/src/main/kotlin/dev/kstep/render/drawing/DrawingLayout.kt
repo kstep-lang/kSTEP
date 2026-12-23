@@ -53,6 +53,8 @@ class LaidOutDrawing(
     val sections: List<PlacedSection> = emptyList(),
     /** The cutting-plane marks in the parent view (ADR-0176); empty unless a section was requested. */
     val cuttingPlanes: List<PlacedCuttingPlane> = emptyList(),
+    /** The automatic centre lines (ADR-0180): one entry per main view, then per section view; empty unless requested. */
+    val centerlines: List<PlacedCenterLines> = emptyList(),
 )
 
 /** What the layout needs of a section (ADR-0176): the projected section view, the cut faces and the parent view. */
@@ -170,6 +172,7 @@ object DrawingLayout {
         titleBlock: TitleBlock?,
         dimensions: DrawingDimensions?,
         sections: List<SectionInput>,
+        centerlines: CenterlineInput? = null,
     ): LaidOutDrawing {
         require(views.isNotEmpty()) { "drawing has no views" }
         require(sections.size <= DrawingLimits.MAX_DRAWING_SECTIONS) {
@@ -243,6 +246,7 @@ object DrawingLayout {
                 dimensions = dims,
                 sections = sec.first,
                 cuttingPlanes = sec.second,
+                centerlines = centerlinesOf(centerlines, sorted, sec.first, sec.second),
             )
         }
         val frame = SheetFrame.areaOf(sheet)
@@ -319,7 +323,29 @@ object DrawingLayout {
             dims,
             sections = sec.first,
             cuttingPlanes = sec.second,
+            centerlines = centerlinesOf(centerlines, sorted, sec.first, sec.second),
         )
+    }
+
+    /** The centre lines of the main views, then of the section views (ADR-0180); empty without [input]. */
+    private fun centerlinesOf(
+        input: CenterlineInput?,
+        placedViews: List<PlacedView>,
+        placedSections: List<PlacedSection>,
+        planes: List<PlacedCuttingPlane>,
+    ): List<PlacedCenterLines> {
+        if (input == null) return emptyList()
+        val avoid = CenterLines.cuttingLines(planes)
+        val result = ArrayList<PlacedCenterLines>()
+        for (v in placedViews) {
+            val items = input.views[v.view] ?: continue
+            result += CenterLines.build(items, v.offsetX, v.offsetY, v.scale, avoid)
+        }
+        for (s in placedSections) {
+            val items = input.sections[s.name] ?: continue
+            result += CenterLines.build(items, s.offsetX, s.offsetY, s.scale, avoid)
+        }
+        return result.filter { !it.isEmpty }
     }
 
     private const val TITLE_BLOCK_NEEDS_SHEET = "title block needs a sheet; ignored"

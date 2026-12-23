@@ -163,3 +163,8 @@ accepted value and travels as a few bytes; every parser is strict and rejects du
 
 Feature dimensions, diameters and radii, tolerances, PMI-linked dimensions, DXF, a switch to turn off a script's
 dimensions from the CLI, per-view selection, unidirectional text.
+
+== Later: other opt-in drawing options
+
+ADR-0180 (wave 7l) adds the centre lines in the same style: off by default, a value-free flag, no change to any output
+without it.

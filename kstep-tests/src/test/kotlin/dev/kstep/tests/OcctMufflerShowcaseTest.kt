@@ -85,6 +85,7 @@ class OcctMufflerShowcaseTest :
             rendered.sections.map { it.name } shouldBe listOf("A", "B")
             rendered.sections.all { it.hatchLines > 0 } shouldBe true
             rendered.stats.size shouldBe 4
+            svg shouldContain "<g id=\"centerlines\""
         }
 
         "the cutaway script builds one solid with less volume than the full muffler".config(
