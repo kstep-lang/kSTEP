@@ -1,0 +1,59 @@
+= ADR-0179: Opt-in `today` for the title block date (wave 7k)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Verified by local tests only; CI not run. Extends ADR-0171 (title block), whose decision
+D6 ("`date` is free text, no automatic today") stays true for every value except the keyword defined here.
+
+== Context
+
+A title block date had to be typed by hand, which made scripts and commands go stale. ADR-0171 avoided an automatic date to
+keep the output deterministic. The wish is an explicit opt-in, so existing output does not change. Nothing was asked of the
+user while the wave was built; the defaults below were taken and are recorded for correction.
+
+== Decision
+
+* *D1: keyword.* The exact, case-sensitive text `today` in the `date` field is reserved. `Today`, ` today` and `TODAY` stay
+  free text. The literal text "today" as a date cannot be written (see simplifications).
+* *D2: where it is resolved.* Once, in the outermost front end, never in `TitleBlock` or the renderer (both stay pure):
+  the script evaluation (DSL `date = today()` or `"today"`, in `TitleBlockBuilder.build()`), the CLI parent (`--date today`,
+  in `TitleBlockAccumulator.accept`, before the length and character checks), and the MCP server (`title_block.date`, before
+  the 1..120 check). The helper `TitleBlockDate` and `TitleBlock.withTodayResolved` live in `kstep-geometry` and read the
+  clock only when the keyword is present.
+* *D3: value.* ISO 8601 `YYYY-MM-DD` from `LocalDate.now(clock)`; the default clock is `Clock.systemDefaultZone()`, so the
+  date is the local date of the machine that runs the front end. The clock is injected (`TitleBlockAccumulator`,
+  `resolveCommand`, `registerDrawingTool`, `stepFile`) for tests; the production callers use the default.
+* *D4: transport.* The parent-to-worker transport (`--title-block-data`) carries only resolved dates. `TitleBlockCodec.decode`
+  rejects a payload whose `date` is the keyword (null, a usage or invalid-argument failure), so a worker can never resolve
+  it on its own and disagree with the parent across midnight. `TitleBlock` itself stays strict and plain: `today` is valid
+  free text there, so the guard is the front ends plus this decode check, not the constructor.
+* *D5: determinism.* Without the keyword every output is byte-identical to before; the existing goldens run unchanged. With
+  it the output depends on the date, by design.
+* *D6: scope.* No new title block fields (material, tolerance, status are later waves).
+* *D7: showcase.* The muffler example sets `creator`, `revision = "A"` and `date = today()`; `approver` stays empty. Its
+  tests check the ISO shape, not a fixed date.
+
+== Known simplifications
+
+* No way to print the literal text "today" as a date.
+* The date is the local date of the machine running the front end, not a fixed time zone; a script run through a worker on
+  another machine uses that machine's date.
+* `stepFile(..., clock = ...)` is a public optional parameter whose only purpose is tests.
+
+== Follow-ups
+
+* More title block fields (material, tolerance, status).
+* Other date keywords or formats (not wanted so far).
+
+== Consequences
+
+* New optional parameters (`clock`) on `stepFile`, `resolveCommand`, `registerDrawingTool`; `kstep-mcp` now depends on
+  `kstep-geometry` (which has no project dependencies).
+* A worker payload with `date` equal to `today` is now rejected.
+
+== Tests
+
+`TitleBlockTodayTest` (keyword, zones, clock only read when needed), `TitleBlockArgsTest` (CLI resolution, duplicates,
+codec and worker rejection), `KStepDrawingBlockTest` (DSL), `McpDrawingTest` (MCP, validation order), `TitleBlockRenderTest`
+(byte identity with free text), `MufflerScriptFileTest` and `OcctMufflerShowcaseTest` (showcase).

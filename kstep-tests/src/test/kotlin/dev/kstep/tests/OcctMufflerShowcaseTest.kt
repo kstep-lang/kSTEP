@@ -76,6 +76,9 @@ class OcctMufflerShowcaseTest :
             svg shouldContain "<g id=\"section-A-hatch\""
             svg shouldContain ">A-A</text>"
             svg shouldContain "MUF-001"
+            svg shouldContain "Irakli Betchvaia"
+            Regex("""\d{4}-\d{2}-\d{2}""").containsMatchIn(svg) shouldBe true
+            svg.contains(">today()<") shouldBe false
             svg shouldContain "<g id=\"cutting-plane-B\">"
             svg shouldContain "<g id=\"section-B-hatch\""
             svg shouldContain ">B-B</text>"

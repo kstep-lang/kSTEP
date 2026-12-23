@@ -41,6 +41,9 @@ class MufflerScriptFileTest :
             full shouldContain "isometric()"
             full shouldContain "sheet("
             full shouldContain "titleBlock"
+            full shouldContain "creator = \"Irakli Betchvaia\""
+            full shouldContain "revision = \"A\""
+            full shouldContain "date = today()"
         }
 
         "the cutaway script cuts the muffler and has no drawing block" {

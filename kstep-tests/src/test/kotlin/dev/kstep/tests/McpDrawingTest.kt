@@ -62,13 +62,14 @@ private suspend fun drawingClientFor(server: Server): Client {
 private fun drawingServerWith(
     runner: DrawingRunner,
     workDir: Path,
+    clock: java.time.Clock = java.time.Clock.systemDefaultZone(),
 ): Server {
     val server =
         Server(
             serverInfo = Implementation(name = "kstep-mcp", version = "test"),
             options = ServerOptions(capabilities = ServerCapabilities(tools = ServerCapabilities.Tools())),
         )
-    registerDrawingTool(server, runner, workDir)
+    registerDrawingTool(server, runner, workDir, clock)
     return server
 }
 
@@ -723,6 +724,38 @@ class McpDrawingTest :
                 .second.requests
                 .single()
                 .titleBlock shouldBe null
+        }
+
+        "title_block.date today is replaced by the ISO date of the clock before validation (ADR-0179)" {
+            val clock =
+                java.time.Clock.fixed(java.time.Instant.parse("2026-12-23T23:59:59Z"), java.time.ZoneOffset.UTC)
+
+            suspend fun withClock(date: String): Pair<CallToolResult, FakeDrawingRunner> {
+                val runner = FakeDrawingRunner(ok())
+                val result =
+                    drawingClientFor(drawingServerWith(runner, root, clock))
+                        .callTool("drawing", mapOf("path" to "a.step", "title_block" to mapOf("date" to date)))!!
+                return result to runner
+            }
+            val (result, runner) = withClock("today")
+            result.isError shouldNotBe true
+            runner.requests.single().titleBlock shouldBe dev.kstep.mcp.DrawingTitleBlock(date = "2026-12-23")
+            withClock("Today")
+                .second.requests
+                .single()
+                .titleBlock shouldBe dev.kstep.mcp.DrawingTitleBlock(date = "Today")
+            withClock("today ")
+                .second.requests
+                .single()
+                .titleBlock shouldBe dev.kstep.mcp.DrawingTitleBlock(date = "today ")
+            val (tooLong, tooLongRunner) = withClock("x".repeat(121))
+            tooLong.isError shouldBe true
+            tooLongRunner.requests.size shouldBe 0
+            // other fields are never touched by the keyword
+            val runner2 = FakeDrawingRunner(ok())
+            drawingClientFor(drawingServerWith(runner2, root, clock))
+                .callTool("drawing", mapOf("path" to "a.step", "title_block" to mapOf("title" to "today")))
+            runner2.requests.single().titleBlock shouldBe dev.kstep.mcp.DrawingTitleBlock(title = "today")
         }
 
         "invalid title_block values are rejected before the runner" {

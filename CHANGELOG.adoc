@@ -9,6 +9,11 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Opt-in `today` for the title block date (ADR-0179, wave 7k): `--date today`, `date = today()` (or `"today"`) in a script's
+  `titleBlock { }` and `title_block.date = "today"` over MCP are replaced by the date of the run as `YYYY-MM-DD` (local
+  date of the machine). The keyword is exact and case-sensitive and is resolved once in the front end; the worker transport
+  only carries resolved dates and rejects the keyword. Without it the output is byte-identical. The muffler showcase now
+  sets creator, revision and `date = today()` in its title block. Local tests only; CI not run.
 * Several section views per drawing (ADR-0178, wave 7j): up to four sections with unique names, laid out side by side in one
   row below the views, each with its own cutting-plane mark. `kstep drawing --section` can be repeated, `section(...)` can
   be called several times in a `drawing { }` block, and the MCP `section` argument is an object (as before) or an array of

@@ -11,6 +11,7 @@ import dev.kstep.geometry.drawing.SheetOrientation
 import dev.kstep.geometry.drawing.SheetSize
 import dev.kstep.geometry.drawing.TitleBlock
 import dev.kstep.geometry.drawing.ViewDirection
+import dev.kstep.geometry.drawing.withTodayResolved
 import dev.kstep.render.parseXmlSecurely
 import dev.kstep.render.pdf.DrawingPdfWriter
 import dev.kstep.render.svg.DrawingSvgWriter
@@ -226,5 +227,16 @@ class TitleBlockRenderTest :
             val tb = TitleBlock(title = "T", date = "2026-12-22")
             DrawingSvgWriter.write(laid(tb)) shouldBe DrawingSvgWriter.write(laid(tb))
             pdf(laid(tb)) shouldBe pdf(laid(tb))
+        }
+
+        "a free-text date renders to identical bytes with and without the today machinery (ADR-0179)" {
+            val clock = java.time.Clock.fixed(java.time.Instant.parse("2026-12-23T10:00:00Z"), java.time.ZoneOffset.UTC)
+            val plain = TitleBlock(title = "T", date = "2026-12-22")
+            val passed = plain.withTodayResolved(clock)
+            passed shouldBe plain
+            DrawingSvgWriter.write(laid(passed)) shouldBe DrawingSvgWriter.write(laid(plain))
+            pdf(laid(passed)) shouldBe pdf(laid(plain))
+            val resolved = TitleBlock(title = "T", date = "today").withTodayResolved(clock)
+            DrawingSvgWriter.write(laid(resolved)) shouldContain "2026-12-23"
         }
     })

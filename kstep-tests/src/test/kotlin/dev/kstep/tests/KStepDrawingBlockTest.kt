@@ -244,6 +244,40 @@ class KStepDrawingBlockTest :
             twice.message shouldBe "dimensions { } may be declared only once in a drawing { } block"
         }
 
+        "date = today() and date = \"today\" resolve to the ISO date of the injected clock (ADR-0179)" {
+            val clock =
+                java.time.Clock.fixed(java.time.Instant.parse("2026-12-23T23:59:59Z"), java.time.ZoneOffset.UTC)
+
+            fun dateOf(date: String?): String? =
+                stepFile(fileName = "x.step", clock = clock) {
+                    drawing {
+                        titleBlock {
+                            this.date =
+                                when (date) {
+                                    "<fn>" -> today()
+                                    else -> date
+                                }
+                        }
+                    }
+                }.drawing!!.titleBlock!!.date
+
+            dateOf("<fn>") shouldBe "2026-12-23"
+            dateOf("today") shouldBe "2026-12-23"
+            dateOf("Today") shouldBe "Today"
+            dateOf("TODAY") shouldBe "TODAY"
+            dateOf(" today") shouldBe " today"
+            dateOf("x") shouldBe "x"
+            dateOf(null) shouldBe null
+        }
+
+        "the system clock default yields an ISO shaped date" {
+            val date =
+                stepFile(
+                    fileName = "x.step",
+                ) { drawing { titleBlock { date = today() } } }.drawing!!.titleBlock!!.date!!
+            Regex("""\d{4}-\d{2}-\d{2}""").matches(date) shouldBe true
+        }
+
         "a second titleBlock, an empty or over-long field and control characters are rejected" {
             shouldThrow<IllegalArgumentException> {
                 declared {

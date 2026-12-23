@@ -314,7 +314,7 @@ scale 1:1 by default, optionally on a sheet A4 to A0 at a standard scale, needs 
 (required; a script ending is case-sensitive, `.step`/`.stp` in any case; a file outside the working folder, a link, a
 folder or another ending is refused), `views` (a JSON array of `front`, `top`, `side`, `isometric`, one to four, no
 duplicates, in drawing order), `projection` (`first_angle`, the default, or `third_angle`), `isometric` (a JSON boolean that
-adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170), `dimensions` (`overall`: adds the overall width and height of every view, off by default; ADR-0172), `section` (an object `{name, plane, offset}` or an array of up to four of them: hatched full section views; ADR-0176, ADR-0178), `title_block` (an object with the optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date`, `revision`, `documentType`, each 1 to 120 characters; draws a title block, needs `sheet`, otherwise ignored with a warning; ADR-0171) and `out` (a new `.svg`, `.pdf` or `.dxf` in an existing folder of the working folder; an existing file is never
+adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170), `dimensions` (`overall`: adds the overall width and height of every view, off by default; ADR-0172), `section` (an object `{name, plane, offset}` or an array of up to four of them: hatched full section views; ADR-0176, ADR-0178), `title_block` (an object with the optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date` (the value `today` becomes the current date as `YYYY-MM-DD`; ADR-0179), `revision`, `documentType`, each 1 to 120 characters; draws a title block, needs `sheet`, otherwise ignored with a warning; ADR-0171) and `out` (a new `.svg`, `.pdf` or `.dxf` in an existing folder of the working folder; an existing file is never
 replaced); the extension chooses the format, `.svg`, `.pdf` or `.dxf` (any case, ADR-0169, ADR-0173): a PDF or DXF is written to the file and never returned inline, so it needs `out`. Without `views` and `projection` the script's `drawing { }` block decides, then front, top and side in first
 angle. The work runs in a separate, supervised process: 120 s for a script, 60 s for a STEP file (error `timeout`), at most one
 drawing at a time; the limits of `kstep drawing` apply (2 000 faces, 400 000 points, 512 instances, 16 MiB of SVG). The answer
@@ -1717,7 +1717,7 @@ stepFile(fileName = "bracket.step") {
         views(DrawingView.FRONT, DrawingView.TOP, DrawingView.SIDE)   // the default
         isometric()                                  // adds the isometric view (at most 4 views)
         sheet(SheetSize.A3)                          // optional: ISO sheet with a frame (ADR-0170)
-        titleBlock { title = "Bracket"; drawingNumber = "B-100" }   // optional: title block, needs a sheet (ADR-0171)
+        titleBlock { title = "Bracket"; drawingNumber = "B-100"; date = today() }   // optional: title block, needs a sheet (ADR-0171, ADR-0179)
         dimensions { overall() }                     // optional: overall width and height of every view (ADR-0172)
         section("A", SectionAxis.Y, 20.0)            // optional: full section view A-A (ADR-0176); up to four (ADR-0178)
         scale("1:2")                                 // optional: ISO 5455 scale; autoScale() picks the largest that fits
@@ -1747,7 +1747,10 @@ The report adds `scale` and `sheet`. Without these options the output is the sam
 `--document-type` (each at most once, 1 to 120 characters, no control characters) or the bare `--title-block` draw a title
 block in the lower right of the frame. It needs a sheet; without one it is ignored with a warning. Scale, sheet number
 (`1/1`), unit (`mm`) and the first/third angle symbol are filled in automatically; `--date` is free text and written as
-given. The views are laid out above a reserved 40 mm band, and a drawing that no longer fits fails with
+given, except the exact value `today` (lowercase, ADR-0179), which is replaced by the date of the run as `YYYY-MM-DD`
+(the local date of the machine; `Today` or `TODAY` stay free text). The same keyword works as `date = today()` or
+`date = "today"` in a script's `titleBlock { }` and as `title_block.date` in MCP; it is resolved when the command runs and
+is never stored, so such a drawing is not byte-deterministic. The views are laid out above a reserved 40 mm band, and a drawing that no longer fits fails with
 `drawing_does_not_fit`. A block given on the command line (or in MCP) replaces the script's `titleBlock { }` as a whole.
 
 *Overall dimensions (ADR-0172).* `--dimensions overall` (or `dimensions { overall() }` in the block, or the MCP argument

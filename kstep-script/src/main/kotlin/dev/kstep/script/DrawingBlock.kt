@@ -13,6 +13,8 @@ import dev.kstep.geometry.drawing.SectionAxis
 import dev.kstep.geometry.drawing.SheetOrientation
 import dev.kstep.geometry.drawing.SheetSize
 import dev.kstep.geometry.drawing.TitleBlock
+import dev.kstep.geometry.drawing.TitleBlockDate
+import java.time.Clock
 
 /**
  * What a script's `drawing { }` block declares (ADR-0166): the projection method, the views, and optionally the part.
@@ -42,7 +44,9 @@ data class DrawingSpec(
 }
 
 /** Receiver of the `drawing { }` block. */
-class DrawingBlockBuilder internal constructor() {
+class DrawingBlockBuilder internal constructor(
+    private val clock: Clock = Clock.systemDefaultZone(),
+) {
     /** ISO 5456-2 projection method; default first angle (method 1). */
     var projection: ProjectionMethod = ProjectionMethod.FIRST_ANGLE
 
@@ -96,7 +100,7 @@ class DrawingBlockBuilder internal constructor() {
      */
     fun titleBlock(block: TitleBlockBuilder.() -> Unit = {}) {
         require(declaredTitleBlock == null) { "titleBlock { } may be declared only once in a drawing { } block" }
-        declaredTitleBlock = TitleBlockBuilder().apply(block).build()
+        declaredTitleBlock = TitleBlockBuilder(clock).apply(block).build()
     }
 
     private var declaredDimensions: DrawingDimensions? = null
@@ -188,18 +192,35 @@ class DimensionsBuilder internal constructor() {
 }
 
 /** Receiver of the `titleBlock { }` block: every field is optional free text of 1..120 characters (ADR-0171). */
-class TitleBlockBuilder internal constructor() {
+class TitleBlockBuilder internal constructor(
+    private val clock: Clock = Clock.systemDefaultZone(),
+) {
     var title: String? = null
     var drawingNumber: String? = null
     var owner: String? = null
     var creator: String? = null
     var approver: String? = null
 
-    /** Free text, written exactly as given (no automatic "today"). */
+    /**
+     * Free text, written exactly as given, except the exact keyword `today` (ADR-0179), which resolves to the ISO date
+     * (`YYYY-MM-DD`) of the script run. Use `date = today()` or `date = "today"`.
+     */
     var date: String? = null
     var revision: String? = null
     var documentType: String? = null
 
+    /** Keyword for [date]: resolves to the ISO date of the script run (the local date of the machine). */
+    fun today(): String = TitleBlockDate.TODAY_KEYWORD
+
     internal fun build(): TitleBlock =
-        TitleBlock(title, drawingNumber, owner, creator, approver, date, revision, documentType)
+        TitleBlock(
+            title,
+            drawingNumber,
+            owner,
+            creator,
+            approver,
+            TitleBlockDate.resolveToday(date, clock),
+            revision,
+            documentType,
+        )
 }

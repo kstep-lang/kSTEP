@@ -7,6 +7,9 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import java.nio.file.Path
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.Base64
 
 /** ADR-0171: the title block flags, the codec and the worker/MCP transport. */
@@ -123,5 +126,40 @@ class TitleBlockArgsTest :
                 "--title-block-data"
             mcpDrawingWorkerArgs(DrawingRunRequest(Path.of("/w/a.step"), true, null, null, false)) shouldBe
                 listOf(Path.of("/w/a.step").toString())
+        }
+
+        "--date today is resolved in the parent before validation (ADR-0179)" {
+            val clock = Clock.fixed(Instant.parse("2026-12-23T23:59:59Z"), ZoneOffset.UTC)
+
+            fun dated(vararg a: String) = resolveCommand(arrayOf("drawing", "a.kstep.kts", "--out", "o.svg", *a), clock)
+
+            dated("--date", "today").shouldBeInstanceOf<CliCommand.Drawing>().titleBlock shouldBe
+                TitleBlock(date = "2026-12-23")
+            dated("--date", "Today ").shouldBeInstanceOf<CliCommand.Drawing>().titleBlock shouldBe
+                TitleBlock(date = "Today ")
+            dated("--date", "TODAY").shouldBeInstanceOf<CliCommand.Drawing>().titleBlock shouldBe
+                TitleBlock(date = "TODAY")
+            dated("--date", "today", "--date", "x") shouldBe usage
+            dated("--date", "x", "--date", "today") shouldBe usage
+            dated("--title", "today").shouldBeInstanceOf<CliCommand.Drawing>().titleBlock shouldBe
+                TitleBlock(title = "today")
+            val cmd = dated("--date", "today").shouldBeInstanceOf<CliCommand.Drawing>()
+            val argv = drawingWorkerArgs(cmd.copy(inputPath = Path.of("a.step").toString()))
+            parseDrawingWorkerArgs(argv)!!.titleBlock shouldBe TitleBlock(date = "2026-12-23")
+            TitleBlockCodec.decode(argv.last())!!.date shouldBe "2026-12-23"
+            argv.any { it == "today" } shouldBe false
+        }
+
+        "the codec never lets the unresolved keyword cross the transport" {
+            TitleBlockCodec.decode(enc("""{"date":"today"}""")) shouldBe null
+            TitleBlockCodec.decode(enc("""{"title":"today"}""")) shouldBe TitleBlock(title = "today")
+            TitleBlockCodec.decode(enc("""{"date":"Today"}""")) shouldBe TitleBlock(date = "Today")
+            TitleBlockCodec.decode(TitleBlockCodec.encode(TitleBlock(date = "2026-12-23"))) shouldBe
+                TitleBlock(date = "2026-12-23")
+            parseDrawingWorkerArgs(listOf("a.step", "--title-block-data", enc("""{"date":"today"}"""))) shouldBe null
+            val base = arrayOf("a.kstep.kts", "--format", "drawing", "--out", "o.svg", "--output", "json")
+            DesktopExportWorker.parse(
+                listOf(*base, "--title-block-data", enc("""{"date":"today"}""")),
+            ) shouldBe null
         }
     })

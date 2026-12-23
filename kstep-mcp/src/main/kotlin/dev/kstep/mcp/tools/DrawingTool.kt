@@ -1,5 +1,6 @@
 package dev.kstep.mcp.tools
 
+import dev.kstep.geometry.drawing.TitleBlockDate
 import dev.kstep.mcp.DrawingDocumentFormat
 import dev.kstep.mcp.DrawingRunRequest
 import dev.kstep.mcp.DrawingRunResponse
@@ -31,6 +32,7 @@ import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.time.Clock
 import kotlin.math.roundToInt
 
 private val logger = KotlinLogging.logger {}
@@ -216,7 +218,8 @@ private val INPUT_SCHEMA =
                         "description",
                         "Draws a title block in the lower right of the sheet frame. Needs sheet (else it is ignored " +
                             "with a warning). Fields, all optional text of 1 to $MAX_TITLE_BLOCK_CHARS characters: " +
-                            "title, drawingNumber, owner, creator, approver, date (free text), revision, " +
+                            "title, drawingNumber, owner, creator, approver, date (free text; the value \"today\" is " +
+                            "replaced by the current date as YYYY-MM-DD), revision, " +
                             "documentType. " +
                             "Scale, sheet number, unit and projection symbol are filled in automatically; an empty " +
                             "object draws only those. Replaces a title block of the script as a whole.",
@@ -245,6 +248,7 @@ fun registerDrawingTool(
     server: Server,
     runner: DrawingRunner,
     workDir: Path = Path.of("").toRealPath(),
+    clock: Clock = Clock.systemDefaultZone(),
 ) {
     val root = workDir.toRealPath()
     server.addTool(
@@ -302,7 +306,7 @@ fun registerDrawingTool(
             val orientation = parseEnum(args["orientation"], "orientation", DRAWING_ORIENTATION_IDS)
             val scale = parseEnum(args["scale"], "scale", DRAWING_SCALE_IDS)
             if (orientation != null && sheet == null) throw ToolInputException("orientation needs sheet")
-            val titleBlock = parseTitleBlock(args["title_block"])
+            val titleBlock = parseTitleBlock(args["title_block"], clock)
             val dimensions = parseEnum(args["dimensions"], "dimensions", DRAWING_DIMENSIONS_IDS)
             val sections = parseSections(args["section"])
             val out =
@@ -390,7 +394,10 @@ private fun parseEnum(
 }
 
 /** Strict: an object with only the known keys, string values of 1..120 characters without control characters. */
-private fun parseTitleBlock(value: JsonElement?): DrawingTitleBlock? {
+private fun parseTitleBlock(
+    value: JsonElement?,
+    clock: Clock,
+): DrawingTitleBlock? {
     if (value == null) return null
     val obj = value as? JsonObject ?: throw ToolInputException("title_block must be an object")
     val unknown = obj.keys - TITLE_BLOCK_FIELD_IDS.toSet()
@@ -399,7 +406,8 @@ private fun parseTitleBlock(value: JsonElement?): DrawingTitleBlock? {
     for ((key, element) in obj) {
         val primitive = element as? JsonPrimitive
         if (primitive == null || !primitive.isString) throw ToolInputException("title_block.$key must be a string")
-        val text = primitive.content
+        // The exact keyword `today` becomes the ISO date before the checks (ADR-0179); other values stay free text.
+        val text = if (key == "date") TitleBlockDate.resolveToday(primitive.content, clock)!! else primitive.content
         val count = text.codePointCount(0, text.length)
         if (count < 1 || count > MAX_TITLE_BLOCK_CHARS) {
             throw ToolInputException("title_block.$key must be 1 to $MAX_TITLE_BLOCK_CHARS characters")

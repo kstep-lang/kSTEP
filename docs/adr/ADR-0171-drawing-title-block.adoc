@@ -29,7 +29,8 @@ language codes, document status, several sheets.
 * *D5: automatic fields.* Scale (from the layout, e.g. `1:2`), projection symbol and text (`1st ANGLE` or `3rd ANGLE` from the
   real `ProjectionMethod`), sheet number (fixed `1/1`) and unit (`mm`) are not settable.
 * *D6: user fields.* All optional. `date` is free text, written as given (no automatic "today", so the output is
-  deterministic). An absent field is an empty cell.
+  deterministic). An absent field is an empty cell. Since ADR-0179 the keyword `today` is resolved explicitly in the front
+  ends; every other value is still free text.
 * *D7: text.* Captions are fixed English ASCII (`TITLE`, `DRAWING NO.`, ...). Each value is 1 to 120 code points without ISO
   control characters, U+2028/U+2029 or unpaired surrogates; a violation is an input error at the DSL, CLI and MCP
   boundary (field name in the message, never the value), not a silent cut. At render time `TitleBlockText.fit` sanitises

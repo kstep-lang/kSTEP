@@ -1,20 +1,25 @@
 package dev.kstep.cli
 
 import dev.kstep.geometry.drawing.TitleBlock
+import dev.kstep.geometry.drawing.TitleBlockDate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import java.time.Clock
 import java.util.Base64
 
 /**
  * Collects the public title block flags of `kstep drawing` (ADR-0171 D13): `--title`, `--drawing-number`, `--owner`,
  * `--creator`, `--approver`, `--date`, `--revision`, `--document-type` (each at most once) and the bare `--title-block`
- * (enable with the automatic fields only). Defined once so [resolveDrawingCommand] stays small.
+ * (enable with the automatic fields only). The exact `--date today` is resolved here, in the parent, before the value
+ * checks (ADR-0179). Defined once so [resolveDrawingCommand] stays small.
  */
-internal class TitleBlockAccumulator {
+internal class TitleBlockAccumulator(
+    private val clock: Clock = Clock.systemDefaultZone(),
+) {
     private val values = LinkedHashMap<String, String>()
     private var bare = false
 
@@ -34,9 +39,10 @@ internal class TitleBlockAccumulator {
         }
         val field = FLAG_TO_FIELD[flag] ?: return false
         if (value == null || field in values) return false
-        if (value.isEmpty() || value.codePointCount(0, value.length) > TitleBlock.MAX_FIELD_CHARS) return false
-        if (!TitleBlock.isClean(value)) return false
-        values[field] = value
+        val text = if (field == "date") TitleBlockDate.resolveToday(value, clock) ?: return false else value
+        if (text.isEmpty() || text.codePointCount(0, text.length) > TitleBlock.MAX_FIELD_CHARS) return false
+        if (!TitleBlock.isClean(text)) return false
+        values[field] = text
         return true
     }
 
@@ -89,6 +95,8 @@ internal object TitleBlockCodec {
                 if (!primitive.isString) return null
                 map[key] = primitive.contentOrNull ?: return null
             }
+            // The parent must pass an already resolved date (ADR-0179): the unresolved keyword never crosses the transport.
+            if (TitleBlockDate.isToday(map["date"])) return null
             TitleBlock.fromMap(map)
         } catch (_: IllegalArgumentException) {
             null

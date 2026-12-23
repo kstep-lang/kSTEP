@@ -125,7 +125,7 @@ Usage:
                                             a warning); scale, sheet number, unit and projection symbol are automatic
       --title <text>                       Title block fields (each at most once, 1 to 120 characters, implies
       --drawing-number <text>               --title-block): title, drawing number, legal owner, creator, approver,
-      --owner <text> --creator <text>       date (free text, written as given), revision, document type. Non-ASCII text
+      --owner <text> --creator <text>       date (free text; exactly "today" = the current date, YYYY-MM-DD), revision, document type. Non-ASCII text
       --approver <text> --date <text>       on Windows depends on the console code page. A title block given here
       --revision <text>                     replaces the script's titleBlock { } as a whole
       --document-type <text>
@@ -329,7 +329,10 @@ sealed interface AsciidocMode {
 // effects, so it's directly testable from kstep-tests without forking a subprocess (see
 // CliMainTest -- calling main() itself in-process is unsafe because its error path calls
 // exitProcess, which would kill the whole test JVM).
-fun resolveCommand(args: Array<String>): CliCommand =
+fun resolveCommand(
+    args: Array<String>,
+    clock: java.time.Clock = java.time.Clock.systemDefaultZone(),
+): CliCommand =
     when {
         args.isEmpty() -> CliCommand.ShowUsage(exitCode = 0)
         args.size == 1 && args[0] == "mcp" -> CliCommand.StartMcpServer()
@@ -341,7 +344,7 @@ fun resolveCommand(args: Array<String>): CliCommand =
         args.size == 1 && (args[0] == "help" || args[0] == "--help") -> CliCommand.ShowUsage(exitCode = 0)
         args[0] == "export" -> resolveExportCommand(args.drop(1))
         args[0] == "render" -> resolveRenderCommand(args.drop(1))
-        args[0] == "drawing" -> resolveDrawingCommand(args.drop(1))
+        args[0] == "drawing" -> resolveDrawingCommand(args.drop(1), clock)
         args[0] == "asciidoc" -> resolveAsciidocCommand(args.drop(1))
         args[0] == "import" -> resolveImportCommand(args.drop(1))
         args[0] == "convert" -> resolveConvertCommand(args.drop(1))
@@ -539,7 +542,10 @@ private fun resolveDesktopCommand(rest: List<String>): CliCommand =
 // [--drawing-number N] [--owner O] [--creator C] [--approver A] [--date D] [--revision R] [--document-type T]
 // [--output json]`;
 // each value flag at most once; any malformed combination -> ShowUsage(1).
-private fun resolveDrawingCommand(rest: List<String>): CliCommand {
+private fun resolveDrawingCommand(
+    rest: List<String>,
+    clock: java.time.Clock,
+): CliCommand {
     var scriptPath: String? = null
     var outPath: String? = null
     var projection: dev.kstep.geometry.drawing.ProjectionMethod? = null
@@ -549,7 +555,7 @@ private fun resolveDrawingCommand(rest: List<String>): CliCommand {
     var sheetSize: dev.kstep.geometry.drawing.SheetSize? = null
     var orientation: dev.kstep.geometry.drawing.SheetOrientation? = null
     var scale: dev.kstep.geometry.drawing.ScaleChoice? = null
-    val titleBlock = TitleBlockAccumulator()
+    val titleBlock = TitleBlockAccumulator(clock)
     var dimensions: dev.kstep.geometry.drawing.DrawingDimensions? = null
     val sections = ArrayList<dev.kstep.geometry.drawing.DrawingSection>()
     var i = 0

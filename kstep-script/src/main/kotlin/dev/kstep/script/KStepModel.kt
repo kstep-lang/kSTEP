@@ -27,6 +27,7 @@ import dev.kstep.shape.pmi.PmiErrorKind
 import dev.kstep.shape.pmi.PmiException
 import dev.kstep.sketch.SolvedSketch
 import dev.kstep.step21.Part21Header
+import java.time.Clock
 
 /**
  * The single artifact a `*.kstep.kts` script produces: a Part-21 [header] plus its [roots]
@@ -121,7 +122,9 @@ data class KStepModel(
  *   consumption: every violation across every registered root is aggregated into
  *   [KStepModel.violations] instead of the script aborting at the first bad entity.
  */
-class KStepModelBuilder internal constructor() {
+class KStepModelBuilder internal constructor(
+    private val clock: Clock = Clock.systemDefaultZone(),
+) {
     private val validRoots = mutableListOf<Any>()
     private val collectedViolations = mutableListOf<DslViolation>()
     private val registeredShapes = mutableListOf<ShapeAssignment>()
@@ -481,7 +484,7 @@ class KStepModelBuilder internal constructor() {
         block: DrawingBlockBuilder.() -> Unit = {},
     ) {
         require(declaredDrawing == null) { "drawing { } may be declared only once" }
-        declaredDrawing = DrawingBlockBuilder().apply(block).build(of)
+        declaredDrawing = DrawingBlockBuilder(clock).apply(block).build(of)
     }
 
     private fun styledShapes(): List<ShapeAssignment> {
@@ -541,6 +544,9 @@ class KStepModelBuilder internal constructor() {
  * a successfully-validated model to `Part21Writer.write`, which keeps this function itself
  * pure/deterministic (and its own unit tests reproducible) rather than baking a wall-clock read
  * into the DSL surface.
+ *
+ * [clock] is read only for the opt-in title block date keyword `today` (ADR-0179); it exists for tests and defaults to
+ * the system clock in the default zone.
  */
 fun stepFile(
     fileName: String,
@@ -549,9 +555,10 @@ fun stepFile(
     description: List<String> = emptyList(),
     author: List<String> = emptyList(),
     organization: List<String> = emptyList(),
+    clock: Clock = Clock.systemDefaultZone(),
     block: KStepModelBuilder.() -> Unit,
 ): KStepModel {
-    val builder = KStepModelBuilder().apply(block)
+    val builder = KStepModelBuilder(clock).apply(block)
     val header =
         Part21Header(
             fileName = fileName,

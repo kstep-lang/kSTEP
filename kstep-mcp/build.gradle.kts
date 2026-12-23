@@ -11,6 +11,7 @@ kotlin {
 dependencies {
     implementation(project(":kstep-core"))
     implementation(project(":kstep-step21"))
+    implementation(project(":kstep-geometry"))
     implementation(libs.mcp.kotlin.sdk.server)
     implementation(libs.kotlin.logging.jvm)
     // No SLF4J backend here: this library is published to Maven Central and must not force one on its users.

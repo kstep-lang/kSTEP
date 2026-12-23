@@ -129,6 +129,9 @@ stepFile(fileName = "muffler.step") {
             title = "Muffler (showcase)"
             drawingNumber = "MUF-001"
             owner = "kSTEP"
+            creator = "Irakli Betchvaia"
+            revision = "A"
+            date = today() // the ISO date of the run; the showcase is deliberately not byte-deterministic
             documentType = "Showcase drawing"
         }
         section("A", SectionAxis.Y, 0.0) // longitudinal plane through the axis; shown as A-A
