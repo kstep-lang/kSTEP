@@ -7,6 +7,13 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+== 0.10.0 — 2026-12-24 (pre-release)
+
+Technical drawings grow up (sections, centre lines, title block date, PNG output), PMI arrives, and there is a torus. The
+waves since v0.9.3 were checked in CI on Linux (with and without OCCT), macOS arm64 and Windows; Windows runs only the JVM
+suite, without OCCT or PlaneGCS. Not verified: DXF files in a CAD program, PMI with foreign CAD software, line widths,
+hatching and cutting-plane marks against ISO 128 (our own values).
+
 === Fixed
 
 * Radial hole axes whose material is shorter than 6 mm of paper (e.g. perforations in a thin tube) no longer get a centre
@@ -27,24 +34,23 @@ minor versions may contain breaking changes.
   section views (over the hatching, only for axes on the kept side). Quarter-turn fillets never get one, the isometric view
   none, and a line on a cutting-plane mark is dropped (the section line has precedence). SVG, PDF and DXF (new `CENTER`
   linetype, `CENTERLINES` layer, only when used). New native function `nativeShapeRevolutionAxes` (at most 256 faces). The
-  muffler showcase enables it. Without the option the output is byte-identical. Local tests only; CI not run.
+  muffler showcase enables it. Without the option the output is byte-identical.
 * Opt-in `today` for the title block date (ADR-0179, wave 7k): `--date today`, `date = today()` (or `"today"`) in a script's
   `titleBlock { }` and `title_block.date = "today"` over MCP are replaced by the date of the run as `YYYY-MM-DD` (local
   date of the machine). The keyword is exact and case-sensitive and is resolved once in the front end; the worker transport
   only carries resolved dates and rejects the keyword. Without it the output is byte-identical. The muffler showcase now
-  sets creator, revision and `date = today()` in its title block. Local tests only; CI not run.
+  sets creator, revision and `date = today()` in its title block.
 * Several section views per drawing (ADR-0178, wave 7j): up to four sections with unique names, laid out side by side in one
   row below the views, each with its own cutting-plane mark. `kstep drawing --section` can be repeated, `section(...)` can
   be called several times in a `drawing { }` block, and the MCP `section` argument is an object (as before) or an array of
   up to four. The muffler example gains a cross section B-B at x = 150 mm. API change: `DrawingSpec.section`,
   `DrawingRequest.section` and `DrawingRunRequest.section` became the lists `sections`. Output with zero or one section is
-  byte-identical to before. Local tests only; CI not run.
+  byte-identical to before.
 * Muffler showcase example (ADR-0177, wave 7i): `muffler.kstep.kts` (revolved shell, baffles with offset holes, perforated
   inner tube, pipes, torus rims; A2 drawing with front, top, side, isometric, title block and section A-A) and
   `muffler-cutaway.kstep.kts` under `kstep-tests/src/test/resources/examples/`. The isometric cutaway image is built from real
   cut geometry and `kstep render`, not from a viewer clip plane (no render option exists), and has no hatching; the cross
-  section B-B was added with ADR-0178. Illustrative geometry, not an engineered muffler. Local tests
-  only; CI not run.
+  section B-B was added with ADR-0178. Illustrative geometry, not an engineered muffler.
 * Full section view for drawings (ADR-0176, wave 7h): `kstep drawing ... --section A:y=20`, `drawing { section("A",
   SectionAxis.Y, 20.0) }` and the MCP argument `section {name, plane, offset}` cut the part with the plane `axis =
   offset`, remove the material on the viewer's side and draw the cut faces hatched (45 degrees, 2.5 mm on the sheet, holes
@@ -52,20 +58,19 @@ minor versions may contain breaking changes.
   in a view that shows the plane. SVG, PDF and DXF (the hatch as exploded `LINE` entities). Assemblies are cut per
   instance (at most 64). A plane outside the part is `invalid_request`, a plane that cuts no material is `drawing_empty`.
   The report gains a `sections` array. One section per drawing; off by default and byte-identical output without it. The
-  values are our own (ISO 128 was not read); local tests only, CI not run; the DXF was not opened in a CAD program.
+  values are our own (ISO 128 was not read); the DXF was not opened in a CAD program.
 * Torus primitive (ADR-0174, wave 8a): `OcctKernel.makeTorus(majorRadius, minorRadius, ...)` and the replayable
   `TorusFeature` build a full ring torus (volume 2*pi^2*R*r^2, one toroidal face). Limits: R larger than r (horn and
   spindle tori are rejected), R at most 5e6, R/r at most 1000. The edges have no persistent names. The ADR also records a gap analysis (B-spline surfaces, helix and threads,
-  spline and ellipse sketch curves, faceted geometry). Local tests only; CI not run.
+  spline and ellipse sketch curves, faceted geometry).
 * Script function `torus(majorRadius, minorRadius, center, axis)` (ADR-0175, wave 8a-2): available in `.kstep.kts` without
-  import, delegates to `OcctKernel.makeTorus` (limits unchanged). Cone and sphere remain kernel calls. Local tests only;
-  CI not run.
+  import, delegates to `OcctKernel.makeTorus` (limits unchanged). Cone and sphere remain kernel calls.
 * DXF output for drawings (ADR-0173, wave 7g): `kstep drawing ... --out x.dxf`, the MCP argument `out` ending in `.dxf`
   and the desktop export format "DXF drawing" write the views, frame, title block and dimensions as DXF R12 (AC1009,
   ASCII, `LINE` and `TEXT` on the layers VISIBLE, HIDDEN, FRAME, TITLE and DIM; hidden lines dashed; y axis flipped to
   the DXF convention). No line weights, no arcs, text limited to ASCII (other characters become `?` with a warning),
   millimetres by convention (no `$INSUNITS`). SVG and PDF output is unchanged. Not the same as the sketch DXF of
-  `export { dxf(...) }`. Local tests only; CI not run; the file was not opened in a CAD program.
+  `export { dxf(...) }`. The file was not opened in a CAD program.
 * Opt-in automatic overall dimensions for drawing views (ADR-0172, wave 7f): `drawing { dimensions { overall() } }`,
   `kstep drawing ... --dimensions overall` and the MCP argument `dimensions` (`overall`) add, for every view, a horizontal
   and a vertical dimension (extension lines, dimension line, filled arrowheads, the true model size in mm as text; SVG and
@@ -73,7 +78,7 @@ minor versions may contain breaking changes.
   scale can become smaller and a fixed scale that no longer fits is `drawing_does_not_fit` (never clipped). A view with a
   zero extent on one axis gets no dimension for that axis and a warning. Off by default; without the option the SVG and PDF
   are byte-identical to 7e. Only `overall` exists; the layout values are our own, the text of ISO 129-1 was not checked
-  (see the ADR). Local tests only; CI not run.
+  (see the ADR).
 * Title block for drawing sheets (ADR-0171, wave 7e): `kstep drawing ... --sheet A3 --title "Bracket" --drawing-number B-100
   --owner ... --creator ... --approver ... --date ... --revision ... --document-type ...` (or the bare `--title-block`),
   `drawing { titleBlock { title = "..." } }` and the MCP argument `title_block` draw a title block with the data fields of
@@ -82,7 +87,7 @@ minor versions may contain breaking changes.
   `drawing_does_not_fit`. A block without a sheet is ignored with a warning. Text is limited to 120 characters per field,
   escaped, and in PDF drawn in Helvetica with WinAnsi (other characters become `?` with a warning). Without a block the
   output is byte-identical to 7d. The grid and sizes are our own layout, not the ISO 7200 grid; the norm text was not
-  checked (see the ADR). Local tests only; CI not run.
+  checked (see the ADR).
 * Sheet formats and standard scales for the drawing views (ADR-0170, wave 7d): `kstep drawing ... --sheet A4|A3|A2|A1|A0
   [--orientation landscape|portrait] [--scale auto|1:2|...]` puts the views on an ISO sheet (20 mm filing margin on the
   left, 10 mm elsewhere, 0.7 mm frame, content centred with a 10 mm clearance of our own choice) at an ISO 5455 scale
@@ -91,14 +96,14 @@ minor versions may contain breaking changes.
   the MCP tool `drawing` has `sheet`, `orientation` and `scale`; the export worker accepts the same flags; the reports
   carry `scale` and `sheet`. Without the options the SVG and PDF are byte-identical to 7c. Not in this wave: title block,
   centring marks, desktop dialog options. The frame borders come from secondary summaries of ISO 5457, not from the norm
-  text. Local tests only; CI not run.
+  text.
 * Vector PDF for the drawing views (ADR-0169, wave 7c): `kstep drawing <script|file.step> --out x.pdf` writes the same
   orthographic views as a PDF 1.4 (page = drawing size in millimetres, scale 1:1, hidden lines dashed, no text, no fonts,
   deterministic bytes, 16 MiB cap, no new dependency); the `--out` extension (`.svg` or `.pdf`, any case) decides the
   format. The MCP tool `drawing` takes it from the extension of `out` (a PDF is always written to a file, never returned
   inline), the export worker accepts `--format drawing-pdf`, and kSTEP Desktop's export dialog has a new format
   "PDF drawing" (`<name>-drawing.pdf`, OCCT only). API change: `DrawingOutcome.Rendered.svg` is now `document` (with
-  `format`), `DrawingRunResponse.svg` is now `document`. Local tests only; CI not run.
+  `format`), `DrawingRunResponse.svg` is now `document`.
 * Drawing views over MCP and in the desktop (ADR-0168, wave 7b): `kstep mcp --allow-scripts` adds the tool `drawing`
   (a `.kstep.kts` script or a `.step`/`.stp` file in the working folder; `views`, `projection`, `isometric`, `out`). The SVG
   comes back in the answer if it is at most 48 KiB (and the whole answer at most 64 KiB), otherwise `out` writes a new `.svg`
@@ -106,7 +111,7 @@ minor versions may contain breaking changes.
   (60 s); errors are `native_unavailable`, `timeout`, `limit_exceeded`, `drawing_*`, `script_error`, `import_error`,
   `too_large_inline`, `io_error`, `invalid_result`. The export worker accepts `--format drawing` with optional
   `--projection`, `--views`, `--isometric`. kSTEP Desktop's export dialog has a new format "SVG drawing" (`<name>-drawing.svg`,
-  OCCT only, views and projection from the script's `drawing { }` block). Local tests only; CI not run.
+  OCCT only, views and projection from the script's `drawing { }` block).
 * 2D drawing views with hidden lines (ADR-0166, wave 7a): `kstep drawing <script> --out <file.svg>` projects the script's
   shape into front, top, side and isometric views (exact hidden-line removal, hidden lines dashed) and writes one SVG in
   millimetres at scale 1:1, laid out for ISO 5456-2 method 1 (default) or 3. New script block `drawing { projection,
@@ -115,8 +120,8 @@ minor versions may contain breaking changes.
   `ViewDirection`, `ProjectedView` (kstep-geometry), `DrawingLayout`, `DrawingSvgWriter` (kstep-render),
   `DrawingRenderer` (kstep-preview). Limits: 2 000 faces, 400 000 points, 4 views, 16 MiB SVG; one part per drawing (assemblies: see wave 7a-2), no
   tangent edges, no frame, text or dimensions. Not the sketch drawing of `export { svg(...) }`. Needs OCCT; native
-  change: the bridge now links `TKHLR`. Not in this wave: STEP input and assemblies (7a-2), MCP, Desktop, PDF. Verified on macOS
-  arm64 with OCCT 8.0.2 only; OCCT 7.9 and Linux only after the CI run.
+  change: the bridge now links `TKHLR`. Not in this wave: STEP input and assemblies (7a-2), MCP, Desktop, PDF. Verified locally on
+  macOS arm64 with OCCT 8.0.2; CI was green on 2026-12-23 on Linux (OCCT 7.9) and macOS arm64.
 * Drawing from STEP files and assemblies (ADR-0167, wave 7a-2): `kstep drawing <file.step|file.stp> --out <file.svg>` reads
   the STEP file in the supervised import worker (60 s, 2 GiB heap, orphan bound, same path policy and hostile-input
   limits as `kstep import`; never in the CLI process) and draws every placed occurrence with geometry. Assemblies of a
@@ -126,8 +131,8 @@ minor versions may contain breaking changes.
   fails the drawing. JSON report: new field `instances`; STEP inputs can also report the error kinds of `kstep import`
   (`file_not_found`, `not_step`, `external_reference`, `limit_exceeded`, ...). New API: `OcctKernel.projectHiddenLines(shapes, views)`,
   `DrawingRenderer.renderImported` / `renderInstances`. Not included: MCP, Desktop, PDF, title block, dimensions, section
-  views, PMI, DXF, `drawing(of = <sub-assembly>)`. Verified on macOS arm64 with OCCT 8.0.2 only; OCCT 7.9, Linux and
-  Windows only after the CI run.
+  views, PMI, DXF, `drawing(of = <sub-assembly>)`. Verified locally on macOS arm64 with OCCT 8.0.2; CI was green on 2026-12-23 on Linux (OCCT 7.9) and macOS arm64 (Windows runs
+  the JVM suite only, without geometry).
 * PMI over MCP (ADR-0164, wave 6h): `kstep mcp --allow-scripts` offers the tool `read_pmi` and `run_script` takes the new
   argument `include_pmi`. `read_pmi` takes `path` (a `.step` or `.stp` file in the server's working folder, with the same
   boundary as `run_script`: no file outside it, no symbolic link on the way) and returns the semantic PMI of the AP242
@@ -163,7 +168,7 @@ minor versions may contain breaking changes.
 * Builds against OpenCASCADE 8.0 (the removed header `TopTools_ListIteratorOfListOfShape.hxx` is no longer used); 7.x keeps working.
 * PMI, datum systems (ADR-0164, wave 6e): `parallelism(face, zone, datums)`, `perpendicularity(face, zone, datums)` and `position(face, zone, datums)` on a planar or cylindrical face, each with a selector or, with `of = features`, a persistent face name. `datums` lists one to three datum labels, primary first; they must be defined in the same or an earlier `pmi` block of the part. Written as `datum_reference_compartment` and `datum_system` plus `parallelism_tolerance`, `perpendicularity_tolerance` or, for position, a complex instance with `geometric_tolerance_with_datum_reference` and `position_tolerance`; a file without these items is unchanged. Refused with `KSTEP-S-019`: a face that is neither planar nor cylindrical, an unknown, invalid or repeated datum reference, none or more than three, the face's own datum, a parallelism or perpendicularity that does not match the orientation of the primary datum (checked to 1e-9; secondary and tertiary datums and positions are not checked geometrically), a bad zone, the same kind twice on one face. Selector and face name failures stay `KSTEP-S-011`. The items count towards the PMI limits. The import prescan now counts the three tolerance entities as `pmi`. No native change. New API: `PmiDatumToleranceKind`, `PmiDatumTolerance`, `PartPmi.datumTolerances`, `PmiRead.DatumTolerance`. Modifiers are not supported, and a position is written without basic dimensions. Parts of the entity layout are from memory (TBC-18 to TBC-24); nothing is verified against the standard, by schema validation or with foreign CAD.
 * PMI, form tolerances (ADR-0164, wave 6d): `flatness(face, zone)` on a planar face, `cylindricity(face, zone)` and `straightness(face, zone)` on a cylindrical face, each with a selector or, with `of = features`, a persistent face name. `zone` is the width of the tolerance zone in millimetres, given by the author. Written as `flatness_tolerance`, `cylindricity_tolerance` and `straightness_tolerance` without datums. Refused with `KSTEP-S-019`: the wrong kind of face (straightness on planes included), a zone that is not finite, positive and at most 1e6 mm, the same kind twice on one face. Form tolerances count towards the PMI limits. The import prescan now counts the three entities as `pmi`. No native change. New API: `PmiFormKind`, `PmiFormTolerance`, `PartPmi.forms`, `PmiRead.FormTolerance`. The entity layout has open points from memory (TBC-12 to TBC-17); nothing is verified against the standard, by schema validation or with foreign CAD.
-* 2D preview (ADR-0165): SVG and PNG of curved parts are smooth. The preview mesh is finer (angular deflection 0.2 rad instead of 0.5, only for SVG and PNG; STL, 3MF, GLB, import and the 3D viewers keep the old mesh, with a fall back to it above 50 000 triangles), and corner shades are interpolated: PNG per pixel, SVG with one exact linear gradient per triangle whose corner shades differ by at least 2/255 (everything else is byte-identical to before). Flat parts such as boxes keep sharp edges and look the same. The SVG of a curved part is clearly larger (the measured swept pipe: 57 KB to 687 KB); the previous bound of 3 times was not reachable and needs a decision before the website playground is republished. New API: `OcctShape.triangulateForPreview...`, `PreviewMeshing`, `FaceColouring.triangulateWithFaceColours(preview = ...)`, `ProjectedTriangle.isSmoothShaded`. Supersedes condition 6 of ADR-0018. Not verified on CI.
+* 2D preview (ADR-0165): SVG and PNG of curved parts are smooth. The preview mesh is finer (angular deflection 0.2 rad instead of 0.5, only for SVG and PNG; STL, 3MF, GLB, import and the 3D viewers keep the old mesh, with a fall back to it above 50 000 triangles), and corner shades are interpolated: PNG per pixel, SVG with one exact linear gradient per triangle whose corner shades differ by at least 2/255 (everything else is byte-identical to before). Flat parts such as boxes keep sharp edges and look the same. The SVG of a curved part is clearly larger (the measured swept pipe: 57 KB to 687 KB); the previous bound of 3 times was not reachable and needs a decision before the website playground is republished. New API: `OcctShape.triangulateForPreview...`, `PreviewMeshing`, `FaceColouring.triangulateWithFaceColours(preview = ...)`, `ProjectedTriangle.isSmoothShaded`. Supersedes condition 6 of ADR-0018. CI was green on 2026-12-23.
 * PMI, sizes (ADR-0164, wave 6c): `diameter(face, plus, minus)`, `radius(face, plus, minus)` on one cylinder face and `width(from, to, plus, minus)` between two opposite parallel planar faces, each with a selector or, with `of = features`, a persistent face name. Written as `dimensional_size` (a width on a `composite_shape_aspect` with two `shape_aspect_relationship`). The nominal value is computed (2r, r, plane distance); a given `nominal` is only compared (1e-6 mm). Refused with `KSTEP-S-019`: a diameter or radius on a face that is not a cylinder, a width between faces that are not parallel, face the same way or are not planar, a wrong `nominal`, a duplicate (diameter and radius on one face, the same width twice), and a face whose `CYLINDRICAL_SURFACE` does not match the geometry (axis line, radius) in the written file. Datums on cylinders stay refused. Sizes count towards the PMI limits. No native change. New API: `PmiSize`, `PmiSizeKind`, `FaceProbe`, `CylinderProbe`, `PmiRead.Size`, `PartPmi.sizes`, `FaceInfo.axisPoint`. Open points: the width is written with the name `thickness` and a composite aspect (TBC-5, TBC-10), size names from memory (TBC-9), diameter on a partial cylinder is allowed (TBC-11); nothing is verified against the standard, schema validation or foreign CAD.
 * PMI, persistent names (ADR-0164, wave 6b): `datum("C", face, of = features)` and `distance(from, to, of = features, plus, minus)` take a face reference (`GeneratedFaces`, `SelectFaces`, `FaceIndices`) that is resolved against the END shape of a `FeatureSequence`, so a datum or distance stays on the same logical face when a parameter changes or later features are added. The sequence must reproduce the registered shape of the part (checked face by face, otherwise `KSTEP-S-019`). A name that cannot be resolved (unknown, merged by a union, lost, split, ambiguous) is `KSTEP-S-011`; a name that cannot be planned (derived generator, loft, vertex source, OUTWARD shell on the path) or a face that is not planar is `KSTEP-S-019`. At most 64 sequence-based resolutions per part (each rebuilds the sequence) and 8 face references per rebuild. `FaceIndices` are accepted but not persistent. New API: `FeatureRebuilder.rebuild(sequence, finalFaces)`, `FeatureRebuildResult.finalFaces`, `FinalFaceOutcome`, `ShapeCorrespondence`. Nothing new is verified against the standard or foreign CAD; the open points TBC-1 to TBC-8 of ADR-0164 are unchanged.
 * PMI, first slice (ADR-0164): `pmi(part) { datum("A", Faces.atMin(Direction3.Z)); distance(from, to, plus, minus) }` writes semantic AP242 PMI: datums on planar faces and the distance between two parallel planar faces with a plus/minus tolerance. The nominal value is computed from the geometry (a given `nominal` is only compared); faces must match exactly one face (`KSTEP-S-011`), everything else that cannot be written is the new code `KSTEP-S-019`. The face-to-entity link comes from two new native calls and is checked geometrically before anything is written; the written entities are read back and compared. The file without PMI is byte-identical to before. New in `kstep-shape`: `Ap242Pmi`, `PartPmi`; `Ap242ShapeExporter.export(..., pmi)`. Not covered: presentation, sizes, form and position tolerances, import. Schema validation of the PMI entities is not available (no AP242 PMI schema excerpt in the repository); the entity layout has points that are not confirmed against the standard (ADR-0164, TBC-1 to TBC-8); not checked with foreign CAD.
@@ -176,7 +181,7 @@ minor versions may contain breaking changes.
 * kSTEP Desktop: section view (ADR-0155). Cut across x, y or z, or with a section box, from the toolbar or the View menu. For display only: script and export are unchanged. Caps are darkened, hatched and outlined. Open or non-manifold meshes get no cap; the status bar says so.
 * kSTEP Desktop: contour cut (ADR-0155, D11). A closed polygon of 3 to 64 points on the face across x, y or z is extruded through the model; its inside or its outside is removed. Drawn in a panel below the toolbar (*Section Contour*) or typed as percent pairs. MCP `set_section` has `mode` `contour` with `axis`, `points` and `keep` `inside` or `outside`.
 * kSTEP Desktop MCP: new tool `kstep_desktop_set_section`; `set_visibility` has the actions `transparent` and `opaque` and `opacityPercent`; `get_view` reports the section. New `ColoredMesh.derived` in `kstep-geometry`, and `RasterPattern` in `kstep-render`.
-* The macOS (Apple Silicon) dmg now includes OpenCascade and PlaneGCS: geometry preview, STEP/glTF export and STEP import work without Homebrew. The third-party licences and a written source offer are in the app under *About > Licenses*, and a new About row *Native geometry* says where the libraries come from. A bundled library can be replaced (ADR-0154). Verified on macOS arm64 with ad-hoc signatures; not yet verified: the CI run, and Developer ID signing and notarisation with the embedded libraries. Not covered: Intel Macs, Linux, Windows.
+* The macOS (Apple Silicon) dmg now includes OpenCascade and PlaneGCS: geometry preview, STEP/glTF export and STEP import work without Homebrew. The third-party licences and a written source offer are in the app under *About > Licenses*, and a new About row *Native geometry* says where the libraries come from. A bundled library can be replaced (ADR-0154). Verified on macOS arm64 with ad-hoc signatures; not yet verified: Developer ID signing and notarisation with the embedded libraries (the release pipeline does this when the tag is pushed). Not covered: Intel Macs, Linux, Windows.
 * kSTEP Desktop: *File > New…* (Ctrl/Cmd+N) writes a new script and opens it; *File > Save As…* (Shift+Ctrl/Cmd+S) saves the script under another name (ADR-0153).
 * kSTEP Desktop: the menus *AI* (AI Provider Settings…, AI Panel, Clear Prompt History) and *Tools* (Convert…, Open Feature History…, MCP Server…).
 * kSTEP Desktop: the About dialog is aligned with kUML Desktop: description, copyright, a link to the Apache License 2.0, a Java row, *Copy version info*, and a licence view (LICENSE and NOTICE) behind *Licenses*. Enter and Escape close it; in the licence view they go back (ADR-0076).
