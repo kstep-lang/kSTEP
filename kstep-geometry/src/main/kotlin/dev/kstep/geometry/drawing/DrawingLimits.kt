@@ -20,8 +20,8 @@ object DrawingLimits {
      */
     const val MAX_DRAWING_INSTANCES: Int = 512
 
-    /** Maximum sections per drawing (ADR-0176): one full section. */
-    const val MAX_DRAWING_SECTIONS: Int = 1
+    /** Maximum sections per drawing (ADR-0176 D1, raised from one to four by ADR-0178). */
+    const val MAX_DRAWING_SECTIONS: Int = 4
 
     /** Maximum placed instances of a drawing with a section; each one needs its own (lock-holding) boolean cut. */
     const val MAX_SECTION_INSTANCES: Int = 64
@@ -34,4 +34,7 @@ object DrawingLimits {
 
     /** Maximum hatch segments of a section. */
     const val MAX_HATCH_SEGMENTS: Int = 20_000
+
+    /** Maximum hatch segments summed over all sections of one drawing (ADR-0178). */
+    const val MAX_DRAWING_HATCH_SEGMENTS: Int = 40_000
 }

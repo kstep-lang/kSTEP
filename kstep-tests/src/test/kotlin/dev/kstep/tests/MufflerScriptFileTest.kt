@@ -35,8 +35,9 @@ class MufflerScriptFileTest :
             }
         }
 
-        "the full script declares a sheet, a title block, the isometric view and section A" {
+        "the full script declares a sheet, a title block, the isometric view and sections A and B" {
             full shouldContain "section(\"A\""
+            full shouldContain "section(\"B\""
             full shouldContain "isometric()"
             full shouldContain "sheet("
             full shouldContain "titleBlock"

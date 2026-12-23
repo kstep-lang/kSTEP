@@ -227,6 +227,38 @@ class OcctMcpDrawingTest :
             Files.readString(root.resolve("script-section.svg")) shouldContain "id=\"section-B\""
         }
 
+        "drawing tool draws an array of two sections of a step file (ADR-0178)".config(
+            enabled = available,
+            timeout = 180.seconds,
+        ) {
+            copyFixture("export-golden-box.step")
+            val r =
+                client().callTool(
+                    "drawing",
+                    mapOf(
+                        "path" to "export-golden-box.step",
+                        "views" to listOf("front", "top"),
+                        "section" to
+                            listOf(
+                                mapOf("name" to "A", "plane" to "front", "offset" to 15.0),
+                                mapOf("name" to "B", "plane" to "x", "offset" to 5.0),
+                            ),
+                        "out" to "two-sections.svg",
+                    ),
+                )!!
+            r.isError shouldBe null
+            val secs = r.structuredContent!!["sections"]!!.jsonArray
+            secs.map { it.jsonObject["name"]!!.jsonPrimitive.content } shouldBe listOf("A", "B")
+            secs.all {
+                it.jsonObject["cutAreaMm2"]!!
+                    .jsonPrimitive.content
+                    .toDouble() > 0.0
+            } shouldBe true
+            val svg = Files.readString(root.resolve("two-sections.svg"))
+            svg shouldContain "id=\"section-A\""
+            svg shouldContain "id=\"section-B\""
+        }
+
         "drawing tool reports a section plane outside the part".config(enabled = available, timeout = 180.seconds) {
             copyFixture("export-golden-box.step")
             val r =

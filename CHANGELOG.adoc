@@ -9,11 +9,17 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Several section views per drawing (ADR-0178, wave 7j): up to four sections with unique names, laid out side by side in one
+  row below the views, each with its own cutting-plane mark. `kstep drawing --section` can be repeated, `section(...)` can
+  be called several times in a `drawing { }` block, and the MCP `section` argument is an object (as before) or an array of
+  up to four. The muffler example gains a cross section B-B at x = 150 mm. API change: `DrawingSpec.section`,
+  `DrawingRequest.section` and `DrawingRunRequest.section` became the lists `sections`. Output with zero or one section is
+  byte-identical to before. Local tests only; CI not run.
 * Muffler showcase example (ADR-0177, wave 7i): `muffler.kstep.kts` (revolved shell, baffles with offset holes, perforated
   inner tube, pipes, torus rims; A2 drawing with front, top, side, isometric, title block and section A-A) and
   `muffler-cutaway.kstep.kts` under `kstep-tests/src/test/resources/examples/`. The isometric cutaway image is built from real
-  cut geometry and `kstep render`, not from a viewer clip plane (no render option exists), and has no hatching; a second
-  section B-B is not possible (one section per drawing). Illustrative geometry, not an engineered muffler. Local tests
+  cut geometry and `kstep render`, not from a viewer clip plane (no render option exists), and has no hatching; the cross
+  section B-B was added with ADR-0178. Illustrative geometry, not an engineered muffler. Local tests
   only; CI not run.
 * Full section view for drawings (ADR-0176, wave 7h): `kstep drawing ... --section A:y=20`, `drawing { section("A",
   SectionAxis.Y, 20.0) }` and the MCP argument `section {name, plane, offset}` cut the part with the plane `axis =

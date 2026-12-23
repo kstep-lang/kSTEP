@@ -153,9 +153,30 @@ object DrawingLayout {
         titleBlock: TitleBlock?,
         dimensions: DrawingDimensions?,
         section: SectionInput?,
+    ): LaidOutDrawing = arrange(views, method, sheet, scale, titleBlock, dimensions, listOfNotNull(section))
+
+    /**
+     * As the 7-argument overload, but with up to [DrawingLimits.MAX_DRAWING_SECTIONS] [sections] (ADR-0178). The
+     * section views share one row below all other views, in declaration order, left to right; each cutting-plane mark
+     * is reserved in its parent view's footprint (the per-side maximum over the sections of one parent). With zero or
+     * one section the result is identical to the 7-argument overload.
+     * @throws IllegalArgumentException for more than the limit or a repeated section name.
+     */
+    fun arrange(
+        views: Map<DrawingView, ProjectedView>,
+        method: ProjectionMethod,
+        sheet: DrawingSheet?,
+        scale: ScaleChoice?,
+        titleBlock: TitleBlock?,
+        dimensions: DrawingDimensions?,
+        sections: List<SectionInput>,
     ): LaidOutDrawing {
         require(views.isNotEmpty()) { "drawing has no views" }
-        if (section != null) {
+        require(sections.size <= DrawingLimits.MAX_DRAWING_SECTIONS) {
+            "at most ${DrawingLimits.MAX_DRAWING_SECTIONS} sections"
+        }
+        require(sections.map { it.section.name }.toSet().size == sections.size) { "section names must be unique" }
+        for (section in sections) {
             require(
                 section.parent in views,
             ) { "section ${section.section.name}: parent view is not part of the drawing" }
@@ -180,19 +201,20 @@ object DrawingLayout {
         fun extrasAt(f: Double): Map<DrawingView, DimensionExtras> {
             val base: Map<DrawingView, DimensionExtras> =
                 if (withDims) views.mapValues { OverallDimensions.extras(it.value, f) } else emptyMap()
-            if (section == null) return base
-            val marks = CuttingPlaneMarks.extras(views.getValue(section.parent), section.trace, f)
-            val own = base[section.parent] ?: DimensionExtras.NONE
-            return base +
-                (
-                    section.parent to
-                        DimensionExtras(
-                            own.left + marks.left,
-                            own.right + marks.right,
-                            own.bottom + marks.bottom,
-                            own.top + marks.top,
-                        )
-                )
+            if (sections.isEmpty()) return base
+            val result = LinkedHashMap(base)
+            for ((parent, group) in sections.groupBy { it.parent }) {
+                val marks = group.map { CuttingPlaneMarks.extras(views.getValue(parent), it.trace, f) }
+                val own = base[parent] ?: DimensionExtras.NONE
+                result[parent] =
+                    DimensionExtras(
+                        own.left + marks.maxOf { it.left },
+                        own.right + marks.maxOf { it.right },
+                        own.bottom + marks.maxOf { it.bottom },
+                        own.top + marks.maxOf { it.top },
+                    )
+            }
+            return result
         }
 
         fun dimensionsOf(
@@ -203,7 +225,7 @@ object DrawingLayout {
         val dimWarnings = ArrayList<String>()
         if (sheet == null) {
             val chosen = (scale as? ScaleChoice.Fixed)?.scale ?: DrawingScale.ONE
-            val p = place(views, method, chosen.factor, MARGIN_MM, extrasAt(chosen.factor), section)
+            val p = place(views, method, chosen.factor, MARGIN_MM, extrasAt(chosen.factor), sections)
             val width = p.right + MARGIN_MM
             val height = p.bottom + MARGIN_MM
             require(width.isFinite() && height.isFinite() && width <= MAX_EXTENT_MM && height <= MAX_EXTENT_MM) {
@@ -211,7 +233,7 @@ object DrawingLayout {
             }
             val sorted = p.views.sortedBy { order.indexOf(it.view) }
             val dims = dimensionsOf(sorted, dimWarnings)
-            val sec = sectionOutput(section, p.section, sorted, chosen.factor, 0.0, 0.0)
+            val sec = sectionOutputs(sections, p.sections, sorted, chosen.factor, 0.0, 0.0)
             return LaidOutDrawing(
                 sorted,
                 width,
@@ -241,7 +263,7 @@ object DrawingLayout {
         fun largestFitting(): DrawingScale? =
             DrawingScale.STANDARD.firstOrNull {
                 fits(
-                    place(views, method, it.factor, 0.0, extrasAt(it.factor), section),
+                    place(views, method, it.factor, 0.0, extrasAt(it.factor), sections),
                 )
             }
 
@@ -255,11 +277,11 @@ object DrawingLayout {
                             "drawing does not fit sheet ${sheet.label} even at ${DrawingScale.STANDARD.last()}; " +
                                 "usable ${mm(usableW)} x ${mm(usableH)} mm$reserved",
                         )
-                content = place(views, method, chosen.factor, 0.0, extrasAt(chosen.factor), section)
+                content = place(views, method, chosen.factor, 0.0, extrasAt(chosen.factor), sections)
             }
             is ScaleChoice.Fixed -> {
                 chosen = scale.scale
-                content = place(views, method, chosen.factor, 0.0, extrasAt(chosen.factor), section)
+                content = place(views, method, chosen.factor, 0.0, extrasAt(chosen.factor), sections)
                 if (!fits(content)) {
                     val alt = largestFitting()
                     throw DrawingDoesNotFitException(
@@ -284,7 +306,7 @@ object DrawingLayout {
             }
         val sorted = shifted.sortedBy { order.indexOf(it.view) }
         val dims = dimensionsOf(sorted, dimWarnings)
-        val sec = sectionOutput(section, content.section, sorted, chosen.factor, dx, dy)
+        val sec = sectionOutputs(sections, content.sections, sorted, chosen.factor, dx, dy)
         return LaidOutDrawing(
             sorted,
             sheet.widthMm,
@@ -308,8 +330,8 @@ object DrawingLayout {
         val views: List<PlacedView>,
         val right: Double,
         val bottom: Double,
-        /** Origin of the section view before any centring shift; `null` without a section. */
-        val section: SectionPos? = null,
+        /** Origins of the section views before any centring shift, in declaration order; empty without a section. */
+        val sections: List<SectionPos> = emptyList(),
     )
 
     private class SectionPos(
@@ -323,61 +345,79 @@ object DrawingLayout {
     private const val LABEL_RESERVE: Double = CuttingPlaneMarks.LETTER_H + 3.0
 
     /**
-     * Builds the placed section view, its hatching and the cutting-plane mark once the final positions are known
-     * (`dx`/`dy` is the centring shift of the sheet case).
+     * Builds the placed section views, their hatching and the cutting-plane marks once the final positions are known
+     * (`dx`/`dy` is the centring shift of the sheet case). The hatch segments of all sections together are bounded by
+     * [DrawingLimits.MAX_DRAWING_HATCH_SEGMENTS].
      */
-    private fun sectionOutput(
-        input: SectionInput?,
-        pos: SectionPos?,
+    private fun sectionOutputs(
+        inputs: List<SectionInput>,
+        positions: List<SectionPos>,
         placedViews: List<PlacedView>,
         f: Double,
         dx: Double,
         dy: Double,
     ): Pair<List<PlacedSection>, List<PlacedCuttingPlane>> {
-        if (input == null || pos == null) return emptyList<PlacedSection>() to emptyList()
-        val ox = pos.offsetX + dx
-        val oy = pos.offsetY + dy
-        val hatch = ArrayList<DoubleArray>()
-        for (face in input.faces) {
-            val sheetLoops =
-                face.loops.map { l ->
-                    DoubleArray(l.size) { i -> if (i % 2 == 0) ox + f * l[i] else oy - f * l[i] }
+        if (inputs.isEmpty() || positions.size != inputs.size) return emptyList<PlacedSection>() to emptyList()
+        val sections = ArrayList<PlacedSection>()
+        val planes = ArrayList<PlacedCuttingPlane>()
+        var total = 0
+        for ((index, input) in inputs.withIndex()) {
+            val pos = positions[index]
+            val ox = pos.offsetX + dx
+            val oy = pos.offsetY + dy
+            val hatch = ArrayList<DoubleArray>()
+            for (face in input.faces) {
+                val sheetLoops =
+                    face.loops.map { l ->
+                        DoubleArray(l.size) { i -> if (i % 2 == 0) ox + f * l[i] else oy - f * l[i] }
+                    }
+                var minX = Double.POSITIVE_INFINITY
+                var maxX = Double.NEGATIVE_INFINITY
+                var minY = Double.POSITIVE_INFINITY
+                var maxY = Double.NEGATIVE_INFINITY
+                for (l in sheetLoops) {
+                    var i = 0
+                    while (i < l.size) {
+                        minX = minOf(minX, l[i])
+                        maxX = maxOf(maxX, l[i])
+                        minY = minOf(minY, l[i + 1])
+                        maxY = maxOf(maxY, l[i + 1])
+                        i += 2
+                    }
                 }
-            var minX = Double.POSITIVE_INFINITY
-            var maxX = Double.NEGATIVE_INFINITY
-            var minY = Double.POSITIVE_INFINITY
-            var maxY = Double.NEGATIVE_INFINITY
-            for (l in sheetLoops) {
-                var i = 0
-                while (i < l.size) {
-                    minX = minOf(minX, l[i])
-                    maxX = maxOf(maxX, l[i])
-                    minY = minOf(minY, l[i + 1])
-                    maxY = maxOf(maxY, l[i + 1])
-                    i += 2
-                }
+                val spacing = SectionHatching.spacingFor(minOf(maxX - minX, maxY - minY))
+                val remaining = DrawingLimits.MAX_HATCH_SEGMENTS - hatch.size
+                require(remaining >= 1) { "hatch would need more than ${DrawingLimits.MAX_HATCH_SEGMENTS} lines" }
+                hatch += SectionHatching.hatch(sheetLoops, spacing, remaining)
             }
-            val spacing = SectionHatching.spacingFor(minOf(maxX - minX, maxY - minY))
-            val remaining = DrawingLimits.MAX_HATCH_SEGMENTS - hatch.size
-            require(remaining >= 1) { "hatch would need more than ${DrawingLimits.MAX_HATCH_SEGMENTS} lines" }
-            hatch += SectionHatching.hatch(sheetLoops, spacing, remaining)
+            total += hatch.size
+            require(total <= DrawingLimits.MAX_DRAWING_HATCH_SEGMENTS) {
+                "hatching of all sections would need more than ${DrawingLimits.MAX_DRAWING_HATCH_SEGMENTS} lines"
+            }
+            val p = input.projected
+            val label = input.section.label
+            val labelW = TitleBlockText.widthMm(label, CuttingPlaneMarks.LETTER_H)
+            val centre = ox + f * (p.minX + p.maxX) / 2
+            sections +=
+                PlacedSection(
+                    input.section.name,
+                    p,
+                    ox,
+                    oy,
+                    f,
+                    hatch,
+                    DimensionTextItem(
+                        centre - labelW / 2,
+                        pos.labelBaselineY + dy,
+                        CuttingPlaneMarks.LETTER_H,
+                        label,
+                        0.0,
+                    ),
+                )
+            val parent = placedViews.first { it.view == input.parent }
+            planes += CuttingPlaneMarks.build(parent, input.trace, input.section.name)
         }
-        val p = input.projected
-        val label = input.section.label
-        val labelW = TitleBlockText.widthMm(label, CuttingPlaneMarks.LETTER_H)
-        val centre = ox + f * (p.minX + p.maxX) / 2
-        val placedSection =
-            PlacedSection(
-                input.section.name,
-                p,
-                ox,
-                oy,
-                f,
-                hatch,
-                DimensionTextItem(centre - labelW / 2, pos.labelBaselineY + dy, CuttingPlaneMarks.LETTER_H, label, 0.0),
-            )
-        val parent = placedViews.first { it.view == input.parent }
-        return listOf(placedSection) to listOf(CuttingPlaneMarks.build(parent, input.trace, input.section.name))
+        return sections to planes
     }
 
     /** Places the views at [f] sheet-mm per view-mm; [margin] is added left and top (the caller adds it right/bottom). */
@@ -387,7 +427,7 @@ object DrawingLayout {
         f: Double,
         margin: Double,
         extras: Map<DrawingView, DimensionExtras> = emptyMap(),
-        section: SectionInput? = null,
+        sections: List<SectionInput> = emptyList(),
     ): Placed {
         fun ex(v: DrawingView): DimensionExtras = extras[v] ?: DimensionExtras.NONE
 
@@ -416,7 +456,13 @@ object DrawingLayout {
             f *
                 maxOf(
                     views.values.maxOf { maxOf(it.maxX - it.minX, it.maxY - it.minY) },
-                    section?.projected?.let { maxOf(it.maxX - it.minX, it.maxY - it.minY) } ?: 0.0,
+                    sections.maxOfOrNull {
+                        maxOf(
+                            it.projected.maxX - it.projected.minX,
+                            it.projected.maxY - it.projected.minY,
+                        )
+                    }
+                        ?: 0.0,
                 )
         val gap = maxOf(MIN_GAP_MM, GAP_FACTOR * largest)
         require(gap.isFinite()) { "sheet extent exceeds ${MAX_EXTENT_MM.toLong()} mm" }
@@ -487,22 +533,28 @@ object DrawingLayout {
         for (pv in placed) {
             right = maxOf(right, pv.offsetX + hiX(pv.view, pv.projected))
         }
-        var sectionPos: SectionPos? = null
-        if (section != null) {
-            // Own row below everything else, left-aligned with the leftmost column; the label sits above the view.
-            val p = section.projected
-            val w = f * (p.maxX - p.minX)
-            val h = f * (p.maxY - p.minY)
-            val labelW = TitleBlockText.widthMm(section.section.label, CuttingPlaneMarks.LETTER_H)
-            val pad = maxOf(0.0, (labelW - w) / 2)
+        val sectionPositions = ArrayList<SectionPos>()
+        if (sections.isNotEmpty()) {
+            // Own row below everything else, left-aligned with the leftmost column; each label sits above its view.
             val rowTop = cursorTop
             val viewTop = rowTop + LABEL_RESERVE
             val leftEdge = placed.minOfOrNull { it.offsetX + f * it.projected.minX } ?: margin
-            sectionPos =
-                SectionPos(leftEdge + pad - f * p.minX, viewTop + f * p.maxY, rowTop + CuttingPlaneMarks.LETTER_H)
-            bottom = viewTop + h
-            right = maxOf(right, leftEdge + pad + w + pad)
+            var x = leftEdge
+            var rowBottom = viewTop
+            for (section in sections) {
+                val p = section.projected
+                val w = f * (p.maxX - p.minX)
+                val h = f * (p.maxY - p.minY)
+                val labelW = TitleBlockText.widthMm(section.section.label, CuttingPlaneMarks.LETTER_H)
+                val pad = maxOf(0.0, (labelW - w) / 2)
+                sectionPositions +=
+                    SectionPos(x + pad - f * p.minX, viewTop + f * p.maxY, rowTop + CuttingPlaneMarks.LETTER_H)
+                rowBottom = maxOf(rowBottom, viewTop + h)
+                right = maxOf(right, x + pad + w + pad)
+                x += w + 2 * pad + gap
+            }
+            bottom = rowBottom
         }
-        return Placed(placed, right, bottom, sectionPos)
+        return Placed(placed, right, bottom, sectionPositions)
     }
 }

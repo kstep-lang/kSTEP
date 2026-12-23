@@ -1,8 +1,10 @@
 package dev.kstep.cli
 
 import dev.kstep.geometry.drawing.DrawingDimensions
+import dev.kstep.geometry.drawing.DrawingLimits
 import dev.kstep.geometry.drawing.DrawingScale
 import dev.kstep.geometry.drawing.DrawingSection
+import dev.kstep.geometry.drawing.DrawingSections
 import dev.kstep.geometry.drawing.DrawingSheet
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectionMethod
@@ -96,7 +98,7 @@ object DrawingWorker {
                         args.scale,
                         args.titleBlock,
                         args.dimensions,
-                        args.section,
+                        args.sections,
                     )
             ) {
                 is DrawingOutcome.Rendered -> {
@@ -178,7 +180,7 @@ internal data class DrawingWorkerArgs(
     val scale: ScaleChoice? = null,
     val titleBlock: TitleBlock? = null,
     val dimensions: DrawingDimensions? = null,
-    val section: DrawingSection? = null,
+    val sections: List<DrawingSection> = emptyList(),
 )
 
 /**
@@ -209,7 +211,7 @@ internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
         options.scale,
         options.titleBlock,
         options.dimensions,
-        options.section,
+        options.sections,
     )
 }
 
@@ -222,7 +224,7 @@ internal data class DrawingOptions(
     val scale: ScaleChoice? = null,
     val titleBlock: TitleBlock? = null,
     val dimensions: DrawingDimensions? = null,
-    val section: DrawingSection? = null,
+    val sections: List<DrawingSection> = emptyList(),
 )
 
 /**
@@ -239,13 +241,14 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
     var scale: ScaleChoice? = null
     var titleBlock: TitleBlock? = null
     var dimensions: DrawingDimensions? = null
-    var section: DrawingSection? = null
+    val sections = ArrayList<DrawingSection>()
     var i = 0
     while (i < tail.size) {
         when (tail[i]) {
             "--section" -> {
-                if (section != null) return null
-                section = DrawingSection.parse(tail.getOrNull(i + 1) ?: return null) ?: return null
+                // repeatable (ADR-0178): up to four, unique names, no two sections on one plane
+                sections += DrawingSection.parse(tail.getOrNull(i + 1) ?: return null) ?: return null
+                if (DrawingSections.validate(sections) != null) return null
                 i += 2
             }
             "--projection" -> {
@@ -306,7 +309,7 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
     }
     if (orientation != null && sheetSize == null) return null
     val sheet = sheetSize?.let { DrawingSheet(it, orientation ?: SheetOrientation.LANDSCAPE) }
-    return DrawingOptions(projection, views, isometric, sheet, scale, titleBlock, dimensions, section)
+    return DrawingOptions(projection, views, isometric, sheet, scale, titleBlock, dimensions, sections)
 }
 
 private const val MAX_WORKER_VIEWS = 4
@@ -344,7 +347,7 @@ internal fun drawingWorkerArgs(command: CliCommand.Drawing): List<String> =
             add("--dimensions")
             add(DrawingDimensions.ID_OVERALL)
         }
-        command.section?.let {
+        command.sections.forEach {
             add("--section")
             add(it.toSpec())
         }
@@ -400,34 +403,37 @@ internal fun sectionLinesJson(sections: List<SectionStatLine>): JsonArray =
         }
     }
 
-private const val MAX_RESULT_SECTIONS = 1
+private const val MAX_RESULT_SECTIONS = DrawingLimits.MAX_DRAWING_SECTIONS
 
 /** Optional `sections` of a worker answer: strict types, at most [MAX_RESULT_SECTIONS]; `null` if anything is off. */
 internal fun decodeSectionLines(element: kotlinx.serialization.json.JsonElement?): List<SectionStatLine>? {
     if (element == null) return emptyList()
     val array = element as? JsonArray ?: return null
     if (array.size > MAX_RESULT_SECTIONS) return null
-    return array.map { e ->
-        val o = e as? JsonObject ?: return null
+    val decoded =
+        array.map { e ->
+            val o = e as? JsonObject ?: return null
 
-        fun str(k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            fun str(k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
-        fun int(k: String) = (o[k] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+            fun int(k: String) = (o[k] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
 
-        val name = str("name")?.takeIf { DrawingSection.isValidName(it) } ?: return null
-        val direction = str("direction")?.takeIf { KIND_SHAPE.matches(it) } ?: return null
-        val parent = str("parent")?.takeIf { DrawingView.parse(it) != null } ?: return null
-        val visible = int("visible")?.takeIf { it >= 0 } ?: return null
-        val hidden = int("hidden")?.takeIf { it >= 0 } ?: return null
-        val hatch = int("hatchLines")?.takeIf { it >= 0 } ?: return null
-        val area =
-            (o["cutAreaMm2"] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.takeIf {
-                it.isFinite() &&
-                    it >= 0.0
-            }
-                ?: return null
-        SectionStatLine(name, direction, parent, visible, hidden, hatch, area)
-    }
+            val name = str("name")?.takeIf { DrawingSection.isValidName(it) } ?: return null
+            val direction = str("direction")?.takeIf { KIND_SHAPE.matches(it) } ?: return null
+            val parent = str("parent")?.takeIf { DrawingView.parse(it) != null } ?: return null
+            val visible = int("visible")?.takeIf { it >= 0 } ?: return null
+            val hidden = int("hidden")?.takeIf { it >= 0 } ?: return null
+            val hatch = int("hatchLines")?.takeIf { it >= 0 } ?: return null
+            val area =
+                (o["cutAreaMm2"] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.takeIf {
+                    it.isFinite() &&
+                        it >= 0.0
+                }
+                    ?: return null
+            SectionStatLine(name, direction, parent, visible, hidden, hatch, area)
+        }
+    if (decoded.map { it.name }.toSet().size != decoded.size) return null
+    return decoded
 }
 
 /** Line counts of one drawn view, as the worker reports them. */

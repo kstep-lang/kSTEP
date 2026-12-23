@@ -175,24 +175,41 @@ class KStepDrawingBlockTest :
         }
 
         "section(...) lands in the spec through both overloads; default null (ADR-0176)" {
-            declared { section("A", SectionAxis.Y, 20.0) }.drawing!!.section shouldBe
-                DrawingSection("A", SectionAxis.Y, 20.0)
-            declared { section("B", DrawingView.TOP, -3.5) }.drawing!!.section shouldBe
-                DrawingSection("B", SectionAxis.Z, -3.5)
-            declared { section("C", DrawingView.SIDE, 0.0) }.drawing!!.section shouldBe
-                DrawingSection("C", SectionAxis.X, 0.0)
-            declared().drawing!!.section shouldBe null
+            declared { section("A", SectionAxis.Y, 20.0) }.drawing!!.sections shouldBe
+                listOf(DrawingSection("A", SectionAxis.Y, 20.0))
+            declared { section("B", DrawingView.TOP, -3.5) }.drawing!!.sections shouldBe
+                listOf(DrawingSection("B", SectionAxis.Z, -3.5))
+            declared { section("C", DrawingView.SIDE, 0.0) }.drawing!!.sections shouldBe
+                listOf(DrawingSection("C", SectionAxis.X, 0.0))
+            declared().drawing!!.sections shouldBe emptyList()
         }
 
-        "section(...) rejects a repeat, the isometric view, a bad name and a bad offset with clear messages" {
-            val twice =
-                shouldThrow<IllegalArgumentException> {
-                    declared {
-                        section("A", SectionAxis.Y, 1.0)
-                        section("B", SectionAxis.X, 1.0)
-                    }
+        "section(...) may be repeated in declaration order; a duplicate name, a duplicate plane and a fifth fail" {
+            declared {
+                section("A", SectionAxis.Y, 1.0)
+                section("B", SectionAxis.X, 1.0)
+            }.drawing!!.sections shouldBe
+                listOf(DrawingSection("A", SectionAxis.Y, 1.0), DrawingSection("B", SectionAxis.X, 1.0))
+            shouldThrow<IllegalArgumentException> {
+                declared {
+                    section("A", SectionAxis.Y, 1.0)
+                    section("A", SectionAxis.X, 1.0)
                 }
-            twice.message shouldBe "section(...) may be declared only once in a drawing { } block"
+            }.message shouldBe "section(...): section A is declared twice"
+            shouldThrow<IllegalArgumentException> {
+                declared {
+                    section("A", SectionAxis.Y, 1.0)
+                    section("B", SectionAxis.Y, 1.0)
+                }
+            }.message shouldBe "section(...): sections A and B use the same plane y = 1.0"
+            shouldThrow<IllegalArgumentException> {
+                declared {
+                    for ((i, n) in listOf("A", "B", "C", "D", "E").withIndex()) section(n, SectionAxis.Y, i.toDouble())
+                }
+            }.message shouldBe "section(...): at most 4 sections"
+        }
+
+        "section(...) rejects the isometric view, a bad name and a bad offset with clear messages" {
             val iso = shouldThrow<IllegalArgumentException> { declared { section("A", DrawingView.ISOMETRIC, 1.0) } }
             iso.message shouldBe "section(...) has no plane for the isometric view; use front, top or side"
             for (name in listOf("a", "AB", "", "1")) {

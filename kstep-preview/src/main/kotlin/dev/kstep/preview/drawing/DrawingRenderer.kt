@@ -10,6 +10,7 @@ import dev.kstep.geometry.Placement
 import dev.kstep.geometry.drawing.DrawingDimensions
 import dev.kstep.geometry.drawing.DrawingLimits
 import dev.kstep.geometry.drawing.DrawingSection
+import dev.kstep.geometry.drawing.DrawingSections
 import dev.kstep.geometry.drawing.DrawingSheet
 import dev.kstep.geometry.drawing.DrawingView
 import dev.kstep.geometry.drawing.ProjectedView
@@ -56,8 +57,11 @@ data class DrawingRequest(
     val titleBlock: TitleBlock? = null,
     /** Automatic dimensions (ADR-0172); `null` falls back to the script's block, then none. */
     val dimensions: DrawingDimensions? = null,
-    /** One full section view (ADR-0176); `null` falls back to the script's block, then none. */
-    val section: DrawingSection? = null,
+    /**
+     * The full section views (ADR-0176, up to [DrawingLimits.MAX_DRAWING_SECTIONS] since ADR-0178); empty falls back
+     * to the script's block, then none.
+     */
+    val sections: List<DrawingSection> = emptyList(),
 )
 
 /** Line counts of one drawn view. */
@@ -208,7 +212,7 @@ object DrawingRenderer {
         scale: ScaleChoice? = null,
         titleBlock: TitleBlock? = null,
         dimensions: DrawingDimensions? = null,
-        section: DrawingSection? = null,
+        sections: List<DrawingSection> = emptyList(),
     ): DrawingOutcome {
         checkViews(views)?.let { return it }
         val (method, resolved) = resolveViews(projection, views, addIsometric, null)
@@ -248,7 +252,7 @@ object DrawingRenderer {
             scale,
             titleBlock,
             dimensions,
-            section,
+            sections,
         )
     }
 
@@ -337,7 +341,7 @@ object DrawingRenderer {
                 request.scale ?: spec?.scale,
                 request.titleBlock ?: spec?.titleBlock,
                 request.dimensions ?: spec?.dimensions,
-                request.section ?: spec?.section,
+                request.sections.ifEmpty { spec?.sections.orEmpty() },
             )
         } finally {
             model.shapes.forEach { runCatching { it.shape.close() } }
@@ -358,15 +362,22 @@ object DrawingRenderer {
         scale: ScaleChoice? = null,
         titleBlock: TitleBlock? = null,
         dimensions: DrawingDimensions? = null,
-        section: DrawingSection? = null,
+        sections: List<DrawingSection> = emptyList(),
     ): DrawingOutcome {
-        if (section != null) {
-            if (section.parentView(views) == null) {
-                return DrawingOutcome.Failed(
-                    DrawingErrorKind.INVALID_REQUEST,
-                    "section ${section.name}: needs a ${section.parentCandidates().joinToString(" or ") { it.id }} " +
-                        "view to show the cutting plane",
-                )
+        if (sections.isNotEmpty()) {
+            DrawingSections.validate(sections)?.let {
+                return DrawingOutcome.Failed(DrawingErrorKind.INVALID_REQUEST, it)
+            }
+            for (section in sections) {
+                if (section.parentView(views) == null) {
+                    return DrawingOutcome.Failed(
+                        DrawingErrorKind.INVALID_REQUEST,
+                        "section ${section.name}: needs a ${section.parentCandidates().joinToString(
+                            " or ",
+                        ) { it.id }} " +
+                            "view to show the cutting plane",
+                    )
+                }
             }
             if (instances.size > DrawingLimits.MAX_SECTION_INSTANCES) {
                 return DrawingOutcome.Failed(
@@ -458,15 +469,13 @@ object DrawingRenderer {
                         "hidden-line projection failed: ${clean(e.message)}",
                     )
                 }
-            val sectionOutput: SectionOutput? =
-                if (section == null) {
-                    null
-                } else {
-                    when (val r = computeSection(section, placed, method, views, projected, cuts)) {
-                        is SectionResult.Failed -> return r.outcome
-                        is SectionResult.Ok -> r.output
-                    }
+            val sectionOutputs = ArrayList<SectionOutput>()
+            for (section in sections) {
+                when (val r = computeSection(section, placed, method, views, projected, cuts)) {
+                    is SectionResult.Failed -> return r.outcome
+                    is SectionResult.Ok -> sectionOutputs += r.output
                 }
+            }
             val byView = LinkedHashMap<DrawingView, ProjectedView>()
             views.forEachIndexed { i, v -> byView[v] = projected[i] }
             byView.forEach { (v, p) ->
@@ -485,7 +494,7 @@ object DrawingRenderer {
                             scale,
                             titleBlock,
                             dimensions,
-                            sectionOutput?.input,
+                            sectionOutputs.map { it.input },
                         )
                     laidOut = layout
                     when (format) {
@@ -516,21 +525,19 @@ object DrawingRenderer {
                 instances.size,
                 laidOut?.scale?.toString() ?: "1:1",
                 laidOut?.sheet?.label,
-                sectionOutput?.let { so ->
-                    val placedSection = laidOut?.sections?.firstOrNull()
+                sectionOutputs.map { so ->
+                    val placedSection = laidOut?.sections?.firstOrNull { it.name == so.input.section.name }
                     val p = so.input.projected
-                    listOf(
-                        DrawingSectionStats(
-                            so.input.section.name,
-                            p.direction.name.lowercase(),
-                            so.input.parent,
-                            p.visibleCount,
-                            p.hiddenCount,
-                            placedSection?.hatch?.size ?: 0,
-                            so.cutAreaMm2,
-                        ),
+                    DrawingSectionStats(
+                        so.input.section.name,
+                        p.direction.name.lowercase(),
+                        so.input.parent,
+                        p.visibleCount,
+                        p.hiddenCount,
+                        placedSection?.hatch?.size ?: 0,
+                        so.cutAreaMm2,
                     )
-                } ?: emptyList(),
+                },
             )
         } finally {
             cuts.forEach { runCatching { it.close() } }

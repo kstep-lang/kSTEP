@@ -38,8 +38,8 @@ data class DrawingRunRequest(
     val titleBlock: DrawingTitleBlock? = null,
     /** `overall` (ADR-0172), validated by the tool, or `null` for the script's block, then none. */
     val dimensions: String? = null,
-    /** One full section (ADR-0176), validated by the tool, or `null` for the script's block, then none. */
-    val section: DrawingSectionArg? = null,
+    /** Up to four full sections (ADR-0176, ADR-0178), validated by the tool; empty for the script's block, then none. */
+    val sections: List<DrawingSectionArg> = emptyList(),
 )
 
 /** The `section` argument of the `drawing` tool: [name] one capital letter, [plane] an id of `DRAWING_SECTION_PLANE_IDS`. */

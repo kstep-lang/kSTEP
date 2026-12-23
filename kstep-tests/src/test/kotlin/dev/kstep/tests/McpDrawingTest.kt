@@ -783,10 +783,17 @@ class McpDrawingTest :
             dev.kstep.mcp.tools.DRAWING_SECTION_PLANE_IDS shouldBe dev.kstep.geometry.drawing.SectionAxis.IDS
             val tool = drawingClientFor(drawingServerWith(FakeDrawingRunner(), root)).listTools().tools.single()
             val sec = tool.inputSchema.properties!!["section"]!!.jsonObject
-            sec["type"]!!.jsonPrimitive.content shouldBe "object"
-            sec["additionalProperties"]!!.jsonPrimitive.content shouldBe "false"
-            sec["required"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe listOf("name", "plane", "offset")
-            val props = sec["properties"]!!.jsonObject
+            val alternatives = sec["oneOf"]!!.jsonArray
+            alternatives.size shouldBe 2
+            val obj = alternatives[0].jsonObject
+            obj["type"]!!.jsonPrimitive.content shouldBe "object"
+            obj["additionalProperties"]!!.jsonPrimitive.content shouldBe "false"
+            obj["required"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe listOf("name", "plane", "offset")
+            val arr = alternatives[1].jsonObject
+            arr["type"]!!.jsonPrimitive.content shouldBe "array"
+            arr["maxItems"]!!.jsonPrimitive.content shouldBe "4"
+            arr["items"] shouldBe obj
+            val props = obj["properties"]!!.jsonObject
             props["name"]!!.jsonObject["pattern"]!!.jsonPrimitive.content shouldBe "^[A-Z]$"
             props["plane"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe
                 dev.kstep.geometry.drawing.SectionAxis.IDS
@@ -797,11 +804,48 @@ class McpDrawingTest :
             val section = mapOf("name" to "A", "plane" to "front", "offset" to 12.5)
             val (result, runner) = callOk(mapOf("path" to "a.step", "section" to section))
             result.isError shouldNotBe true
-            runner.requests.single().section shouldBe dev.kstep.mcp.DrawingSectionArg("A", "front", 12.5)
+            runner.requests.single().sections shouldBe listOf(dev.kstep.mcp.DrawingSectionArg("A", "front", 12.5))
             callOk(mapOf("path" to "a.step"))
                 .second.requests
                 .single()
-                .section shouldBe null
+                .sections shouldBe emptyList()
+        }
+
+        "an array of sections reaches the runner in order (ADR-0178)" {
+            val two =
+                listOf(
+                    mapOf("name" to "A", "plane" to "front", "offset" to 12.5),
+                    mapOf("name" to "B", "plane" to "x", "offset" to 3.0),
+                )
+            val (result, runner) = callOk(mapOf("path" to "a.step", "section" to two))
+            result.isError shouldNotBe true
+            runner.requests.single().sections shouldBe
+                listOf(
+                    dev.kstep.mcp.DrawingSectionArg("A", "front", 12.5),
+                    dev.kstep.mcp.DrawingSectionArg("B", "x", 3.0),
+                )
+        }
+
+        "an empty array, five entries, a duplicate name or plane and a bad element are rejected" {
+            fun e(
+                n: String,
+                p: String = "y",
+                o: Double = 1.0,
+            ) = mapOf("name" to n, "plane" to p, "offset" to o)
+            val bad =
+                listOf(
+                    emptyList<Any>(),
+                    listOf("A", "B", "C", "D", "E").mapIndexed { i, n -> e(n, "x", i.toDouble()) },
+                    listOf(e("A"), e("A", "x")),
+                    listOf(e("A", "y", 5.0), e("B", "front", 5.0)),
+                    listOf(e("A"), mapOf("name" to "B", "plane" to "y")),
+                    listOf(e("A"), "B"),
+                )
+            for (v in bad) {
+                val runner = FakeDrawingRunner(ok())
+                call(runner, mapOf("path" to "a.step", "section" to v)).isError shouldBe true
+                runner.requests.size shouldBe 0
+            }
         }
 
         "invalid section values are rejected before the runner" {
@@ -857,7 +901,7 @@ class McpDrawingTest :
                     ""","sections":[{"name":"A","direction":"front","parent":"top","visible":-1,"hidden":0,"hatchLines":1,"cutAreaMm2":1.0}]""",
                     ""","sections":[{"name":"A","direction":"front","parent":"top","visible":1,"hidden":0,"hatchLines":1,"cutAreaMm2":"1"}]""",
                     ""","sections":[{"name":"A","direction":"front","parent":"top","visible":1,"hidden":0,"hatchLines":1,"cutAreaMm2":-1.0}]""",
-                    ""","sections":[{"name":"A","direction":"front","parent":"top","visible":1,"hidden":0,"hatchLines":1,"cutAreaMm2":1.0},{"name":"B","direction":"top","parent":"front","visible":1,"hidden":0,"hatchLines":1,"cutAreaMm2":1.0}]""",
+                    ""","sections":[{"name":"A","direction":"front","parent":"top","visible":1,"hidden":0,"hatchLines":1,"cutAreaMm2":1.0},{"name":"A","direction":"top","parent":"front","visible":1,"hidden":0,"hatchLines":1,"cutAreaMm2":1.0}]""",
                 )
             for (extra in badSections) {
                 call(FakeDrawingRunner(ok(extra = extra)), mapOf("path" to "a.step")).isError shouldBe true

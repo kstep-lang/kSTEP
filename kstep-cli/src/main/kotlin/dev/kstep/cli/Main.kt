@@ -133,7 +133,9 @@ Usage:
                                             lines, arrows, true model size in mm; default off, then the output is
                                             unchanged); the space is reserved, so the scale may shrink or the drawing
                                             may not fit. Only "overall" is available
-      --section <A:y=12.5>                 One full section (ADR-0176): NAME:PLANE=OFFSET, NAME one capital letter,
+      --section <A:y=12.5>                 One full section (ADR-0176); may be repeated, up to 4 sections (ADR-0178),
+                                            each with its own name and plane, side by side below the other views.
+                                            NAME:PLANE=OFFSET, NAME one capital letter,
                                             PLANE one of x|y|z|front|top|side (front is y, top is z, side is x), OFFSET
                                             in model mm. The material on the viewer's side is removed, the cut faces are
                                             hatched and the view is drawn below the others, labelled A-A; the cutting
@@ -194,8 +196,8 @@ sealed interface CliCommand {
         val titleBlock: dev.kstep.geometry.drawing.TitleBlock? = null,
         /** Automatic dimensions (ADR-0172); `null` = the script's block, then none. */
         val dimensions: dev.kstep.geometry.drawing.DrawingDimensions? = null,
-        /** One full section (ADR-0176); `null` = the script's block, then none. */
-        val section: dev.kstep.geometry.drawing.DrawingSection? = null,
+        /** The full sections (ADR-0176, up to four since ADR-0178); empty = the script's block, then none. */
+        val sections: List<dev.kstep.geometry.drawing.DrawingSection> = emptyList(),
     ) : CliCommand
 
     /** `kstep export --target/--all-targets` (ADR-0065): writes the targets a script declares in `export { }`. */
@@ -250,8 +252,8 @@ sealed interface CliCommand {
         val titleBlock: dev.kstep.geometry.drawing.TitleBlock? = null,
         /** `--dimensions overall` (ADR-0172); `null` = the script's block, then none. */
         val dimensions: dev.kstep.geometry.drawing.DrawingDimensions? = null,
-        /** `--section A:y=12.5` (ADR-0176); `null` = the script's block, then none. */
-        val section: dev.kstep.geometry.drawing.DrawingSection? = null,
+        /** `--section A:y=12.5`, repeatable up to four times (ADR-0176, ADR-0178); empty = the script's block, then none. */
+        val sections: List<dev.kstep.geometry.drawing.DrawingSection> = emptyList(),
     ) : CliCommand
 
     data class Import(
@@ -549,16 +551,20 @@ private fun resolveDrawingCommand(rest: List<String>): CliCommand {
     var scale: dev.kstep.geometry.drawing.ScaleChoice? = null
     val titleBlock = TitleBlockAccumulator()
     var dimensions: dev.kstep.geometry.drawing.DrawingDimensions? = null
-    var section: dev.kstep.geometry.drawing.DrawingSection? = null
+    val sections = ArrayList<dev.kstep.geometry.drawing.DrawingSection>()
     var i = 0
     while (i < rest.size) {
         when (rest[i]) {
             "--section" -> {
-                if (section != null) return CliCommand.ShowUsage(1)
-                section =
+                sections +=
                     dev.kstep.geometry.drawing.DrawingSection
                         .parse(rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1))
                         ?: return CliCommand.ShowUsage(1)
+                if (dev.kstep.geometry.drawing.DrawingSections
+                        .validate(sections) != null
+                ) {
+                    return CliCommand.ShowUsage(1)
+                }
                 i += 2
             }
             in TitleBlockAccumulator.FLAG_TO_FIELD.keys -> {
@@ -684,7 +690,7 @@ private fun resolveDrawingCommand(rest: List<String>): CliCommand {
         scale,
         block,
         dimensions,
-        section,
+        sections,
     )
 }
 

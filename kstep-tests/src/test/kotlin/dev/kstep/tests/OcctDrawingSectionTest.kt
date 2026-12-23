@@ -39,7 +39,7 @@ class OcctDrawingSectionTest :
 
         fun render(
             code: String = script,
-            section: DrawingSection? = null,
+            sections: List<DrawingSection> = emptyList(),
             format: DrawingFormat = DrawingFormat.SVG,
             projection: ProjectionMethod? = null,
             views: List<DrawingView>? = null,
@@ -50,7 +50,7 @@ class OcctDrawingSectionTest :
                     projection = projection,
                     views = views,
                     format = format,
-                    section = section,
+                    sections = sections,
                 ),
             )
 
@@ -106,9 +106,40 @@ class OcctDrawingSectionTest :
             val viaRequest =
                 render(
                     noSectionScript,
-                    DrawingSection("A", SectionAxis.Y, 20.0),
+                    listOf(DrawingSection("A", SectionAxis.Y, 20.0)),
                 ).shouldBeInstanceOf<DrawingOutcome.Rendered>()
             String(viaRequest.document, Charsets.UTF_8) shouldContain "section-A-hatch"
+        }
+
+        "two sections A and B are both cut, hatched and labelled; each reports its own area".config(
+            enabled = available,
+            timeout = timeout,
+        ) {
+            val r =
+                render(
+                    noSectionScript,
+                    listOf(DrawingSection("A", SectionAxis.Y, 20.0), DrawingSection("B", SectionAxis.X, 30.0)),
+                ).shouldBeInstanceOf<DrawingOutcome.Rendered>()
+            val svg = String(r.document, Charsets.UTF_8)
+            for (n in listOf("A", "B")) {
+                svg shouldContain "<g id=\"cutting-plane-$n\">"
+                svg shouldContain "<g id=\"section-$n\">"
+                svg shouldContain "<g id=\"section-$n-hatch\""
+                svg shouldContain ">$n-$n</text>"
+            }
+            r.sections.map { it.name } shouldBe listOf("A", "B")
+            r.sections.all { it.hatchLines > 0 } shouldBe true
+            r.sections[0].cutAreaMm2 shouldBe (1000.0 plusOrMinus 10.0)
+            r.sections[1].cutAreaMm2 shouldBe (600.0 plusOrMinus 10.0)
+        }
+
+        "a duplicate section name in the request is an invalid request".config(enabled = available, timeout = timeout) {
+            val f =
+                render(
+                    noSectionScript,
+                    listOf(DrawingSection("A", SectionAxis.Y, 20.0), DrawingSection("A", SectionAxis.X, 30.0)),
+                ).shouldBeInstanceOf<DrawingOutcome.Failed>()
+            f.kind shouldBe DrawingErrorKind.INVALID_REQUEST
         }
 
         "PDF and DXF carry the section".config(enabled = available, timeout = timeout) {
@@ -136,7 +167,7 @@ class OcctDrawingSectionTest :
                         ProjectionMethod.FIRST_ANGLE,
                         listOf(DrawingView.FRONT, DrawingView.TOP),
                         emptyList(),
-                        section = DrawingSection("B", SectionAxis.X, 0.0),
+                        sections = listOf(DrawingSection("B", SectionAxis.X, 0.0)),
                     ).shouldBeInstanceOf<DrawingOutcome.Rendered>()
             r.sections.single().cutAreaMm2 shouldBe (2 * 5.0 * 50.0 plusOrMinus 5.0)
             val ring =
@@ -146,7 +177,7 @@ class OcctDrawingSectionTest :
                         ProjectionMethod.FIRST_ANGLE,
                         listOf(DrawingView.FRONT, DrawingView.TOP),
                         emptyList(),
-                        section = DrawingSection("A", SectionAxis.Z, 25.0),
+                        sections = listOf(DrawingSection("A", SectionAxis.Z, 25.0)),
                     ).shouldBeInstanceOf<DrawingOutcome.Rendered>()
             ring.sections.single().cutAreaMm2 shouldBe (Math.PI * (400.0 - 225.0) plusOrMinus 5.5)
             ring.sections.single().directionId shouldBe "top"
@@ -169,7 +200,7 @@ class OcctDrawingSectionTest :
                             method,
                             listOf(DrawingView.FRONT, DrawingView.TOP),
                             emptyList(),
-                            section = DrawingSection("A", SectionAxis.X, 5.0),
+                            sections = listOf(DrawingSection("A", SectionAxis.X, 5.0)),
                         ).shouldBeInstanceOf<DrawingOutcome.Rendered>()
                 r.sections.single().directionId shouldBe id
                 r.sections.single().cutAreaMm2 shouldBe (600.0 plusOrMinus 1e-6)
@@ -181,7 +212,9 @@ class OcctDrawingSectionTest :
             timeout = timeout,
         ) {
             val f =
-                render(section = DrawingSection("A", SectionAxis.Y, 120.0)).shouldBeInstanceOf<DrawingOutcome.Failed>()
+                render(
+                    sections = listOf(DrawingSection("A", SectionAxis.Y, 120.0)),
+                ).shouldBeInstanceOf<DrawingOutcome.Failed>()
             f.kind shouldBe DrawingErrorKind.INVALID_REQUEST
             f.message shouldContain "section A"
             f.message shouldContain "y = 120 mm"
@@ -198,7 +231,7 @@ class OcctDrawingSectionTest :
                         ProjectionMethod.FIRST_ANGLE,
                         listOf(DrawingView.FRONT, DrawingView.TOP),
                         emptyList(),
-                        section = DrawingSection("A", SectionAxis.X, 20.0),
+                        sections = listOf(DrawingSection("A", SectionAxis.X, 20.0)),
                     ).shouldBeInstanceOf<DrawingOutcome.Failed>()
             f.kind shouldBe DrawingErrorKind.EMPTY
             f.message shouldContain "cuts no material"
@@ -214,14 +247,14 @@ class OcctDrawingSectionTest :
                         ProjectionMethod.FIRST_ANGLE,
                         listOf(DrawingView.FRONT, DrawingView.TOP),
                         emptyList(),
-                        section = DrawingSection("A", SectionAxis.Y, 5.0),
+                        sections = listOf(DrawingSection("A", SectionAxis.Y, 5.0)),
                     ).shouldBeInstanceOf<DrawingOutcome.Rendered>()
             r.sections.single().cutAreaMm2 shouldBe (200.0 plusOrMinus 1e-6)
         }
 
         "no view shows the cutting plane: invalid request".config(enabled = available, timeout = timeout) {
             val f =
-                render(views = listOf(DrawingView.FRONT), section = DrawingSection("A", SectionAxis.Y, 20.0))
+                render(views = listOf(DrawingView.FRONT), sections = listOf(DrawingSection("A", SectionAxis.Y, 20.0)))
                     .shouldBeInstanceOf<DrawingOutcome.Failed>()
             f.kind shouldBe DrawingErrorKind.INVALID_REQUEST
             f.message shouldContain "section A: needs a top or side view"
@@ -237,7 +270,7 @@ class OcctDrawingSectionTest :
                         ProjectionMethod.FIRST_ANGLE,
                         listOf(DrawingView.FRONT, DrawingView.TOP),
                         emptyList(),
-                        section = DrawingSection("A", SectionAxis.Y, 0.5),
+                        sections = listOf(DrawingSection("A", SectionAxis.Y, 0.5)),
                     ).shouldBeInstanceOf<DrawingOutcome.Failed>()
             f.kind shouldBe DrawingErrorKind.LIMIT_EXCEEDED
         }

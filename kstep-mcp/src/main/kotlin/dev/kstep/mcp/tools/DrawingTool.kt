@@ -47,7 +47,9 @@ internal const val MAX_DRAWING_WARNINGS = 20
 private const val MAX_WARNING_CHARS = 300
 private const val MAX_VIEWS = 4
 private const val MAX_RESULT_VIEWS = 8
-private const val MAX_RESULT_SECTIONS = 1
+
+/** At most this many sections per drawing (ADR-0178); equals `DrawingLimits.MAX_DRAWING_SECTIONS`. */
+private const val MAX_RESULT_SECTIONS = 4
 private const val MAX_SVG_BYTES = 16 * 1024 * 1024
 private const val MAX_PDF_BYTES = 16 * 1024 * 1024
 private const val MAX_DXF_BYTES = 16 * 1024 * 1024
@@ -176,35 +178,26 @@ private val INPUT_SCHEMA =
                     )
                 }
                 putJsonObject("section") {
-                    put("type", "object")
-                    put("additionalProperties", false)
-                    putJsonObject("properties") {
-                        putJsonObject("name") {
-                            put("type", "string")
-                            put("pattern", "^[A-Z]$")
-                        }
-                        putJsonObject("plane") {
-                            put("type", "string")
-                            putJsonArray("enum") { DRAWING_SECTION_PLANE_IDS.forEach { add(JsonPrimitive(it)) } }
-                        }
-                        putJsonObject("offset") {
-                            put("type", "number")
-                            put("minimum", -MAX_SECTION_OFFSET)
-                            put("maximum", MAX_SECTION_OFFSET)
-                        }
-                    }
-                    putJsonArray("required") {
-                        add(JsonPrimitive("name"))
-                        add(JsonPrimitive("plane"))
-                        add(JsonPrimitive("offset"))
+                    putJsonArray("oneOf") {
+                        add(sectionObjectSchema())
+                        add(
+                            buildJsonObject {
+                                put("type", "array")
+                                put("minItems", 1)
+                                put("maxItems", MAX_RESULT_SECTIONS)
+                                put("items", sectionObjectSchema())
+                            },
+                        )
                     }
                     put(
                         "description",
-                        "One full section view: the plane axis = offset (model mm) cuts the part, the material on " +
-                            "the viewer's side is removed, the cut faces are hatched and the view is drawn below " +
-                            "the others, labelled A-A. plane is x, y, z or front (y), top (z), side (x). The plane " +
-                            "must cut the part, and a view that shows the cutting plane (front, top or side) must " +
-                            "be among the views. At most 64 placed instances. Default: the script's block, else none.",
+                        "Full section views: one object (backward compatible) or an array of up to 4 objects with " +
+                            "distinct names. The plane axis = offset (model mm) cuts the part, the material on " +
+                            "the viewer's side is removed, the cut faces are hatched and each view is drawn below " +
+                            "the others, labelled A-A, B-B, ... plane is x, y, z or front (y), top (z), side (x). " +
+                            "Each plane must cut the part, and a view that shows the cutting plane (front, top or " +
+                            "side) must be among the views. At most 64 placed instances. Default: the script's " +
+                            "block, else none.",
                     )
                 }
                 putJsonObject("title_block") {
@@ -267,7 +260,8 @@ fun registerDrawingTool(
                 "and projection. " +
                 "title_block adds a title block (needs sheet; otherwise ignored with a warning). " +
                 "dimensions=overall adds the overall width and height of each view (off by default). " +
-                "section {name, plane, offset} adds one hatched full section view with its cutting-plane marks. " +
+                "section {name, plane, offset} (or an array of up to 4) adds hatched full section views with their " +
+                "cutting-plane marks. " +
                 "For sketch contours use run_script with out=*.svg. " +
                 "Executes scripts as local code with your user rights; use only scripts you trust.",
         inputSchema = INPUT_SCHEMA,
@@ -310,7 +304,7 @@ fun registerDrawingTool(
             if (orientation != null && sheet == null) throw ToolInputException("orientation needs sheet")
             val titleBlock = parseTitleBlock(args["title_block"])
             val dimensions = parseEnum(args["dimensions"], "dimensions", DRAWING_DIMENSIONS_IDS)
-            val section = parseSection(args["section"])
+            val sections = parseSections(args["section"])
             val out =
                 strictString(
                     args["out"],
@@ -343,7 +337,7 @@ fun registerDrawingTool(
                         scale,
                         titleBlock,
                         dimensions,
-                        section,
+                        sections,
                     ),
                 )
             toResult(response, stepInput, format, out, root)
@@ -435,25 +429,93 @@ private fun cleanTitleText(text: String): Boolean {
     return true
 }
 
+private fun sectionObjectSchema() =
+    buildJsonObject {
+        put("type", "object")
+        put("additionalProperties", false)
+        putJsonObject("properties") {
+            putJsonObject("name") {
+                put("type", "string")
+                put("pattern", "^[A-Z]$")
+            }
+            putJsonObject("plane") {
+                put("type", "string")
+                putJsonArray("enum") { DRAWING_SECTION_PLANE_IDS.forEach { add(JsonPrimitive(it)) } }
+            }
+            putJsonObject("offset") {
+                put("type", "number")
+                put("minimum", -MAX_SECTION_OFFSET)
+                put("maximum", MAX_SECTION_OFFSET)
+            }
+        }
+        putJsonArray("required") {
+            add(JsonPrimitive("name"))
+            add(JsonPrimitive("plane"))
+            add(JsonPrimitive("offset"))
+        }
+    }
+
+/** The model axis of a section plane id: `front` is y, `top` is z, `side` is x. */
+private fun planeAxis(plane: String): String =
+    when (plane) {
+        "front" -> "y"
+        "top" -> "z"
+        "side" -> "x"
+        else -> plane
+    }
+
+/**
+ * Strict (ADR-0178): one section object, or an array of 1 to 4 of them; names are distinct and no two sections use
+ * the same plane and offset. Errors of an array element carry its index.
+ */
+private fun parseSections(value: JsonElement?): List<DrawingSectionArg> {
+    if (value == null) return emptyList()
+    val list =
+        when (value) {
+            is JsonObject -> listOf(parseSection(value, "section"))
+            is kotlinx.serialization.json.JsonArray -> {
+                if (value.isEmpty()) throw ToolInputException("section must not be empty")
+                if (value.size > MAX_RESULT_SECTIONS) {
+                    throw ToolInputException("section may have at most $MAX_RESULT_SECTIONS entries")
+                }
+                value.mapIndexed { i, e -> parseSection(e, "section[$i]") }
+            }
+            else -> throw ToolInputException("section must be an object or an array of objects")
+        }
+    for (i in list.indices) {
+        for (j in 0 until i) {
+            if (list[j].name == list[i].name) {
+                throw ToolInputException("section name ${list[i].name} is used twice")
+            }
+            if (planeAxis(list[j].plane) == planeAxis(list[i].plane) && list[j].offset == list[i].offset) {
+                throw ToolInputException("sections ${list[j].name} and ${list[i].name} use the same plane")
+            }
+        }
+    }
+    return list
+}
+
 /** Strict: an object with exactly `name` (one capital letter), `plane` (an id) and `offset` (a finite JSON number). */
-private fun parseSection(value: JsonElement?): DrawingSectionArg? {
-    if (value == null) return null
-    val obj = value as? JsonObject ?: throw ToolInputException("section must be an object")
+private fun parseSection(
+    value: JsonElement,
+    label: String,
+): DrawingSectionArg {
+    val obj = value as? JsonObject ?: throw ToolInputException("$label must be an object")
     val unknown = obj.keys - setOf("name", "plane", "offset")
-    if (unknown.isNotEmpty()) throw ToolInputException("unknown section field: ${cleanShort(unknown.first())}")
-    val name = strictString(obj["name"], "section.name") ?: throw ToolInputException("section.name is required")
+    if (unknown.isNotEmpty()) throw ToolInputException("unknown $label field: ${cleanShort(unknown.first())}")
+    val name = strictString(obj["name"], "$label.name") ?: throw ToolInputException("$label.name is required")
     if (name.length != 1 ||
         name[0] !in 'A'..'Z'
     ) {
-        throw ToolInputException("section.name must be one capital letter A-Z")
+        throw ToolInputException("$label.name must be one capital letter A-Z")
     }
-    val plane = parseEnum(obj["plane"], "section.plane", DRAWING_SECTION_PLANE_IDS)
-    if (plane == null) throw ToolInputException("section.plane is required")
-    val offsetElement = obj["offset"] ?: throw ToolInputException("section.offset is required")
+    val plane = parseEnum(obj["plane"], "$label.plane", DRAWING_SECTION_PLANE_IDS)
+    if (plane == null) throw ToolInputException("$label.plane is required")
+    val offsetElement = obj["offset"] ?: throw ToolInputException("$label.offset is required")
     val primitive = offsetElement as? JsonPrimitive
     val offset = primitive?.takeIf { !it.isString }?.content?.toDoubleOrNull()
     if (offset == null || !offset.isFinite() || kotlin.math.abs(offset) > MAX_SECTION_OFFSET) {
-        throw ToolInputException("section.offset must be a number between -1e7 and 1e7 (mm)")
+        throw ToolInputException("$label.offset must be a number between -1e7 and 1e7 (mm)")
     }
     return DrawingSectionArg(name, plane, offset)
 }
@@ -714,22 +776,25 @@ private fun interpretSuccess(
         } else {
             val array = sectionsJson as? JsonArray ?: return invalid()
             if (array.size > MAX_RESULT_SECTIONS) return invalid()
-            array.map { element ->
-                val o = element as? JsonObject ?: return invalid()
-                val name = o.str("name")?.takeIf { it.length == 1 && it[0] in 'A'..'Z' } ?: return invalid()
-                val direction = o.str("direction")?.takeIf { DIRECTION_SHAPE.matches(it) } ?: return invalid()
-                val parent = o.str("parent")?.takeIf { it in DRAWING_VIEW_IDS } ?: return invalid()
-                val visible = o.int("visible")?.takeIf { it >= 0 } ?: return invalid()
-                val hidden = o.int("hidden")?.takeIf { it >= 0 } ?: return invalid()
-                val hatch = o.int("hatchLines")?.takeIf { it >= 0 } ?: return invalid()
-                val area =
-                    (o["cutAreaMm2"] as? JsonPrimitive)
-                        ?.takeIf { !it.isString }
-                        ?.content
-                        ?.toDoubleOrNull()
-                        ?.takeIf { it.isFinite() && it >= 0.0 } ?: return invalid()
-                SectionLine(name, direction, parent, visible, hidden, hatch, area)
-            }
+            val decoded =
+                array.map { element ->
+                    val o = element as? JsonObject ?: return invalid()
+                    val name = o.str("name")?.takeIf { it.length == 1 && it[0] in 'A'..'Z' } ?: return invalid()
+                    val direction = o.str("direction")?.takeIf { DIRECTION_SHAPE.matches(it) } ?: return invalid()
+                    val parent = o.str("parent")?.takeIf { it in DRAWING_VIEW_IDS } ?: return invalid()
+                    val visible = o.int("visible")?.takeIf { it >= 0 } ?: return invalid()
+                    val hidden = o.int("hidden")?.takeIf { it >= 0 } ?: return invalid()
+                    val hatch = o.int("hatchLines")?.takeIf { it >= 0 } ?: return invalid()
+                    val area =
+                        (o["cutAreaMm2"] as? JsonPrimitive)
+                            ?.takeIf { !it.isString }
+                            ?.content
+                            ?.toDoubleOrNull()
+                            ?.takeIf { it.isFinite() && it >= 0.0 } ?: return invalid()
+                    SectionLine(name, direction, parent, visible, hidden, hatch, area)
+                }
+            if (decoded.map { it.name }.toSet().size != decoded.size) return invalid()
+            decoded
         }
     if (document == null || !validDocument(document, format)) return invalid()
     // The echoed scale and sheet are only used when they are in the allowed sets; anything else is dropped.

@@ -59,7 +59,7 @@ class OcctMufflerShowcaseTest :
             (mark.elapsedNow() < 120.seconds) shouldBe true
         }
 
-        "the muffler drawing renders an A-A section with hatching, the cutting plane and a title block".config(
+        "the muffler drawing renders A-A and B-B sections with hatching, the cutting plane and a title block".config(
             enabled = available,
             timeout = timeout,
         ) {
@@ -76,8 +76,11 @@ class OcctMufflerShowcaseTest :
             svg shouldContain "<g id=\"section-A-hatch\""
             svg shouldContain ">A-A</text>"
             svg shouldContain "MUF-001"
-            rendered.sections.single().name shouldBe "A"
-            rendered.sections.single().hatchLines shouldBeGreaterThan 0
+            svg shouldContain "<g id=\"cutting-plane-B\">"
+            svg shouldContain "<g id=\"section-B-hatch\""
+            svg shouldContain ">B-B</text>"
+            rendered.sections.map { it.name } shouldBe listOf("A", "B")
+            rendered.sections.all { it.hatchLines > 0 } shouldBe true
             rendered.stats.size shouldBe 4
         }
 

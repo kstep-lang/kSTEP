@@ -1,0 +1,65 @@
+= ADR-0178: Several section views per drawing (wave 7j)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Verified by local tests only; CI not run. Extends ADR-0176 (full section view; its
+decision D1 "exactly one section per drawing" is superseded in part by this ADR). Related: ADR-0166, ADR-0168, ADR-0170,
+ADR-0177 (muffler showcase).
+
+== Context
+
+ADR-0176 allowed one full section per drawing. A part such as the muffler needs a longitudinal and a cross section on one
+sheet. Nothing was asked of the user while the wave was built; the defaults below were taken and are recorded for
+correction.
+
+== Decision
+
+* *D1: limit.* `DrawingLimits.MAX_DRAWING_SECTIONS` is 4. Each section keeps its own caps (64 instances, 1000 cut faces,
+  100000 loop points, 20000 hatch segments). New drawing-wide cap `MAX_DRAWING_HATCH_SEGMENTS = 40000` over all sections.
+* *D2: naming and validation.* `DrawingSections.validate(list)` (OCCT-free, `dev.kstep.geometry.drawing`) returns `null` or
+  a message: `at most 4 sections`, `section A is declared twice`, `sections A and B use the same plane y = 12.5` (same
+  axis and same offset). Names are the letters A to Z. The renderer maps a failure to `invalid_request`; the CLI to a usage
+  error; the MCP tool to an input error; the DSL to an `IllegalArgumentException`.
+* *D3: layout.* The section views share one row below all other views, in declaration order, left to right. Each section
+  keeps the pad for its label as in ADR-0176; the next section starts after the previous one plus the usual gap
+  (`max(10 mm, 0.15 * largest view)`). The row is as tall as its tallest section. The row takes part in the common scale
+  search and the fit check, so too many or too wide sections shrink the automatic scale or fail a fixed scale with
+  `drawing_does_not_fit`. The row is never wrapped (see simplifications).
+* *D4: marks.* Every section has its own cutting-plane mark in its parent view (`cutting-plane-A`, `cutting-plane-B`).
+  Several sections of one parent reserve the per-side maximum of their mark extras, not the sum.
+* *D5: transport.* CLI `--section` may be repeated (up to 4); the STEP and export workers accept the repeated flag and
+  rebuild it from the validated command; DSL `section(...)` may be called several times in one `drawing { }`; MCP `section`
+  is one object (as before) or an array of 1 to 4 objects (`oneOf` in the schema). Precedence as before: the request's
+  list wins over the block's list as a whole. `DrawingSpec.section` became `sections`, `DrawingRequest.section` became
+  `sections`, `DrawingRunRequest.section` became `sections`. The `sections` array of the report lists all sections;
+  worker answers are decoded strictly (at most 4 entries, unique names).
+* *D6: byte identity.* With zero or one section every number of the layout equals the result of ADR-0176 (the `max` over one
+  element, same pad and edge arithmetic, no gap after the last section). The goldens `section-first.*` and the sheet goldens
+  run unchanged. New golden `section-two.svg`.
+
+== Known simplifications
+
+* The marks of several sections in one parent view can overlap each other (two close parallel planes: letters) and the
+  overall dimensions, as already for one section.
+* No wrap to a second row: sections that do not fit side by side shrink the scale or fail. A follow-up could wrap.
+* Time: each section runs a native cut per instance and a hidden-line pass; four sections take about four times as long.
+  The export timeout (120 s) was not raised; the muffler with two sections stays well below it.
+
+== Follow-ups
+
+* Isometric view with a cut plane inside the drawing.
+* Half, offset and aligned sections.
+* A section switch for `kstep render`.
+* Wrapping the section row.
+
+== Consequences
+
+* Existing callers that read `DrawingSpec.section`, `DrawingRequest.section` or `DrawingRunRequest.section` use the lists.
+* A drawing without or with one section is byte-identical to wave 7h.
+
+== Tests
+
+`DrawingSectionsTest`, `DrawingLayoutMultiSectionTest` (layout, PDF/DXF structure, golden `section-two.svg`),
+`DrawingLayoutSectionTest` (unchanged goldens), `KStepDrawingBlockTest`, `DrawingSectionArgsTest`, `McpDrawingTest`,
+`OcctDrawingSectionTest`, `OcctMcpDrawingTest`, `OcctMufflerShowcaseTest`, `MufflerScriptFileTest`.

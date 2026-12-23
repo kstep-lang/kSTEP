@@ -1,6 +1,6 @@
 // muffler.kstep.kts -- Wave 7i (ADR-0177) showcase: a muffler built from a revolved shell, baffles with offset holes, a
 // perforated inner tube, inlet/outlet pipes and torus rims, with a 4-view drawing (front, top, side, isometric) and a
-// longitudinal section A-A. This is the full part and the drawing; muffler-cutaway.kstep.kts is the cut-open variant.
+// longitudinal section A-A and a cross section B-B. This is the full part and the drawing; muffler-cutaway.kstep.kts is the cut-open variant.
 // Illustrative geometry only: not an engineering-validated muffler, no acoustic or flow claims.
 val appCtx = applicationContext { application = "configuration control" }.getOrThrow()
 val prodCtx =
@@ -132,6 +132,7 @@ stepFile(fileName = "muffler.step") {
             documentType = "Showcase drawing"
         }
         section("A", SectionAxis.Y, 0.0) // longitudinal plane through the axis; shown as A-A
+        section("B", SectionAxis.X, 150.0) // cross plane through the middle baffle; shown as B-B
         autoScale()
     }
 }

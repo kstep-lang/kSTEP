@@ -150,3 +150,26 @@ data class DrawingSection(
         }
     }
 }
+
+/** Validation of the section list of one drawing (ADR-0178). OCCT-free. */
+object DrawingSections {
+    /**
+     * `null` if [list] is a valid section list, else a message: at most [DrawingLimits.MAX_DRAWING_SECTIONS] sections,
+     * unique names, and no two sections on the same plane (same axis and same offset).
+     */
+    fun validate(list: List<DrawingSection>): String? {
+        if (list.size > DrawingLimits.MAX_DRAWING_SECTIONS) {
+            return "at most ${DrawingLimits.MAX_DRAWING_SECTIONS} sections"
+        }
+        for (i in list.indices) {
+            for (j in 0 until i) {
+                if (list[j].name == list[i].name) return "section ${list[i].name} is declared twice"
+                if (list[j].axis == list[i].axis && list[j].offset == list[i].offset) {
+                    return "sections ${list[j].name} and ${list[i].name} use the same plane " +
+                        "${list[i].axis.id} = ${list[i].offset}"
+                }
+            }
+        }
+        return null
+    }
+}

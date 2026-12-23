@@ -5,7 +5,7 @@
 
 Accepted, implemented (unreleased). Verified by local tests only; CI not run. Related: ADR-0166 (drawing views), ADR-0168
 (MCP and desktop), ADR-0169 (vector PDF), ADR-0170 (sheet formats and scales), ADR-0171 (title block), ADR-0172 (overall
-dimensions), ADR-0173 (DXF).
+dimensions), ADR-0173 (DXF). D1 (one section per drawing) is superseded in part by ADR-0178 (up to four sections).
 
 == Context
 
@@ -20,7 +20,7 @@ our own; the texts of ISO 128-40, 128-44 and 128-50 were not read and conformanc
 * *D1: model.* `DrawingSection(name, axis, offset)` in `dev.kstep.geometry.drawing` (OCCT-free). The plane is `axis = offset`
   in model mm. Axis ids `x|y|z|front|top|side` (`front` is y, `top` is z, `side` is x; `SectionAxis.IDS`). The name is one
   capital letter A to Z (F7: no letters are excluded). The offset is finite with `abs(offset) <= 1e7`. Exactly one section
-  per drawing (`MAX_DRAWING_SECTIONS = 1`); more is a follow-up.
+  per drawing (`MAX_DRAWING_SECTIONS = 1`); superseded by ADR-0178 (up to four).
 * *D2: viewing direction and removed side.* Y is seen as FRONT, Z as TOP, X as the SIDE direction of the projection method,
   so first and third angle look at the cut face from opposite sides for X. The removed material is the half between the
   plane and the viewer.
@@ -99,7 +99,7 @@ The standards were *not available* and *not read*. Everything below is "not veri
 
 == Known simplifications
 
-* One full section only; no half, offset, aligned or revolved sections, no detail views.
+* One full section only (several since ADR-0178); no half, offset, aligned or revolved sections, no detail views.
 * One hatch for all material; no material-specific hatching.
 * The cut faces are hatched as the kernel returns them; coplanar overlapping faces of an assembly can make the even-odd
   rule fail (the call then fails with `drawing_limit_exceeded` rather than drawing a wrong hatch, a misleading error kind that a follow-up should refine).
