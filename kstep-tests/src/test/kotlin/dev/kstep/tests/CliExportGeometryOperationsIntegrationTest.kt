@@ -37,6 +37,7 @@ class CliExportGeometryOperationsIntegrationTest :
             "export-chamfered-prism",
             "export-truncated-cone",
             "export-sphere",
+            "export-torus",
             "export-revolved-about-line",
         ).forEach { name ->
             "kstep export of $name writes a STEP file with a manifold solid".config(enabled = available) {

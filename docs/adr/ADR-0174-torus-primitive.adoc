@@ -1,0 +1,68 @@
+= ADR-0174: Torus primitive (wave 8a)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Related: ADR-0107 (cone and sphere), ADR-0140 (recess), ADR-0038 (face type counts,
+B-spline surfaces on import).
+
+== Context
+
+Wave 8a starts the "curves and surfaces" item of the roadmap with a gap analysis. Cylinder, cone and sphere are *not* DSL
+primitives: they are kernel calls (`OcctKernel.makeCylinder/makeCone/makeSphere`, reachable from a `.kstep.kts` through
+`OcctKernel`), replayable `Feature`s with a JSON codec, and JNI functions. There is no `torus(...)` DSL function to
+mirror, so the torus follows the same path as the sphere.
+
+== Gap analysis
+
+Verified by code grep only. The text of ISO 10303-42 is not in the repository and was not read.
+
+[cols="2,1,3"]
+|===
+| Item | Status | Evidence
+
+| Torus primitive | missing (now added) | no `makeTorus` before this wave; "torus" occurred only as a face-type key (`GeomAbs_Torus`) and arises from fillets and revolves
+| B-spline / NURBS surfaces | read on import only | counted as `bsplineSurface` (ADR-0038); no modelling API
+| Helix / threads | missing | no code found
+| Spline / ellipse sketch curves | missing | no hit in `kstep-sketch` or `kstep-script`
+| Faceted geometry (AP242 tessellated) | not verified | a grep for `tessellated|faceted` only hits preview-mesh code and notes, not AP242 tessellated entities; not checked in depth
+|===
+
+== Decision
+
+* *D1: kernel API, not DSL.* `OcctKernel.makeTorus(majorRadius, minorRadius, x, y, z, dirX, dirY, dirZ)`, the JNI
+  function `nativeMakeTorus` and `TorusFeature` (root feature, JSON tag `torus`). No `torus(...)` DSL function: that would
+  be a new design decision for all primitives, not made here.
+* *D2: limits.* Ring torus only: `majorRadius - minorRadius >= MIN_DIMENSION`. Horn (R = r) and spindle (R < r) tori are
+  rejected on both the Kotlin and the native side, because OCCT would build invalid solids. `majorRadius <=
+  MAX_TORUS_MAJOR_RADIUS` (5e6) and `majorRadius <= MAX_TORUS_SLENDERNESS * minorRadius` (1000) keep the mesh of thin
+  tubes bounded. Both numbers are decisions, not measurements.
+* *D3: STEP.* Written by the generic OCCT writer, not by hand; verified by a round trip (volume, one solid, a toroidal
+  surface after re-reading).
+* *D4: no persistent names.* A torus is a root feature like cone and sphere; its edges (two seam edges, no degenerated
+  edges) have no persistent names.
+* *D5: native validation* mirrors the Kotlin side with NaN-safe comparisons; a null direction is checked before `gp_Dir`.
+
+== Consequences
+
+* New: `makeTorus`, `MAX_TORUS_MAJOR_RADIUS`, `MAX_TORUS_SLENDERNESS`, `nativeMakeTorus`, `TorusFeature`, the desktop
+  feature tree text `torus` / `R .. · r ..`.
+* No migration: the JSON feature history gets an additive type tag; older readers reject it. No format version bump.
+* No MCP or DSL entry: none exists for sphere or cone either.
+* The tiny-feature ladder is not extended (each rung needs its own expectations).
+
+== Verification
+
+Local tests only; CI not run. Tests: validation without OCCT, native hostile input, native contract (constants and
+symbol), feature history round trip, desktop text, and with OCCT: volume, one face, bounding box, orientation, STEP round
+trip, triangulation, a boolean cut with a box, feature rebuild and undo, preview mesh, CLI export of a script.
+
+Not tested: fillet, shell, pocket, draft and recess on a torus; drawing views of a torus.
+
+== Open points (order)
+
+. B-spline surfaces (modelling API)
+. Helix and threads
+. Spline and ellipse sketch curves
+. Faceted geometry (AP242 tessellated)
+. Open question for the user: is a `torus(...)` DSL function wanted?

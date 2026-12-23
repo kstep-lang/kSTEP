@@ -328,6 +328,17 @@ object FeatureRebuilder {
                     feature.dirZ,
                 )
             is SphereFeature -> OcctKernel.makeSphere(feature.radius, feature.x, feature.y, feature.z)
+            is TorusFeature ->
+                OcctKernel.makeTorus(
+                    feature.majorRadius,
+                    feature.minorRadius,
+                    feature.x,
+                    feature.y,
+                    feature.z,
+                    feature.dirX,
+                    feature.dirY,
+                    feature.dirZ,
+                )
             is RevolveFeature -> OcctKernel.revolveProfile(feature.profile, feature.angleDegrees, feature.axis)
             is TranslateFeature -> OcctKernel.translate(built[feature.baseIndex], feature.dx, feature.dy, feature.dz)
             is MirrorFeature ->
@@ -728,6 +739,7 @@ object FeatureRebuilder {
             is CylinderFeature,
             is ConeFeature,
             is SphereFeature,
+            is TorusFeature,
             is RevolveFeature,
             is ExtrudeRegionFeature,
             is RevolveRegionFeature,

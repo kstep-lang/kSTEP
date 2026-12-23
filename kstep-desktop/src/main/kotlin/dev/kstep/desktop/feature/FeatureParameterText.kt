@@ -36,6 +36,7 @@ import dev.kstep.geometry.feature.ShellFeature
 import dev.kstep.geometry.feature.SphereFeature
 import dev.kstep.geometry.feature.SweepRegionFeature
 import dev.kstep.geometry.feature.ThickenFeature
+import dev.kstep.geometry.feature.TorusFeature
 import dev.kstep.geometry.feature.TranslateFeature
 
 /** The kind and parameter text of a feature (ADR-0118). Both `when` chains are exhaustive on purpose. */
@@ -50,6 +51,7 @@ internal object FeatureParameterText {
             is LoftFeature -> "loft"
             is ConeFeature -> "cone"
             is SphereFeature -> "sphere"
+            is TorusFeature -> "torus"
             is CylinderFeature -> "cylinder"
             is RevolveFeature -> "revolve"
             is TranslateFeature -> "translate"
@@ -113,6 +115,7 @@ internal object FeatureParameterText {
                 plural(feature.sections.size, "section") + if (feature.ruled) " · ruled" else ""
             is ConeFeature -> "r ${number(feature.radius1)}→${number(feature.radius2)} · h ${number(feature.height)}"
             is SphereFeature -> "r ${number(feature.radius)}"
+            is TorusFeature -> "R ${number(feature.majorRadius)} · r ${number(feature.minorRadius)}"
             is CylinderFeature -> "r ${number(feature.radius)} · h ${number(feature.height)}"
             is RevolveFeature -> "${number(feature.angleDegrees)}° · ${axis(feature.axis)}"
             is TranslateFeature -> "Δ ${numbers(feature.dx, feature.dy, feature.dz)}"

@@ -68,7 +68,7 @@ link:CHANGELOG.adoc[CHANGELOG]. What is in place:
   AP242 V1 entity layer (`kstep-core`) and STEP Part 21 export/import.
 * A Kotlin scripting host for `*.kstep.kts` files, the `kstep` command-line
   tool (`export`, `import`, `render`, `asciidoc`, `mcp`) and an MCP server.
-* Optional geometry: an OpenCascade (OCCT) bridge (primitives incl. cone and sphere, sweep and loft, revolve about any line in the profile plane, booleans, holes,
+* Optional geometry: an OpenCascade (OCCT) bridge (primitives incl. cone, sphere and torus, sweep and loft, revolve about any line in the profile plane, booleans, holes,
   fillet/chamfer, mirror, uniform scale, shell, pocket or hole from a face, draft,
   thickening and recess, edge/face/vertex selection, persistent edge names including the inner
   wall of an INWARD shell, persistent face names, edge names for sweep and loft, sketch export as STEP wireframe, DXF and SVG, a feature history with undo/redo), a PlaneGCS sketch

@@ -13,6 +13,7 @@ import dev.kstep.geometry.feature.FilletFeature
 import dev.kstep.geometry.feature.MirrorFeature
 import dev.kstep.geometry.feature.ScaleFeature
 import dev.kstep.geometry.feature.SphereFeature
+import dev.kstep.geometry.feature.TorusFeature
 import dev.kstep.geometry.feature.TranslateFeature
 import dev.kstep.geometry.feature.io.FeatureHistoryFormat
 import io.kotest.core.spec.style.StringSpec
@@ -63,6 +64,7 @@ class FeatureTreeModelTest :
                 ),
             ) shouldBe "h 10 · 4 pts"
             params(SphereFeature(5.0)) shouldBe "r 5"
+            params(TorusFeature(10.0, 2.0)) shouldBe "R 10 · r 2"
         }
 
         "numbers: four decimals, no trailing zeros, minus zero is zero" {

@@ -39,6 +39,7 @@ class OcctSmoothPreviewMeshTest :
             listOf(
                 { OcctKernel.makeCylinder(10.0, 30.0) },
                 { OcctKernel.makeSphere(12.0) },
+                { OcctKernel.makeTorus(10.0, 2.0) },
                 { sweptPipe() },
             )
 

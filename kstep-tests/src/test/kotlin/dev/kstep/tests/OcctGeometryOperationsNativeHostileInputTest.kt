@@ -156,6 +156,20 @@ class OcctGeometryOperationsNativeHostileInputTest :
             }
             rejected { sphere.invoke(OcctBridge, 1.0, 1e300, 0.0, 0.0) }
 
+            val torus = method("nativeMakeTorus", dbl, dbl, dbl, dbl, dbl, dbl, dbl, dbl)
+            listOf(
+                listOf(10.0, 0.0),
+                listOf(10.0, Double.NaN),
+                listOf(6e6, 1e4),
+                listOf(2.0, 2.0),
+                listOf(1.0, 2.0),
+                listOf(1001.0, 1.0),
+            ).forEach { (rMajor, rMinor) ->
+                rejected { torus.invoke(OcctBridge, rMajor, rMinor, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0) }
+            }
+            rejected { torus.invoke(OcctBridge, 10.0, 2.0, 1e300, 0.0, 0.0, 0.0, 0.0, 1.0) }
+            rejected { torus.invoke(OcctBridge, 10.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) }
+
             val square = doubleArrayOf(1.0, 0.0, 2.0, 0.0, 2.0, 1.0, 1.0, 1.0)
             val profile = method("nativeRevolveProfileLine", d, dbl, dbl, dbl, dbl, dbl)
             val profileNamed = method("nativeRevolveProfileLineNamed", d, dbl, dbl, dbl, dbl, dbl, d, d, maps)

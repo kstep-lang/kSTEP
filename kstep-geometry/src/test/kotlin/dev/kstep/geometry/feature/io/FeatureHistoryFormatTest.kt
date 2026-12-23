@@ -72,6 +72,7 @@ import dev.kstep.geometry.feature.ShellFeature
 import dev.kstep.geometry.feature.SphereFeature
 import dev.kstep.geometry.feature.SweepRegionFeature
 import dev.kstep.geometry.feature.ThickenFeature
+import dev.kstep.geometry.feature.TorusFeature
 import dev.kstep.geometry.feature.TrackedEdges
 import dev.kstep.geometry.feature.TranslateFeature
 import dev.kstep.geometry.select.Direction3
@@ -201,6 +202,7 @@ class FeatureHistoryFormatTest :
                 LoftFeature(listOf(LoftSection(loop, 0.0), LoftSection(circle, 5.0)), ruled = true),
                 ConeFeature(3.0, 1.0, 5.0, 1.0, 2.0, 3.0, 0.0, 1.0, 0.0),
                 SphereFeature(2.5, 1.0, 1.0, 1.0),
+                TorusFeature(10.0, 2.0, 1.0, 2.0, 3.0, 0.0, 1.0, 0.0),
                 CylinderFeature(2.0, 6.0, 1.0, 2.0, 3.0, 1.0, 0.0, 0.0),
                 RevolveFeature(
                     listOf(ProfilePoint(1.0, 0.0), ProfilePoint(2.0, 0.0), ProfilePoint(2.0, 3.0)),

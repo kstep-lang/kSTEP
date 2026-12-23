@@ -158,6 +158,12 @@ object OcctKernel {
     /** Largest radius of [makeSphere] (meshing bound, ADR-0107). */
     const val MAX_SPHERE_RADIUS: Double = 5e6
 
+    /** Largest major radius of [makeTorus] (meshing bound, ADR-0174). */
+    const val MAX_TORUS_MAJOR_RADIUS: Double = 5e6
+
+    /** A torus' major radius may be at most this times its minor radius (keeps thin tubes meshable, ADR-0174). */
+    const val MAX_TORUS_SLENDERNESS: Double = 1000.0
+
     /** Shortest accepted profile segment, circle radius, loop mean width, path segment and loft section gap of
      *  [sweepRegion] and [loft]. Measured (OCCT 7.9.3): pipes with a profile feature of 1e-5 or less crash the
      *  process with SIGSEGV; 1e-4 works. See docs/adr/ADR-0108-sweep-and-loft.adoc. */
@@ -626,6 +632,54 @@ object OcctKernel {
                 throw e
             } catch (e: RuntimeException) {
                 throw OcctGeometryException("OCCT failed to construct sphere (r=$radius)", e)
+            }
+        return OcctShape(handle)
+    }
+
+    /**
+     * Builds a full ring torus (OCCT `BRepPrimAPI_MakeTorus`) with [majorRadius] (axis to tube centre) and [minorRadius]
+     * (tube radius), centred at `(x, y, z)`; the axis is `(dirX, dirY, dirZ)` (need not be normalized). Only ring tori
+     * (`majorRadius > minorRadius`) are built; horn and spindle tori are rejected (ADR-0174).
+     *
+     * @throws IllegalArgumentException if a radius is outside `(MIN_DIMENSION, MAX_DIMENSION]`, the major radius exceeds
+     *   [MAX_TORUS_MAJOR_RADIUS], `majorRadius - minorRadius < MIN_DIMENSION`, the major radius exceeds
+     *   [MAX_TORUS_SLENDERNESS] times the minor radius, or position or direction are invalid as for [makeCone].
+     * @throws OcctUnavailableException if the native bridge is not available.
+     * @throws OcctGeometryException if OCCT itself rejects the request.
+     */
+    fun makeTorus(
+        majorRadius: Double,
+        minorRadius: Double,
+        x: Double = 0.0,
+        y: Double = 0.0,
+        z: Double = 0.0,
+        dirX: Double = 0.0,
+        dirY: Double = 0.0,
+        dirZ: Double = 1.0,
+    ): OcctShape {
+        validateDimension("majorRadius", majorRadius)
+        validateDimension("minorRadius", minorRadius)
+        require(majorRadius <= MAX_TORUS_MAJOR_RADIUS) {
+            "majorRadius must be at most $MAX_TORUS_MAJOR_RADIUS, got $majorRadius"
+        }
+        require(majorRadius - minorRadius >= MIN_DIMENSION) {
+            "majorRadius must exceed minorRadius (ring torus; horn/spindle tori are not built), got $majorRadius and $minorRadius"
+        }
+        require(majorRadius <= MAX_TORUS_SLENDERNESS * minorRadius) {
+            "majorRadius must be at most $MAX_TORUS_SLENDERNESS times minorRadius, got $majorRadius and $minorRadius"
+        }
+        requireCoordinate("x", x)
+        requireCoordinate("y", y)
+        requireCoordinate("z", z)
+        requireDirection(dirX, dirY, dirZ)
+        requireAvailable()
+        val handle =
+            try {
+                OcctBridge.nativeMakeTorus(majorRadius, minorRadius, x, y, z, dirX, dirY, dirZ)
+            } catch (e: IllegalArgumentException) {
+                throw e
+            } catch (e: RuntimeException) {
+                throw OcctGeometryException("OCCT failed to construct torus (R=$majorRadius, r=$minorRadius)", e)
             }
         return OcctShape(handle)
     }

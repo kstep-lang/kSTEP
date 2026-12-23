@@ -57,6 +57,7 @@ import dev.kstep.geometry.feature.ShellFeature
 import dev.kstep.geometry.feature.SphereFeature
 import dev.kstep.geometry.feature.SweepRegionFeature
 import dev.kstep.geometry.feature.ThickenFeature
+import dev.kstep.geometry.feature.TorusFeature
 import dev.kstep.geometry.feature.TrackedEdges
 import dev.kstep.geometry.feature.TranslateFeature
 import dev.kstep.geometry.feature.io.FeatureHistoryFormatErrorKind.UNKNOWN_KIND
@@ -83,6 +84,7 @@ internal object BuiltInKinds {
             "loft",
             "cone",
             "sphere",
+            "torus",
             "cylinder",
             "revolve",
             "translate",
@@ -218,6 +220,17 @@ internal class FeatureEncoder(
                     put("x", num(f.x))
                     put("y", num(f.y))
                     put("z", num(f.z))
+                }
+            is TorusFeature ->
+                obj("torus") {
+                    put("majorRadius", num(f.majorRadius))
+                    put("minorRadius", num(f.minorRadius))
+                    put("x", num(f.x))
+                    put("y", num(f.y))
+                    put("z", num(f.z))
+                    put("dirX", num(f.dirX))
+                    put("dirY", num(f.dirY))
+                    put("dirZ", num(f.dirZ))
                 }
             is CylinderFeature ->
                 obj("cylinder") {
@@ -544,6 +557,19 @@ internal class FeatureDecoder(
             "sphere" -> {
                 r.requireOnlyKeys(o, "radius", "x", "y", "z")
                 SphereFeature(r.double(o, "radius"), r.double(o, "x"), r.double(o, "y"), r.double(o, "z"))
+            }
+            "torus" -> {
+                r.requireOnlyKeys(o, "majorRadius", "minorRadius", "x", "y", "z", "dirX", "dirY", "dirZ")
+                TorusFeature(
+                    r.double(o, "majorRadius"),
+                    r.double(o, "minorRadius"),
+                    r.double(o, "x"),
+                    r.double(o, "y"),
+                    r.double(o, "z"),
+                    r.double(o, "dirX"),
+                    r.double(o, "dirY"),
+                    r.double(o, "dirZ"),
+                )
             }
             "cylinder" -> {
                 r.requireOnlyKeys(o, "radius", "height", "x", "y", "z", "dirX", "dirY", "dirZ")

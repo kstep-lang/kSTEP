@@ -208,6 +208,18 @@ object OcctBridge {
         oz: Double,
     ): Long
 
+    /** Full ring torus, major and minor radius around the axis through `(ox, oy, oz)` (ADR-0174). */
+    external fun nativeMakeTorus(
+        majorRadius: Double,
+        minorRadius: Double,
+        ox: Double,
+        oy: Double,
+        oz: Double,
+        dx: Double,
+        dy: Double,
+        dz: Double,
+    ): Long
+
     /** [nativeRevolveProfile] about an arbitrary line in the XY plane (ADR-0107). */
     external fun nativeRevolveProfileLine(
         profileXy: DoubleArray,

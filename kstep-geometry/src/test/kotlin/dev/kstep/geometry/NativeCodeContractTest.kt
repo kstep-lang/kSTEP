@@ -26,9 +26,11 @@ class NativeCodeContractTest :
                 Regex("""constexpr double $name = ([0-9.eE+-]+);""").find(cpp)!!.groupValues[1].toDouble()
             constant("kMaxConeSlenderness") shouldBe OcctKernel.MAX_CONE_SLENDERNESS
             constant("kMaxSphereRadius") shouldBe OcctKernel.MAX_SPHERE_RADIUS
+            constant("kMaxTorusMajorRadius") shouldBe OcctKernel.MAX_TORUS_MAJOR_RADIUS
+            constant("kMaxTorusSlenderness") shouldBe OcctKernel.MAX_TORUS_SLENDERNESS
         }
 
-        "cone, sphere and revolve-about-line symbols exist on both sides" {
+        "cone, sphere, torus and revolve-about-line symbols exist on both sides" {
             val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
             val declared =
                 dev.kstep.geometry.occt.OcctBridge::class.java.declaredMethods
@@ -37,6 +39,7 @@ class NativeCodeContractTest :
             listOf(
                 "nativeMakeCone",
                 "nativeMakeSphere",
+                "nativeMakeTorus",
                 "nativeRevolveProfileLine",
                 "nativeRevolveProfileLineNamed",
                 "nativeRevolveRegionLine",

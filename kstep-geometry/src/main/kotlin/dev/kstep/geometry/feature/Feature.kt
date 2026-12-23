@@ -24,7 +24,7 @@ import dev.kstep.geometry.select.SelectionTolerance
  *
  * Two kinds of case: root features that build a shape from scalars ([BoxFeature],
  * [ExtrudeFeature], [CylinderFeature],
- * [ConeFeature], [SphereFeature], [RevolveFeature], [SweepRegionFeature], [LoftFeature]) and [DerivedFeature]s that consume one or
+ * [ConeFeature], [SphereFeature], [TorusFeature], [RevolveFeature], [SweepRegionFeature], [LoftFeature]) and [DerivedFeature]s that consume one or
  * more EARLIER shapes of the same sequence, referenced by index ([FilletFeature],
  * [ChamferFeature], [TranslateFeature], [MirrorFeature], [ScaleFeature], [ShellFeature], [PocketFeature],
  * [DraftFeature], [ThickenFeature], [RecessFeature], [BooleanFeature], [HoleFeature]). The split exists so
@@ -117,6 +117,18 @@ data class SphereFeature(
     val x: Double = 0.0,
     val y: Double = 0.0,
     val z: Double = 0.0,
+) : Feature
+
+/** Replays [dev.kstep.geometry.OcctKernel.makeTorus] (ADR-0174). A root feature without persistent names. */
+data class TorusFeature(
+    val majorRadius: Double,
+    val minorRadius: Double,
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+    val z: Double = 0.0,
+    val dirX: Double = 0.0,
+    val dirY: Double = 0.0,
+    val dirZ: Double = 1.0,
 ) : Feature
 
 /** Replays [dev.kstep.geometry.OcctKernel.makeCylinder]. */

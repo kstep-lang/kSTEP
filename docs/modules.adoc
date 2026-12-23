@@ -179,7 +179,7 @@
   `revolveProfile` (about X or Y) and `chamfer`; the feature history gained
   `CylinderFeature`, `RevolveFeature`, `TranslateFeature`, `BooleanFeature`,
   `HoleFeature`, `ChamferFeature` and the `DerivedFeature` interface. Since ADR-0107 there are also `makeCone`,
-  `makeSphere` (with `ConeFeature` and `SphereFeature`) and `RevolveAxisLine`, a revolve axis anywhere in the
+  `makeSphere` (with `ConeFeature` and `SphereFeature`), since ADR-0174 `makeTorus` (`TorusFeature`) and `RevolveAxisLine`, a revolve axis anywhere in the
   profile plane. ADR-0108 adds `sweepRegion` and `loft`
   (`SweepRegionFeature`, `LoftFeature`). See
   docs/adr/ADR-0029-geometry-operations.adoc for the measured limits, the

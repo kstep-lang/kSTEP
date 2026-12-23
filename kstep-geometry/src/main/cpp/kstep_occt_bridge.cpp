@@ -100,6 +100,7 @@
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
+#include <BRepPrimAPI_MakeTorus.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
 #include <gp_Pnt2d.hxx>
@@ -470,6 +471,8 @@ constexpr double kRevolveAxisSideTolerance = 1e-9;
 // A slender conical face makes OCCT's mesher explode (r 1->2 over height 1e7: tens of GB); see ADR-0107.
 constexpr double kMaxConeSlenderness = 1000.0;
 constexpr double kMaxSphereRadius = 5e6;
+constexpr double kMaxTorusMajorRadius = 5e6;
+constexpr double kMaxTorusSlenderness = 1000.0;
 constexpr double kOrthonormalTolerance = 1e-9;
 
 // ------------------------------------------------------------------------------------------
@@ -4425,6 +4428,66 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeSphere(
         throwJava(env, "java/lang/IllegalStateException", std::string("Native error building sphere: ") + e.what());
     } catch (...) {
         throwJava(env, "java/lang/IllegalStateException", "Unknown native error building sphere");
+    }
+    return 0;
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeTorus(
+    JNIEnv* env, jobject /*self*/, jdouble majorRadius, jdouble minorRadius, jdouble ox, jdouble oy, jdouble oz,
+    jdouble dx, jdouble dy, jdouble dz) {
+    auto badRadius = [](double v) { return !std::isfinite(v) || v <= kMinDimension || v > kMaxDimension; };
+    if (badRadius(majorRadius) || badRadius(minorRadius) || !(majorRadius <= kMaxTorusMajorRadius) ||
+        !(majorRadius - minorRadius >= kMinDimension)) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            "nativeMakeTorus: radii must be finite and within (" + std::to_string(kMinDimension) + ", " +
+                std::to_string(kMaxDimension) + "], majorRadius at most " + std::to_string(kMaxTorusMajorRadius) +
+                " and larger than minorRadius (ring torus), got R=" + std::to_string(majorRadius) +
+                ", r=" + std::to_string(minorRadius));
+        return 0;
+    }
+    if (!(majorRadius <= kMaxTorusSlenderness * minorRadius)) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            "nativeMakeTorus: majorRadius must be at most " + std::to_string(kMaxTorusSlenderness) + " times minorRadius");
+        return 0;
+    }
+    for (double c : {ox, oy, oz}) {
+        if (!std::isfinite(c) || std::abs(c) > kMaxAbsCoordinate) {
+            throwJava(
+                env, "java/lang/IllegalArgumentException",
+                "nativeMakeTorus: origin must be finite and within +/-" + std::to_string(kMaxAbsCoordinate));
+            return 0;
+        }
+    }
+    // Must be checked BEFORE gp_Dir, which throws Standard_ConstructionError on a null vector.
+    if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(dz) ||
+        std::sqrt(dx * dx + dy * dy + dz * dz) < kMinDirectionLength) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            "nativeMakeTorus: direction must be finite with length >= " + std::to_string(kMinDirectionLength));
+        return 0;
+    }
+    try {
+        gp_Ax2 axis(gp_Pnt(ox, oy, oz), gp_Dir(dx, dy, dz));
+        BRepPrimAPI_MakeTorus maker(axis, majorRadius, minorRadius);
+        maker.Build();
+        if (!maker.IsDone()) {
+            throwJava(env, "java/lang/IllegalStateException", "BRepPrimAPI_MakeTorus did not complete");
+            return 0;
+        }
+        TopoDS_Shape result(maker.Shape());
+        if (!postCheckSolid(env, result, "nativeMakeTorus", "java/lang/IllegalStateException")) {
+            return 0;
+        }
+        return registerShape(std::move(result));
+    } catch (const Standard_Failure& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("OCCT error building torus: ") + e.GetMessageString());
+    } catch (const std::exception& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("Native error building torus: ") + e.what());
+    } catch (...) {
+        throwJava(env, "java/lang/IllegalStateException", "Unknown native error building torus");
     }
     return 0;
 }

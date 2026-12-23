@@ -322,6 +322,7 @@ internal object TrackingPlanner {
             is CylinderFeature,
             is ConeFeature,
             is SphereFeature,
+            is TorusFeature,
             is TranslateFeature,
             -> GeneratorKind.NONE
         }

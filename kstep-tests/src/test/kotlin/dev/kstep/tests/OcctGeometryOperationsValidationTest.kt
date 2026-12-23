@@ -55,6 +55,45 @@ class OcctGeometryOperationsValidationTest :
             shouldThrow<IllegalArgumentException> { OcctKernel.makeCone(1.0, 2.0, 1.0, dirX = Double.NaN) }
         }
 
+        "makeTorus rejects bad radii, ordering, slenderness, centre and direction" {
+            listOf(
+                0.0,
+                -1.0,
+                Double.NaN,
+                Double.POSITIVE_INFINITY,
+                Double.NEGATIVE_INFINITY,
+                OcctKernel.MAX_DIMENSION * 2,
+            ).forEach { bad ->
+                shouldThrow<IllegalArgumentException> { OcctKernel.makeTorus(bad, 1.0) }
+                shouldThrow<IllegalArgumentException> { OcctKernel.makeTorus(10.0, bad) }
+            }
+            shouldThrow<IllegalArgumentException> { OcctKernel.makeTorus(2.0, 2.0) }.message!! shouldContain
+                "ring torus"
+            shouldThrow<IllegalArgumentException> { OcctKernel.makeTorus(1.0, 2.0) }
+            shouldThrow<IllegalArgumentException> {
+                OcctKernel.makeTorus(
+                    OcctKernel.MAX_TORUS_MAJOR_RADIUS * 1.01,
+                    1e4,
+                )
+            }
+            shouldThrow<IllegalArgumentException> { OcctKernel.makeTorus(1001.0, 1.0) }.message!! shouldContain
+                "times minorRadius"
+            shouldThrow<IllegalArgumentException> { OcctKernel.makeTorus(10.0, 2.0, x = Double.NaN) }
+            shouldThrow<IllegalArgumentException> {
+                OcctKernel.makeTorus(10.0, 2.0, y = OcctKernel.MAX_ABS_COORDINATE * 2)
+            }
+            shouldThrow<IllegalArgumentException> {
+                OcctKernel.makeTorus(
+                    10.0,
+                    2.0,
+                    dirX = 0.0,
+                    dirY = 0.0,
+                    dirZ = 0.0,
+                )
+            }
+            shouldThrow<IllegalArgumentException> { OcctKernel.makeTorus(10.0, 2.0, dirZ = Double.NaN) }
+        }
+
         "makeSphere rejects bad radius and centre" {
             listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY, OcctKernel.MAX_DIMENSION * 2).forEach { bad ->
                 shouldThrow<IllegalArgumentException> { OcctKernel.makeSphere(bad) }
