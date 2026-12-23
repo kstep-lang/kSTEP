@@ -142,7 +142,7 @@ class DrawingPngCliTest :
 
         "the MCP argv for PNG carries --png and the width" {
             val step = DrawingRunRequest(Path.of("/w/a.step"), true, null, null, false, DrawingDocumentFormat.PNG)
-            mcpDrawingWorkerArgs(step) shouldBe listOf("/w/a.step", "--png")
+            mcpDrawingWorkerArgs(step) shouldBe listOf(Path.of("/w/a.step").toString(), "--png")
             val wide = step.copy(pngWidth = 2000)
             mcpDrawingWorkerArgs(wide).takeLast(3) shouldBe listOf("--png", "--png-width", "2000")
             parseDrawingWorkerArgs(mcpDrawingWorkerArgs(wide).let { listOf(it[0].ifEmpty { "a" }) + it.drop(1) })
