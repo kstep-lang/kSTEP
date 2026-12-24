@@ -131,7 +131,7 @@ jobs:
 
       - name: ./gradlew clean check
         timeout-minutes: 30
-        run: ./gradlew clean check -Pkstep.planegcs.require=true --stacktrace
+        run: ./gradlew clean check --no-build-cache -Pkstep.planegcs.require=true --stacktrace
         # -Pkstep.planegcs.require=true: PlaneGcsBridgeSmokeTest must NOT silently skip here --
         # Eigen/Boost are installed above, so an Unavailable solver means a real regression.
         # No -Pkstep.occt.require: OCCT is intentionally absent, the OCCT-gated tests are
@@ -174,8 +174,8 @@ jobs:
   build-native:
     name: check (ubuntu-26.04, OCCT + PlaneGCS required)
     runs-on: ubuntu-26.04
-    # Job timeout > sum of the step timeouts (apt 40 + check 45 + archive 10), ADR-0184.
-    timeout-minutes: 105
+    # Job timeout > sum of the step timeouts (apt 40 + check 75 + archive 10), ADR-0184.
+    timeout-minutes: 130
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -267,9 +267,9 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/master' }}
 
       - name: ./gradlew clean check (native paths required)
-        timeout-minutes: 45
+        timeout-minutes: 75
         run: |
-          ./gradlew clean check \
+          ./gradlew clean check --no-build-cache \
             -Pkstep.occt.require=true \
             -Pkstep.planegcs.require=true \
             -Pkstep.sandbox.require=true \
@@ -383,7 +383,7 @@ jobs:
       - name: ./gradlew clean check (native paths required)
         timeout-minutes: 70
         run: |
-          ./gradlew clean check \
+          ./gradlew clean check --no-build-cache \
             -Pkstep.occt.require=true \
             -Pkstep.planegcs.require=true \
             --stacktrace
