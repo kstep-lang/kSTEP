@@ -177,6 +177,9 @@ fun runDesktopApp(args: Array<String>) {
                 onQuit = { requestQuit() },
                 userSandbox = userSandbox.state,
                 resolveUserSandbox = userSandbox::resolve,
+                gateOf = userSandbox::gate,
+                grantConsent = userSandbox.consent::grant,
+                revokeConsent = userSandbox.consent::revoke,
             )
         }
     }

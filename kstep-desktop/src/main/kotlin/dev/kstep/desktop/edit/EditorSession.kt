@@ -122,6 +122,14 @@ class EditorSession(
     private val debounce = DraftDebounce()
     private var draftTask: AutoCloseable? = null
     private var agentStep: AgentStep? = null
+
+    /**
+     * Called (under the lock) with the new path when Save As switches to a target while the buffer still holds an
+     * agent edit the user has not undone: any agreement to run without a sandbox for that path no longer covers its
+     * new content (ADR-0186 D4).
+     */
+    @Volatile
+    var onAgentBufferSavedAs: (Path) -> Unit = {}
     private var ownTimer: ScheduledThreadPoolExecutor? = null
     private val timer: DraftTimer =
         draftTimer
@@ -517,6 +525,7 @@ class EditorSession(
                             snapshot.bom,
                             mixedEndings = false,
                         )
+                    if (agentStep != null) onAgentBufferSavedAs(target)
                     agentStep = null
                     draftTask?.close()
                     draftTask = null

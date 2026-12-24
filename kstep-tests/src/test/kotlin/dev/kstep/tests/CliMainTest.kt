@@ -26,10 +26,19 @@ class CliMainTest :
             resolveCommand(arrayOf("mcp")) shouldBe CliCommand.StartMcpServer()
         }
 
-        "mcp --allow-scripts opts in to run_script; any other form of mcp is a usage error" {
+        "each mcp flag opts in to exactly its own tool family, in any order" {
             resolveCommand(arrayOf("mcp", "--allow-scripts")) shouldBe CliCommand.StartMcpServer(allowScripts = true)
+            resolveCommand(arrayOf("mcp", "--allow-pmi-read")) shouldBe CliCommand.StartMcpServer(allowPmiRead = true)
+            resolveCommand(arrayOf("mcp", "--allow-drawing")) shouldBe CliCommand.StartMcpServer(allowDrawing = true)
+            val all = CliCommand.StartMcpServer(allowScripts = true, allowPmiRead = true, allowDrawing = true)
+            resolveCommand(arrayOf("mcp", "--allow-drawing", "--allow-scripts", "--allow-pmi-read")) shouldBe all
+            resolveCommand(arrayOf("mcp", "--allow-pmi-read", "--allow-drawing", "--allow-scripts")) shouldBe all
+        }
+
+        "duplicate, unknown and misplaced mcp flags are a usage error" {
             resolveCommand(arrayOf("mcp", "--allow-script")) shouldBe CliCommand.ShowUsage(1)
             resolveCommand(arrayOf("mcp", "--allow-scripts", "--allow-scripts")) shouldBe CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("mcp", "--allow-drawing", "--allow-drawing")) shouldBe CliCommand.ShowUsage(1)
             resolveCommand(arrayOf("mcp", "--bogus")) shouldBe CliCommand.ShowUsage(1)
             resolveCommand(arrayOf("--allow-scripts", "mcp")) shouldBe CliCommand.ShowUsage(1)
         }

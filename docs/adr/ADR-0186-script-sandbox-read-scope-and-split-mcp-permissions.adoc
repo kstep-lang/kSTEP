@@ -1,0 +1,51 @@
+= ADR-0186: Script sandbox read scope and split MCP permissions (stabilisation S4)
+:toc:
+
+== Status
+
+Accepted, partly implemented (unreleased). Stabilisation series S4. Partly supersedes ADR-0133 and ADR-0164 (the single
+`--allow-scripts` flag), ADR-0097 (persistence of `allowActions`) and ADR-0062 D6 (running without a sandbox).
+
+Implemented in this wave: D2 (MCP flags), D3 (`allowActions` per session), D4 (consent gate in the runners).
+*Not implemented here:* D1 (macOS read scope, `SandboxReadScope`, `MachODependencies`). See "Open".
+
+== Decisions
+
+=== D1 macOS read scope (open)
+
+Planned: a generated SBPL profile with `(deny file-read*)` followed by allow rules built from `-D` parameter names only (never
+path values in the profile text), a deny list for credential folders in `$HOME`, scope bound to the warm worker, and a negative
+probe in `detect()`. Not started; the plan keeps its place in the stabilisation list.
+
+=== D2 Split MCP flags
+
+`kstep mcp --allow-scripts` offers only `run_script`. `--allow-pmi-read` offers `read_pmi`, `--allow-drawing` offers `drawing`.
+Each flag may appear once, in any order. A duplicate or unknown flag, or a flag before `mcp`, is `ShowUsage(1)` (the CLI
+convention, not exit 2). `include_pmi` of `run_script` stays bound to the PMI reader. The MCP child processes run without an OS
+sandbox; the CLI says so on stderr when `--allow-scripts` or `--allow-drawing` is given.
+
+=== D3 `allowActions` only per session
+
+The desktop MCP setting `allowActions` is never persisted: `McpPreferencesStore.save` writes `false`, `parse` ignores the stored
+value, and server start resets it to `false`. The dialog and the status bar say "this session only".
+
+=== D4 Explicit consent for a run without isolation
+
+When no sandbox is available, a script runs only after the user agreed for that exact file (`UnsandboxedRunConsent`, in memory,
+keyed by the real path, never persisted, no environment or flag bypass). The gate sits in `WorkerRunner` and `ExportWorkerRunner`
+(`consentGate`), before any process starts, and answers `NO_SANDBOX_CONSENT` otherwise. Preview and knowledge blocks never open a
+dialog; they pause and show a banner. MCP agent runs stay refused without a sandbox (`SANDBOX_UNAVAILABLE`), consent or not.
+
+== Open
+
+* D1 as above.
+* Bubblewrap still binds `/` read-only (known gap).
+* MCP CLI children run without an OS sandbox.
+
+== Consequences
+
+* Desktop users on Windows and on Linux without bubblewrap see a dialog before the first manual run of each file in a session.
+* The gate lives in `WorkerRunner` and `ExportWorkerRunner` (`consentGate`), before the warm worker or any process is touched.
+  Knowledge blocks are gated per note in `KnowledgeWorkspaceController.runBlock` (`noteGate`); the block file in the private
+  session folder passes the runner gate because it only exists after that check.
+* Decisions F1-F4 of the plan were not answered; the plan's default order (2, 3, 4, then 1) was followed and D1 remains open.

@@ -8,7 +8,7 @@ import java.nio.file.Path
 /**
  * What the `drawing` tool needs from the outside: producing the orthographic views of a script or a STEP file in a
  * supervised subprocess (ADR-0168). `kstep-mcp` has no dependency on the script host or the geometry kernel (ADR-0024);
- * `kstep-cli` supplies the implementation and `kstep mcp --allow-scripts` hands it to [buildServer]. Without a runner the
+ * `kstep-cli` supplies the implementation and `kstep mcp --allow-drawing` hands it to [buildServer]. Without a runner the
  * tool does not exist.
  */
 fun interface DrawingRunner {

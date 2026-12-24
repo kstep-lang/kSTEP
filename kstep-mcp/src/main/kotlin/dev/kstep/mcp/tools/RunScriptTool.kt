@@ -68,7 +68,7 @@ private fun inputSchema(withPmi: Boolean) =
                         put(
                             "description",
                             "STEP output only: also read the PMI of the written file back and report it as pmi " +
-                                "(same form as read_pmi, default false).",
+                                "(same form as read_pmi, default false). Requires --allow-pmi-read.",
                         )
                     }
                 }
@@ -100,7 +100,7 @@ fun registerRunScriptTool(
                 "is reported." +
                 (
                     if (pmiReader != null) {
-                        " include_pmi=true reads the semantic PMI of the written STEP file back (also in a dry run)."
+                        " include_pmi=true reads the semantic PMI of the written STEP file back (also in a dry run); include_pmi requires --allow-pmi-read."
                     } else {
                         ""
                     }

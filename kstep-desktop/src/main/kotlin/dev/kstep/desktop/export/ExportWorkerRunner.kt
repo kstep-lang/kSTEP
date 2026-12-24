@@ -11,6 +11,7 @@ import dev.kstep.desktop.run.DesktopError
 import dev.kstep.desktop.run.DesktopErrorCodes
 import dev.kstep.desktop.run.ErrorParser
 import dev.kstep.desktop.run.FileArgument
+import dev.kstep.desktop.run.NO_SANDBOX_CONSENT_MESSAGE
 import dev.kstep.desktop.run.SessionDirGuard
 import dev.kstep.desktop.run.WorkerEnvironment
 import dev.kstep.desktop.run.WorkerLocationResult
@@ -45,6 +46,8 @@ class ExportWorkerRunner(
     private val sandbox: WorkerSandbox? = null,
     /** Asked once per run: the saved view to add to a STEP file (ADR-0156), or `null`. */
     private val sectionView: () -> SectionViewRequest? = { null },
+    /** As in `WorkerRunner`: the consent for a run without a sandbox (ADR-0186 D4); `null` for tests only. */
+    private val consentGate: ((Path) -> Boolean)? = null,
     private val supervisorFactory: (Long, Path, (Process) -> Unit) -> ImportWorkerSupervisor =
         { timeout, base, started ->
             ImportWorkerSupervisor(
@@ -68,6 +71,9 @@ class ExportWorkerRunner(
         generation: Long,
         onStarted: (Process) -> Unit,
     ): ExportWorkerResult {
+        if (sandbox == null && consentGate != null && !consentGate.invoke(script)) {
+            return failure(DesktopErrorCodes.NO_SANDBOX_CONSENT, NO_SANDBOX_CONSENT_MESSAGE)
+        }
         val location =
             when (worker) {
                 is WorkerLocationResult.Found -> worker.location

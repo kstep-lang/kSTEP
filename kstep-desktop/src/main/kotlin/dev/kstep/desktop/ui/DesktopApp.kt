@@ -250,6 +250,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.FileDialog
 import java.awt.Frame
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -292,10 +293,38 @@ fun FrameWindowScope.DesktopApp(
     onQuit: () -> Unit,
     userSandbox: StateFlow<UserSandboxState> = MutableStateFlow(UserSandboxState.Unknown),
     resolveUserSandbox: () -> UserSandboxState = { userSandbox.value },
+    /** Whether a file may run now (ADR-0186 D4); may probe, so it is called off the UI thread. */
+    gateOf: (Path) -> dev.kstep.desktop.run.RunGate = { dev.kstep.desktop.run.RunGate.Sandboxed },
+    /** Records the user's agreement to run a file without a sandbox. */
+    grantConsent: (Path) -> Unit = {},
+    /** Withdraws the agreement for a file after an agent edit changed it (ADR-0186 D4). */
+    revokeConsent: (Path) -> Unit = {},
     urlOpener: UrlOpener = UrlOpener(::openUrl),
 ) {
     val sandboxState by userSandbox.collectAsState()
     val sandboxNotice = sandboxNotice(sandboxState)
+    // Consent for a run without a sandbox (ADR-0186 D4): manual runs and exports ask here, before anything starts.
+    var consentRequest by remember { mutableStateOf<ConsentRequest?>(null) }
+    val consentScope = rememberCoroutineScope()
+    // Raised by every agent edit: an agreement given in a dialog that was open while the buffer changed is void.
+    val agentEditEpoch = remember { AtomicLong() }
+    SideEffect { session.onAgentBufferSavedAs = revokeConsent }
+    val gated: (Path, dev.kstep.desktop.run.RunOrigin, () -> Unit) -> Unit = { file, origin, action ->
+        // read before the (possibly 30 s) sandbox probe: an agent edit during the probe must void this request
+        val epoch = agentEditEpoch.get()
+        consentScope.launch {
+            val gate = withContext(Dispatchers.IO) { gateOf(file) }
+            if (gate is dev.kstep.desktop.run.RunGate.NeedsConsent) {
+                // a preview or a knowledge block never opens the dialog; the banner offers it
+                if (origin.mayOpenConsentDialog()) {
+                    consentRequest =
+                        ConsentRequest(file, gate.kind, origin, action, epoch)
+                }
+            } else {
+                action()
+            }
+        }
+    }
     val editorView by session.view.collectAsState()
     // Knowledge workspace (ADR-0058): a folder of notes, one fenced block previewed at a time.
     val workspace by knowledge.workspace.collectAsState()
@@ -1421,6 +1450,10 @@ fun FrameWindowScope.DesktopApp(
                     jump = EditorJump(line, jumpNonce, focusEditor = false)
                 },
                 sandboxed = { resolveUserSandbox() is UserSandboxState.Active },
+                onAgentEdited = {
+                    agentEditEpoch.incrementAndGet()
+                    (session.view.value.state as? EditorState.Editing)?.path?.let(revokeConsent)
+                },
                 autoPreview = { previewUnsavedNow.value },
                 notice = { kind ->
                     if (kind == AgentNoticeKind.EDITED) {
@@ -1496,12 +1529,18 @@ fun FrameWindowScope.DesktopApp(
     }
     val onViewAction: (ViewAction) -> Unit = {
         when (it) {
-            ViewAction.RUN -> controller.forceRun()
+            ViewAction.RUN ->
+                state.file?.let { file ->
+                    gated(file, dev.kstep.desktop.run.RunOrigin.MANUAL) { controller.forceRun() }
+                }
+                    ?: controller.forceRun()
             ViewAction.RUN_UNSAVED -> {
                 // judged again here: the menu state may be a moment old when the key arrives
                 val editing = editorView.state as? EditorState.Editing
                 if (editing != null && stateOf(ViewAction.RUN_UNSAVED, menuContext).enabled) {
-                    controller.runBuffer(editing.path, editing.text)
+                    gated(editing.path, dev.kstep.desktop.run.RunOrigin.MANUAL) {
+                        controller.runBuffer(editing.path, editing.text)
+                    }
                 }
             }
             ViewAction.HOME -> home()
@@ -1727,6 +1766,16 @@ fun FrameWindowScope.DesktopApp(
                     onClose = { providerDialog = false },
                 )
             }
+            consentRequest?.let { request ->
+                NoSandboxConsentDialog(request) { run ->
+                    consentRequest = null
+                    // an agent edited the buffer while the dialog was open: the user did not see that text, no grant
+                    if (run && request.mayGrant(agentEditEpoch.get())) {
+                        grantConsent(request.file)
+                        request.onRun()
+                    }
+                }
+            }
             mcpConfirm?.let { request ->
                 McpConfirmDialog(request, mcpActions.confirmations.timeoutMs, System::currentTimeMillis) { decision ->
                     mcpActions.confirmations.resolve(request.id, decision)
@@ -1787,7 +1836,12 @@ fun FrameWindowScope.DesktopApp(
                             if ((exportState as? ExportState.Configuring)?.overwrite is Overwrite.NeedsConfirm) {
                                 exporter.confirmReplace()
                             }
-                            exporter.start()
+                            val script = exportScript
+                            if (script == null) {
+                                exporter.start()
+                            } else {
+                                gated(script, dev.kstep.desktop.run.RunOrigin.EXPORT) { exporter.start() }
+                            }
                         }
                     },
                     onStop = exporter::stop,
@@ -1799,6 +1853,28 @@ fun FrameWindowScope.DesktopApp(
                 val windowWidth = maxWidth
                 SideEffect { aiWindowWideEnough = isAiWindowWideEnough(windowWidth.value) }
                 Column(Modifier.fillMaxSize()) {
+                    val paused =
+                        (state as? DesktopState.Error)?.takeIf { s ->
+                            s.errors.any { it.code == dev.kstep.desktop.run.DesktopErrorCodes.NO_SANDBOX_CONSENT }
+                        }
+                    if (paused != null) {
+                        NoSandboxPausedBanner(
+                            onRunWithoutSandbox = {
+                                val kind =
+                                    (sandboxState as? UserSandboxState.Unavailable)?.kind
+                                        ?: dev.kstep.desktop.run.WorkerSandbox.UnavailableKind.CHECK_FAILED
+                                consentRequest =
+                                    ConsentRequest(
+                                        paused.file,
+                                        kind,
+                                        dev.kstep.desktop.run.RunOrigin.PREVIEW,
+                                        { controller.forceRun() },
+                                        agentEditEpoch.get(),
+                                    )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     Toolbar(
                         onOpen = openFile,
                         onExport = openExport,

@@ -136,6 +136,16 @@ internal object McpFileTools {
     private fun portOf(ctx: McpActionContext): McpFilePort =
         ctx.host.filePort ?: throw McpToolException(McpToolCodes.UI_BUSY)
 
+    /**
+     * Saving and exporting end in a run of the script (live preview, export worker) with the user's rights. An agent
+     * may have written the text, and the user's consent without a sandbox is per file, not per content, so these
+     * tools stay refused without a sandbox, consent or not (ADR-0186 D4).
+     */
+    private fun requireSandbox(ctx: McpActionContext) {
+        val actionPort = ctx.host.port ?: throw McpToolException(McpToolCodes.UI_BUSY)
+        if (!actionPort.runIsSandboxed()) throw McpToolException(McpToolCodes.SANDBOX_UNAVAILABLE)
+    }
+
     /** Both permissions are judged again inside every block that changes something, so a switch-off wins at once. */
     private fun recheck(ctx: McpActionContext) {
         if (!ctx.allowActions()) throw McpToolException(McpToolCodes.ACTIONS_DISABLED)
@@ -215,6 +225,7 @@ internal object McpFileTools {
                 put("revision", stamp.textRevision)
             }
         }
+        requireSandbox(ctx)
         val delta = port.lineDelta(stamp)
         val scope = if (delta == null) BIG_CHANGE else "+${delta.added}/−${delta.removed} lines vs. file on disk"
         ask(ctx, McpFileAction.SAVE, target.fileName.orEmpty(), target.folder.orEmpty(), "Save: $scope")
@@ -332,6 +343,7 @@ internal object McpFileTools {
         val target = ctx.host.bridge.onUi { port.target() }
         val stamp = scriptStamp(target, expected)
         if (stamp.dirty) throw McpToolException(McpToolCodes.UNSAVED_CHANGES)
+        requireSandbox(ctx)
         val plan =
             when (val p = port.planExport(format, name, stamp)) {
                 is McpExportPlan.Ready -> p
@@ -410,6 +422,7 @@ internal object McpFileTools {
         val target = ctx.host.bridge.onUi { port.target() }
         val stamp = scriptStamp(target, expected)
         if (stamp.dirty) throw McpToolException(McpToolCodes.UNSAVED_CHANGES)
+        requireSandbox(ctx)
         val plan =
             when (val p = port.planSectionView(name, stamp)) {
                 is McpSectionViewPlan.Ready -> p

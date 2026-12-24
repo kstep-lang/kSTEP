@@ -199,9 +199,9 @@ internal fun McpIndicator(
     val dot = mcpDotColor(activity.phase, flash, dark, accent, MaterialTheme.colorScheme.error)
     val label =
         if (model.files) {
-            "MCP files"
+            "MCP: changes + files allowed"
         } else if (model.editable) {
-            "MCP edit"
+            "MCP: changes allowed"
         } else {
             "MCP"
         }

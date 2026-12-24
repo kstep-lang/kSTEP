@@ -64,3 +64,5 @@ desktop export dialog offered no model check and said nothing about sketches, an
 == Not covered
 
 Sketch in the 3D preview, dragging sketch points in kSTEP Desktop, sketch status in the Desktop HTTP MCP, placing sketch products.
+
+Note (ADR-0186 D2): `--allow-scripts` now enables only `run_script`; `read_pmi` has `--allow-pmi-read` and `drawing` has `--allow-drawing`.

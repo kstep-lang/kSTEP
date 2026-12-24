@@ -42,4 +42,12 @@ class McpTooltipTextTest :
             McpTooltipText.description(editable = true, files = true, phase = McpPhase.Busy) shouldContain
                 "save, export"
         }
+
+        "the permission is labelled as lasting for the session, in the tooltip and for screen readers" {
+            McpTooltipText.permissions(true, false) shouldContain "Allowed until kSTEP quits"
+            McpTooltipText.permissions(true, true) shouldContain "Allowed until kSTEP quits"
+            McpTooltipText.permissions(false, false) shouldBe null
+            McpTooltipText.description(editable = true, files = false, phase = McpPhase.Ready) shouldContain
+                "Allowed until kSTEP quits"
+        }
     })

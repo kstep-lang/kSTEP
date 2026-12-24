@@ -80,3 +80,5 @@ other worker-backed tools: a script or a STEP file is never evaluated or read in
 * Dialog options for views and projection in the desktop (only on request; the script's block is the only control).
 * Whether a client that shows only `content` text needs the SVG as text content too (then with a halved inline budget).
 * The desktop's own MCP server (D8). PDF followed in wave 7c, see ADR-0169.
+
+Note (ADR-0186 D2): `--allow-scripts` now enables only `run_script`; `read_pmi` has `--allow-pmi-read` and `drawing` has `--allow-drawing`.

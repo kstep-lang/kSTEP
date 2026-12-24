@@ -41,6 +41,21 @@ class UserScriptSandbox(
 
     val state: StateFlow<UserSandboxState> = mutableState.asStateFlow()
 
+    /** The user's agreements to run a file without isolation (ADR-0186 D4); in memory only. */
+    val consent = UnsandboxedRunConsent()
+
+    /**
+     * Whether [script] may run now. Probes first when nothing was probed (call this off the UI thread: the probe may
+     * take up to 30 s).
+     */
+    fun gate(script: Path): RunGate =
+        when (val s = resolve()) {
+            is UserSandboxState.Active -> RunGate.Sandboxed
+            is UserSandboxState.Unknown -> RunGate.NeedsConsent(UnavailableKind.CHECK_FAILED)
+            is UserSandboxState.Unavailable ->
+                if (consent.isGranted(script)) RunGate.Consented else RunGate.NeedsConsent(s.kind)
+        }
+
     /** Probes once (synchronized); later calls return the stored state. */
     @Synchronized
     fun resolve(): UserSandboxState {
@@ -90,6 +105,7 @@ class UserScriptSandbox(
         sessionDir: Path,
         warm: WarmWorkerSettings? = null,
         bufferStore: UnsavedBufferStore = UnsavedBufferStore(),
+        consentGate: ((Path) -> Boolean)? = null,
     ): Lazy<WorkerRunner> =
         lazy {
             val box = forSession(sessionDir)
@@ -101,6 +117,7 @@ class UserScriptSandbox(
                 // The warm worker (ADR-0081) runs in the same sandbox as a cold one; null or OFF is the cold path.
                 warm = warm?.takeIf { it.enabled }?.let { WarmWorkerClient(sessionDir, it, box) },
                 bufferStore = bufferStore,
+                consentGate = consentGate ?: { consent.isGranted(it) },
             )
         }
 

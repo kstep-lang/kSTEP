@@ -67,6 +67,11 @@ class WorkerRunner(
     private val warm: WarmWorkerClient? = null,
     /** Where the text of "Run Unsaved" is put for the worker (ADR-0086); a folder of its own, created at first use. */
     private val bufferStore: UnsavedBufferStore = UnsavedBufferStore(),
+    /**
+     * Asked before anything starts when there is no sandbox (ADR-0186 D4): `false` means the user did not agree to run
+     * this file without isolation. `null` is for tests only; the production wiring always sets it.
+     */
+    private val consentGate: ((Path) -> Boolean)? = null,
     private val supervisorFactory: (Long, Path, (Process) -> Unit) -> ImportWorkerSupervisor =
         { timeout, base, started ->
             ImportWorkerSupervisor(
@@ -117,6 +122,9 @@ class WorkerRunner(
         onStarted: (Process) -> Unit,
         buffer: String?,
     ): RunResult {
+        if (sandbox == null && consentGate != null && !consentGate.invoke(file)) {
+            return failure(DesktopErrorCodes.NO_SANDBOX_CONSENT, NO_SANDBOX_CONSENT_MESSAGE)
+        }
         if (worker is WorkerLocationResult.Broken) return failure(worker.code, worker.reason)
         if (sandbox is WorkerSandbox.Unavailable) {
             return failure(

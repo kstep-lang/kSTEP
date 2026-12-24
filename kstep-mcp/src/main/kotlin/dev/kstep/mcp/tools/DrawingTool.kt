@@ -266,7 +266,7 @@ private val INPUT_SCHEMA =
     )
 
 /**
- * Registers `drawing` (ADR-0168). Only called when the server was started with `--allow-scripts`. The working folder is
+ * Registers `drawing` (ADR-0168). Only called when the server was started with `--allow-drawing`. The working folder is
  * fixed here once, as a real path; every argument is checked against it on each call.
  */
 fun registerDrawingTool(
@@ -279,7 +279,8 @@ fun registerDrawingTool(
     server.addTool(
         name = TOOL_NAME,
         description =
-            "Draws orthographic views with hidden lines (mm, scale 1:1 by default, optionally on a sheet A4..A0 " +
+            "Runs .kstep.kts scripts as local code. " +
+                "Draws orthographic views with hidden lines (mm, scale 1:1 by default, optionally on a sheet A4..A0 " +
                 "at a standard scale) of a *.kstep.kts script or a .step/.stp file " +
                 "in the working folder, in a separate, time-limited process. It needs the native geometry bridge " +
                 "(OpenCascade). Views: front, top, side, isometric (at most four); projection first_angle " +

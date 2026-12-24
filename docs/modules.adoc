@@ -43,8 +43,8 @@ External dependencies are not listed here; read each `build.gradle.kts`.
 `build_product_definition_formation`, `build_product_definition`, `build_product_definition_occurrence`,
 `build_next_assembly_usage_occurrence`, `build_name_attribute`, `build_description_attribute`, `build_id_attribute`,
 plus `build_approval` (together the sixteen AP242 entity builders), `export_part21`, `list_entities`, `get_entity`
-and `validate_model`. Three more are registered only when the matching runner is given, which `kstep mcp --allow-scripts`
-does: `run_script`, `read_pmi` and `drawing`. The maximum is therefore 23 tools. The names are the `TOOL_NAME` constants in
+and `validate_model`. Three more are registered only when the matching runner is given, which the flags `--allow-scripts`
+(`run_script`), `--allow-pmi-read` (`read_pmi`) and `--allow-drawing` (`drawing`) of `kstep mcp` do (ADR-0186). The maximum is therefore 23 tools. The names are the `TOOL_NAME` constants in
 `kstep-mcp/src/main/kotlin/dev/kstep/mcp/tools/`. No test in the repository was found that asserts the total.
 
 == Per-module log
@@ -145,7 +145,7 @@ does: `run_script`, `read_pmi` and `drawing`. The maximum is therefore 23 tools.
   export, model validation and (opt-in) script, PMI and drawing tools as LLM tool-calling tools (`dev.kstep.mcp`), built on the
   official `io.modelcontextprotocol:kotlin-sdk-server`
 | Working (M2 Welle 1, expanded M2 Welle 10, Welle D and later): 20 tools always on, up to 23 with
-  `kstep mcp --allow-scripts` (full list in the section "MCP tools" above) —
+  `kstep mcp --allow-scripts --allow-pmi-read --allow-drawing` (full list in the section "MCP tools" above) —
   over stdio transport, with a session-scoped in-memory `EntityStore`
   (bounded, thread-safe) resolving entity-typed references by
   caller-supplied id/handle. No HTTP/SSE transport.

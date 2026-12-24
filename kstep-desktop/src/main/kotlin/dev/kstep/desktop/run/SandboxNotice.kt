@@ -20,7 +20,7 @@ fun sandboxNotice(state: UserSandboxState): SandboxNotice? =
         is UserSandboxState.Unavailable -> SandboxNotice(NO_SANDBOX_TEXT, reasonOf(state.kind))
     }
 
-private fun reasonOf(kind: UnavailableKind): String =
+internal fun reasonOf(kind: UnavailableKind): String =
     when (kind) {
         UnavailableKind.WINDOWS -> "No sandbox is available for kSTEP scripts on Windows."
         UnavailableKind.BWRAP_MISSING -> "bubblewrap (bwrap) not found. Install it to sandbox scripts."

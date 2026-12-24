@@ -64,7 +64,7 @@ object McpToolCodes {
             RATE_LIMITED to "Too many calls. Try again later.",
             BUFFER_NOT_RUN to "The editor text has not been run yet.",
             SANDBOX_UNAVAILABLE to
-                "No sandbox is available on this system, so agents may not start runs or edit while Preview Unsaved Changes is on.",
+                "No sandbox is available on this system, so agents may not start runs, save, export or edit while Preview Unsaved Changes is on.",
             FILES_DISABLED to
                 "Agents may not save, export or open files. The user can allow it in Tools > MCP Server.",
             CONFIRMATION_PENDING to "Another request waits for the user's decision. Try again later.",

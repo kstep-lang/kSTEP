@@ -2,6 +2,7 @@ package dev.kstep.desktop.mcp
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -132,10 +133,11 @@ class DesktopMcpServerManagerTest :
         "a fast allowActions change is not overwritten by the delayed save of setEnabled" {
             withDir { dir ->
                 val base = freeBase()
-                val rig = Rig(dir, McpSettings(true, base, allowActions = true))
+                val rig = Rig(dir, McpSettings(true, base))
                 try {
                     rig.manager.startFromSettings()
                     rig.settle()
+                    rig.manager.setAllowActions(true)
                     rig.manager.setEnabled(false)
                     rig.manager.setAllowActions(false)
                     rig.settle()
@@ -176,10 +178,11 @@ class DesktopMcpServerManagerTest :
         "the file permission goes off with actions off, a new token, switching off, and is never restored" {
             withDir { dir ->
                 val base = freeBase()
-                val rig = Rig(dir, McpSettings(true, base, allowActions = true))
+                val rig = Rig(dir, McpSettings(true, base))
                 try {
                     rig.manager.startFromSettings()
                     rig.settle()
+                    rig.manager.setAllowActions(true)
                     val on = { rig.manager.setAllowFiles(true) shouldBe FilesChange.CHANGED }
                     on()
                     rig.manager.setAllowActions(false)
@@ -231,6 +234,7 @@ class DesktopMcpServerManagerTest :
                 try {
                     manager.startFromSettings()
                     manager.awaitIdle()
+                    manager.setAllowActions(true)
                     manager.setAllowFiles(true) shouldBe FilesChange.CHANGED
                     val answer =
                         java.util.concurrent.CompletableFuture.supplyAsync {
@@ -414,21 +418,7 @@ class DesktopMcpServerManagerTest :
                     rig.settle()
                     rig.manager.setAllowActions(true) shouldBe ActionsChange.CHANGED
                     rig.manager.allowActions.value shouldBe true
-                    rig.prefs.load().allowActions shouldBe true
-                } finally {
-                    rig.manager.shutdown()
-                }
-            }
-        }
-
-        "the permission can always be turned off, also while the server is off" {
-            withDir { dir ->
-                val rig = Rig(dir, McpSettings(false, freeBase(), true))
-                try {
-                    rig.manager.startFromSettings()
-                    rig.settle()
-                    rig.manager.allowActions.value shouldBe true
-                    rig.manager.setAllowActions(false) shouldBe ActionsChange.CHANGED
+                    // never saved (ADR-0186 D3)
                     rig.prefs.load().allowActions shouldBe false
                 } finally {
                     rig.manager.shutdown()
@@ -436,22 +426,22 @@ class DesktopMcpServerManagerTest :
             }
         }
 
-        "the permission survives switching the server, regenerating the token and a restart" {
+        "a file with allowActions true starts with the permission off, and turning it on does not write it" {
             withDir { dir ->
                 val base = freeBase()
-                val rig = Rig(dir, McpSettings(true, base, true))
+                Files.writeString(
+                    dir.resolve(McpPreferencesStore.FILE_NAME),
+                    """{"version":1,"enabled":true,"port":$base,"allowActions":true}""",
+                )
+                val rig = Rig(dir)
                 try {
                     rig.manager.startFromSettings()
                     rig.settle()
-                    rig.manager.setEnabled(false)
-                    rig.settle()
-                    rig.prefs.load() shouldBe McpSettings(false, base, true)
-                    rig.manager.setEnabled(true)
-                    rig.settle()
-                    rig.manager.regenerateToken() shouldBe true
-                    rig.manager.adoptActualPort()
-                    rig.prefs.load() shouldBe McpSettings(true, base, true)
+                    rig.manager.allowActions.value shouldBe false
+                    rig.manager.settingsState.value.allowActions shouldBe false
+                    rig.manager.setAllowActions(true) shouldBe ActionsChange.CHANGED
                     rig.manager.allowActions.value shouldBe true
+                    Files.readString(dir.resolve(McpPreferencesStore.FILE_NAME)) shouldContain "\"allowActions\":true"
                 } finally {
                     rig.manager.shutdown()
                 }
@@ -459,7 +449,7 @@ class DesktopMcpServerManagerTest :
                 try {
                     again.manager.startFromSettings()
                     again.settle()
-                    again.manager.allowActions.value shouldBe true
+                    again.manager.allowActions.value shouldBe false
                 } finally {
                     again.manager.shutdown()
                 }

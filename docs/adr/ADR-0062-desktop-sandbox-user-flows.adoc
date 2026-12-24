@@ -3,6 +3,8 @@
 
 == Status
 
+_Superseded in part by ADR-0186 (D6: a flow no longer runs silently without a sandbox; it needs the user's consent for that file)._
+
 Accepted (Welle D6c), implemented on a local branch. What is tested, per platform:
 
 * *Everywhere:* the state machine of the probe (`UserScriptSandboxTest`: one probe per program run, also under parallel callers, a throwing detector, rebinding to the real path of each session), the texts of the notice (`SandboxNoticeTest`), the argv of both wrappers incl. `hideTmp` and the byte-identical AI argv (`WorkerSandboxCommandTest`), the error mapping of the live runner and the export runner with injected supervisors (`WorkerRunnerSandboxCodeTest`, `ExportWorkerRunnerSandboxTest`) and the uniqueness of the error codes (`DesktopErrorCodesTest`).

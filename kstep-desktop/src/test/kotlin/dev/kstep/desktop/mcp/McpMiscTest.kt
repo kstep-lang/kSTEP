@@ -60,6 +60,7 @@ class McpDialogStateTest :
         val settings = McpSettings(true, 7391)
 
         "the file switch: locked without actions and a running server, off always possible, wording exact" {
+            McpDialogText.ACTIONS_SWITCH shouldBe "Allow changes (this session only)"
             McpDialogText.FILES_SWITCH shouldBe "Allow agents to save and export files"
             McpDialogText.FILES_HINT shouldBe
                 "Agents can save the open file, export to your last export folder and open recent files. Every file " +

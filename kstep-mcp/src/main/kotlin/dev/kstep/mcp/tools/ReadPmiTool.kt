@@ -37,7 +37,7 @@ private val INPUT_SCHEMA =
     )
 
 /**
- * Registers `read_pmi` (ADR-0164 wave 6h). Only called when the server was started with `--allow-scripts`. The working
+ * Registers `read_pmi` (ADR-0164 wave 6h). Only called when the server was started with `--allow-pmi-read`. The working
  * folder is fixed here once, as a real path; every argument is checked against it on each call.
  */
 fun registerReadPmiTool(

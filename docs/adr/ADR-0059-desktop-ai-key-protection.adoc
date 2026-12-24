@@ -3,6 +3,8 @@
 
 == Status
 
+_D1 is to be superseded in part by ADR-0186 D1 (macOS read scope); that part is not implemented yet._
+
 Accepted (Welle D6b). The argv of both sandbox wrappers, the detection (with an injected OS and probe), the fail-closed path (no file written, no worker started, one model call) and the error mapping are covered by tests that run everywhere. On macOS the profile is exercised against real hostile candidates in `WorkerSandboxMacTest`, each with a control run without a sandbox that shows the same candidate achieves the effect; a real two-part assembly renders inside the sandbox in `WorkerSandboxOcctTest` (OCCT). The "open a link" case (D2) was run once with its control, which opens a browser, by hand on the development Mac (`KSTEP_SANDBOX_BROWSE_CONTROL=true`): without the sandbox the request reached the local listener, with the sandbox it did not. Not done in this wave: *the Linux variant (bubblewrap) was not run on any machine*, because there is no Linux host here; `WorkerSandboxLinuxTest` skips itself where `bwrap` is missing. The CI job that installs `bubblewrap` (see D3) will be the first run. Windows has no sandbox. The panel and dialog texts were composed in scene tests but not clicked through by hand in a running window.
 
 == Context

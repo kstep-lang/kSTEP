@@ -48,6 +48,34 @@ class EditorSessionAgentEditTest :
             }
         }
 
+        "Save As over another file after an agent edit reports the new path so its consent can be withdrawn".config(
+            timeout = 60.seconds,
+        ) {
+            val (session, file) = opened("one two")
+            try {
+                val revoked = mutableListOf<java.nio.file.Path>()
+                session.onAgentBufferSavedAs = { revoked.add(it) }
+                session.applyAgentEdit("one two", "one 2") shouldBe AgentEditOutcome.APPLIED
+                val target = file.resolveSibling("other.kstep.kts")
+                session.saveAs(target, overwrite = true) shouldBe SaveAsResult.Saved
+                revoked shouldBe listOf(target.toAbsolutePath().normalize())
+            } finally {
+                session.close()
+            }
+        }
+
+        "Save As without an agent edit does not report".config(timeout = 60.seconds) {
+            val (session, file) = opened("one two")
+            try {
+                val revoked = mutableListOf<java.nio.file.Path>()
+                session.onAgentBufferSavedAs = { revoked.add(it) }
+                session.saveAs(file.resolveSibling("other.kstep.kts"), overwrite = true) shouldBe SaveAsResult.Saved
+                revoked shouldBe emptyList()
+            } finally {
+                session.close()
+            }
+        }
+
         "undo restores the text before, redo and undo again stay consistent".config(timeout = 60.seconds) {
             val (session, _) = opened("one two")
             try {

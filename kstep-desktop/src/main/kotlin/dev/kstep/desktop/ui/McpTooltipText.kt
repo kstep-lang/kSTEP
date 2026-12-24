@@ -24,8 +24,10 @@ internal object McpTooltipText {
         files: Boolean,
     ): String? =
         when {
-            files -> "Agents may make changes and save, export and open files (each asks you)"
-            editable -> "Agents may make changes"
+            files ->
+                "Agents may make changes and save, export and open files (each asks you). " +
+                    "Allowed until kSTEP quits"
+            editable -> "Agents may make changes. Allowed until kSTEP quits"
             else -> null
         }
 

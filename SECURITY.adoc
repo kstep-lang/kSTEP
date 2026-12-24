@@ -27,7 +27,12 @@ you have a security report and asks for a private contact channel, without any t
 * *Scripts are trusted input.* A `*.kstep.kts` script is Kotlin code that runs with the rights of the user: the script host
   deliberately has no sandbox (see `KStepScriptHost`), and `kstep mcp --allow-scripts` lets an MCP client run such scripts
   (the tool description says so). Running a malicious script is not a vulnerability; only run scripts you trust, and start the
-  MCP server with `--allow-scripts` only for clients you trust.
+  MCP server with `--allow-scripts` or `--allow-drawing` only for clients you trust. These MCP child processes run without an OS sandbox (ADR-0186; the sandbox lives in `kstep-desktop`). `--allow-pmi-read` reads STEP files only and runs no script.
+* In kSTEP Desktop a script runs without a sandbox (Windows, or Linux without bubblewrap) only after the user agreed for that
+  file (ADR-0186 D4). The agreement is kept in memory for one run of the app. An MCP agent run stays refused without a
+  sandbox, whatever the user agreed to. The permission for agents to make changes lasts for one session (D3). On macOS the
+  sandbox still allows reading any file of the user (the read scope of ADR-0186 D1 is not implemented yet); Bubblewrap binds
+  `/` read-only.
 * On Windows the private folder of the desktop app is only checked for links, type and owner, and there is no worker sandbox
   (documented in `docs/usage.adoc`).
 * Weaknesses in third-party libraries (OpenCascade, PlaneGCS, the JDK, the Kotlin compiler) should be reported to the upstream

@@ -50,6 +50,8 @@ internal class DesktopMcpActionPort(
     private val jumpTo: (line: Int) -> Unit,
     private val notice: (AgentNoticeKind) -> Unit,
     private val sandboxed: () -> Boolean = { true },
+    /** Called after an agent edit was applied: the user's no-sandbox agreement for that file no longer holds. */
+    private val onAgentEdited: () -> Unit = {},
     private val autoPreview: () -> Boolean = { false },
     private val sectionGet: () -> McpSectionStatus = {
         McpSectionStatus(SectionState.OFF, null, false, emptyList())
@@ -82,7 +84,10 @@ internal class DesktopMcpActionPort(
         newText: String,
     ): AgentEditResult =
         when (session.applyAgentEdit(expected, newText)) {
-            AgentEditOutcome.APPLIED -> AgentEditResult.APPLIED
+            AgentEditOutcome.APPLIED -> {
+                onAgentEdited()
+                AgentEditResult.APPLIED
+            }
             AgentEditOutcome.UNCHANGED -> AgentEditResult.UNCHANGED
             AgentEditOutcome.STALE -> AgentEditResult.STALE
             AgentEditOutcome.NOT_EDITING -> AgentEditResult.NOT_EDITING

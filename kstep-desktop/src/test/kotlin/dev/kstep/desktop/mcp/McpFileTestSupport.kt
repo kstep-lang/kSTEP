@@ -181,7 +181,12 @@ internal class FileRig(
         }
     private val bridge =
         McpUiBridge(executor.asCoroutineDispatcher(), { Thread.currentThread().name == FILE_UI_THREAD }, 5000)
-    val actionHost = McpActionHost(bridge, gate).also { it.filePort = port }
+    val actionPort = FakePort()
+    val actionHost =
+        McpActionHost(bridge, gate).also {
+            it.filePort = port
+            it.port = actionPort
+        }
     val registry =
         McpToolRegistry(
             FakeHost(snap()),

@@ -7,6 +7,26 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Changed (breaking)
+
+* `kstep mcp --allow-scripts` now enables only `run_script`. `read_pmi` and `drawing` have their own opt-ins
+  `--allow-pmi-read` and `--allow-drawing` (ADR-0186 D2); a duplicate or unknown flag is a usage error (exit 1).
+  The CLI warns on stderr that `run_script` and `drawing` run without an OS sandbox.
+
+=== Changed (breaking, desktop)
+
+* kSTEP Desktop: a script that cannot run in a sandbox (Windows, Linux without bubblewrap, a failed probe) no longer runs
+  silently. A manual Run, Run Unsaved or Export asks once per file ("Run without sandbox?", default "Don't run"); the live
+  preview and knowledge blocks pause with a banner offering the same dialog. The agreement is in memory only and is asked
+  again after a restart (ADR-0186 D4). Error code `KSTEP-D-053` (`Not run: no sandbox`).
+* kSTEP Desktop: "Allow changes" for MCP agents is never saved; it is off at every start and the status bar says
+  "MCP: changes allowed" (ADR-0186 D3). An old `mcp.json` with `allowActions: true` loads as off.
+
+=== Not yet done (S4)
+
+* The macOS read scope of the script sandbox (ADR-0186 D1) is planned but not implemented: the profile still allows reading
+  every file of the user.
+
 === Added
 
 * Part 21 reader and writer, stabilisation S3 (ADR-0185): ISO 10303-21 string escapes (`\\`, `\X\hh`, `\X2\...\X0\`,

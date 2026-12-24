@@ -1105,6 +1105,7 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   (ADR-0028), the colour is a curve style on every curve, written as the last block, opaque only (alpha below 1 fails closed).
   Opt-in: without a placement or colour on a sketch usage the files are byte-identical to before. Pure Kotlin for sketch-only
   scripts. Not covered: kSTEP Desktop/MCP UI, 3D preview, translucent wireframe colours, sketch colour via a sub-assembly, DXF/SVG placement.
+* S4 (ADR-0186, unreleased, partly done): split MCP flags (`--allow-scripts`, `--allow-pmi-read`, `--allow-drawing`), `allowActions` per session only, consent gate for runs without a sandbox in kSTEP Desktop. The macOS read scope (D1) is open.
 * Wave 6h (ADR-0164, v0.10.0): PMI over MCP. `kstep mcp --allow-scripts` adds `read_pmi` (PMI of a STEP file in the working folder, read in a supervised worker without OCCT, 500 items, 256 KiB) and `run_script` takes `include_pmi` (PMI of the written file, also in a dry run). Same JSON as the `pmi` key of `kstep import`, but `partIndex` is always `null`. Written with local tests only; the CI run of the pushed commit (`e0a7876b`, run 50724869342) succeeded afterwards (ADR-0164, "Verification status at release"). Not checked with foreign CAD.
 * Welle L3 (ADR-0133, v0.9.0): sketches and the model check in MCP and kSTEP Desktop. `kstep mcp --allow-scripts` adds `run_script`
   (opt-in, local code with the user's rights, working-folder boundary without links, 120 s limit, 1 MiB output bound, child process

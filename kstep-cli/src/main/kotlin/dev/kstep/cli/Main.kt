@@ -34,9 +34,11 @@ const val USAGE_TEXT: String =
     """kSTEP CLI
 
 Usage:
-  kstep mcp [--allow-scripts]              Start the kSTEP MCP server over stdio; --allow-scripts adds the
-                                            run_script tool (runs *.kstep.kts files from the working folder)
-                                            and the read_pmi tool (reads the PMI of STEP files there)
+  kstep mcp [--allow-scripts] [--allow-pmi-read] [--allow-drawing]
+                                            Start the kSTEP MCP server over stdio; --allow-scripts adds the
+                                            run_script tool (runs *.kstep.kts files from the working folder),
+                                            --allow-pmi-read the read_pmi tool (reads the PMI of STEP files there),
+                                            --allow-drawing the drawing tool (runs scripts as local code)
   kstep export <script.kstep.kts> [opts]   Export a *.kstep.kts script to a STEP Part 21 file
       --out <file.step>                    Output path (default: derived from the script name)
       --output json                        Emit the result as a JSON document instead of text
@@ -160,8 +162,12 @@ Usage:
 
 sealed interface CliCommand {
     data class StartMcpServer(
-        /** `kstep mcp --allow-scripts`: also offer the `run_script` (ADR-0133), `read_pmi` (ADR-0164 wave 6h) and `drawing` (ADR-0168) tools. */
+        /** `kstep mcp --allow-scripts`: offer the `run_script` tool (ADR-0133). */
         val allowScripts: Boolean = false,
+        /** `kstep mcp --allow-pmi-read`: offer the `read_pmi` tool (ADR-0164 wave 6h). */
+        val allowPmiRead: Boolean = false,
+        /** `kstep mcp --allow-drawing`: offer the `drawing` tool (ADR-0168), which runs scripts as local code. */
+        val allowDrawing: Boolean = false,
     ) : CliCommand
 
     data class Export(
@@ -351,11 +357,7 @@ fun resolveCommand(
 ): CliCommand =
     when {
         args.isEmpty() -> CliCommand.ShowUsage(exitCode = 0)
-        args.size == 1 && args[0] == "mcp" -> CliCommand.StartMcpServer()
-        args.size == 2 && args[0] == "mcp" && args[1] == "--allow-scripts" ->
-            CliCommand.StartMcpServer(
-                allowScripts = true,
-            )
+        args[0] == "mcp" -> resolveMcpCommand(args.drop(1))
         args.size == 1 && (args[0] == "--version" || args[0] == "version") -> CliCommand.ShowVersion
         args.size == 1 && (args[0] == "help" || args[0] == "--help") -> CliCommand.ShowUsage(exitCode = 0)
         args[0] == "export" -> resolveExportCommand(args.drop(1))
@@ -367,6 +369,18 @@ fun resolveCommand(
         args[0] == "desktop" -> resolveDesktopCommand(args.drop(1))
         else -> CliCommand.ShowUsage(exitCode = 1)
     }
+
+// `kstep mcp` flags (ADR-0186 D2): each tool family has its own opt-in, order is free; a duplicate
+// or unknown flag is a usage error (exit 1, the CLI convention).
+private fun resolveMcpCommand(rest: List<String>): CliCommand {
+    val known = setOf("--allow-scripts", "--allow-pmi-read", "--allow-drawing")
+    if (rest.any { it !in known } || rest.toSet().size != rest.size) return CliCommand.ShowUsage(exitCode = 1)
+    return CliCommand.StartMcpServer(
+        allowScripts = "--allow-scripts" in rest,
+        allowPmiRead = "--allow-pmi-read" in rest,
+        allowDrawing = "--allow-drawing" in rest,
+    )
+}
 
 // Small hand-rolled flag loop -- deliberately no argument-parsing library, matching this
 // module's existing "a plain `when` is enough at this scope" stance (see resolveCommand
@@ -975,11 +989,14 @@ fun main(args: Array<String>) {
     when (command) {
         is CliCommand.StartMcpServer ->
             runBlocking {
-                if (command.allowScripts) {
-                    runStdioServerWith(McpScriptRunner(), McpPmiReader(), McpDrawingRunner())
-                } else {
-                    runStdioServerWith(null, null, null)
+                if (command.allowScripts || command.allowDrawing) {
+                    errLine("run_script/drawing run scripts in a supervised subprocess without OS sandbox.")
                 }
+                runStdioServerWith(
+                    if (command.allowScripts) McpScriptRunner() else null,
+                    if (command.allowPmiRead) McpPmiReader() else null,
+                    if (command.allowDrawing) McpDrawingRunner() else null,
+                )
             }
         is CliCommand.Export -> runExport(command)
         is CliCommand.ExportTargets -> runExportTargets(command)

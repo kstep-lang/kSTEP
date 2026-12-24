@@ -557,3 +557,5 @@ as history. Waves 6a to 6h shipped in v0.10.0 (2026-12-24). Checked afterwards w
 
 Everything listed under "Out of scope" and the unconfirmed points TBC-1 to TBC-26 above. The files are not known to be
 accepted by third-party PMI tools.
+
+Note (ADR-0186 D2): `--allow-scripts` now enables only `run_script`; `read_pmi` has `--allow-pmi-read` and `drawing` has `--allow-drawing`.

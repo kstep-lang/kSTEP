@@ -3,6 +3,8 @@
 
 == Status
 
+_Superseded in part by ADR-0186 D3: `allowActions` is no longer persisted; it lasts for one session._
+
 Accepted (Welle MCP-3). Scope: `kstep-desktop` (package `mcp`; `ui/DesktopMcpActionPort.kt`, `ui/DesktopApp.kt`, `ui/DesktopMain.kt`,
 `ui/McpServerDialog.kt`, `ui/ScriptEditor.kt`; `edit/EditorSession.kt`; `pick/VisibilityMachine.kt`; `status`). No new
 dependency and no database, so there is no migration. `mcp.json` keeps `version: 1` and gets one optional field, `allowActions`;

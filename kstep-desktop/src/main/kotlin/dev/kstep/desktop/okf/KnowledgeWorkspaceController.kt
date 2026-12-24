@@ -13,6 +13,8 @@ import dev.kstep.desktop.edit.SaveFailure
 import dev.kstep.desktop.run.DesktopError
 import dev.kstep.desktop.run.DesktopErrorCodes
 import dev.kstep.desktop.run.DesktopModel
+import dev.kstep.desktop.run.NO_SANDBOX_CONSENT_MESSAGE
+import dev.kstep.desktop.run.RunGate
 import dev.kstep.desktop.run.RunResult
 import dev.kstep.desktop.run.UserScriptSandbox
 import dev.kstep.desktop.run.WorkerRunner
@@ -122,6 +124,11 @@ class KnowledgeWorkspaceController(
     private val sessionDir: Path,
     private val scheduler: (Long, () -> Unit) -> AutoCloseable,
     private val loader: (Path) -> EditorText.Loaded = EditorText::load,
+    /**
+     * Asked once per run of a note before its block is written out (ADR-0186 D4): `false` when there is no sandbox and
+     * the user did not agree to run this note without one. Consent is per note file, not per block.
+     */
+    private val noteGate: (Path) -> Boolean = { true },
     private val scanExecutor: ExecutorService =
         Executors.newSingleThreadExecutor { r -> Thread(r, "kstep-desktop-scan").apply { isDaemon = true } },
 ) : AutoCloseable {
@@ -434,6 +441,9 @@ class KnowledgeWorkspaceController(
     ): RunResult {
         val root = rootReal ?: return failure(DesktopErrorCodes.WORKSPACE_UNAVAILABLE, null, "No workspace is open.")
         if (!trusted) return RunResult.Skipped(BlockHint.Untrusted.text())
+        if (!noteGate(md)) {
+            return failure(DesktopErrorCodes.NO_SANDBOX_CONSENT, null, NO_SANDBOX_CONSENT_MESSAGE)
+        }
         val checked =
             when (val c = WorkspacePaths.resolve(root, md)) {
                 is PathCheck.Ok -> c.path
@@ -586,19 +596,36 @@ class KnowledgeWorkspaceController(
     }
 
     companion object {
+        /**
+         * The gate of the note itself (ADR-0186 D4): without a [UserScriptSandbox] never; with one, only when a sandbox
+         * is active or the user agreed to run this note without one. Probes on first use, so call off the UI thread.
+         */
+        internal fun noteGateOf(sandbox: UserScriptSandbox?): (Path) -> Boolean =
+            { md -> sandbox != null && sandbox.gate(md) !is RunGate.NeedsConsent }
+
+        /** Block files of the session folder pass the runner gate because the note gate came first. */
+        internal fun blockConsentGateOf(dir: Path): (Path) -> Boolean {
+            val root = dir.toAbsolutePath().normalize()
+            return { f -> f.toAbsolutePath().normalize().startsWith(root) }
+        }
+
         /** The production wiring: an own session directory and worker, a daemon debounce scheduler. */
         fun production(sandbox: UserScriptSandbox? = null): KnowledgeWorkspaceController {
             val dir = BlockSessionFile.createSessionDir()
             Runtime.getRuntime().addShutdownHook(
                 Thread({ WorkerTempDir.deleteRecursively(dir) }, "kstep-knowledge-cleanup"),
             )
-            val runner = sandbox?.workerRunner(dir) ?: lazyOf(WorkerRunner(dir))
+            // Block files are written into this folder only after the note gate of runBlock passed (ADR-0186 D4).
+            val runner =
+                sandbox?.workerRunner(dir, consentGate = blockConsentGateOf(dir))
+                    ?: lazyOf(WorkerRunner(dir, consentGate = { _ -> false }))
             val timer =
                 ScheduledThreadPoolExecutor(1) { r -> Thread(r, "kstep-desktop-debounce").apply { isDaemon = true } }
                     .apply { removeOnCancelPolicy = true }
             return KnowledgeWorkspaceController(
                 workerRun = { file, gen, started -> runner.value.run(file, gen, started) },
                 sessionDir = dir,
+                noteGate = noteGateOf(sandbox),
                 scheduler = { delayMs, task ->
                     val future = timer.schedule(task, delayMs, TimeUnit.MILLISECONDS)
                     AutoCloseable { future.cancel(false) }

@@ -32,6 +32,7 @@ class DesktopMcpActionPortTest :
             knowledge: Boolean = false,
             started: MutableList<McpRunMode> = mutableListOf(),
             shownSource: String? = null,
+            onEdited: () -> Unit = {},
         ) = DesktopMcpActionPort(
             session = session,
             menuContext = { ctx },
@@ -54,6 +55,7 @@ class DesktopMcpActionPortTest :
             displaySourceText = { shownSource },
             jumpTo = {},
             notice = {},
+            onAgentEdited = onEdited,
         )
 
         fun ctx(
@@ -97,6 +99,21 @@ class DesktopMcpActionPortTest :
             try {
                 port(session, ctx(script = false)).editor().kind shouldBe EditorKind.NOTE
                 port(session, ctx(), knowledge = true).editor().kind shouldBe EditorKind.NOTE
+            } finally {
+                session.close()
+            }
+        }
+
+        "an applied agent edit withdraws the no-sandbox consent, an unchanged or stale one does not" {
+            val session = opened("one")
+            try {
+                var edits = 0
+                val p = port(session, ctx(), onEdited = { edits++ })
+                p.applyAgentEdit("two", "x") shouldBe AgentEditResult.STALE
+                p.applyAgentEdit("one", "one") shouldBe AgentEditResult.UNCHANGED
+                edits shouldBe 0
+                p.applyAgentEdit("one", "two") shouldBe AgentEditResult.APPLIED
+                edits shouldBe 1
             } finally {
                 session.close()
             }

@@ -10,6 +10,7 @@ import dev.kstep.desktop.export.ExportWorkerResult
 import dev.kstep.desktop.mcp.ActionsChange
 import dev.kstep.desktop.mcp.DesktopMcpServerManager
 import dev.kstep.desktop.mcp.FakeHost
+import dev.kstep.desktop.mcp.FakePort
 import dev.kstep.desktop.mcp.FilesChange
 import dev.kstep.desktop.mcp.McpActionHost
 import dev.kstep.desktop.mcp.McpActivityTracker
@@ -96,6 +97,8 @@ class McpFileActionsEndToEndHttpTest :
             init {
                 session.open(script)
                 check(TestSupport.await(30_000) { session.view.value.state is EditorState.Editing })
+                // sandboxed: the file tools need a sandbox
+                actions.port = FakePort()
                 actions.filePort =
                     DesktopMcpFilePort(
                         session = session,
@@ -141,6 +144,7 @@ class McpFileActionsEndToEndHttpTest :
                 manager.startFromSettings()
                 manager.awaitIdle()
                 check(manager.status.value is McpServerStatus.Running)
+                manager.setAllowActions(true)
                 token = manager.copyToken()!!
             }
 

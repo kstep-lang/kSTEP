@@ -439,6 +439,7 @@ class LiveRunController(
                             dir,
                             warm = warm.takeIf { it.enabled }?.let { WarmWorkerClient(dir, it, null) },
                             bufferStore = buffers,
+                            consentGate = { _ -> false },
                         )
                     }
             return LiveRunController(

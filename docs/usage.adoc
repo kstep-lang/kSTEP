@@ -291,9 +291,9 @@ needs at least one `sketchShape(...)`, otherwise the tool answers `sketch_requir
 after 120 s (`timeout`). The answer lists each sketch with `status` (`fully_constrained`, `under_constrained`,
 `over_constrained`, `failed`), `degreesOfFreedom` and `curveCount`; failures come as `sketch_failed` (with a `sketch` block),
 `sketch_solver_unavailable`, `model_validation_failed`, `model_validation_unavailable` or `script_failed`. Only the first
-failing sketch is reported. Without `--allow-scripts` the tool does not exist.
+failing sketch is reported. Without `--allow-scripts` the tool does not exist. Since ADR-0186 `--allow-scripts` offers only `run_script`; `read_pmi` and `drawing` have their own flags. Each flag may be given once, in any order; a duplicate or unknown flag is a usage error (exit 1).
 
-`kstep mcp --allow-scripts` also offers `read_pmi` (wave 6h, ADR-0164): it reads the semantic PMI (datums, a linear distance,
+`kstep mcp --allow-pmi-read` offers `read_pmi` (wave 6h, ADR-0164): it reads the semantic PMI (datums, a linear distance,
 diameter, radius and width, flatness, cylindricity, straightness, parallelism, perpendicularity and position) of a STEP file
 in the working folder. The only argument is `path`: a `.step` or `.stp` file (any letter case), relative to the working
 folder; a file outside it, a symbolic link on the way, a folder or another extension is refused. The file is read in a
@@ -307,9 +307,9 @@ references, is empty or too large gives an error (`not_step`, `external_referenc
 file that is STEP but cannot be examined for PMI gives `status` `not_read`, not an error. `run_script` also takes `include_pmi`
 (a JSON boolean, STEP output only): after a successful run, also a dry run, the PMI of the written file is read back the same
 way and reported as `pmi`; if that read fails, the run still succeeds with `pmi.status` `not_read`. The models built with the `build_*` tools have no geometry
-and therefore no PMI. Without `--allow-scripts` neither `read_pmi` nor `include_pmi` exists.
+and therefore no PMI. Without `--allow-pmi-read` neither `read_pmi` nor `include_pmi` exists (`include_pmi` requires `--allow-pmi-read`).
 
-`kstep mcp --allow-scripts` also offers `drawing` (wave 7b, ADR-0168): orthographic views with hidden lines (millimetres,
+`kstep mcp --allow-drawing` offers `drawing`, which runs `*.kstep.kts` scripts as local code (wave 7b, ADR-0168): orthographic views with hidden lines (millimetres,
 scale 1:1 by default, optionally on a sheet A4 to A0 at a standard scale, needs OpenCascade) of a `*.kstep.kts` script or a `.step`/`.stp` file in the working folder. Arguments: `path`
 (required; a script ending is case-sensitive, `.step`/`.stp` in any case; a file outside the working folder, a link, a
 folder or another ending is refused), `views` (a JSON array of `front`, `top`, `side`, `isometric`, one to four, no

@@ -294,6 +294,24 @@ class McpFileToolsTest :
             }
         }
 
+        "without a sandbox, save and both exports are refused with SANDBOX_UNAVAILABLE before any dialog or action" {
+            withFileRig { rig ->
+                rig.allowAll()
+                rig.actionPort.sandboxed = false
+                rig.call(SAVE, """{"expectedRevision":"${rig.port.rev()}"}""").code shouldBe "SANDBOX_UNAVAILABLE"
+                rig.port.dirty = false
+                val args = """{"format":"step","expectedRevision":"${rig.port.rev()}"}"""
+                rig.call(EXPORT, args).code shouldBe "SANDBOX_UNAVAILABLE"
+                rig
+                    .call(
+                        "kstep_desktop_export_section_view",
+                        """{"expectedRevision":"${rig.port.rev()}"}""",
+                    ).code shouldBe "SANDBOX_UNAVAILABLE"
+                rig.seen.size shouldBe 0
+                rig.port.log.filter { it in acts + listOf("startSectionView") } shouldBe emptyList()
+            }
+        }
+
         "export: unsaved changes, a bad name, no folder, all names taken, deny, stale, busy window" {
             withFileRig { rig ->
                 rig.allowAll()

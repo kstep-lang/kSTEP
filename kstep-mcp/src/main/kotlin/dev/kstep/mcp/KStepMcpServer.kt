@@ -112,13 +112,13 @@ fun buildServer(
         registerReadPmiTool(server, serialReader)
         toolCount++
     } else {
-        logger.info { "read_pmi disabled; start with 'kstep mcp --allow-scripts' to enable" }
+        logger.info { "read_pmi disabled; start with 'kstep mcp --allow-pmi-read' to enable" }
     }
     if (drawingRunner != null) {
         registerDrawingTool(server, SerializingDrawingRunner(drawingRunner))
         toolCount++
     } else {
-        logger.info { "drawing disabled; start with 'kstep mcp --allow-scripts' to enable" }
+        logger.info { "drawing disabled; start with 'kstep mcp --allow-drawing' to enable" }
     }
     logger.info { "kSTEP MCP server assembled: $toolCount tools registered" }
     return server

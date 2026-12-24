@@ -35,7 +35,7 @@ sealed interface McpServerStatus {
 }
 
 /** The outcome of [DesktopMcpServerManager.setAllowActions]. */
-enum class ActionsChange { CHANGED, SERVER_NOT_RUNNING, SAVE_FAILED }
+enum class ActionsChange { CHANGED, SERVER_NOT_RUNNING }
 
 /** The outcome of [DesktopMcpServerManager.setAllowFiles] (ADR-0098). */
 enum class FilesChange { CHANGED, ACTIONS_OFF, SERVER_NOT_RUNNING }
@@ -106,8 +106,8 @@ class DesktopMcpServerManager(
      */
     fun startFromSettings() {
         val loaded = preferences.load()
-        settingsFlow.value = loaded
-        allowActionsFlow.value = loaded.allowActions
+        settingsFlow.value = loaded.copy(allowActions = false)
+        allowActionsFlow.value = false
         filesOff()
         scope.launch {
             hasTokenFlow.value = tokens.current() != null
@@ -142,16 +142,14 @@ class DesktopMcpServerManager(
      */
     fun setAllowActions(on: Boolean): ActionsChange {
         if (on && statusFlow.value !is McpServerStatus.Running) return ActionsChange.SERVER_NOT_RUNNING
-        val saved =
-            synchronized(saveLock) {
-                settingsFlow.value = settingsFlow.value.copy(allowActions = on)
-                allowActionsFlow.value = on
-                // without the permission for changes there is no permission for files (ADR-0098 D1)
-                if (!on) filesOff()
-                saveLatest()
-            }
-        saveFailedFlow.value = !saved
-        return if (saved) ActionsChange.CHANGED else ActionsChange.SAVE_FAILED
+        synchronized(saveLock) {
+            settingsFlow.value = settingsFlow.value.copy(allowActions = on)
+            allowActionsFlow.value = on
+            // without the permission for changes there is no permission for files (ADR-0098 D1)
+            if (!on) filesOff()
+        }
+        // never saved (ADR-0186 D3): the permission lasts until kSTEP quits
+        return ActionsChange.CHANGED
     }
 
     /**

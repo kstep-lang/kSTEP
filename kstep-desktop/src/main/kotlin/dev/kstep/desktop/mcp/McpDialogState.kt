@@ -9,12 +9,12 @@ object McpDialogText {
     const val PORT_LOCKED = "Turn the server off to change the port"
     const val PORT_RANGE = "Use a port between 1024 and 65535"
     const val NO_TOKEN = "Turn the server on once to create a token"
-    const val ACTIONS_SWITCH = "Allow agents to make changes"
+    const val ACTIONS_SWITCH = "Allow changes (this session only)"
     const val ACTIONS_SUBTITLE =
         "Agents may then change the editor text (never saved to disk), start runs, and change the selection and " +
             "the visibility of parts. A run executes the script an agent wrote, as you: inside the script sandbox it " +
-            "can still read your files; without a sandbox (Windows, or Linux without bubblewrap) runs are refused. " +
-            "Undo reverts an edit."
+            "can still read your files; without a sandbox (Windows, or Linux without bubblewrap) agent runs are " +
+            "refused, even if you agreed to run a script yourself. Undo reverts an edit. Off after every restart."
     const val ACTIONS_LOCKED = "Turn the server on to change this"
     const val FILES_SWITCH = "Allow agents to save and export files"
     const val FILES_HINT =
@@ -45,8 +45,8 @@ object McpDialogText {
                 }
             "$HINT_LOCAL, $HINT_READ It may also change things: the editor text (not saved to disk), runs, the " +
                 "selection and the visibility of parts. $files, but it can have " +
-                "the app run a script it wrote: that script runs as you, can read any file and is only refused " +
-                "when no sandbox is available."
+                "the app run a script it wrote: that script runs as you and can read any file; without a sandbox " +
+                "agent runs are always refused, even after you agreed to run a script yourself."
         } else {
             "$HINT_LOCAL, but only $HINT_READ Agents cannot change anything. Changes are turned off."
         }

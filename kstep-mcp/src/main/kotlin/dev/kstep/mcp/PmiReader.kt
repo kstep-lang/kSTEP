@@ -8,7 +8,7 @@ import java.nio.file.Path
 /**
  * What the `read_pmi` tool (and `run_script`'s `include_pmi`) needs from the outside: reading the semantic PMI of a
  * STEP file in a supervised subprocess (ADR-0164 wave 6h). `kstep-mcp` depends only on `kstep-core` and `kstep-step21`
- * (ADR-0024), so `kstep-cli` supplies the implementation and `kstep mcp --allow-scripts` hands it to [buildServer].
+ * (ADR-0024), so `kstep-cli` supplies the implementation and `kstep mcp --allow-pmi-read` hands it to [buildServer].
  * Without a reader the tool does not exist.
  */
 fun interface PmiReader {

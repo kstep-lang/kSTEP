@@ -376,6 +376,11 @@ class ExportController(
         private const val NANOS_PER_MILLI = 1_000_000L
         private const val CLOSE_WAIT_SECONDS = 15L
 
+        /** Never null in production: without a [UserScriptSandbox] nothing may run unsandboxed. */
+        internal fun exportConsentGateOf(sandbox: UserScriptSandbox?): (java.nio.file.Path) -> Boolean =
+            sandbox?.let { box -> { script: java.nio.file.Path -> box.consent.isGranted(script) } }
+                ?: { _ -> false }
+
         /** The production wiring: a real [ExportWorkerRunner] in its own session directory (the live run stays untouched). */
         fun production(sandbox: UserScriptSandbox? = null): ExportController {
             val dir = LiveRunController.createSessionDir()
@@ -391,6 +396,8 @@ class ExportController(
                     ExportWorkerRunner(
                         dir,
                         sandbox = sandbox?.forSession(dir),
+                        // never null in production: without a UserScriptSandbox nothing may run unsandboxed
+                        consentGate = exportConsentGateOf(sandbox),
                         validateModel = { validate.get() },
                         sectionView = { view.get() },
                     )

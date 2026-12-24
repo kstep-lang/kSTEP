@@ -266,16 +266,14 @@ class McpPreferencesStoreTest :
             }
         }
 
-        "allowActions is off when the field is missing and survives a round trip" {
+        "allowActions is never restored: an old file with true loads as false, the writer writes false (ADR-0186 D3)" {
             withDir { dir ->
                 loadOf(dir, """{"version":1,"enabled":true,"port":8000}""").allowActions shouldBe false
                 loadOf(dir, """{"version":1,"enabled":true,"allowActions":true}""") shouldBe
-                    McpSettings(true, 7391, true)
+                    McpSettings(true, 7391, false)
                 val store = McpPreferencesStore(dir)
                 store.save(McpSettings(true, 7400, true)) shouldBe true
-                store.load() shouldBe McpSettings(true, 7400, true)
-                Files.readString(dir.resolve(McpPreferencesStore.FILE_NAME)) shouldContain "\"allowActions\":true"
-                store.save(McpSettings(true, 7400)) shouldBe true
+                store.load() shouldBe McpSettings(true, 7400, false)
                 Files.readString(dir.resolve(McpPreferencesStore.FILE_NAME)) shouldContain "\"allowActions\":false"
             }
         }
@@ -294,7 +292,7 @@ class McpPreferencesStoreTest :
 
         "allowFiles is never restored: true, false or missing all load as the saved settings, the writer writes false" {
             withDir { dir ->
-                val expected = McpSettings(true, 8000, true)
+                val expected = McpSettings(true, 8000, false)
                 for (value in listOf("true", "false", null)) {
                     val field = if (value == null) "" else ""","allowFiles":$value"""
                     loadOf(dir, """{"version":1,"enabled":true,"port":8000,"allowActions":true$field}""") shouldBe
@@ -323,7 +321,7 @@ class McpPreferencesStoreTest :
             withDir { dir ->
                 McpPreferencesStore(dir).save(McpSettings(true, 65535, true)) shouldBe true
                 (Files.size(dir.resolve(McpPreferencesStore.FILE_NAME)) < McpPreferencesStore.MAX_BYTES) shouldBe true
-                McpPreferencesStore(dir).load() shouldBe McpSettings(true, 65535, true)
+                McpPreferencesStore(dir).load() shouldBe McpSettings(true, 65535, false)
             }
         }
 
