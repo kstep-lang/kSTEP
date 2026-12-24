@@ -35,11 +35,40 @@ you have a security report and asks for a private contact channel, without any t
   `/` read-only.
 * On Windows the private folder of the desktop app is only checked for links, type and owner, and there is no worker sandbox
   (documented in `docs/usage.adoc`).
+* *The workers of `kstep import`, `read_pmi`, `drawing` and `run_script` run without an OS sandbox* and with the full
+  environment of the user (no environment scrub). They are limited in run time, heap and output, but they have network access
+  and the write rights of the user. A memory error in OpenCascade triggered by a prepared STEP file is therefore code execution
+  as the user. Run `kstep import`, and the MCP server with STEP input from an unknown source, only in a throw-away environment or
+  a container, and keep no secrets in the environment of the MCP server. Plan for a later wave: ADR-0187 D4 (shared module,
+  environment scrub, a profile per worker, the macOS read scope first).
 * Weaknesses in third-party libraries (OpenCascade, PlaneGCS, the JDK, the Kotlin compiler) should be reported to the upstream
   projects. Tell us as well if kSTEP makes the weakness reachable.
 * Unmaintained releases and branches.
 
+== Supply chain
+
+* *Dependency verification:* `gradle/verification-metadata.xml` holds SHA-256 checksums of every dependency and plugin. There is
+  no PGP check (ADR-0187 D1). The Skiko runtime is recorded for linux-x64, windows-x64 and macos-arm64 only.
+* *Lockfiles:* see ADR-0187 D2 for the scope and the exceptions.
+* *Dependabot* watches GitHub Actions, Gradle and npm (`scripts/`). Its Gradle PRs are taken over by hand, because the
+  verification metadata must be rewritten (`docs/building.adoc`).
+* All GitHub Actions are pinned to a full commit SHA; the Docker base images are pinned by digest (maintained by hand).
+* *Releases* carry a `.sha256` file and a GitHub build attestation for the zip, both native zips, the deb and the dmg.
+  The checksum shows integrity, the attestation shows origin (workflow and commit):
++
+----
+gh release download vX.Y.Z -R kstep-lang/kSTEP -p 'kstep-cli-X.Y.Z.zip*'
+sha256sum -c kstep-cli-X.Y.Z.zip.sha256
+gh attestation verify kstep-cli-X.Y.Z.zip -R kstep-lang/kSTEP
+----
+* *Not covered:* the JDK toolchain download (foojay) is not verified; Homebrew bottles in the dmg and in the macOS native zip are
+  installed with `brew install` without a pin; Docker images have no provenance, no SBOM and no cosign signature; there is no
+  SBOM per release; the zip and the deb are attested but not signed.
+
 == What is not verified
+
 
 There was no external security audit. The checks listed in the ADRs were made by the project itself. The macOS dmg is signed and
 notarised by the release pipeline; the signature of every release asset was not checked independently for this file.
+* The build attestations are created for the first time at the next real release. Until then the `attest` job has only been
+  checked statically (YAML syntax and `scripts/ci/check-supply-chain.py`).

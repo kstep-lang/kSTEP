@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Self-test for check-supply-chain.py. Run: python3 -m unittest discover -s scripts/ci -p 'test_*.py'"""
+
+from __future__ import annotations
+
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+_SPEC = importlib.util.spec_from_file_location("guard", Path(__file__).with_name("check-supply-chain.py"))
+guard = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(guard)
+
+SHA = "a" * 40
+RELEASE = f"""name: Release
+jobs:
+  attest:
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/attest-build-provenance@{SHA} # v4.2.2
+  publish:
+    needs: [build, native, attest]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@{SHA} # v7.0.1
+"""
+DEPENDABOT = """version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+  - package-ecosystem: gradle
+    directory: /
+  - package-ecosystem: npm
+    directory: /scripts
+"""
+METADATA = "<verification-metadata><configuration><verify-metadata>true</verify-metadata></configuration><components>" + "".join(
+    f'<component group="g" name="{p}" version="1"/>' for p in guard.PLATFORMS) + "</components></verification-metadata>"
+
+
+def make(root: Path, release: str = RELEASE, dependabot: str = DEPENDABOT, metadata: str | None = METADATA, ci: str = "") -> None:
+    wf = root / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "release.yml").write_text(release)
+    (wf / "ci.yml").write_text(ci or f"jobs:\n  b:\n    steps:\n      - uses: ./local\n      - uses: actions/checkout@{SHA} # v1\n")
+    (root / ".github" / "dependabot.yml").write_text(dependabot)
+    if metadata is not None:
+        (root / "gradle").mkdir()
+        (root / "gradle" / "verification-metadata.xml").write_text(metadata)
+
+
+class SupplyChainGuard(unittest.TestCase):
+    def findings(self, **kw: object) -> list[str]:
+        with tempfile.TemporaryDirectory() as d:
+            make(Path(d), **kw)  # type: ignore[arg-type]
+            return guard.run(Path(d))
+
+    def test_clean(self) -> None:
+        self.assertEqual(self.findings(), [])
+
+    def test_tag_instead_of_sha(self) -> None:
+        self.assertTrue(any("not pinned" in f for f in self.findings(ci="steps:\n  - uses: actions/checkout@v4\n")))
+
+    def test_sha_without_version_comment(self) -> None:
+        self.assertTrue(any("version comment" in f for f in self.findings(ci=f"steps:\n  - uses: actions/checkout@{SHA}\n")))
+
+    def test_dependabot_missing_ecosystem(self) -> None:
+        self.assertTrue(any("no npm" in f for f in self.findings(dependabot=DEPENDABOT.replace("npm", "pip"))))
+
+    def test_metadata_missing(self) -> None:
+        self.assertTrue(any("missing" in f for f in self.findings(metadata=None)))
+
+    def test_metadata_off(self) -> None:
+        self.assertTrue(any("not true" in f for f in self.findings(metadata=METADATA.replace(">true<", ">false<"))))
+
+    def test_metadata_platform_missing(self) -> None:
+        self.assertTrue(any("windows-x64" in f for f in self.findings(metadata=METADATA.replace("windows-x64", "other"))))
+
+    def test_lenient_in_workflow(self) -> None:
+        self.assertTrue(any("verification" in f for f in self.findings(ci="run: ./gradlew check --dependency-verification lenient\n")))
+
+    def test_comment_mention_is_fine(self) -> None:
+        self.assertEqual(self.findings(ci=f"# never --dependency-verification off\nsteps:\n  - uses: actions/checkout@{SHA} # v1\n"), [])
+
+    def test_attest_job_missing(self) -> None:
+        self.assertTrue(any("'attest' missing" in f for f in self.findings(release=RELEASE.replace("  attest:", "  other:"))))
+
+    def test_publish_does_not_need_attest(self) -> None:
+        self.assertTrue(any("does not need" in f for f in self.findings(release=RELEASE.replace(", attest]", "]"))))
+
+    def test_publish_holds_id_token(self) -> None:
+        r = RELEASE.replace("      contents: write\n", "      contents: write\n      id-token: write\n")
+        self.assertTrue(any("must not hold" in f for f in self.findings(release=r)))
+
+    def test_attest_lacks_attestations(self) -> None:
+        r = RELEASE.replace("      attestations: write\n", "")
+        self.assertTrue(any("lacks 'attestations: write'" in f for f in self.findings(release=r)))
+
+    def test_real_repository(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        self.assertEqual(guard.run(root), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

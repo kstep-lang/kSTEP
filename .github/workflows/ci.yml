@@ -51,6 +51,10 @@ jobs:
       - name: Self-test release scripts
         run: bash scripts/release/test-release-scripts.sh
 
+      - name: Supply-chain guard (pins, Dependabot, verification metadata, attest job)
+        run: python3 scripts/ci/check-supply-chain.py .
+        # ADR-0187: static invariants; the self-test below also runs this guard against the real repository.
+
       - name: Self-test the CI skip guard
         run: python3 -m unittest discover -s scripts/ci -p 'test_*.py'
         # ADR-0184: the guard must not get looser unnoticed; its tests include the negative cases.

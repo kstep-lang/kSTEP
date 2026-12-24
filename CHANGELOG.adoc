@@ -27,6 +27,22 @@ minor versions may contain breaking changes.
 * The macOS read scope of the script sandbox (ADR-0186 D1) is planned but not implemented: the profile still allows reading
   every file of the user.
 
+=== Security (S5, ADR-0187)
+
+* Gradle dependency verification: `gradle/verification-metadata.xml` with SHA-256 for all dependencies and plugins (no PGP).
+  `kstep-desktop` has a helper configuration that records the Skiko runtime of linux-x64, windows-x64 and macos-arm64.
+* Dependency locking: `gradle.lockfile` per module (not `kstep-viewer` and `kstep-desktop`, whose Skiko runtime depends on the OS), `LockMode.DEFAULT`.
+* Dependabot now also watches Gradle and npm (`scripts/`); the manual procedure for Gradle PRs is in `docs/building.adoc`.
+* Release: new job `attest` creates GitHub build attestations for the zip, the native zips, the deb and the dmg; `publish` waits
+  for it and never holds `id-token` (verification: `gh attestation verify`, see `SECURITY.adoc`).
+* `scripts/ci/check-supply-chain.py` (with tests) guards pins, Dependabot, the metadata and the attest job in CI.
+* `SECURITY.adoc`: new section "Supply chain"; the CLI and MCP workers run without an OS sandbox, which is now stated explicitly.
+
+=== Not yet done (S5)
+
+* Worker sandbox for the CLI and MCP workers (ADR-0187 D4), Docker provenance and SBOM, cosign, Homebrew pins, PGP verification.
+* Verified: macOS arm64 locally, `./gradlew clean check --no-build-cache -Pkstep.occt.require=true -Pkstep.planegcs.require=true -Pkstep.sandbox.require=true` green (7630 tests, 0 failures, native skip guard OK) with verification and locks active; a falsified checksum of `kotlin-stdlib` fails the build with "Dependency verification failed"; Python guard tests and `scripts/release/test-release-scripts.sh` green. CI on Linux and Windows and the `attest` job (first real tag) are not yet proven.
+
 === Added
 
 * Part 21 reader and writer, stabilisation S3 (ADR-0185): ISO 10303-21 string escapes (`\\`, `\X\hh`, `\X2\...\X0\`,

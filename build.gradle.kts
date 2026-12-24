@@ -17,6 +17,19 @@ allprojects {
     version = "0.10.0"
 }
 
+// ---- Dependency locking (ADR-0187 D2) --------------------------------------------------------
+// The Compose modules resolve a per-OS Skiko runtime (`compose.desktop.currentOs`), so a lock state would differ per CI
+// runner: they are excluded. LockMode.DEFAULT (not STRICT): a configuration that is resolved only on one OS or only in the
+// release has no lock state and must not fail. gradle/verification-metadata.xml rejects any unknown artifact anyway.
+subprojects {
+    if (path !in setOf(":kstep-viewer", ":kstep-desktop")) {
+        dependencyLocking {
+            lockAllConfigurations()
+            lockMode.set(LockMode.DEFAULT)
+        }
+    }
+}
+
 // cmd.exe rejects a line over 8191 characters, and a generated class path line gets longer than that (always for
 // kstep-desktop, for kstep-cli once the unpacked folder is deep): Windows scripts take every jar in lib\ instead.
 // An anonymous Action, so nothing captures the build script (configuration cache).

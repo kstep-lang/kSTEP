@@ -1574,8 +1574,8 @@ if [ -f "$WF" ]; then
     { [ -n "$nb" ] && sed -n "${nb}p" "$nw" | grep -q -- '--no-daemon' && sed -n "${nb}p" "$nw" | grep -q 'strategy=in-process'; } \
       || { echo "desktop policy (q): the native build lacks --no-daemon or the in-process compiler" >&2; bad=1; }
     [ "$(grep -c 'verify-desktop-dmg\.sh.*EXTRA\[@\]' "$nw")" = "2" ] || { echo "desktop policy (q): --natives is not handed to both dmg verifications" >&2; bad=1; }
-    grep -q 'needs: \[build, native, docker-build, deb, desktop-dmg\]' "$wf" || { echo "desktop policy (e): publish does not need desktop-dmg" >&2; bad=1; }
-    [ "$(grep -o 'needs.desktop-dmg.result' "$nw" | wc -l)" -ge 2 ] || { echo "desktop policy (e): publish does not check the desktop result" >&2; bad=1; }
+    grep -q 'needs: \[build, native, docker-build, deb, desktop-dmg, attest\]' "$wf" || { echo "desktop policy (e): publish does not need desktop-dmg" >&2; bad=1; }
+    [ "$(awk '/^  [a-z-]+:$/ {job=$1} job == "publish:"' "$nw" | grep -o 'needs.desktop-dmg.result' | wc -l)" -ge 2 ] || { echo "desktop policy (e): publish does not check the desktop result" >&2; bad=1; }
     grep -qF 'kSTEP-$VERSION\\.dmg(\\.sha256|\\.notarised)?' "$wf" || { echo "desktop policy (e): the allow list lacks the dmg" >&2; bad=1; }
     grep -q 'apple-signing-gate.sh' "$nw" && grep -q 'apple-signing-gate.sh' "$np" || { echo "desktop policy (f): the gate script is not used" >&2; bad=1; }
     # (g) the probe cannot release or write
@@ -1643,7 +1643,7 @@ PY
   desk_mutant "publish verify step loses DMG_SIGNED" release "Re-validate tag and verify checksum" 'DMG_SIGNED: ${{ needs.desktop-dmg.outputs.signed }}' 'DMG_UNUSED: x'
   desk_mutant "the tap job needs desktop-dmg" release "  homebrew-tap:" "needs: [build, publish]" "needs: [build, publish, desktop-dmg]"
   desk_mutant "the tap downloads the dmg with a wildcard" release "Download the notarised desktop dmg" '-p "$D" -p "$D.sha256" -p "$D.notarised"' "-p 'kSTEP-*'"
-  desk_mutant "publish no longer needs desktop-dmg" release "  publish:" "needs: [build, native, docker-build, deb, desktop-dmg]" "needs: [build, native, docker-build, deb]"
+  desk_mutant "publish no longer needs desktop-dmg" release "  publish:" "needs: [build, native, docker-build, deb, desktop-dmg, attest]" "needs: [build, native, docker-build, deb, attest]"
   desk_mutant "publish ignores the desktop result" release "  publish:" "needs.desktop-dmg.result" "needs.deb.result"
   desk_mutant "the desktop build keeps the Gradle daemon (release)" release "Build the app image (JVM-only" "--no-daemon " ""
   desk_mutant "the native desktop build keeps the Gradle daemon" release "Build the app image with bundled" "--no-daemon " ""

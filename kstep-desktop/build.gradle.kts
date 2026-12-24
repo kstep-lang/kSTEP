@@ -46,6 +46,44 @@ dependencies {
     testRuntimeOnly(libs.slf4j.simple)
 }
 
+// ADR-0187: resolved only to record checksums in gradle/verification-metadata.xml; never on a class path.
+// `compose.desktop.currentOs` resolves the Skiko runtime of the machine that runs Gradle, so a metadata file written on
+// one OS would miss the artifacts of the other CI platforms. This configuration pulls the Skiko runtime of every CI
+// platform (linux-x64, windows-x64, macos-arm64) so that one `--write-verification-metadata` run records all of them.
+val verificationPlatformVariants: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isVisible = false
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+        attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+        attribute(
+            TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
+            objects.named(TargetJvmEnvironment.STANDARD_JVM),
+        )
+    }
+}
+dependencies {
+    verificationPlatformVariants(compose.desktop.linux_x64)
+    verificationPlatformVariants(compose.desktop.windows_x64)
+    verificationPlatformVariants(compose.desktop.macos_arm64)
+    verificationPlatformVariants(libs.compose.material3)
+}
+val verificationVariantFiles: FileCollection = files(verificationPlatformVariants)
+tasks.register("resolveVerificationPlatformVariants") {
+    description = "Resolves the Compose/Skiko runtime of every CI platform (ADR-0187)."
+    inputs.files(verificationVariantFiles)
+    // Anonymous Action: nothing captures the build script (configuration cache), as elsewhere in this repo.
+    doLast(
+        object : Action<Task> {
+            override fun execute(t: Task) {
+                t.logger.lifecycle("resolved " + verificationVariantFiles.files.size + " files")
+            }
+        },
+    )
+}
+
 /**
  * Hands the runtime class path of :kstep-cli to the worker subprocess (system property
  * `kstep.desktop.workerClasspath`), so the script compiler does not see Compose/Skiko jars (`wholeClasspath = true`).

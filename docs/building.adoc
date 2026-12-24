@@ -385,3 +385,60 @@ docker run --rm -v "$PWD:/w:ro" -v "$HOME/kstep-deb:/s" ubuntu:26.04 bash -c '
 Mount only paths below the home directory under Colima. Under QEMU amd64 emulation `tar` cannot extract (ENOSYS), so `lintian` and
 the md5sums check cannot run there; `KSTEP_VERIFY_NO_EXTRACT=1` skips them loudly. The installation itself works, because `dpkg`
 extracts without `tar`.
+
+== Building — dependency verification and locking
+
+Since ADR-0187 the build verifies every dependency and plugin against `gradle/verification-metadata.xml` (SHA-256, no PGP;
+sources and javadoc jars are trusted so that an IDE sync works). An artifact that is unknown or has a different checksum fails the
+build with "Dependency verification failed". Gradle also writes locks (`gradle.lockfile`) for every module except `kstep-viewer`
+and `kstep-desktop`: their Skiko runtime depends on the operating system, so a lock state would differ per CI runner.
+
+=== Rewriting the metadata (after a version bump or a new dependency)
+
+Run on macOS arm64 with OpenCascade and PlaneGCS installed (Homebrew), from a feature branch, always with `clean` first. The metadata
+only grows by artifacts that were resolved, so one run must cover every task list of the workflows. Gradle merges the results; flags that
+change the dependency graph need their own run:
+
+----
+./gradlew clean
+./gradlew --write-verification-metadata sha256 --no-build-cache --continue \
+  clean check :kstep-cli:distZip :kstep-desktop:resolveVerificationPlatformVariants \
+  -Pkstep.planegcs.require=true -Pkstep.occt.require=true
+./gradlew --write-verification-metadata sha256 --no-build-cache clean :kstep-cli:distZip \
+  publishAllPublicationsToBuildStagingRepository :kstep-desktop:createDistributable :kstep-desktop:verifyDesktopApp \
+  :kstep-desktop:packageDmg -Pkstep.native.exclude=true
+./gradlew --write-verification-metadata sha256 --no-build-cache clean :kstep-cli:nativeRuntimeZip \
+  -Pkstep.native.embedInJar=false -Pkstep.occt.require=true -Pkstep.planegcs.require=true
+./gradlew --write-verification-metadata sha256 --no-build-cache clean :kstep-desktop:createNativeDistributable \
+  -Pkstep.desktop.bundleNatives=true -Pkstep.native.embedInJar=false -Pkstep.occt.require=true -Pkstep.planegcs.require=true
+----
+
+Then check that `<verify-metadata>true</verify-metadata>`, `<verify-signatures>false</verify-signatures>` and the
+`<trusted-artifacts>` block (sources, javadoc) are still there, and run `python3 scripts/ci/check-supply-chain.py .`.
+
+Rewrite the locks the same way, with `--write-locks` instead of `--write-verification-metadata sha256`, and the task lists of the
+first two runs.
+
+=== Reviewing the diff
+
+Review `git diff gradle/verification-metadata.xml` and the lockfiles like code: only the bumped coordinates should change. A new
+group or a changed checksum of an unchanged version is a red flag (a republished artifact); find out why before committing.
+Commit metadata, locks and the version bump together.
+
+=== Adding a platform
+
+The Skiko runtime is recorded for linux-x64, windows-x64 and macos-arm64 (the CI runners). To cover another platform, for example
+macos-x64 or linux-arm64, add `verificationPlatformVariants(compose.desktop.macos_x64)` (or `linux_arm64`) to the helper
+configuration in `kstep-desktop/build.gradle.kts`, rewrite the metadata and extend `PLATFORMS` in `scripts/ci/check-supply-chain.py`.
+
+=== Do not weaken the check
+
+`--dependency-verification lenient` (or `off`) is only for a local diagnosis, never in a workflow or a committed script; the guard
+`scripts/ci/check-supply-chain.py` fails the CI if a workflow contains it.
+
+=== Dependabot
+
+Dependabot opens PRs for GitHub Actions, Gradle and npm (`scripts/`). Its Gradle PRs are red by design, because it does not rewrite
+the metadata or the locks. Take the bump over on a local feature branch, rewrite metadata and locks as above, review the hash diff,
+squash onto `master`, and close the Dependabot PR instead of merging it. GitHub Actions PRs (SHA plus version comment) can be taken
+the same way. The Docker base image digests (`Dockerfile`, job `deb`) are not covered by Dependabot and are updated by hand.

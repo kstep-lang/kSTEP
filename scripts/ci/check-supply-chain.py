@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Static supply-chain guard (ADR-0187). Usage: check-supply-chain.py [repo-root]. No dependencies, line parsing only.
+
+Checks: (a) every `uses:` is pinned to a 40-hex SHA with a `# v...` comment, (b) dependabot covers actions, gradle and npm,
+(c) the verification metadata exists, is switched on and knows the Skiko runtime of all three CI platforms, (d) no workflow
+weakens or rewrites the verification, (e) release.yml: job `attest` holds id-token/attestations, `publish` needs it and holds neither.
+Exit 0 = clean, 1 = findings.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+USES = re.compile(r"^\s*(?:-\s*)?uses:\s*(\S+)(.*)$")
+PINNED = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+PLATFORMS = ("skiko-awt-runtime-linux-x64", "skiko-awt-runtime-windows-x64", "skiko-awt-runtime-macos-arm64")
+
+
+def check_pinning(root: Path) -> list[str]:
+    out: list[str] = []
+    for wf in sorted((root / ".github" / "workflows").glob("*.yml")):
+        for n, line in enumerate(wf.read_text().splitlines(), 1):
+            m = USES.match(line)
+            if not m or m.group(1).startswith("./"):
+                continue
+            if not PINNED.match(m.group(1)):
+                out.append(f"{wf.name}:{n}: action not pinned to a 40-hex SHA: {m.group(1)}")
+            elif not re.search(r"#\s*v\d", m.group(2)):
+                out.append(f"{wf.name}:{n}: pinned action without a '# vX' version comment: {m.group(1)}")
+    return out
+
+
+def check_dependabot(root: Path) -> list[str]:
+    f = root / ".github" / "dependabot.yml"
+    if not f.is_file():
+        return ["dependabot.yml missing"]
+    text = f.read_text()
+    out = [f"dependabot.yml: no {e} ecosystem" for e in ("github-actions", "gradle", "npm")
+           if not re.search(rf"^\s*-\s*package-ecosystem:\s*{e}\s*$", text, re.M)]
+    if not re.search(r"directory:\s*/scripts\s*$", text, re.M):
+        out.append("dependabot.yml: npm is not configured for /scripts")
+    return out
+
+
+def check_metadata(root: Path) -> list[str]:
+    f = root / "gradle" / "verification-metadata.xml"
+    if not f.is_file():
+        return ["gradle/verification-metadata.xml missing"]
+    text = f.read_text()
+    out: list[str] = []
+    if not re.search(r"<verify-metadata>\s*true\s*</verify-metadata>", text):
+        out.append("verification-metadata.xml: verify-metadata is not true")
+    out += [f"verification-metadata.xml: no component for {p}" for p in PLATFORMS
+            if not re.search(rf'name="{re.escape(p)}"', text)]
+    return out
+
+
+def check_no_weakening(root: Path) -> list[str]:
+    out: list[str] = []
+    for wf in sorted((root / ".github" / "workflows").glob("*.yml")):
+        for n, line in enumerate(wf.read_text().splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            if "dependency-verification" in line or "write-verification-metadata" in line:
+                out.append(f"{wf.name}:{n}: workflow touches dependency verification: {line.strip()}")
+    return out
+
+
+def job_block(text: str, job: str) -> str | None:
+    m = re.search(rf"^  {re.escape(job)}:\s*$", text, re.M)
+    if not m:
+        return None
+    nxt = re.search(r"^  [A-Za-z0-9_-]+:\s*$", text[m.end():], re.M)
+    return text[m.start(): m.end() + nxt.start()] if nxt else text[m.start():]
+
+
+def check_release(root: Path) -> list[str]:
+    f = root / ".github" / "workflows" / "release.yml"
+    if not f.is_file():
+        return ["release.yml missing"]
+    text = f.read_text()
+    attest, publish = job_block(text, "attest"), job_block(text, "publish")
+    out: list[str] = []
+    if attest is None:
+        out.append("release.yml: job 'attest' missing")
+    else:
+        for perm in ("id-token: write", "attestations: write"):
+            if not re.search(rf"^\s+{perm}\s*$", attest, re.M):
+                out.append(f"release.yml: job 'attest' lacks '{perm}'")
+        if re.search(r"^\s+contents:\s*write\s*$", attest, re.M):
+            out.append("release.yml: job 'attest' must not have contents: write")
+    if publish is None:
+        out.append("release.yml: job 'publish' missing")
+    else:
+        needs = re.search(r"^\s+needs:\s*\[([^\]]*)\]", publish, re.M)
+        if not needs or "attest" not in [x.strip() for x in needs.group(1).split(",")]:
+            out.append("release.yml: job 'publish' does not need 'attest'")
+        for perm in ("id-token", "attestations"):
+            if re.search(rf"^\s+{perm}:", publish, re.M):
+                out.append(f"release.yml: job 'publish' must not hold '{perm}'")
+    return out
+
+
+def run(root: Path) -> list[str]:
+    return (check_pinning(root) + check_dependabot(root) + check_metadata(root)
+            + check_no_weakening(root) + check_release(root))
+
+
+if __name__ == "__main__":
+    findings = run(Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve())
+    for x in findings:
+        print("FAIL:", x)
+    print("supply-chain guard:", "FAILED" if findings else "ok")
+    sys.exit(1 if findings else 0)

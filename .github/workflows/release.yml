@@ -15,7 +15,11 @@ name: Release
 #   processResources, so a runner image with Eigen/Boost headers would otherwise leak a
 #   Linux-only library into a zip that is advertised as platform independent.
 # - Maven Central is published by the job `maven-central`, after the GitHub release, gated on
-#   secrets and idempotent (ADR-0043). Not part of this workflow: provenance.
+#   secrets and idempotent (ADR-0043).
+# - Provenance (ADR-0187): the zip, both native zips, the deb and the dmg carry a `.sha256` (integrity) and a GitHub build
+#   attestation (origin: workflow + commit). The attestations come from the job `attest`, the only job with `id-token: write`
+#   and `attestations: write`; `publish` (contents: write) never holds them and runs only after `attest` succeeded. Still open:
+#   Docker image provenance, SBOM, cosign.
 # - Native archives (job `native`, ADR-0100): built with the real OCCT/PlaneGCS bridges, verified by
 #   verify-native-dist.sh (strict: exit 3 without OCCT) and check-native-linkage.sh. Both legs are
 #   mandatory; if one fails there is no release. `check` is not repeated there: job `build` ran it
@@ -934,13 +938,77 @@ jobs:
           bash tools/scripts/release/verify-docker-image.sh kstep-ci:occt "$VERSION" \
             tools/kstep-tests/src/test/resources --platform linux/amd64 --occt
 
+  attest:
+    name: attest build provenance
+    needs: [build, native, docker-build, deb, desktop-dmg]
+    # Same gate as `publish`; never in a dry run, because attestations are public records (ADR-0187 D5).
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (needs.native.result == 'success' || (needs.native.result == 'skipped' && needs.build.outputs.has_native == 'false')) &&
+      (needs.docker-build.result == 'success' || (needs.docker-build.result == 'skipped' && needs.build.outputs.has_native == 'false')) &&
+      (needs.deb.result == 'success' || (needs.deb.result == 'skipped' && needs.build.outputs.has_native == 'false')) &&
+      (needs.desktop-dmg.result == 'success' || (needs.desktop-dmg.result == 'skipped' && needs.build.outputs.has_desktop == 'false')) &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The only job with id-token/attestations. It checks out and executes no repository code, and cannot write contents.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Download native archives
+        if: needs.build.outputs.has_native == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Download Debian package
+        if: needs.build.outputs.has_native == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: deb-amd64
+          path: release-assets
+
+      - name: Download desktop dmg
+        if: needs.build.outputs.has_desktop == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-dmg
+          path: release-assets
+
+      - name: Verify the checksums of everything that is attested
+        run: |
+          cd release-assets
+          for f in *.sha256; do
+            sha256sum -c "$f"
+          done
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          # Only the artifacts users download: no .sha256, no .notarised marker, no RELEASE_NOTES.
+          subject-path: |
+            release-assets/kstep-cli-*.zip
+            release-assets/kstep-*-native.zip
+            release-assets/kstep_*_amd64.deb
+            release-assets/kSTEP-*.dmg
+
   publish:
     name: publish GitHub release
-    needs: [build, native, docker-build, deb, desktop-dmg]
+    needs: [build, native, docker-build, deb, desktop-dmg, attest]
     # `native`, `docker-build` and `deb` are skipped for tags without native archive support (has_native=false);
     # a failed or cancelled native leg or image build blocks the release. A dry run publishes nothing.
     if: >-
-      !cancelled() && needs.build.result == 'success' &&
+      !cancelled() && needs.build.result == 'success' && needs.attest.result == 'success' &&
       (needs.native.result == 'success' || (needs.native.result == 'skipped' && needs.build.outputs.has_native == 'false')) &&
       (needs.docker-build.result == 'success' || (needs.docker-build.result == 'skipped' && needs.build.outputs.has_native == 'false')) &&
       (needs.deb.result == 'success' || (needs.deb.result == 'skipped' && needs.build.outputs.has_native == 'false')) &&

@@ -1,0 +1,89 @@
+= ADR-0187: Supply chain verification and release provenance (stabilisation S5)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Stabilisation series S5. D4 is a deliberate deferral, not an implementation.
+
+== Context
+
+Before S5 the build trusted whatever Maven Central, the Plugin Portal and Google's Maven repository returned for a coordinate.
+There was no checksum check on dependencies and plugins. Every `uses:` in all four workflows and every Docker base image was already
+pinned (SHA and digest), the Gradle wrapper already had a `distributionSha256Sum`, and the release already carried `.sha256`
+files, but nothing told a user where a release artifact came from.
+
+== Decisions
+
+=== D1 Dependency verification (SHA-256)
+
+`gradle/verification-metadata.xml` records SHA-256 for every artifact and plugin the build resolves (including settings plugins and
+the Plugin Portal plugins). `verify-metadata` is `true`, `verify-signatures` is `false`: SHA-256 only, no PGP (no keyring and no
+keyserver access in CI; PGP is a later step). `<trusted-artifacts>` trusts `*-sources.jar` and `*-javadoc.jar`, otherwise an IDE
+sync fails when it downloads sources.
+
+The Compose modules resolve a per-OS Skiko runtime (`compose.desktop.currentOs`). A metadata file written on one OS would miss the
+artifacts of the others and turn the Linux and Windows CI red. `kstep-desktop` therefore has a resolvable helper configuration,
+`verificationPlatformVariants` (never on a class path), holding the Skiko runtime of linux-x64, windows-x64 and macos-arm64, the
+platforms of the CI runners; the task `resolveVerificationPlatformVariants` resolves it. macos-x64 and linux-arm64 are not covered;
+`docs/building.adoc` explains how to add a platform.
+
+=== D2 Dependency locking
+
+All modules except `kstep-viewer` and `kstep-desktop` use `lockAllConfigurations()` with `LockMode.DEFAULT`; each module has a
+`gradle.lockfile` (and the settings have `settings-gradle.lockfile`), committed. The two Compose modules are excluded because
+`compose.desktop.currentOs` resolves a per-OS Skiko runtime, so their lock state would differ per CI runner. `DEFAULT`, not `STRICT`:
+a configuration that is resolved only on one OS or only in the release has no lock state and must not fail. The plugin class path
+(`buildscript`) is not locked; the plugins are pinned by exact version in `gradle/libs.versions.toml` and covered by D1. There are
+no dynamic versions (`+`, ranges) in the build, so the locks add pinning of transitive versions rather than fix a floating one.
+If the locks turn out unstable between runners, drop them completely instead of keeping a half solution; D1 rejects every unknown
+version anyway.
+
+=== D3 Dependabot and pinning
+
+`.github/dependabot.yml` covers github-actions, gradle (grouped: kotlin, compose) and npm (`/scripts`). There is no docker entry,
+because Dependabot does not update `FROM ${ARG}` defaults; the digests are maintained by hand. Dependabot does not rewrite the
+verification metadata or the lockfiles, so its Gradle PRs are red by design. The bump is taken over by hand on a local feature
+branch (metadata and locks rewritten, hash diff reviewed, squash) and the Dependabot PR is closed, not merged. That fits the rule
+that feature branches are never pushed.
+
+=== D4 Worker sandbox deferred
+
+The workers behind `kstep import`, `read_pmi`, `drawing` and `run_script` run without an OS sandbox and with the full environment
+of the user. This wave does not change that, for five reasons:
+
+. Module boundary: `kstep-desktop` depends on `kstep-cli`. `WorkerSandbox` needs `WorkerEnvironment.probe` and the environment
+  scrub, both in `kstep-desktop`. A shared module (for example `kstep-worker-sandbox`) is needed, with changes to the publication
+  allowlist, `nonPublishedModules`, `verifyPublicationCoverage`, and a move with regression risk for the desktop.
+. Write scope: the profile allows writes only to the session and temp folders. `drawing` and `run_script` write into the MCP
+  working folder; `read_pmi` and import read arbitrary input paths. Each worker needs its own parametrised read and write rights.
+. Read scope: the macOS read profile (ADR-0186 D1) does not exist yet. Without it a macOS sandbox blocks network, writes and exec,
+  but not reads.
+. Behaviour without a sandbox: Windows and Linux without bubblewrap have none. Failing closed would break `--allow-scripts` and
+  `--allow-drawing` there. A fallback (opt-out flag or notice) is a user decision and a new feature.
+. Positive: all CLI workers start in one place, `ImportWorkerSupervisor.start`, which is a clean seam.
+
+Plan for a later wave: a shared module, environment scrub, a profile per worker, ADR-0186 D1 first. `SECURITY.adoc` says what this
+means for users in the meantime.
+
+=== D5 Build attestation
+
+A separate job `attest` in `release.yml` has `id-token: write` and `attestations: write`, `contents: read`, checks out no repository
+code and runs only for a real release (never in a dry run: attestations are public records). It downloads the same artifacts as
+`publish`, verifies the `.sha256` files and attests the zip, the two native zips, the deb and the dmg with
+`actions/attest-build-provenance` (pinned by SHA; the only third-party action added). `publish` keeps `contents: write` only and
+needs `attest` to succeed, so no job holds `contents: write` and `id-token` together. A re-run of a release creates a second
+attestation; that is harmless. The `.sha256` files show integrity, the attestation shows origin (workflow and commit).
+Docker images stay at `--provenance=false`: they are loaded and pushed with `docker push`, where buildx provenance would be lost.
+
+== Open
+
+* Worker sandbox (D4).
+* Docker image attestation, SBOM per release, cosign.
+* PGP verification, Homebrew pins for the DMG and the macOS native zip, the foojay JDK download (the toolchain is not verified).
+* The `attest` job is untested until the next real tag; it has only been checked statically.
+
+== Consequences
+
+* An unknown or changed artifact fails the build with "Dependency verification failed" instead of being used.
+* Every dependency bump needs a metadata rewrite (`docs/building.adoc`).
+* Users can check origin with `gh attestation verify`.

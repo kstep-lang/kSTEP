@@ -82,8 +82,8 @@ it builds and verifies but publishes nothing. Re-running a release is idempotent
 release is edited and its assets are replaced.
 
 The `kstep-cli` zip contains *no* native bridges: OCCT and PlaneGCS functions fall back to their documented
-unavailable path. Since ADR-0100 the release also carries two native archives (see below). Not part of the
-pipeline yet: signatures and provenance (follow-up waves). The library modules go to Maven Central, see below.
+unavailable path. Since ADR-0100 the release also carries two native archives (see below). Since ADR-0187 the artifacts also carry a GitHub build attestation (job `attest`); not part of the
+pipeline yet: signatures, SBOM and Docker provenance (follow-up waves). The library modules go to Maven Central, see below.
 
 == Publishing to Maven Central
 
@@ -211,7 +211,8 @@ present, no `libTK*` in the native zip) and unpacks them into a build context: `
 (source offer from `occt-source-offer.txt`, `LICENSE`, `NOTICE`) when the native zip is the fourth argument. The `Dockerfile` at the
 repository root copies them. The build context is that directory, not the repository. The images come from the `Dockerfile` of the
 workflow revision, not of the tag, so rebuilding an old tag uses today's `Dockerfile`. Provenance and SBOM are off
-(`--provenance=false --sbom=false`), a follow-up.
+(`--provenance=false --sbom=false`: the images are loaded and pushed with `docker push`, so buildx provenance would be lost),
+a follow-up together with cosign (ADR-0187).
 
 *LGPL duties of the OCCT image (ADR-0103).* Before each release check that `/usr/share/doc/kstep` and the copyright files of the OCCT
 packages are in the image (the gate does), and that `NOTICE`, the source offer and `OCCT-PACKAGES.txt` match what is shipped. The source
@@ -400,3 +401,19 @@ expire (note the expiry date when creating them). The Scoop bucket needs no toke
   `homebrew-kstep` and `kstep-lang/apt` only if their token is set (otherwise run the workflows by hand), the Scoop bucket within six hours.
   Then `brew install kstep-lang/kstep/kstep`, `apt install kstep` (Ubuntu 26.04) and `scoop install kstep` can be announced; Scoop on Windows
   and Linuxbrew have never been run, say so.
+
+== Provenance and checking a release (ADR-0187)
+
+The job `attest` attests the `kstep-cli` zip, both native zips, the deb and the dmg with `actions/attest-build-provenance`. It runs
+only for a real release, never in a dry run, because attestations are public records. It holds `id-token: write` and
+`attestations: write`; `publish` holds only `contents: write` and needs `attest`. A re-run of a release creates a second
+attestation, which is harmless. Check an artifact:
+
+----
+gh release download vX.Y.Z -R kstep-lang/kSTEP -p 'kstep-cli-X.Y.Z.zip*'
+sha256sum -c kstep-cli-X.Y.Z.zip.sha256
+gh attestation verify kstep-cli-X.Y.Z.zip -R kstep-lang/kSTEP
+----
+
+The `.sha256` shows integrity, the attestation shows origin (workflow and commit). The first attestation is created at the next
+real tag; until then the job is only checked statically.
