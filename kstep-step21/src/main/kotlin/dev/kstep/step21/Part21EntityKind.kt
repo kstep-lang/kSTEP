@@ -1,5 +1,10 @@
 package dev.kstep.step21
 
+import dev.kstep.core.ap242.Ap242V1SubtypeView
+import dev.kstep.core.ap242.Ap242V1SubtypeViews
+import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
+
 /** The kinds that can stand as an end of a `product_definition_relationship` (SELECT `product_definition_or_reference`). */
 private val PRODUCT_DEFINITION_OR_REFERENCE: Set<String> = setOf("PRODUCT_DEFINITION", "PRODUCT_DEFINITION_OCCURRENCE")
 
@@ -219,5 +224,39 @@ internal enum class Part21EntityKind(
 
     companion object {
         val byEntityName: Map<String, Part21EntityKind> = entries.associateBy { it.entityName }
+
+        private val projectionCache = ConcurrentHashMap<String, Optional<Pair<Part21EntityKind, Ap242V1SubtypeView>>>()
+
+        /**
+         * For an entity name that is NOT a known kind but is a schema-known, projectable subtype of one (ADR-0185,
+         * e.g. `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE`), the nearest known supertype kind and the
+         * view describing the extra arguments; otherwise `null`. Consults the embedded schema only for names
+         * [byEntityName] does not know (the first such call loads it); results are memoised per name.
+         */
+        fun projectionFor(entityName: String): Pair<Part21EntityKind, Ap242V1SubtypeView>? {
+            if (byEntityName.containsKey(entityName)) return null
+            // Names the schema does not know are answered without memoising, so the cache is bounded by the
+            // excerpt and not by the (possibly hostile) input.
+            if (!Ap242V1SubtypeViews.isSchemaKnown(entityName)) return null
+            return projectionCache
+                .computeIfAbsent(entityName) { Optional.ofNullable(computeProjection(it)) }
+                .orElse(null)
+        }
+
+        private fun computeProjection(entityName: String): Pair<Part21EntityKind, Ap242V1SubtypeView>? {
+            val nearest =
+                Ap242V1SubtypeViews.ancestorsOf(entityName).firstNotNullOfOrNull { byEntityName[it] } ?: return null
+            val view = Ap242V1SubtypeViews.view(entityName, nearest.entityName) ?: return null
+            return nearest to view
+        }
+
+        /**
+         * `true` when an instance named [actualName] may stand where one of [expected] is required: the same
+         * name, or a projectable subtype whose projection kind is one of [expected].
+         */
+        fun acceptsTarget(
+            expected: Set<String>,
+            actualName: String,
+        ): Boolean = actualName in expected || projectionFor(actualName)?.first?.entityName in expected
     }
 }

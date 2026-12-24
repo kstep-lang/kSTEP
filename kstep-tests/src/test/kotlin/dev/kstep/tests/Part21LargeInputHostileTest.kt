@@ -7,6 +7,9 @@ import dev.kstep.step21.Part21LimitExceededException
 import dev.kstep.step21.Part21ReadLimits
 import dev.kstep.step21.Part21ReadMode
 import dev.kstep.step21.Part21Reader
+import dev.kstep.step21.Part21SimpleInstance
+import dev.kstep.step21.Part21SyntaxException
+import dev.kstep.step21.Part21Value
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -57,6 +60,45 @@ class Part21LargeInputHostileTest :
                 val e = shouldThrow<RuntimeException> { Part21Reader.read(wrap(data)) }
                 (e.message!!.length < 500) shouldBe true
             }
+        }
+
+        "an 8 MB comment is skipped in linear time".config(timeout = 60.seconds) {
+            val comment = "/*" + "x".repeat(8_000_000) + "*/"
+            Part21Reader.readRawDocument(wrap(comment + "#1=A();\n")).instances.size shouldBe 1
+        }
+
+        "a string with 1 000 000 \\X2\\ groups is decoded".config(timeout = 60.seconds) {
+            val body = "\\X2\\" + "0041".repeat(1_000_000) + "\\X0\\"
+            val text = (
+                Part21Reader
+                    .readRawDocument(
+                        wrap("#1=A('$body');\n"),
+                    ).instances
+                    .single() as Part21SimpleInstance
+            )
+            (text.args[0] as Part21Value.Str).text.length shouldBe 1_000_000
+        }
+
+        "hundreds of thousands of short escapes are decoded".config(timeout = 60.seconds) {
+            val body = "\\X\\E4".repeat(500_000) + "\\\\".repeat(500_000)
+            val text = (
+                Part21Reader
+                    .readRawDocument(
+                        wrap("#1=A('$body');\n"),
+                    ).instances
+                    .single() as Part21SimpleInstance
+            )
+            (text.args[0] as Part21Value.Str).text.length shouldBe 1_000_000
+        }
+
+        "an unterminated \\X2\\ in a large file fails fast with a short message".config(timeout = 60.seconds) {
+            val data = lines(100_000) { "#$it=A('x');" } + "#999999=A('\\X2\\" + "0041".repeat(100_000) + "');\n"
+            val e = shouldThrow<Part21SyntaxException> { Part21Reader.readRawDocument(wrap(data)) }
+            (e.message!!.length < 300) shouldBe true
+        }
+
+        "200 000 opaque instances with unknown names do not repeat the schema lookup".config(timeout = 60.seconds) {
+            both(wrap(lines(200_000) { "#$it=UNKNOWN_THING_${it % 7}('a');" })) shouldBe (200_000 to 200_000)
         }
 
         "more than 100 000 typed V1 instances trip the index limit and --validate fails closed".config(

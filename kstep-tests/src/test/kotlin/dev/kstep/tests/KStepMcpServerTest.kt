@@ -780,7 +780,7 @@ class KStepMcpServerTest :
                 listOf("nope-1", "nope-2")
         }
 
-        "export_part21 surfaces a non-ASCII field as a structured export_failed error, not a raw exception" {
+        "export_part21 surfaces a control character field as a structured export_failed error, not a raw exception" {
             val server = buildServer()
             val client = connectedClient(server)
             val (pc, _) = client.setupContexts()
@@ -789,7 +789,7 @@ class KStepMcpServerTest :
                     "build_product",
                     mapOf(
                         "id" to "BRK-NONASCII",
-                        "name" to "Brackét",
+                        "name" to "Brack\u001Bet",
                         "frame_of_reference_handles" to listOf(pc),
                     ),
                 ).isError shouldBe null

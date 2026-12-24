@@ -3,7 +3,6 @@ package dev.kstep.tests
 import dev.kstep.step21.Part21ComplexInstance
 import dev.kstep.step21.Part21CycleException
 import dev.kstep.step21.Part21DanglingReferenceException
-import dev.kstep.step21.Part21EncodingException
 import dev.kstep.step21.Part21LimitExceededException
 import dev.kstep.step21.Part21ReadMode
 import dev.kstep.step21.Part21Reader
@@ -159,9 +158,11 @@ class Part21TolerantReaderTest :
         // writes a non-ASCII name as a \X2\.../\X0\ escape sequence, that must fail here — at the
         // read boundary, with a message pointing at the offending input — rather than downstream
         // in Part21Document.render() with a message that looks like a renderer bug.
-        "readRawDocument under TOLERANT also rejects a reverse solidus, matching STRICT and the writer" {
+        // ADR-0185: such escapes are now decoded (here to two Cyrillic letters) instead of rejected.
+        "readRawDocument under TOLERANT decodes a \\X2\\ escape sequence" {
             val source = wrap("#1=FOO('SAFE\\X2\\04100420\\X0\\');\n")
-            shouldThrow<Part21EncodingException> { Part21Reader.readRawDocument(source, Part21ReadMode.TOLERANT) }
+            val instance = Part21Reader.readRawDocument(source, Part21ReadMode.TOLERANT).instances.single()
+            ((instance as Part21SimpleInstance).args[0] as Part21Value.Str).text shouldBe "SAFE\u0410\u0420"
         }
 
         // Regression for the reader/writer identifier asymmetry: parseIdentifier used to accept a

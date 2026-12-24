@@ -53,6 +53,11 @@ internal object Part21Tokenizer {
     /** Measured maximum in real OCCT AP242 output: 4 (unit/context complex instances). 64 is generous headroom, not a realistic limit. */
     private const val MAX_COMPLEX_INSTANCE_PARTS = 64
 
+    /** Cap on additional HEADER statements beyond the three mandatory ones (ADR-0185). */
+    private const val MAX_HEADER_EXTRA_STATEMENTS = 256
+
+    internal val MANDATORY_HEADER_STATEMENTS = setOf("FILE_DESCRIPTION", "FILE_NAME", "FILE_SCHEMA")
+
     fun parseDocument(
         source: String,
         mode: Part21ReadMode,
@@ -72,7 +77,8 @@ internal object Part21Tokenizer {
         val fileDescriptionArgs = parseHeaderStatement(cursor, "FILE_DESCRIPTION", 2)
         val fileNameArgs = parseHeaderStatement(cursor, "FILE_NAME", 7)
         val fileSchemaArgs = parseHeaderStatement(cursor, "FILE_SCHEMA", 1)
-        val header = buildHeader(fileDescriptionArgs, fileNameArgs, fileSchemaArgs)
+        val extraStatements = parseExtraHeaderStatements(cursor)
+        val header = buildHeader(fileDescriptionArgs, fileNameArgs, fileSchemaArgs, extraStatements)
 
         cursor.expectLiteral("ENDSEC;")
         cursor.expectLiteral("DATA;")
@@ -106,6 +112,42 @@ internal object Part21Tokenizer {
         }
 
         return Part21RawDocument(header, instances)
+    }
+
+    // Optional further HEADER statements after the three mandatory ones (FILE_POPULATION,
+    // SECTION_LANGUAGE, SECTION_CONTEXT, ...), kept in order with their parsed values. User-defined
+    // `!KEYWORD` statements are not supported and fail as a missing identifier.
+    private fun parseExtraHeaderStatements(cursor: Part21Cursor): List<Part21HeaderStatement> {
+        val extras = mutableListOf<Part21HeaderStatement>()
+        while (true) {
+            cursor.skipWhitespace()
+            if (cursor.lookingAt("ENDSEC")) return extras
+            val start = cursor.currentPosition()
+            val name = parseIdentifier(cursor).uppercase()
+            if (name in MANDATORY_HEADER_STATEMENTS) {
+                throw Part21SyntaxException(
+                    "duplicate or misplaced mandatory HEADER statement '$name' at $start " +
+                        "(FILE_DESCRIPTION, FILE_NAME and FILE_SCHEMA must appear exactly once, in that order)",
+                )
+            }
+            cursor.expectLiteral("(")
+            val args = parseArgList(cursor, 0)
+            cursor.expectLiteral(")")
+            cursor.expectLiteral(";")
+            if (args.any { it.referencedIds().isNotEmpty() }) {
+                throw Part21SyntaxException(
+                    "HEADER statement '$name' at $start contains an instance reference (#n), which ISO 10303-21 " +
+                        "does not allow in the HEADER section",
+                )
+            }
+            extras += Part21HeaderStatement(name, args)
+            if (extras.size > MAX_HEADER_EXTRA_STATEMENTS) {
+                throw Part21LimitExceededException(
+                    "HEADER section exceeds the maximum supported count of $MAX_HEADER_EXTRA_STATEMENTS " +
+                        "additional statements",
+                )
+            }
+        }
     }
 
     private fun parseHeaderStatement(
@@ -166,6 +208,7 @@ internal object Part21Tokenizer {
         val rawName = parseIdentifier(cursor)
         val entityName = rawName.uppercase()
         val kind = Part21EntityKind.byEntityName[entityName]
+        val projection = if (kind == null) Part21EntityKind.projectionFor(entityName) else null
         cursor.expectLiteral("(")
         val args = parseArgList(cursor, 0)
         cursor.expectLiteral(")")
@@ -178,6 +221,19 @@ internal object Part21Tokenizer {
                 )
             }
             args.forEachIndexed { index, value -> checkArgShape(kind, id, index, value, mode) }
+        } else if (projection != null) {
+            // A schema-known subtype (ADR-0185): its leading arguments are the supertype's, checked like
+            // any known kind; the extra trailing ones are kept as parsed values (also in STRICT, since the
+            // typed view cannot represent them and the raw instance retains them).
+            val (projectedKind, view) = projection
+            if (args.size != view.subtypeAttributeCount) {
+                throw Part21SyntaxException(
+                    "entity '$entityName' (#$id) expects ${view.subtypeAttributeCount} argument(s) but found ${args.size}",
+                )
+            }
+            for (index in 0 until projectedKind.args.size) {
+                checkArgShape(projectedKind, id, index, args[index], mode)
+            }
         } else if (mode == Part21ReadMode.STRICT) {
             throw Part21SyntaxException(
                 "unknown entity name '${truncateForMessage(rawName)}' for instance #$id at line $sourceLine " +
@@ -512,20 +568,21 @@ internal object Part21Tokenizer {
 
     // Manual quote-doubling scan ('' inside a string means a literal '), independent of the
     // ANTLR EXPRESS lexer's documented-buggy SimpleStringLiteral rule (see this file's class
-    // KDoc). Rejects control characters, non-ASCII content, and an unescaped reverse solidus
-    // structurally rather than implementing ISO 10303-21's \X\/\X2\/\X4\ escape mechanism (out
-    // of scope, see README) — mirrors Part21Renderer.assertEncodable's reverse-solidus rejection
-    // exactly, so a string this reader accepts is always re-writable by Part21Renderer, and a
-    // \X2\.../\X0\ escape sequence in foreign input is never silently mis-read as its literal
-    // ASCII text (see that function's KDoc for the injection-across-the-boundary rationale).
+    // KDoc). A reverse solidus starts an escape sequence decoded by Part21StringCodec (\\, \X\, \X2\,
+    // \X4\, \S\, \P?\; anything else is a syntax error, ADR-0185). Raw control characters and
+    // non-ASCII characters in the source remain rejected: ISO 10303-21 edition 2 represents them only
+    // through escapes. Reader and writer share Part21StringCodec, so every string accepted here is writable.
     private fun parseStringLiteral(cursor: Part21Cursor): Part21Value.Str {
         val start = cursor.currentPosition()
         cursor.advance() // consume opening quote, already confirmed present by the caller's peek()
         val sb = StringBuilder()
+        var pageState: Part21StringCodec.PageState? = null
         while (true) {
             if (cursor.isAtEnd()) {
                 throw Part21SyntaxException("unterminated string literal starting at $start")
             }
+            val line = cursor.line
+            val col = cursor.col
             val c = cursor.advance()
             if (c == '\'') {
                 if (cursor.peek() == '\'') {
@@ -536,19 +593,15 @@ internal object Part21Tokenizer {
                 return Part21Value.Str(sb.toString())
             }
             if (c == '\\') {
-                throw Part21EncodingException(
-                    "string literal starting at $start contains a reverse solidus ('\\', code point 0x5c) — " +
-                        "V1 does not implement the ISO 10303-21 \\X\\/\\X2\\/\\X4\\ escape mechanism, so an " +
-                        "unescaped backslash cannot be safely interpreted as literal text (it could be the start " +
-                        "of a non-ASCII escape sequence) and would not be re-writable by Part21Renderer either, " +
-                        "see README",
-                )
+                val state = pageState ?: Part21StringCodec.PageState().also { pageState = it }
+                Part21StringCodec.decodeEscape(cursor, sb, start, "line $line:$col", state)
+                continue
             }
             if (c.code < 0x20 || c.code > 0x7E) {
                 throw Part21EncodingException(
-                    "string literal starting at $start contains an unsupported character (code point 0x${
+                    "string literal starting at $start contains an unsupported raw character (code point 0x${
                         c.code.toString(16)
-                    }) — only printable ASCII is supported, see README",
+                    }) at line $line:$col — only printable ASCII may appear unescaped, use \\X\\hh or \\X2\\..\\X0\\",
                 )
             }
             sb.append(c)
@@ -559,6 +612,7 @@ internal object Part21Tokenizer {
         fileDescriptionArgs: List<Part21Value>,
         fileNameArgs: List<Part21Value>,
         fileSchemaArgs: List<Part21Value>,
+        extra: List<Part21HeaderStatement>,
     ): Part21Header =
         Part21Header(
             fileName = asString(fileNameArgs[0], "FILE_NAME.name"),
@@ -571,6 +625,7 @@ internal object Part21Tokenizer {
             preprocessorVersion = asString(fileNameArgs[4], "FILE_NAME.preprocessor_version"),
             originatingSystem = asString(fileNameArgs[5], "FILE_NAME.originating_system"),
             authorization = asString(fileNameArgs[6], "FILE_NAME.authorization"),
+            extraStatements = extra,
         )
 
     // Uses describeShape(value) rather than interpolating `value` itself: a Part21Value's

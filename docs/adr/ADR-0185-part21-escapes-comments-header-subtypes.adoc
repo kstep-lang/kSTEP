@@ -1,0 +1,86 @@
+= ADR-0185: Part 21 string escapes, comments, extra HEADER statements and subtype references (stabilisation S3)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Part of the stabilisation series after the 2026-12-24 review (findings F1 and F2). No database,
+no migration. Partly supersedes ADR-0009 (the V1 rule "no escapes, a backslash is rejected"); builds on ADR-0023 (resolver and
+embedded schema) and ADR-0104 (reader limits).
+
+== Context
+
+The reader rejected every backslash and every non-ASCII character, did not accept comments, accepted exactly the three mandatory
+HEADER statements, and rejected (STRICT) or kept opaque (TOLERANT) every entity name that is not one of the sixteen known kinds,
+even when it is a schema-known subtype of one. Files written by other CAD systems routinely contain `\X2\` names, comments, a
+`FILE_POPULATION` statement or a `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE`, so they could not be read typed.
+
+== Decisions
+
+=== D1 Escapes, one codec for both directions
+
+`Part21StringCodec` decodes `\\`, `\X\hh`, `\X2\(hhhh)+\X0\` (UTF-16, valid surrogate pairs only), `\X4\(hhhhhhhh)+\X0\` (UCS-4, at
+most U+10FFFF, no surrogate) and `\S\c` with the code-page directives `\PA\`..`\PI\` (ISO 8859-1 to -9; the selection is reset to
+part 1 at the start of every string). Hex digits are read in either case and written in upper case. Everything else after a
+backslash is a `Part21SyntaxException`; an unacceptable code point or an unavailable code page (a runtime without the optional
+`jdk.charsets` module) is a `Part21EncodingException`, never a silent fallback. Raw non-ASCII and control characters in the source
+stay rejected: edition 2 carries them only as escapes.
+
+The writer is canonical: printable ASCII verbatim, `'` and `\` doubled, TAB/LF and U+00A0..U+00FF as `\X\hh`, other BMP
+characters in `\X2\` groups, supplementary characters in `\X4\` groups.
+
+*Policy and symmetry.* Reader and writer share `isPermittedCodePoint`: C0 controls except TAB/LF (so CR is rejected: it would overwrite the terminal line), DEL, C1, the
+bidirectional controls (U+061C, U+200E/F, U+202A..E, U+2066..9) and lone surrogates are rejected in both directions. A decoded NUL or ESC in a layer or product name would reach logs and terminals. Hence "the reader
+accepts a value if and only if the writer can write it", and `read(write(v)) == v`. This replaces the old safety invariant "a
+backslash is rejected": the injection argument (a value must not change meaning for a conformant reader) now holds because every
+backslash is doubled or part of a well-formed escape. Other format characters (zero-width, tag characters) are not rejected.
+
+The domain-specific ASCII rules are unchanged on purpose: layer names (KSTEP-S-013), saved-view names and sketch assignment names.
+
+=== D2 Comments
+
+`/* ... */` is skipped wherever whitespace may appear between tokens (before `ISO-10303-21;`, between HEADER statements and DATA
+instances, inside argument lists, after `END-ISO-10303-21;`). Comments do not nest. A comment inside a token (`#1/**/2`) or a lone
+`/` is a syntax error; an unterminated comment names its start. Strings are not affected.
+
+=== D3 Extra HEADER statements
+
+After `FILE_SCHEMA` any number of further statements (`NAME(args);`) up to `ENDSEC;` are read with the full value grammar and the
+usual nesting limit into `Part21Header.extraStatements`, in order, and written back after `FILE_SCHEMA`. A repeated mandatory
+statement is an error; at most 256 extras (`Part21LimitExceededException`). User-defined `!KEYWORD` statements are not supported.
+`Part21Document.merge` keeps the base document's header, extras included.
+
+=== D4 Subtype references
+
+The embedded excerpt gains the resolver-only `product_definition_formation_with_specified_source` and `TYPE source`
+(transcribed from the same AP242 MIM source, not mechanically diffed; no Kotlin is generated, the generated
+`Ap242V1Entities.kt` is byte-identical). `Ap242V1SubtypeViews` (public, `kstep-core`) answers, from the resolved schema, whether
+an entity is a *projectable* subtype of another: instantiable, the supertype is an ancestor, its flattened attributes begin with
+exactly the supertype's, and it adds no WHERE, UNIQUE, DERIVE or INVERSE of its own (projecting would drop such a rule silently).
+
+For an entity name that is not a known kind, the tokenizer asks `Part21EntityKind.projectionFor` (memoised per name, thread safe;
+the schema is loaded only on the first unknown name). A projectable subtype is arity-checked against the subtype, its leading
+arguments are shape-checked as the supertype, and extra trailing arguments are accepted as any parsed value, also in STRICT (the
+typed view cannot represent them; the raw instance keeps them). The resolver accepts such an instance wherever the supertype is
+expected and builds the supertype value; `Part21ReadResult.projectedSubtypes` maps id to the original name. A projection counts as
+success. Complex instances (also ANDOR mixes) and unknown subtypes keep their previous errors.
+
+*Loss.* The typed view drops the subtype's attributes: reading typed and writing again yields the supertype. The raw path
+(`readRawDocument`, `Part21Document.render`) is lossless. `kstep import --validate` now reaches a verdict for such files (before:
+the instance was opaque) and reports the count of projected instances.
+
+== Security
+
+* DoS: all new scanning is linear and bounded by `maxSourceLength`; escapes and comments are scanned by hand, no regex. Header
+  extras are capped, header values use the existing nesting limit. Hostile tests: an 8 MB comment, a string with 1 000 000 `\X2\`
+  groups, 1 000 000 short escapes, an unterminated `\X2\` in a large file, 200 000 unknown names.
+* Injection and logging: canonical writing, shared predicate, no payload in exception messages (positions and code points only;
+  a message names the backslash position and the string start).
+* Availability of ISO 8859 parts is checked at run time with a clear error.
+* Licence: the schema addition comes from the same AP242 MIM source as the rest of the excerpt; no new dependency.
+
+== Consequences and out of scope
+
+Raw UTF-8 strings (edition 3), `\N\` and `\T\`, user-defined `!` keywords, several DATA sections, complex instances of subtypes and
+`MECHANICAL_CONTEXT` (not part of the excerpt; stays opaque) are not handled. Open question:
+whether the real `product_definition_formation` carries a `SUPERTYPE OF` clause naming the subtype (not verified, left unchanged).
+`Part21Header` and `Part21ReadResult` gained trailing constructor parameters (binary incompatible, source compatible).

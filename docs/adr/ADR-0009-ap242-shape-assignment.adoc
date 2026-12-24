@@ -9,6 +9,8 @@ vs. a Part-21-level merge"* -- decided below as a Part-21-level merge, plus a
 new module, `kstep-shape`, and a load-bearing extension to `kstep-step21`'s
 own value grammar.
 
+*Amendment (ADR-0185).* The V1 restriction below, "no `\\X\\`/`\\X2\\`/`\\X4\\` escapes, a backslash is rejected", is partly superseded by ADR-0185: string escapes are decoded and written canonically, and comments, extra HEADER statements and schema-known subtype references are now read. The injection argument (a value must not change meaning across the export boundary) is kept, now satisfied by canonical escaping instead of rejection.
+
 *Amendment (ADR-0104).* The source-length and instance-count guards quoted below (5 000 000 / 10 000) have since been raised to
 12 500 000 / 250 000; the other guards are unchanged.
 
@@ -343,5 +345,5 @@ Applying the kSTEP security checklist (CONTRIBUTING.adoc, "Code"):
 | Geometrie Welle 4g
 | Implement ISO 10303-21's `\X\`/`\X2\`/`\X4\` escapes in
   `Part21Renderer.assertEncodable`, so non-ASCII part names become possible
-  (currently `Part21EncodingException`).
+  (done by ADR-0185).
 |===

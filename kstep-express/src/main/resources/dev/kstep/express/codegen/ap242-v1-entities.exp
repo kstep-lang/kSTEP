@@ -26,6 +26,11 @@
   file was available to diff them mechanically (the role names used in the USEDIN strings of the
   WHERE rules below agree with them). Diff them when a copy is at hand.
 
+  S3 addition (resolver-only): the TYPE source and the ENTITY product_definition_formation_with_specified_source
+  (real AP242 MIM, same source) were transcribed, not mechanically diffed -- no local copy of the MBx-IF file
+  was available. Whether the real product_definition_formation carries a SUPERTYPE OF clause naming it was not
+  verified, so product_definition_formation is left unchanged. Neither is emitted as Kotlin (see ADR-0185).
+
   ADAPTED, not verbatim -- every deliberate deviation from the real schema text is listed here
   and marked at the spot with a "-- ADAPTED" comment:
 
@@ -173,6 +178,17 @@ ENTITY product_definition_formation;
   of_product  : product;
 UNIQUE
   UR1: id, of_product;
+END_ENTITY;
+
+-- Resolver-only (S3, ADR-0185): lets the Part 21 reader project a file's
+-- PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE onto its supertype. Deliberately NOT in
+-- Ap242V1CodeGen's TARGET/SUPPORT entity lists, so no Kotlin class is generated for it or for `source`.
+TYPE source = ENUMERATION OF (made, bought, not_known);
+END_TYPE;
+
+ENTITY product_definition_formation_with_specified_source
+  SUBTYPE OF (product_definition_formation);
+  make_or_buy : source;
 END_ENTITY;
 
 ENTITY product_definition_relationship;

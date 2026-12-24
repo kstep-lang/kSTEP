@@ -553,12 +553,19 @@ internal fun importText(
         sb.append(
             when (validation) {
                 is ImportValidationOutcome.Validated ->
-                    if (validation.clean) {
-                        "Validation: ${validation.reconstructed} AP242 V1 instances checked, no findings"
-                    } else {
-                        "Validation: ${validation.violations} violations, ${validation.skipped} skipped, " +
-                            "${validation.modelFindings} model findings"
-                    }
+                    (
+                        if (validation.clean) {
+                            "Validation: ${validation.reconstructed} AP242 V1 instances checked, no findings"
+                        } else {
+                            "Validation: ${validation.violations} violations, ${validation.skipped} skipped, " +
+                                "${validation.modelFindings} model findings"
+                        }
+                    ) +
+                        if (validation.projectedSubtypes > 0) {
+                            " (${validation.projectedSubtypes} subtype instances read as their supertype)"
+                        } else {
+                            ""
+                        }
                 is ImportValidationOutcome.Unavailable -> "Validation: no verdict available (${validation.reason})"
             },
         )

@@ -10,7 +10,7 @@ package dev.kstep.step21
  * a [Part21Value] reaching this renderer may originate from a foreign, TOLERANT-mode-parsed
  * document (see [Part21ReadMode.TOLERANT]) or from a hand-constructed [Part21EntityInstance] a
  * caller built directly — either way, [Part21EncodingException] rejects anything that could
- * escape its argument-list position (an embedded `\`/control character in a string, a numeric
+ * escape its argument-list position (a string containing a control character or lone surrogate, a numeric
  * lexeme or identifier containing `);`, etc.) rather than writing it verbatim. See ADR-0009's
  * Security section, "injection across the export boundary".
  */
@@ -20,7 +20,7 @@ internal object Part21Renderer {
     private val IDENTIFIER =
         Regex("""^[A-Za-z_][A-Za-z0-9_]*$""")
 
-    // Caps how much of an externally-controlled value (a foreign/TOLERANT-parsed string, number
+    // Caps how much of an externally-controlled value (a foreign/TOLERANT-parsed number
     // lexeme, or identifier — up to MAX_SOURCE_LENGTH characters) is echoed into an exception
     // message. Without this, a caller that logs the exception (e.g. Ap242ShapeExporter's
     // callers) would have an unbounded amount of parsed input land in a single log line —
@@ -162,6 +162,21 @@ internal object Part21Renderer {
 
         val schemaIdentifiers = stringListLiteral(header.schemaIdentifiers)
         sb.append("FILE_SCHEMA($schemaIdentifiers);\n")
+
+        for (extra in header.extraStatements) {
+            assertValidIdentifier(extra.name, "header statement name")
+            if (extra.name.uppercase() in Part21Tokenizer.MANDATORY_HEADER_STATEMENTS) {
+                throw Part21EncodingException(
+                    "extra header statement '${extra.name}' duplicates a mandatory HEADER statement and cannot be written",
+                )
+            }
+            if (extra.args.any { it.referencedIds().isNotEmpty() }) {
+                throw Part21EncodingException(
+                    "extra header statement '${extra.name}' contains an instance reference, which is not allowed in the HEADER section",
+                )
+            }
+            sb.append("${extra.name}(${extra.args.joinToString(",") { renderValue(it) }});\n")
+        }
     }
 
     private fun stringListLiteral(items: List<String>): String {
@@ -169,42 +184,9 @@ internal object Part21Renderer {
         return "($quoted)"
     }
 
-    // Single-quote doubling ('O''Brien' round-trips O'Brien), matching the reader's manual
-    // scan (see Part21Tokenizer's KDoc for why this is hand-written instead of reusing the
-    // ANTLR EXPRESS lexer's documented-buggy SimpleStringLiteral rule).
-    private fun quoteString(value: String): String {
-        assertEncodable(value)
-        return "'" + value.replace("'", "''") + "'"
-    }
-
-    // Reverse solidus (\, 0x5C) is deliberately rejected even though it is within the
-    // printable-ASCII range this writer otherwise allows: ISO 10303-21 reserves an unescaped
-    // '\' to introduce a \X\/\X2\/\X4\ non-ASCII escape sequence, which V1 does not implement
-    // (see README). Letting a raw '\' through unescaped would silently change meaning for any
-    // conformant external Part-21 reader that DOES implement the escape mechanism — e.g. a
-    // caller-supplied value containing "\X2\04D0\X0\" would be re-interpreted by such a reader
-    // as a UTF-16 escape rather than the literal ASCII text kSTEP validated and echoed back,
-    // a content-forgery gap across the export boundary. Rejecting it here keeps the writer's
-    // behavior honest with the README's "anything else raises Part21EncodingException rather
-    // than being silently mis-encoded" promise, and forces a caller who genuinely needs a
-    // literal backslash to pick a different representation rather than have kSTEP guess.
-    private fun assertEncodable(value: String) {
-        for (c in value) {
-            if (c == '\\') {
-                throw Part21EncodingException(
-                    "value '${truncateForMessage(value)}' contains a reverse solidus ('\\', code point 0x5c) — " +
-                        "V1 does not implement the ISO 10303-21 \\X\\/\\X2\\/\\X4\\ escape mechanism, so an " +
-                        "unescaped backslash cannot be written without risking misinterpretation by conformant " +
-                        "external Part-21 readers, see README",
-                )
-            }
-            if (c.code < 0x20 || c.code > 0x7E) {
-                throw Part21EncodingException(
-                    "value '${truncateForMessage(value)}' contains an unsupported character (code point 0x${
-                        c.code.toString(16)
-                    }) — only printable ASCII is supported, see README",
-                )
-            }
-        }
-    }
+    // Canonical encoding shared with the reader (Part21StringCodec): printable ASCII verbatim, ' and \
+    // doubled, everything else as \X\ / \X2\ / \X4\ escapes. Because every backslash in the output is
+    // either doubled or part of a well-formed escape, a value can never change meaning for a conformant
+    // reader (no injection across the export boundary); values the reader would reject are rejected here.
+    private fun quoteString(value: String): String = "'" + Part21StringCodec.encode(value, "string value") + "'"
 }

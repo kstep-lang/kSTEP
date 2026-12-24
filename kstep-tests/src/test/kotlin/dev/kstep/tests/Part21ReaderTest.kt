@@ -3,11 +3,12 @@ package dev.kstep.tests
 import dev.kstep.core.DslViolationCodes
 import dev.kstep.step21.Part21CycleException
 import dev.kstep.step21.Part21DanglingReferenceException
-import dev.kstep.step21.Part21EncodingException
 import dev.kstep.step21.Part21LimitExceededException
 import dev.kstep.step21.Part21ReadLimits
 import dev.kstep.step21.Part21Reader
+import dev.kstep.step21.Part21SimpleInstance
 import dev.kstep.step21.Part21SyntaxException
+import dev.kstep.step21.Part21Value
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.maps.shouldContainKey
@@ -239,14 +240,19 @@ class Part21ReaderTest :
             violation.code shouldBe DslViolationCodes.AGGREGATION_BOUND_VIOLATED
         }
 
-        // Regression for the reader/writer asymmetry where the tokenizer silently accepted an
-        // unescaped reverse solidus as literal text (0x5C is within the printable-ASCII range it
-        // otherwise allows) while Part21Renderer/Part21Writer reject it — a document the reader
-        // just parsed could never be rendered back. The reader now rejects it symmetrically with
-        // the writer, matching Part21Renderer.assertEncodable exactly.
-        "a string literal containing a reverse solidus throws Part21EncodingException, matching the writer" {
+        // ADR-0185: a reverse solidus now starts an escape sequence. A doubled one is a literal backslash,
+        // and an unknown escape is a syntax error rather than literal text (the old read/write asymmetry
+        // is preserved as a symmetry test in Part21StringEscapeTest).
+        "a doubled reverse solidus reads as one backslash" {
+            val source = wrap("#1=PRODUCT('BRK\\\\001','Bracket','x',());\n")
+            Part21Reader.readRawDocument(source).instances.single().let {
+                ((it as Part21SimpleInstance).args[0] as Part21Value.Str).text shouldBe "BRK\\001"
+            }
+        }
+
+        "a lone reverse solidus followed by an unknown escape throws Part21SyntaxException" {
             val source = wrap("#1=PRODUCT('BRK\\001','Bracket','x',());\n")
-            shouldThrow<Part21EncodingException> { Part21Reader.read(source) }
+            shouldThrow<Part21SyntaxException> { Part21Reader.read(source) }
         }
 
         "the header round-trips all seven Part21Header fields" {

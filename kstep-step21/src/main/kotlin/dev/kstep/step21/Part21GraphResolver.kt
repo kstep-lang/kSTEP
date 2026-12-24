@@ -188,7 +188,7 @@ internal object Part21GraphResolver {
     ) {
         for (id in order) {
             val raw = rawById.getValue(id) as? Part21SimpleInstance ?: continue
-            val kind = Part21EntityKind.byEntityName[raw.entityName] ?: continue
+            val kind = kindOf(raw) ?: continue
             raw.args.forEachIndexed { index, arg ->
                 val expectedTargets = kind.referenceTargets[index] ?: return@forEachIndexed
                 when (arg) {
@@ -220,7 +220,13 @@ internal object Part21GraphResolver {
         val actual = rawById.getValue(refId)
         val actualNames = entityNamesOf(actual)
         val expectedShown = expectedTargets.sorted().joinToString(" or ")
-        if (actualNames.none { it in expectedTargets }) {
+        val acceptable =
+            if (actual is Part21SimpleInstance) {
+                Part21EntityKind.acceptsTarget(expectedTargets, actual.entityName)
+            } else {
+                actualNames.any { it in expectedTargets }
+            }
+        if (!acceptable) {
             throw Part21SyntaxException(
                 "${kind.entityName} #$id argument ${index + 1} must reference a " +
                     "$expectedShown, but #$refId is a ${actualNames.joinToString("/")}",
@@ -247,8 +253,13 @@ internal object Part21GraphResolver {
 
     private fun isUnrepresentable(instance: Part21EntityInstance): Boolean {
         val simple = instance as? Part21SimpleInstance ?: return false
-        return Part21EntityKind.byEntityName[simple.entityName]?.hasUnrepresentableValue(simple.args) == true
+        return kindOf(simple)?.hasUnrepresentableValue(simple.args) == true
     }
+
+    // The known kind of an instance: its own, or (ADR-0185) that of the supertype a schema-known subtype
+    // is projected onto. Arguments beyond the kind's arity are ignored by buildInstance (indices form a prefix).
+    private fun kindOf(raw: Part21SimpleInstance): Part21EntityKind? =
+        Part21EntityKind.byEntityName[raw.entityName] ?: Part21EntityKind.projectionFor(raw.entityName)?.first
 
     private fun construct(
         header: Part21Header,
@@ -260,12 +271,13 @@ internal object Part21GraphResolver {
         val violations = LinkedHashMap<Int, List<DslViolation>>()
         val skipped = LinkedHashMap<Int, List<Int>>()
         val opaque = LinkedHashMap<Int, Part21EntityInstance>()
+        val projected = LinkedHashMap<Int, String>()
 
         for (id in order) {
             val raw = rawById.getValue(id)
             val kind =
                 (raw as? Part21SimpleInstance)
-                    ?.let { Part21EntityKind.byEntityName[it.entityName] }
+                    ?.let { kindOf(it) }
                     // TOLERANT only (STRICT rejected it at tokenizing): a known kind with a value it cannot represent.
                     ?.takeUnless { isUnrepresentable(raw) }
             if (kind == null) {
@@ -286,12 +298,15 @@ internal object Part21GraphResolver {
             val result: ValidationResult<Any> = buildInstance(kind, raw, built)
 
             when (result) {
-                is ValidationResult.Valid -> built[id] = result.value
+                is ValidationResult.Valid -> {
+                    built[id] = result.value
+                    if ((raw as Part21SimpleInstance).entityName != kind.entityName) projected[id] = raw.entityName
+                }
                 is ValidationResult.Invalid -> violations[id] = result.violations
             }
         }
 
-        return Part21ReadResult(header, built, violations, skipped, opaque)
+        return Part21ReadResult(header, built, violations, skipped, opaque, projectedSubtypes = projected)
     }
 
     private fun buildInstance(

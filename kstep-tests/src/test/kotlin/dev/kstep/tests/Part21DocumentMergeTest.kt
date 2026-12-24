@@ -16,6 +16,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.ints.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 
 private fun testHeader(): Part21Header =
     Part21Header(fileName = "x.step", timestamp = "2026-09-02T00:00:00", schemaIdentifiers = listOf("S"))
@@ -148,18 +149,26 @@ class Part21DocumentMergeTest :
         // ADR-0009's Security section, "Logging": a caller that logs a Part21EncodingException
         // must not have an unbounded amount of parsed foreign content land in one log line.
         "the renderer truncates an overlong echoed value in its exception message" {
-            val overlong = "a".repeat(500) + "\\" // 501 chars, triggers the reverse-solidus check
-            val doc =
-                Part21Document(testHeader(), listOf(Part21SimpleInstance(1, "FOO", listOf(Part21Value.Str(overlong)))))
+            val overlong = "a".repeat(500) + "); INJECTED(" // 512 chars, not a valid identifier
+            val doc = Part21Document(testHeader(), listOf(Part21SimpleInstance(1, overlong, emptyList())))
             val exception = shouldThrow<Part21EncodingException> { doc.render() }
-            exception.message shouldContain "truncated, 501 characters total"
+            exception.message shouldContain "truncated, 512 characters total"
             (exception.message?.length ?: 0) shouldBeLessThan 450
         }
 
-        "the renderer rejects a Str value with an embedded backslash even inside an opaque instance" {
+        "the renderer escapes an embedded backslash inside an opaque instance" {
             val doc =
                 Part21Document(testHeader(), listOf(Part21SimpleInstance(1, "FOO", listOf(Part21Value.Str("a\\b")))))
-            shouldThrow<Part21EncodingException> { doc.render() }
+            doc.render() shouldContain "#1=FOO('a\\\\b');"
+        }
+
+        "the renderer rejects a lone surrogate and a control character in a Str value" {
+            for (bad in listOf("a\uD800b", "a\u0000b", "esc\u001B")) {
+                val doc =
+                    Part21Document(testHeader(), listOf(Part21SimpleInstance(1, "FOO", listOf(Part21Value.Str(bad)))))
+                val e = shouldThrow<Part21EncodingException> { doc.render() }
+                (e.message ?: "") shouldNotContain bad
+            }
         }
 
         "the renderer rejects an entity name that is not a valid Part-21 identifier" {

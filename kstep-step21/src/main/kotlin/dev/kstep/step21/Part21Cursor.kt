@@ -32,9 +32,41 @@ internal class Part21Cursor(
         return c
     }
 
+    /** The character [offset] positions ahead of the cursor (0 = [peek]), or `null` past the end. */
+    fun peekAt(offset: Int): Char? = if (pos + offset >= source.length) null else source[pos + offset]
+
+    /** `true` when the upcoming input starts with [literal]; consumes nothing. */
+    fun lookingAt(literal: String): Boolean = source.startsWith(literal, pos)
+
+    /**
+     * Skips whitespace and `/* ... */` comments (ISO 10303-21 allows a comment wherever whitespace may
+     * appear between tokens). Comments do not nest: the first closing delimiter ends one. Linear in the
+     * skipped text; an unterminated comment is a [Part21SyntaxException] naming its start. A lone `/` is
+     * left in place for the caller to reject. Never called inside a string literal or a token.
+     */
     fun skipWhitespace() {
-        while (!isAtEnd() && peek()!!.isWhitespace()) {
-            advance()
+        while (!isAtEnd()) {
+            val c = peek()!!
+            if (c.isWhitespace()) {
+                advance()
+            } else if (c == '/' && peekAt(1) == '*') {
+                val start = currentPosition()
+                advance()
+                advance()
+                while (true) {
+                    if (isAtEnd()) {
+                        throw Part21SyntaxException("unterminated comment starting at $start")
+                    }
+                    if (peek() == '*' && peekAt(1) == '/') {
+                        advance()
+                        advance()
+                        break
+                    }
+                    advance()
+                }
+            } else {
+                return
+            }
         }
     }
 

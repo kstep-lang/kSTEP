@@ -177,12 +177,12 @@ class CliExportIntegrationTest :
             json["message"]?.jsonPrimitive?.content shouldContain "not one of the sixteen supported"
         }
 
-        "a non-ASCII field value renders Part21EncodingException as human-readable runtime-error text" {
+        "a control character in a field value renders Part21EncodingException as human-readable runtime-error text" {
             val script = File(workDir, "non-ascii-name.kstep.kts")
             script.writeText(
                 CONTEXT_PRELUDE +
                     """
-                    val bracket = product("BRK-004") { name = "Bräcket"; frameOfReference = setOf(prodCtx) }.getOrThrow()
+                    val bracket = product("BRK-004") { name = "Br\u001Bcket"; frameOfReference = setOf(prodCtx) }.getOrThrow()
 
                     stepFile(fileName = "non-ascii.step") {
                         root(bracket)
@@ -194,6 +194,6 @@ class CliExportIntegrationTest :
 
             result.exitCode shouldBe 1
             result.stdout shouldContain "Script export failed (dev.kstep.step21.Part21EncodingException):"
-            result.stdout shouldContain "unsupported character"
+            result.stdout shouldContain "unsupported code point"
         }
     })

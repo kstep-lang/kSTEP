@@ -14,6 +14,8 @@ sealed interface ImportValidationOutcome {
         val skipped: Int,
         val modelFindings: Int,
         val suppressed: Int,
+        /** Instances read through their supertype (ADR-0185); their subtype-only attributes were not checked. */
+        val projectedSubtypes: Int = 0,
     ) : ImportValidationOutcome {
         val clean: Boolean get() = violations == 0 && skipped == 0 && modelFindings == 0
     }
@@ -46,6 +48,7 @@ object StepImportValidation {
                 skipped = result.skipped.size,
                 modelFindings = result.modelValidation?.findings?.size ?: 0,
                 suppressed = result.modelValidation?.suppressedFindingCount ?: 0,
+                projectedSubtypes = result.projectedSubtypes.size,
             )
         } catch (e: Exception) {
             ImportValidationOutcome.Unavailable(

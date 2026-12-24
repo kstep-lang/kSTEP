@@ -362,20 +362,16 @@ See xref:roadmap.adoc#roadmap[Roadmap] for the full divergence inventory and wha
   transitively) depended on a failed instance recorded in
   `Part21ReadResult.skipped` instead of being attempted, mirroring
   `kstep-core`'s own "a validation failure is structured data, not a
-  thrown exception" philosophy. V1 does not implement ISO 10303-21's
-  `\X\`/`\X2\`/`\X4\` non-ASCII escape mechanism — string values are
-  scoped to printable ASCII plus the `''`-doubling convention for an
-  embedded `'`; anything else raises `Part21EncodingException` rather
-  than being silently mis-encoded. This includes a bare reverse
-  solidus (`\`, 0x5C), rejected symmetrically on both sides: although
-  it is itself printable ASCII, an unescaped `\` is exactly what a
-  conformant external Part-21 reader/writer would take as the start
-  of an escape sequence it (unlike V1) does implement, so both
-  `Part21Writer` (on write) and `Part21Reader`/`Part21Tokenizer` (on
-  read, in either `Part21ReadMode`) reject it with
-  `Part21EncodingException` rather than emit or silently mis-read a
-  value whose meaning could change on the far side of the export
-  boundary.
+  thrown exception" philosophy. String values: since ADR-0185 (stabilisation S3) the reader and writer
+  implement ISO 10303-21's `\\`, `\X\`, `\X2\`, `\X4\`, `\S\` and `\P?\` string
+  escapes through one shared codec (`Part21StringCodec`). The writer
+  escapes canonically (`''`, `\\`, `\X\hh`, `\X2\...\X0\`, `\X4\...\X0\`),
+  so a value can no longer change meaning across the export boundary, and
+  `read(write(v)) == v`. Anything else after a `\` is a `Part21SyntaxException`;
+  control characters, C1 characters and lone surrogates (decoded or written)
+  and raw non-ASCII characters in the source remain a `Part21EncodingException`.
+  Raw UTF-8 (edition 3) is still not read. Domain-specific ASCII rules
+  (layer names, saved-view names, sketch assignment names) are unchanged.
   **Acceptance-criterion honesty**:
   the V1 scope decision (kept in the author's project notes, not in this repository) names a lossless roundtrip through an external
   CAD/PLM tool (e.g. FreeCAD) as the real-world bar for Part 21

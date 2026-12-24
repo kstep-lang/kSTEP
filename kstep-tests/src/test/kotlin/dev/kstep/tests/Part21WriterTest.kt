@@ -280,14 +280,14 @@ class Part21WriterTest :
             text.instanceArgsOf("PRODUCT") shouldContain "'O''Brien-01'"
         }
 
-        "a non-ASCII character in an attribute value throws Part21EncodingException" {
+        "a non-ASCII character in an attribute value is written as an escape sequence (ADR-0185)" {
             val prodCtx = buildProductCtx()
             val product =
                 product("BRK-001") {
                     name = "Bräcket"
                     frameOfReference = setOf(prodCtx)
                 }.getOrThrow()
-            shouldThrow<Part21EncodingException> { Part21Writer.write(testHeader(), listOf(product)) }
+            Part21Writer.write(testHeader(), listOf(product)).instanceArgsOf("PRODUCT") shouldContain "'Br\\X\\E4cket'"
         }
 
         "an embedded control character in an attribute value throws Part21EncodingException" {
@@ -300,44 +300,15 @@ class Part21WriterTest :
             shouldThrow<Part21EncodingException> { Part21Writer.write(testHeader(), listOf(product)) }
         }
 
-        "a reverse solidus in an attribute value throws Part21EncodingException rather than being written unescaped" {
+        "a reverse solidus in an attribute value is doubled, never written as a live escape" {
             val prodCtx = buildProductCtx()
             val product =
                 product("BRK-001") {
                     name = "SAFE\\X2\\04100420\\X0\\"
                     frameOfReference = setOf(prodCtx)
                 }.getOrThrow()
-            shouldThrow<Part21EncodingException> { Part21Writer.write(testHeader(), listOf(product)) }
-        }
-
-        "a reverse solidus is rejected in an id, a description, and a LIST OF label element" {
-            val prodCtx = buildProductCtx()
-
-            shouldThrow<Part21EncodingException> {
-                val badProduct =
-                    product("BRK\\001") {
-                        name = "Bracket"
-                        frameOfReference = setOf(prodCtx)
-                    }.getOrThrow()
-                Part21Writer.write(testHeader(), listOf(badProduct))
-            }
-            shouldThrow<Part21EncodingException> {
-                val badProduct =
-                    product("BRK-001") {
-                        name = "Bracket"
-                        description = "back\\slash"
-                        frameOfReference = setOf(prodCtx)
-                    }.getOrThrow()
-                Part21Writer.write(testHeader(), listOf(badProduct))
-            }
-            shouldThrow<Part21EncodingException> {
-                val badPerson =
-                    person("P-001") {
-                        lastName = "Doe"
-                        middleNames = listOf("Al\\ice")
-                    }.getOrThrow()
-                Part21Writer.write(testHeader(), listOf(badPerson))
-            }
+            val text = Part21Writer.write(testHeader(), listOf(product))
+            text.instanceArgsOf("PRODUCT") shouldContain "'SAFE\\\\X2\\\\04100420\\\\X0\\\\'"
         }
 
         "a root object that is not one of the twelve supported kstep-core types throws Part21WriteException" {

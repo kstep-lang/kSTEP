@@ -9,6 +9,15 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Part 21 reader and writer, stabilisation S3 (ADR-0185): ISO 10303-21 string escapes (`\\`, `\X\hh`, `\X2\...\X0\`,
+  `\X4\...\X0\`, `\S\c` with `\PA\`..`\PI\`) are decoded when reading and written canonically, so non-ASCII names such as
+  "Gehäuse" now round-trip. `/* ... */` comments are skipped wherever whitespace is allowed. Additional HEADER statements
+  (`FILE_POPULATION`, `SECTION_LANGUAGE`, `SECTION_CONTEXT`, ...) are kept in `Part21Header.extraStatements` and written back
+  (at most 256). A schema-known subtype of a typed entity is read through its supertype
+  (`PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE` as a `ProductDefinitionFormation`), reported in
+  `Part21ReadResult.projectedSubtypes`; new public `Ap242V1SubtypeViews` in `kstep-core`.
+* Verified: macOS arm64 locally (`./gradlew clean check`); CI after push.
+
 * Helix as an edge (ADR-0183, wave 8c): `OcctKernel.makeHelix`, the script function `helix(...)` and `HelixFeature` (JSON tag
   `helix`). One cylindrical helix of `radius`, `pitch` and `height` around an axis through a centre, right- or left-handed. The
   result is ONE edge in a wire: no face, no solid, volume 0, and an empty preview mesh. At most 1000 turns (`height / pitch`).
@@ -27,6 +36,16 @@ minor versions may contain breaking changes.
 
 === Changed
 
+* `Part21Writer` escapes backslashes and non-ASCII characters instead of rejecting them; it still rejects control characters
+  (except TAB, LF, CR), C1 characters and lone surrogates, exactly the set the reader rejects (ADR-0185).
+* Under TOLERANT, `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE` is no longer kept in `opaque` but read as a
+  `ProductDefinitionFormation` (its `make_or_buy` stays in the raw document only; a typed re-write is lossy).
+  `kstep import --validate` therefore reaches a verdict for such files and notes the number of subtype instances read as their
+  supertype.
+* `Part21Header` and `Part21ReadResult` gained a trailing constructor parameter (`extraStatements`, `projectedSubtypes`); source
+  compatible, binary incompatible (0.x).
+* The embedded EXPRESS excerpt `ap242-v1-entities.exp` gained the resolver-only `product_definition_formation_with_specified_source`
+  and `TYPE source`; no Kotlin is generated for them (generated `Ap242V1Entities.kt` is byte-identical).
 * CI and release hardening (ADR-0184, stabilisation S2): the Gradle cache is now written by runs on master and stays read-only on
   pull requests and in `release.yml`; the job timeouts exceed the sum of their step timeouts (macOS native 60 to 120 minutes); the
   release workflow refuses a tag whose `ci.yml` run on master is missing, still running, failed or cancelled (fails closed; a

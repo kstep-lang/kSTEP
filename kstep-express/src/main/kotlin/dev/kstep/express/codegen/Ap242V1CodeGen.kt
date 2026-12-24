@@ -143,6 +143,8 @@ object Ap242V1CodeGen {
     val KSTEP_CORE_RESERVED_CLASS_NAMES: Set<String> =
         setOf(
             "ValidationResult",
+            "Ap242V1SubtypeView",
+            "Ap242V1SubtypeViews",
             "DslViolation",
             "DslViolationCodes",
             "ProductBuilder",

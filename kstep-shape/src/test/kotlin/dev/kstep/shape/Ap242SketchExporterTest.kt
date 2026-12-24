@@ -157,9 +157,10 @@ class Ap242SketchExporterTest :
 
         "the shape name is written through the Part-21 string encoding" {
             export(listOf(quarterArc), "it's a part") shouldContain "PRODUCT_DEFINITION_SHAPE('it''s a part',"
-            shouldThrow<Part21EncodingException> { export(listOf(quarterArc), "back\\slash") }
-            shouldThrow<Part21EncodingException> { export(listOf(quarterArc), "line\nbreak") }
-            shouldThrow<Part21EncodingException> { export(listOf(quarterArc), "umlaut ä") }
+            // ADR-0185: backslash and non-ASCII are escaped, control characters are still refused.
+            export(listOf(quarterArc), "back\\slash") shouldContain "PRODUCT_DEFINITION_SHAPE('back\\\\slash',"
+            export(listOf(quarterArc), "umlaut ä") shouldContain "PRODUCT_DEFINITION_SHAPE('umlaut \\X\\E4',"
+            shouldThrow<Part21EncodingException> { export(listOf(quarterArc), "esc\u001Bseq") }
         }
 
         "non-finite numbers are refused" {

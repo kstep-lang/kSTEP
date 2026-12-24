@@ -1,11 +1,12 @@
 package dev.kstep.step21
 
 /**
- * Thrown when a string value — either a [Part21Header]/entity attribute the [Part21Writer] is
- * asked to serialize, or a string literal the [Part21Reader] re-parses — contains a
- * non-printable-ASCII or non-ASCII character. V1 deliberately does not implement ISO
- * 10303-21's `\X\`/`\X2\`/`\X4\` non-ASCII escape mechanism (see README), so such content is
- * rejected structurally rather than silently mis-encoded or truncated.
+ * Thrown when a string value cannot be carried by an ISO 10303-21 string literal, in either direction: a
+ * raw (unescaped) non-printable or non-ASCII character in the source, an escape sequence that decodes to a
+ * code point kSTEP does not accept (control characters, C1, surrogates, values above U+10FFFF), a `\S\`
+ * code page the runtime lacks, or a [Part21Writer] value containing such a code point. Malformed escape
+ * syntax is a [Part21SyntaxException] instead. Reader and writer share one predicate (ADR-0185), so a string
+ * the reader accepts is always writable. Messages carry positions, never the offending text.
  */
 class Part21EncodingException(
     message: String,

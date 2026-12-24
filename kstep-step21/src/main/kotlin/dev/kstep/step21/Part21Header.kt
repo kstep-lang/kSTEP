@@ -1,8 +1,9 @@
 package dev.kstep.step21
 
 /**
- * The three fixed `HEADER;` statements of an ISO 10303-21 physical file
- * (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`), flattened into one data class.
+ * The three mandatory `HEADER;` statements of an ISO 10303-21 physical file
+ * (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`), flattened into one data class, plus any
+ * further statements in [extraStatements].
  *
  * [fileName], [timestamp] and [schemaIdentifiers] have no defaults: the writer must be told
  * these explicitly rather than silently emitting a placeholder-looking value. [timestamp] is
@@ -21,4 +22,6 @@ data class Part21Header(
     val preprocessorVersion: String = "",
     val originatingSystem: String = "kSTEP",
     val authorization: String = "",
+    /** Additional HEADER statements after `FILE_SCHEMA` (e.g. `FILE_POPULATION`), in file order. */
+    val extraStatements: List<Part21HeaderStatement> = emptyList(),
 )

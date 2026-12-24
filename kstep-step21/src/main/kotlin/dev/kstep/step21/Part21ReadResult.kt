@@ -35,6 +35,13 @@ data class Part21ReadResult(
      * or skipped): their referrers are partly invisible.
      */
     val incompleteInstances: List<Any> = emptyList(),
+    /**
+     * Instances read through a supertype (ADR-0185): `id` to the original, schema-known subtype entity name
+     * (e.g. `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE`). The typed value in [instances] is the
+     * supertype and the subtype's extra attributes are not part of it, so a typed re-write is lossy; the
+     * raw document keeps them. A projection counts as success for [isFullySuccessful].
+     */
+    val projectedSubtypes: Map<Int, String> = emptyMap(),
 ) {
     /**
      * The population of the reconstructed instances for reading population-dependent derived values
