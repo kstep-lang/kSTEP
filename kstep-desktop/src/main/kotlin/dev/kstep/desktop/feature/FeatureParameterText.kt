@@ -22,6 +22,7 @@ import dev.kstep.geometry.feature.ExtrudeRegionFeature
 import dev.kstep.geometry.feature.ExtrudeRegionsFeature
 import dev.kstep.geometry.feature.Feature
 import dev.kstep.geometry.feature.FilletFeature
+import dev.kstep.geometry.feature.HelixFeature
 import dev.kstep.geometry.feature.HoleFeature
 import dev.kstep.geometry.feature.LoftFeature
 import dev.kstep.geometry.feature.MirrorFeature
@@ -53,6 +54,7 @@ internal object FeatureParameterText {
             is ConeFeature -> "cone"
             is SphereFeature -> "sphere"
             is TorusFeature -> "torus"
+            is HelixFeature -> "Helix"
             is BsplineSurfaceFeature -> "B-spline surface"
             is CylinderFeature -> "cylinder"
             is RevolveFeature -> "revolve"
@@ -118,6 +120,9 @@ internal object FeatureParameterText {
             is ConeFeature -> "r ${number(feature.radius1)}→${number(feature.radius2)} · h ${number(feature.height)}"
             is SphereFeature -> "r ${number(feature.radius)}"
             is TorusFeature -> "R ${number(feature.majorRadius)} · r ${number(feature.minorRadius)}"
+            is HelixFeature ->
+                "r ${number(feature.radius)} · pitch ${number(feature.pitch)} · h ${number(feature.height)}" +
+                    if (feature.leftHanded) " · left" else ""
             is BsplineSurfaceFeature -> {
                 val size = "${feature.controlPoints.size}×${feature.controlPoints.firstOrNull()?.size ?: 0}"
                 "$size · degree ${feature.degreeU}×${feature.degreeV}" +

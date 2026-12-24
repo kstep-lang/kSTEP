@@ -1733,6 +1733,22 @@ multiplicity 1 to `degree`, multiplicities summing to `points + degree + 1`). No
 thickening into a solid, unclamped or periodic knots, persistent face names, an MCP entry, a desktop dialog. Solid-only
 operations such as `shell` reject a patch. STEP export and re-import work (the face comes back as `bsplineSurface`).
 
+== Helix (ADR-0183)
+
+[source,kotlin]
+----
+val right = helix(radius = 5.0, pitch = 2.0, height = 10.0)                       // 5 turns around Z
+val left = helix(5.0, 2.0, 10.0, center = Point3(1.0, 2.0, 3.0), axis = Direction3.X, leftHanded = true)
+----
+
+The result is ONE edge (wrapped in a wire): no face, no solid, volume 0, so `topology.edges == 1`, `volume == 0`, and the
+preview mesh is empty (the 3D view shows nothing for it). Use `edges.single().length` for its length: `turns * sqrt((2 pi r)^2 +
+pitch^2)` with `turns = height / pitch`. The helix starts at angle 0 of the axis frame at the base and is right-handed unless
+`leftHanded` is set. Radius, pitch and height are 1e-7 to 1e7; at most 1000 turns; the centre is within +/-1e7. STEP export
+writes the curve as a `GEOMETRIC_CURVE_SET` and the import keeps the edge. Solid-only operations such as `shell` reject it. Not
+available: sweeping a profile along the helix (thread solid), modelled threads, persistent names, an MCP entry, conical or
+tapered helices, a variable pitch.
+
 == 2D drawings from the 3D model (ADR-0166)
 
 `kstep drawing` derives orthographic views with hidden lines from the shape of a script and writes one SVG, one vector

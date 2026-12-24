@@ -220,6 +220,20 @@ object OcctBridge {
         dz: Double,
     ): Long
 
+    /** Cylindrical helix as one edge in a wire, around the axis through `(ox, oy, oz)` (ADR-0183). */
+    external fun nativeMakeHelix(
+        radius: Double,
+        pitch: Double,
+        height: Double,
+        ox: Double,
+        oy: Double,
+        oz: Double,
+        dx: Double,
+        dy: Double,
+        dz: Double,
+        leftHanded: Boolean,
+    ): Long
+
     /**
      * Single clamped B-spline/NURBS patch as one face (ADR-0182). Poles row-major (U rows, V cols), 3 doubles each;
      * [weights] is null or row-major with one entry per pole; knots are compact (distinct values + multiplicities).

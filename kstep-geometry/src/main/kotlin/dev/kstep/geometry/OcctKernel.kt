@@ -165,6 +165,9 @@ object OcctKernel {
     /** A torus' major radius may be at most this times its minor radius (keeps thin tubes meshable, ADR-0174). */
     const val MAX_TORUS_SLENDERNESS: Double = 1000.0
 
+    /** Largest number of turns (`height / pitch`) of [makeHelix] (decision, ADR-0183). */
+    const val MAX_HELIX_TURNS: Double = 1000.0
+
     /** Largest number of control points per direction of [makeBsplineSurface] (decision, ADR-0182). */
     const val MAX_BSPLINE_POINTS_PER_DIRECTION: Int = 64
 
@@ -705,6 +708,50 @@ object OcctKernel {
                 throw e
             } catch (e: RuntimeException) {
                 throw OcctGeometryException("OCCT failed to construct torus (R=$majorRadius, r=$minorRadius)", e)
+            }
+        return OcctShape(handle)
+    }
+
+    /**
+     * Builds a cylindrical helix of [radius] and [pitch] (rise per turn) over [height] along the axis `(dirX, dirY, dirZ)`
+     * through `(x, y, z)`, starting at the point of angle 0 at the base. The result is ONE edge (wrapped in a wire): no
+     * face, no solid, volume 0 (ADR-0183). Right-handed by default; [leftHanded] mirrors it.
+     *
+     * @throws IllegalArgumentException if a dimension is outside `(MIN_DIMENSION, MAX_DIMENSION]`, `height / pitch`
+     *   exceeds [MAX_HELIX_TURNS], or position or direction are invalid as for [makeCone].
+     * @throws OcctUnavailableException if the native bridge is not available.
+     * @throws OcctGeometryException if OCCT itself rejects the request.
+     */
+    fun makeHelix(
+        radius: Double,
+        pitch: Double,
+        height: Double,
+        x: Double = 0.0,
+        y: Double = 0.0,
+        z: Double = 0.0,
+        dirX: Double = 0.0,
+        dirY: Double = 0.0,
+        dirZ: Double = 1.0,
+        leftHanded: Boolean = false,
+    ): OcctShape {
+        validateDimension("radius", radius)
+        validateDimension("pitch", pitch)
+        validateDimension("height", height)
+        require(height / pitch <= MAX_HELIX_TURNS) {
+            "turns (height / pitch) must be at most ${MAX_HELIX_TURNS.toInt()}, got ${height / pitch}"
+        }
+        requireCoordinate("x", x)
+        requireCoordinate("y", y)
+        requireCoordinate("z", z)
+        requireDirection(dirX, dirY, dirZ)
+        requireAvailable()
+        val handle =
+            try {
+                OcctBridge.nativeMakeHelix(radius, pitch, height, x, y, z, dirX, dirY, dirZ, leftHanded)
+            } catch (e: IllegalArgumentException) {
+                throw e
+            } catch (e: RuntimeException) {
+                throw OcctGeometryException("OCCT failed to construct helix (r=$radius, pitch=$pitch)", e)
             }
         return OcctShape(handle)
     }

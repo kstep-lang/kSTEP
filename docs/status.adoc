@@ -1075,6 +1075,8 @@ Since ADR-0174 (wave 8a, v0.10.0) the geometry kernel also builds a ring torus (
 
 Since ADR-0182 (wave 8b, unreleased) the geometry kernel also builds a single B-spline or NURBS surface patch as one face (`OcctKernel.makeBsplineSurface`, script function `bsplineSurface(...)`, `BsplineSurfaceFeature`; 2 to 64 points per direction, degree 1 to 8, clamped knots). Verified locally on macOS arm64 with OCCT only; CI not run. No MCP entry, no trimming, no persistent names; the result is a face, not a solid.
 
+Since ADR-0183 (wave 8c, unreleased) the geometry kernel also builds a cylindrical helix as one edge in a wire (`OcctKernel.makeHelix`, script function `helix(...)`, `HelixFeature` / JSON `helix`; at most 1000 turns). Verified locally on macOS arm64 with OCCT only; CI not run. The result has no face and no solid (empty preview mesh); no thread solid, no MCP entry, no persistent names.
+
 Since ADR-0108 (v0.8.0) the geometry kernel sweeps a profile along a planar path and lofts through parallel
 sections, within documented limits. Their edges are named since ADR-0129 (v0.9.0, see below). Verified on macOS arm64
 with OCCT 7.9.3; Linux only after the CI run.
@@ -1191,3 +1193,4 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
 * Waves 7l and 7l-2 (ADR-0180, v0.10.0): opt-in automatic centre lines (`--centerlines`, `centerlines()`, MCP `centerlines`) for cylinders, cones, spheres and full tori, in SVG, PDF and DXF (layer CENTERLINES), also in section views; radial hole axes through thin walls get no line (D10). The line widths and the line pattern are our own values, ISO 128 was only partly checked. CI green on 2026-12-23.
 * Wave 7m (ADR-0181, v0.10.0): PNG output of drawings (`--out x.png`, `--png-width` 800 to 8000, 3600 by default; MCP `png_width`), 8-bit greyscale, strokes at least 1.5 pixels, limits 64 million pixels and 16 MiB. The text uses the font of the machine that renders it. No desktop export entry. Verified visually on macOS only; CI green on 2026-12-23.
 * Wave 8b (ADR-0182, unreleased): single B-spline/NURBS surface patch as one face (`OcctKernel.makeBsplineSurface`, `bsplineSurface(...)`, `BsplineSurfaceFeature` / JSON `bspline-surface`). Clamped knots only, limits 64 x 64 points, degree 8, weights 1e-3 to 1e3. Local tests on macOS arm64 with OCCT; CI not run.
+* Wave 8c (ADR-0183, unreleased): helix as one edge in a wire (`OcctKernel.makeHelix`, `helix(...)`, `HelixFeature` / JSON `helix`). Right- or left-handed, at most 1000 turns, STEP as `GEOMETRIC_CURVE_SET`; no face, no solid, empty preview. Local tests on macOS arm64 with OCCT; CI not run.

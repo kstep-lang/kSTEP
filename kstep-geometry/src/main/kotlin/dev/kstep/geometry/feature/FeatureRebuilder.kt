@@ -339,6 +339,19 @@ object FeatureRebuilder {
                     feature.dirY,
                     feature.dirZ,
                 )
+            is HelixFeature ->
+                OcctKernel.makeHelix(
+                    feature.radius,
+                    feature.pitch,
+                    feature.height,
+                    feature.x,
+                    feature.y,
+                    feature.z,
+                    feature.dirX,
+                    feature.dirY,
+                    feature.dirZ,
+                    feature.leftHanded,
+                )
             is BsplineSurfaceFeature ->
                 OcctKernel.makeBsplineSurface(
                     feature.controlPoints,
@@ -749,6 +762,7 @@ object FeatureRebuilder {
             is ConeFeature,
             is SphereFeature,
             is TorusFeature,
+            is HelixFeature,
             is BsplineSurfaceFeature,
             is RevolveFeature,
             is ExtrudeRegionFeature,

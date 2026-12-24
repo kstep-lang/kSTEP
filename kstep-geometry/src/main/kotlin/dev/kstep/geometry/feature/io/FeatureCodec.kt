@@ -41,6 +41,7 @@ import dev.kstep.geometry.feature.Feature
 import dev.kstep.geometry.feature.FilletFeature
 import dev.kstep.geometry.feature.GeneratedEdges
 import dev.kstep.geometry.feature.GeneratedFaces
+import dev.kstep.geometry.feature.HelixFeature
 import dev.kstep.geometry.feature.HoleFeature
 import dev.kstep.geometry.feature.LoftFeature
 import dev.kstep.geometry.feature.MirrorFeature
@@ -86,6 +87,7 @@ internal object BuiltInKinds {
             "cone",
             "sphere",
             "torus",
+            "helix",
             "bspline-surface",
             "cylinder",
             "revolve",
@@ -233,6 +235,19 @@ internal class FeatureEncoder(
                     put("dirX", num(f.dirX))
                     put("dirY", num(f.dirY))
                     put("dirZ", num(f.dirZ))
+                }
+            is HelixFeature ->
+                obj("helix") {
+                    put("radius", num(f.radius))
+                    put("pitch", num(f.pitch))
+                    put("height", num(f.height))
+                    put("x", num(f.x))
+                    put("y", num(f.y))
+                    put("z", num(f.z))
+                    put("dirX", num(f.dirX))
+                    put("dirY", num(f.dirY))
+                    put("dirZ", num(f.dirZ))
+                    put("leftHanded", f.leftHanded)
                 }
             is BsplineSurfaceFeature ->
                 obj("bspline-surface") {
@@ -580,6 +595,21 @@ internal class FeatureDecoder(
                     r.double(o, "dirX"),
                     r.double(o, "dirY"),
                     r.double(o, "dirZ"),
+                )
+            }
+            "helix" -> {
+                r.requireOnlyKeys(o, "radius", "pitch", "height", "x", "y", "z", "dirX", "dirY", "dirZ", "leftHanded")
+                HelixFeature(
+                    r.double(o, "radius"),
+                    r.double(o, "pitch"),
+                    r.double(o, "height"),
+                    r.double(o, "x"),
+                    r.double(o, "y"),
+                    r.double(o, "z"),
+                    r.double(o, "dirX"),
+                    r.double(o, "dirY"),
+                    r.double(o, "dirZ"),
+                    r.boolean(o, "leftHanded"),
                 )
             }
             "bspline-surface" -> {

@@ -62,7 +62,7 @@ Not tested: fillet, shell, pocket, draft and recess on a torus; drawing views of
 == Open points (order)
 
 . B-spline surfaces (modelling API): first step done in ADR-0182 (single clamped patch as a face); open: trimming, sewing and thickening into a solid, unclamped knots
-. Helix and threads
+. Helix: first step done in ADR-0183 (helical edge); open: sweeping a profile along it (thread solid), modelled threads
 . Spline and ellipse sketch curves
 . Faceted geometry (AP242 tessellated)
 . (Answered: a `torus(...)` script function is wanted, see ADR-0175.)

@@ -61,6 +61,11 @@
 #include <limits>
 #include <gp_Cone.hxx>
 #include <gp_Torus.hxx>
+#include <GeomAbs_Shape.hxx>
+#include <Geom_CylindricalSurface.hxx>
+#include <Geom2d_Line.hxx>
+#include <gp_Ax3.hxx>
+#include <gp_Dir2d.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <gp_Sphere.hxx>
 #include <gp_Lin.hxx>
@@ -479,6 +484,7 @@ constexpr double kMaxConeSlenderness = 1000.0;
 constexpr double kMaxSphereRadius = 5e6;
 constexpr double kMaxTorusMajorRadius = 5e6;
 constexpr double kMaxTorusSlenderness = 1000.0;
+constexpr double kMaxHelixTurns = 1000.0;
 // ADR-0182: B-spline surface patch limits. Hand-synchronized with OcctKernel.MAX_BSPLINE_* (NativeCodeContractTest).
 constexpr int kMaxBsplinePointsPerDirection = 64;
 constexpr int kMaxBsplinePoints = 4096;
@@ -831,6 +837,46 @@ bool postCheckFace(JNIEnv* env, const TopoDS_Shape& shape, const char* fnName, c
     BRepGProp::SurfaceProperties(shape, props);
     if (!(props.Mass() > kMinDimension * kMinDimension)) {
         throwJava(env, exClass, fn + ": resulting face has zero area (degenerate patch)");
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Checks a freshly built helix (ADR-0183): the shape is one edge or a wire of exactly one edge, no faces, OCCT validity,
+ * a 3D curve on the edge and a positive length. Throws a Java exception of class [exClass] and returns false when it
+ * fails. Must be called without g_mutex held.
+ */
+bool postCheckEdge(JNIEnv* env, const TopoDS_Shape& shape, const char* fnName, const char* exClass) {
+    const std::string fn(fnName);
+    int faces = 0;
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+        ++faces;
+    }
+    int edges = 0;
+    TopoDS_Edge edge;
+    for (TopExp_Explorer ex(shape, TopAbs_EDGE); ex.More(); ex.Next()) {
+        ++edges;
+        edge = TopoDS::Edge(ex.Current());
+    }
+    if (faces != 0 || edges != 1 || (shape.ShapeType() != TopAbs_EDGE && shape.ShapeType() != TopAbs_WIRE)) {
+        throwJava(env, exClass, fn + ": result is not exactly one edge");
+        return false;
+    }
+    if (!BRepCheck_Analyzer(shape).IsValid()) {
+        throwJava(env, exClass, fn + ": resulting edge failed OCCT's own validity check");
+        return false;
+    }
+    Standard_Real first = 0.0;
+    Standard_Real last = 0.0;
+    if (BRep_Tool::Curve(edge, first, last).IsNull()) {
+        throwJava(env, exClass, fn + ": resulting edge has no 3D curve");
+        return false;
+    }
+    GProp_GProps props;
+    BRepGProp::LinearProperties(shape, props);
+    if (!(props.Mass() > kMinDimension)) {
+        throwJava(env, exClass, fn + ": resulting edge has zero length");
         return false;
     }
     return true;
@@ -4530,6 +4576,95 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeTorus(
         throwJava(env, "java/lang/IllegalStateException", std::string("Native error building torus: ") + e.what());
     } catch (...) {
         throwJava(env, "java/lang/IllegalStateException", "Unknown native error building torus");
+    }
+    return 0;
+}
+
+// ---- ADR-0183: cylindrical helix as one edge (wrapped in a wire) ----
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeHelix(
+    JNIEnv* env, jobject /*self*/, jdouble radius, jdouble pitch, jdouble height, jdouble ox, jdouble oy, jdouble oz,
+    jdouble dx, jdouble dy, jdouble dz, jboolean leftHanded) {
+    auto badDim = [](double v) { return !std::isfinite(v) || v <= kMinDimension || v > kMaxDimension; };
+    if (badDim(radius) || badDim(pitch) || badDim(height)) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            "nativeMakeHelix: radius, pitch and height must be finite and within (" + std::to_string(kMinDimension) +
+                ", " + std::to_string(kMaxDimension) + "], got r=" + std::to_string(radius) +
+                ", pitch=" + std::to_string(pitch) + ", height=" + std::to_string(height));
+        return 0;
+    }
+    if (!(height / pitch <= kMaxHelixTurns)) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            "nativeMakeHelix: turns (height / pitch) must be at most " + std::to_string(kMaxHelixTurns));
+        return 0;
+    }
+    for (double c : {ox, oy, oz}) {
+        if (!std::isfinite(c) || std::abs(c) > kMaxAbsCoordinate) {
+            throwJava(
+                env, "java/lang/IllegalArgumentException",
+                "nativeMakeHelix: origin must be finite and within +/-" + std::to_string(kMaxAbsCoordinate));
+            return 0;
+        }
+    }
+    // Must be checked BEFORE gp_Dir, which throws Standard_ConstructionError on a null vector.
+    if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(dz) ||
+        std::sqrt(dx * dx + dy * dy + dz * dz) < kMinDirectionLength) {
+        throwJava(
+            env, "java/lang/IllegalArgumentException",
+            "nativeMakeHelix: direction must be finite with length >= " + std::to_string(kMinDirectionLength));
+        return 0;
+    }
+    try {
+        gp_Ax3 ax3(gp_Pnt(ox, oy, oz), gp_Dir(dx, dy, dz));
+        Handle(Geom_CylindricalSurface) surface = new Geom_CylindricalSurface(ax3, radius);
+        // The 2D line lives in (u, v) = (angle, height) space: one turn is 2*pi in u and `pitch` in v.
+        const double angular = leftHanded ? -2.0 * M_PI : 2.0 * M_PI;
+        Handle(Geom2d_Line) line = new Geom2d_Line(gp_Pnt2d(0.0, 0.0), gp_Dir2d(angular, pitch));
+        const double last = (height / pitch) * std::sqrt(4.0 * M_PI * M_PI + pitch * pitch);
+        BRepBuilderAPI_MakeEdge edgeMaker(line, surface, 0.0, last);
+        if (!edgeMaker.IsDone()) {
+            throwJava(env, "java/lang/IllegalStateException", "BRepBuilderAPI_MakeEdge did not complete for helix");
+            return 0;
+        }
+        TopoDS_Edge edge = edgeMaker.Edge();
+        // The 3D curve is a B-spline approximation of the pcurve. A fixed segment budget is far too small for many
+        // turns (measured: 1000 turns came out 1.8 % short with 1000 segments), so the budget grows with the turns.
+        const int maxSegments = 60 + static_cast<int>(std::ceil(height / pitch)) * 24;
+        if (!BRepLib::BuildCurves3d(edge, 1e-6, GeomAbs_C1, 14, maxSegments)) {
+            throwJava(env, "java/lang/IllegalStateException", "BRepLib::BuildCurves3d failed for helix");
+            return 0;
+        }
+        BRepBuilderAPI_MakeWire wireMaker(edge);
+        if (!wireMaker.IsDone()) {
+            throwJava(env, "java/lang/IllegalStateException", "BRepBuilderAPI_MakeWire did not complete for helix");
+            return 0;
+        }
+        TopoDS_Shape result(wireMaker.Wire());
+        if (!postCheckEdge(env, result, "nativeMakeHelix", "java/lang/IllegalStateException")) {
+            return 0;
+        }
+        // Guard against a silently inaccurate approximation: the length must match the analytic helix length.
+        {
+            GProp_GProps props;
+            BRepGProp::LinearProperties(result, props);
+            const double expected = (height / pitch) * std::sqrt(4.0 * M_PI * M_PI * radius * radius + pitch * pitch);
+            if (!(std::abs(props.Mass() - expected) <= 1e-4 * expected)) {
+                throwJava(
+                    env, "java/lang/IllegalStateException",
+                    "nativeMakeHelix: approximated curve length " + std::to_string(props.Mass()) +
+                        " deviates from the analytic length " + std::to_string(expected));
+                return 0;
+            }
+        }
+        return registerShape(std::move(result));
+    } catch (const Standard_Failure& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("OCCT error building helix: ") + e.GetMessageString());
+    } catch (const std::exception& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("Native error building helix: ") + e.what());
+    } catch (...) {
+        throwJava(env, "java/lang/IllegalStateException", "Unknown native error building helix");
     }
     return 0;
 }

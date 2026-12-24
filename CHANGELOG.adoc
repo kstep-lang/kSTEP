@@ -9,6 +9,14 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Helix as an edge (ADR-0183, wave 8c): `OcctKernel.makeHelix`, the script function `helix(...)` and `HelixFeature` (JSON tag
+  `helix`). One cylindrical helix of `radius`, `pitch` and `height` around an axis through a centre, right- or left-handed. The
+  result is ONE edge in a wire: no face, no solid, volume 0, and an empty preview mesh. At most 1000 turns (`height / pitch`).
+  STEP export writes a `GEOMETRIC_CURVE_SET` and the import keeps the edge length. Solid-only operations reject it. Out of scope:
+  sweeping a profile along the helix (thread solid), modelled threads, persistent names, MCP, conical or tapered helices, a
+  variable pitch.
+* Verified: local tests on macOS arm64 with OCCT (length against the analytic value, bounding box, handedness by end points,
+  STEP round trip, feature history, hostile input to the native function); Linux, Windows and CI not run.
 * B-spline / NURBS surface patch (ADR-0182, wave 8b): `OcctKernel.makeBsplineSurface`, the script function
   `bsplineSurface(...)` and `BsplineSurfaceFeature` (JSON tag `bspline-surface`). One clamped tensor-product patch, 2 to 64
   control points per direction (at most 4096), degree 1 to 8, optional weights (1e-3 to 1e3) and optional clamped knot

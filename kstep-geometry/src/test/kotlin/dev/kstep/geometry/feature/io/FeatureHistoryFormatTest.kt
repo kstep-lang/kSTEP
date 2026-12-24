@@ -57,6 +57,7 @@ import dev.kstep.geometry.feature.Feature
 import dev.kstep.geometry.feature.FeatureSequence
 import dev.kstep.geometry.feature.FilletFeature
 import dev.kstep.geometry.feature.GeneratedEdges
+import dev.kstep.geometry.feature.HelixFeature
 import dev.kstep.geometry.feature.HoleFeature
 import dev.kstep.geometry.feature.LoftFeature
 import dev.kstep.geometry.feature.MirrorFeature
@@ -205,6 +206,8 @@ class FeatureHistoryFormatTest :
                 ConeFeature(3.0, 1.0, 5.0, 1.0, 2.0, 3.0, 0.0, 1.0, 0.0),
                 SphereFeature(2.5, 1.0, 1.0, 1.0),
                 TorusFeature(10.0, 2.0, 1.0, 2.0, 3.0, 0.0, 1.0, 0.0),
+                HelixFeature(5.0, 2.0, 10.0, 1.0, 2.0, 3.0, 0.0, 1.0, 0.0, true),
+                HelixFeature(1.5, 0.5, 20.0),
                 BsplineSurfaceFeature(
                     listOf(
                         listOf(Point3(0.0, 0.0, 0.0), Point3(0.0, 1.0, 0.5)),

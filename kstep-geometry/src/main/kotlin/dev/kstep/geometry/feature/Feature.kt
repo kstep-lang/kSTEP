@@ -26,7 +26,7 @@ import dev.kstep.geometry.select.SelectionTolerance
  *
  * Two kinds of case: root features that build a shape from scalars ([BoxFeature],
  * [ExtrudeFeature], [CylinderFeature],
- * [ConeFeature], [SphereFeature], [TorusFeature], [BsplineSurfaceFeature], [RevolveFeature], [SweepRegionFeature], [LoftFeature]) and [DerivedFeature]s that consume one or
+ * [ConeFeature], [SphereFeature], [TorusFeature], [HelixFeature], [BsplineSurfaceFeature], [RevolveFeature], [SweepRegionFeature], [LoftFeature]) and [DerivedFeature]s that consume one or
  * more EARLIER shapes of the same sequence, referenced by index ([FilletFeature],
  * [ChamferFeature], [TranslateFeature], [MirrorFeature], [ScaleFeature], [ShellFeature], [PocketFeature],
  * [DraftFeature], [ThickenFeature], [RecessFeature], [BooleanFeature], [HoleFeature]). The split exists so
@@ -131,6 +131,23 @@ data class TorusFeature(
     val dirX: Double = 0.0,
     val dirY: Double = 0.0,
     val dirZ: Double = 1.0,
+) : Feature
+
+/**
+ * Replays [dev.kstep.geometry.OcctKernel.makeHelix] (ADR-0183). A root feature without persistent names; its result
+ * is one edge (in a wire), not a solid.
+ */
+data class HelixFeature(
+    val radius: Double,
+    val pitch: Double,
+    val height: Double,
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+    val z: Double = 0.0,
+    val dirX: Double = 0.0,
+    val dirY: Double = 0.0,
+    val dirZ: Double = 1.0,
+    val leftHanded: Boolean = false,
 ) : Feature
 
 /**

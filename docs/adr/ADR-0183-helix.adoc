@@ -1,0 +1,108 @@
+= ADR-0183: Helix as an edge (wave 8c)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Follows ADR-0174 (open point 2, "Helix and threads"). Related: ADR-0182 (the precedent for a
+primitive that is not a solid: one face), ADR-0175 (script function precedent).
+
+== Context
+
+kSTEP could build solids and, since ADR-0182, one face, but no curve. A helix is the base of every thread, spring and sweep
+along a spiral. This wave adds the smallest useful step: one cylindrical helix as a shape with exactly one edge. It is the
+first shape of this kind that has neither a face nor a solid, so the first thing done was a spike (below) to see how the
+existing pipeline treats it.
+
+== Decisions
+
+* *D1: scope.* One cylindrical helix, returned as an `OcctShape` that holds exactly ONE edge and no face (volume 0; topology:
+  edges = 1, faces = 0, solids = 0).
+* *D2: parameters.* `radius`, `pitch` (rise per turn) and `height`, each finite and within `(MIN_DIMENSION, MAX_DIMENSION]`
+  (1e-7 to 1e7); centre `x, y, z` finite within +/-1e7; axis `(dirX, dirY, dirZ)` finite with length at least 1e-9 (need not be
+  normalised; the same rules as the torus); `leftHanded` (default false). The number of turns is `height / pitch` and need not be an
+  integer.
+* *D3: turns limit.* `height / pitch <= MAX_HELIX_TURNS = 1000`. This is a decision, not a measurement: a build of 1000 turns
+  took 16 ms in the local test; the limit keeps the B-spline approximation (D5) and the edge bounded. Mirrored in
+  `kMaxHelixTurns` and compared by `NativeCodeContractTest`.
+* *D4: construction.* `Geom_CylindricalSurface(gp_Ax3(centre, axis), radius)` and a `Geom2d_Line` through `(0, 0)` with the
+  direction `(2 pi, pitch)` in the `(angle, height)` space of the surface (`(-2 pi, pitch)` for a left-handed helix, which gives
+  the mirror image with the same length). The 2D line is trimmed to `[0, turns * sqrt((2 pi)^2 + pitch^2)]`;
+  `BRepBuilderAPI_MakeEdge(line, surface, 0, last)`; then `BRepLib::BuildCurves3d` so that the edge has a 3D curve. The helix
+  starts at angle 0 of the axis frame at the base.
+* *D5: 3D curve accuracy.* `BuildCurves3d` approximates the pcurve by a B-spline. With a fixed segment budget of 1000 the
+  length of a 1000-turn helix came out 1.8 % short (measured in the first run of the test); the budget therefore grows with the
+  turns (`60 + 24 * ceil(turns)` segments, degree 14, tolerance 1e-6). The native side also compares the length of the result
+  with the analytic length and rejects a deviation above 1e-4 (relative) as an `IllegalStateException`, so that a silently
+  inaccurate curve cannot be returned.
+* *D6: return shape, a wire.* The edge is wrapped in a `TopoDS_Wire` (`BRepBuilderAPI_MakeWire`), because a later sweep along the
+  helix needs a spine wire. The count stays at one edge. The spike showed that the wire is written, read and measured like a bare
+  edge; no bare edge was tried on its own.
+* *D7: native post-check `postCheckEdge`.* The shape is an edge or a wire; exactly one edge and no face; `BRepCheck_Analyzer`
+  valid; a 3D curve exists; `BRepGProp::LinearProperties` length greater than `MIN_DIMENSION`. `postCheckSolid` (needs a volume)
+  and `postCheckFace` (needs one face) cannot be reused.
+* *D8: errors.* Argument errors are `IllegalArgumentException` (Kotlin first, in the order radius, pitch, height, turns,
+  coordinates, axis; the native side re-validates every rule, the direction before `gp_Dir`). Unavailable OCCT gives
+  `OcctUnavailableException` (validation runs before the availability check). An OCCT failure gives `OcctGeometryException`.
+* *D9: STEP, as measured.* The generic writer writes the helix as `GEOMETRICALLY_BOUNDED_WIREFRAME_SHAPE_REPRESENTATION`
+  with a `GEOMETRIC_CURVE_SET`, a `TRIMMED_CURVE` and a `B_SPLINE_CURVE_WITH_KNOTS`. `readStep` returns one `PART` node, and
+  `partShape` gives one edge of the same length (relative 1e-3 in the test, about 1e-15 in the spike) with no face. So the
+  stronger contract holds and no importer change was needed. The re-imported curve is the B-spline approximation, not an
+  analytic helix.
+* *D10: preview, as measured.* An edge-only shape has no triangles: `triangulateForPreview` returns an empty mesh (triangle count
+  0) and does not throw. The desktop 3D view therefore shows nothing for a helix. A polyline preview is a follow-up (see out of
+  scope). `volume` is 0, `boundingBox` is the tight box of the curve (+/- radius around the axis, 0 to height along it, within
+  about 1e-7 of the nominal values), `surfaceTypeCounts` is empty.
+* *D11: persistence.* No persistent names. Root feature `HelixFeature`, JSON tag `helix` (`radius`, `pitch`, `height`, `x`, `y`,
+  `z`, `dirX`, `dirY`, `dirZ`, `leftHanded`). The format change is additive: no version bump; older readers reject the unknown
+  tag (as with the torus and the patch). `TrackingPlan` and `FeatureIndexRemap` list it as a root feature without tracking.
+  The desktop feature tree shows `r .. - pitch .. - h ..` and `- left`.
+* *D12: solid-only operations.* Shell, pocket, draft, boolean, fillet and the like reject a helix with "needs exactly one
+  solid" (recorded, as for the patch in ADR-0182; not changed here).
+* *D13: out of scope, each a follow-up.* Sweeping a profile along the helix (a thread solid); modelled threads; an MCP entry; persistent
+  names; conical or tapered helices; a variable pitch; a polyline preview for edge-only shapes; a desktop dialog to create a helix.
+
+== API
+
+[source,kotlin]
+----
+OcctKernel.makeHelix(radius, pitch, height, x = 0.0, y = 0.0, z = 0.0, dirX = 0.0, dirY = 0.0, dirZ = 1.0, leftHanded = false): OcctShape
+helix(radius, pitch, height, center = Point3(0, 0, 0), axis = Direction3.Z, leftHanded = false)   // script function
+HelixFeature(radius, pitch, height, x, y, z, dirX, dirY, dirZ, leftHanded)
+----
+
+JNI: `nativeMakeHelix(radius, pitch, height, ox, oy, oz, dx, dy, dz, leftHanded)`. The script function takes `Point3` and
+`Direction3` like `torus(...)`; the kernel function takes the six doubles like `makeTorus`.
+
+== Consequences
+
+* No migration (no database; the history format only gains a tag, see D11).
+* The script function name `helix` was checked by grep (`fun helix`, `class Helix`, case-insensitive `helix` over all `.kt`
+  sources): no clash with the generated AP242 types or other default imports. The comment in `KStepScript.kt` is extended.
+* The first shape without a face and without a solid. The spike and the tests show that STEP export and import, `edges`,
+  `boundingBox`, `volume`, `surfaceTypeCounts`, the preview and `FeatureRebuilder` all cope with it; nothing in the importer
+  was widened.
+
+== Verification
+
+Local tests on macOS arm64 with OCCT 8.0.2 (Homebrew, `-Pkstep.occt.require=true`); CI not run (the wave is committed locally
+only).
+
+* Step 0 spike (throwaway test, not committed): a helix r = 5, pitch = 2, height = 10 has one edge, no face, volume 0, length
+  157.39762045 (analytic 157.39762070), box +/-5 in x/y and 0 to 10 in z; preview 0 triangles, no exception; STEP round trip as
+  in D9.
+* `OcctHelixTest` (11 tests, none skipped): length against the analytic value (relative 1e-3) for four helices including a
+  non-integer number of turns and a quarter turn; bounding box for the default, a moved centre, an X axis, and a diagonal axis
+  (length); handedness with a quarter-turn helix (right end point (0, 5, 1), left end point (0, -5, 1), equal length);
+  topology; empty preview; 1000 turns (16 ms, length within 1e-3); STEP round trip; feature history (rebuild, change, undo,
+  redo); the script function; the solid-only rejection; hostile input to `nativeMakeHelix` (NaN, infinity, zero, negative, 1e300,
+  5000 turns, null axis): rejected with `IllegalArgumentException`, live shape count unchanged.
+* Without OCCT: `HelixValidationTest` (messages name the argument; 1000 turns pass validation, 1000.0001 is rejected),
+  `HelixCodecTest`, a helix case in `FeatureHistoryFormatTest`, the constant and symbol checks in `NativeCodeContractTest`, and
+  the negative test `makeHelix fails predictably when the native bridge is unavailable`.
+
+== Not tested
+
+* Linux, Windows and CI.
+* A bare edge without the wire (D6).
+* Whether other STEP importers (FreeCAD and the like) read the `GEOMETRIC_CURVE_SET`.
+* Helices with a very small radius relative to the pitch or a very large radius (only the limits of D2 are checked).

@@ -60,7 +60,7 @@ class FeatureHistoryFormatHostileInputTest :
         }
 
         "unknown kinds, fields, missing fields and wrong types carry a path" {
-            reject(doc("{\"kind\":\"helix\"}"), UNKNOWN_KIND, "/features/0/kind")
+            reject(doc("{\"kind\":\"spiral\"}"), UNKNOWN_KIND, "/features/0/kind")
             reject(doc("{\"dx\":1.0}"), MISSING_FIELD, "/features/0/kind")
             reject(
                 doc("{\"kind\":\"box\",\"dx\":1.0,\"dy\":2.0,\"dz\":3.0,\"extra\":1}"),

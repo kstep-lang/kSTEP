@@ -11,6 +11,7 @@ import dev.kstep.geometry.feature.ExtrudeFeature
 import dev.kstep.geometry.feature.Feature
 import dev.kstep.geometry.feature.FeatureSequence
 import dev.kstep.geometry.feature.FilletFeature
+import dev.kstep.geometry.feature.HelixFeature
 import dev.kstep.geometry.feature.MirrorFeature
 import dev.kstep.geometry.feature.ScaleFeature
 import dev.kstep.geometry.feature.SphereFeature
@@ -67,6 +68,8 @@ class FeatureTreeModelTest :
             ) shouldBe "h 10 · 4 pts"
             params(SphereFeature(5.0)) shouldBe "r 5"
             params(TorusFeature(10.0, 2.0)) shouldBe "R 10 · r 2"
+            params(HelixFeature(5.0, 2.0, 10.0)) shouldBe "r 5 · pitch 2 · h 10"
+            params(HelixFeature(5.0, 2.0, 10.0, leftHanded = true)) shouldBe "r 5 · pitch 2 · h 10 · left"
             val patch = List(3) { i -> List(4) { j -> Point3(i.toDouble(), j.toDouble(), 0.0) } }
             params(BsplineSurfaceFeature(patch, 2, 3)) shouldBe "3×4 · degree 2×3"
             params(BsplineSurfaceFeature(patch, 2, 3, List(3) { List(4) { 1.0 } })) shouldBe

@@ -48,6 +48,14 @@ class NativeCodeContractTest :
             constant("kBsplineFaceTolerance") shouldBe OcctKernel.BSPLINE_FACE_TOLERANCE
         }
 
+        "helix limits match the native bridge source (ADR-0183)" {
+            val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
+
+            fun constant(name: String) =
+                Regex("""constexpr double $name = ([0-9.eE+-]+);""").find(cpp)!!.groupValues[1].toDouble()
+            constant("kMaxHelixTurns") shouldBe OcctKernel.MAX_HELIX_TURNS
+        }
+
         "cone, sphere, torus and revolve-about-line symbols exist on both sides" {
             val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
             val declared =
@@ -59,6 +67,7 @@ class NativeCodeContractTest :
                 "nativeMakeSphere",
                 "nativeMakeTorus",
                 "nativeMakeBsplineSurface",
+                "nativeMakeHelix",
                 "nativeRevolveProfileLine",
                 "nativeRevolveProfileLineNamed",
                 "nativeRevolveRegionLine",

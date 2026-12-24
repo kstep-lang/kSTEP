@@ -35,6 +35,20 @@ fun torus(
 ): OcctShape = OcctKernel.makeTorus(majorRadius, minorRadius, center.x, center.y, center.z, axis.x, axis.y, axis.z)
 
 /**
+ * A cylindrical helix of [radius] and [pitch] over [height] around [axis] through [center], as ONE edge (no face, no
+ * solid; ADR-0183). All limits are checked by [OcctKernel.makeHelix]; nothing is duplicated here.
+ */
+fun helix(
+    radius: Double,
+    pitch: Double,
+    height: Double,
+    center: Point3 = Point3(0.0, 0.0, 0.0),
+    axis: Direction3 = Direction3.Z,
+    leftHanded: Boolean = false,
+): OcctShape =
+    OcctKernel.makeHelix(radius, pitch, height, center.x, center.y, center.z, axis.x, axis.y, axis.z, leftHanded)
+
+/**
  * A single clamped B-spline/NURBS patch as a one-face shape (no solid). `controlPoints[i][j]`: `i` along U (rows), `j`
  * along V (columns). All limits are checked by [OcctKernel.makeBsplineSurface]. See ADR-0182.
  */
