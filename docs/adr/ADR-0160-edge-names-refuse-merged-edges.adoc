@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP wave 4c, unreleased). Extends ADR-0033 / ADR-0031 (persistent edge names) the way
+Accepted, implemented (kSTEP wave 4c, released in v0.10.0). Extends ADR-0033 / ADR-0031 (persistent edge names) the way
 ADR-0159 did for faces. Format version stays 1.
 
 == Context

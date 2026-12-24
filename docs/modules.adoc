@@ -1,5 +1,54 @@
 = Modules
 
+Facts in this file about module dependencies and MCP tools were re-read from `settings.gradle.kts`, each module's
+`build.gradle.kts` and `kstep-mcp/src/main/kotlin/dev/kstep/mcp/KStepMcpServer.kt` (as of v0.10.0 plus waves 8b and 8c).
+The per-module "Current state" text is a log that grew by wave and is not rewritten wholesale; where an old sentence
+contradicts the module list below, the list below and the build files win.
+
+== Module list and project dependencies (as of v0.10.0 + wave 8c)
+
+The build includes 17 modules (`settings.gradle.kts`). `api` means the dependency is exposed in the module's public
+signatures; `implementation` means it is not. Only project dependencies are listed.
+
+[cols="2,5"]
+|===
+| Module | Project dependencies (from `build.gradle.kts`)
+
+| `kstep-core` | `api` kstep-express
+| `kstep-express` | none
+| `kstep-step21` | `implementation` kstep-core
+| `kstep-script` | `api` kstep-core, kstep-step21, kstep-shape, kstep-sketch
+| `kstep-mcp` | `implementation` kstep-core, kstep-step21, kstep-geometry
+| `kstep-geometry` | none
+| `kstep-constraints` | none
+| `kstep-sketch` | `api` kstep-geometry; `implementation` kstep-constraints
+| `kstep-shape` | `api` kstep-core, kstep-step21, kstep-geometry, kstep-sketch
+| `kstep-render` | `api` kstep-geometry
+| `kstep-preview` | `api` kstep-script, kstep-render, kstep-geometry; `implementation` kstep-step21
+| `kstep-docs:kstep-asciidoc` | `api` kstep-preview
+| `kstep-cli` | `implementation` kstep-mcp, kstep-script, kstep-geometry, kstep-constraints, kstep-render, kstep-shape; `api` kstep-preview, kstep-docs:kstep-asciidoc
+| `kstep-viewer` | `implementation` kstep-geometry, kstep-render
+| `kstep-desktop` | `implementation` kstep-viewer, kstep-cli, kstep-desktop-ai, kstep-geometry, kstep-constraints, kstep-render
+| `kstep-desktop-ai` | none (unpublished, ADR-0056)
+| `kstep-tests` | `implementation` kstep-express, kstep-core, kstep-step21, kstep-script, kstep-mcp, kstep-cli, kstep-geometry, kstep-constraints, kstep-sketch, kstep-shape, kstep-render (test module)
+|===
+
+External dependencies are not listed here; read each `build.gradle.kts`.
+
+== MCP tools (`kstep-mcp`)
+
+`buildServer` registers 20 tools always (`BASE_TOOL_COUNT = 20` in `KStepMcpServer.kt`): the 15 builders
+`build_application_context`, `build_product_context`, `build_product_definition_context`, `build_approval_status`,
+`build_person`, `build_organization`, `build_product`, `build_person_and_organization`,
+`build_product_definition_formation`, `build_product_definition`, `build_product_definition_occurrence`,
+`build_next_assembly_usage_occurrence`, `build_name_attribute`, `build_description_attribute`, `build_id_attribute`,
+plus `build_approval` (together the sixteen AP242 entity builders), `export_part21`, `list_entities`, `get_entity`
+and `validate_model`. Three more are registered only when the matching runner is given, which `kstep mcp --allow-scripts`
+does: `run_script`, `read_pmi` and `drawing`. The maximum is therefore 23 tools. The names are the `TOOL_NAME` constants in
+`kstep-mcp/src/main/kotlin/dev/kstep/mcp/tools/`. No test in the repository was found that asserts the total.
+
+== Per-module log
+
 |===
 | Module | Purpose | Current state
 
@@ -78,8 +127,8 @@
   `KStepScriptOutcome` — never a thrown exception. See xref:status.adoc#status[Status] for
   the full breakdown. Deliberately unsandboxed (trusted in-process path
   only, `wholeClasspath = true`) — see xref:status.adoc#status[Status] and
-  `KStepScriptHost`'s KDoc. Depends on `kstep-core` and `kstep-step21`
-  only (both `api`, so their types resolve inside scripts).
+  `KStepScriptHost`'s KDoc. Depends on `kstep-core`, `kstep-step21`, `kstep-shape` and `kstep-sketch`
+  (all `api`, so their types resolve inside scripts; at M2 Welle 6 only the first two).
 
 | `kstep-cli`
 | Command-line entry point (`dev.kstep.cli.MainKt`)
@@ -89,31 +138,25 @@
   Welle 6) `kstep export <script.kstep.kts> [--out <file.step>]
   [--output json]` compiles and runs a `*.kstep.kts` script via
   `kstep-script`'s `KStepScriptHost` and writes the resulting Part 21
-  file via `kstep-step21`'s `Part21Writer` — see xref:status.adoc#status[Status] and xref:usage.adoc[Usage]. Depends on `kstep-mcp` and `kstep-script`.
+  file via `kstep-step21`'s `Part21Writer` — see xref:status.adoc#status[Status] and xref:usage.adoc[Usage]. Depends on more modules than `kstep-mcp` and `kstep-script`; see the module list above.
 
 | `kstep-mcp`
-| MCP server exposing the sixteen AP242 entity builders and Part-21
-  export as LLM tool-calling tools (`dev.kstep.mcp`), built on the
+| MCP server exposing the sixteen AP242 entity builders, Part-21
+  export, model validation and (opt-in) script, PMI and drawing tools as LLM tool-calling tools (`dev.kstep.mcp`), built on the
   official `io.modelcontextprotocol:kotlin-sdk-server`
-| Working (M2 Welle 1, expanded M2 Welle 10 and Welle D): twenty tools —
-  `build_application_context`, `build_product_context`,
-  `build_product_definition_context`, `build_approval_status`,
-  `build_person`, `build_organization`, `build_product`,
-  `build_person_and_organization`, `build_product_definition_formation`,
-  `build_product_definition`, `build_next_assembly_usage_occurrence`,
-  `build_approval`, `export_part21`, `list_entities`, `get_entity` —
+| Working (M2 Welle 1, expanded M2 Welle 10, Welle D and later): 20 tools always on, up to 23 with
+  `kstep mcp --allow-scripts` (full list in the section "MCP tools" above) —
   over stdio transport, with a session-scoped in-memory `EntityStore`
   (bounded, thread-safe) resolving entity-typed references by
   caller-supplied id/handle. No HTTP/SSE transport.
-  Depends on `kstep-core` and `kstep-step21` only. (M2 Welle 2) Server
+  Depends on `kstep-core`, `kstep-step21` and `kstep-geometry` (all `implementation`; at M2 Welle 2 only the first two). (M2 Welle 2) Server
   lifecycle and every tool call's outcome are logged via kotlin-logging
   over an explicit `slf4j-simple` backend. (M2 Welle 3) `kstep-cli` now
   wraps `runStdioServer()` behind a `kstep mcp` subcommand — see the
   `kstep-cli` row above. (M2 Welle 4) `build_next_assembly_usage_occurrence`
   now also enforces NAUO's real `UNIQUE UR1` rule against the
   `EntityStore`'s current entries, returning a new
-  `unique_constraint_violated` structured error on conflict (tool count
-  stays at nine — no new tool added).
+  `unique_constraint_violated` structured error on conflict (no new tool added at that wave; the tool count then was nine, now see above).
 
 | `kstep-geometry`
 | OCCT (Open CASCADE Technology) JNI bridge -- the start of the geometry
@@ -582,6 +625,10 @@
   checked for the actual `SHAPE_DEFINITION_REPRESENTATION` ->
   `PRODUCT_DEFINITION_SHAPE` -> `ProductDefinition` identity link and
   matching B-Rep element counts, not just that both halves are present)
+
+| `kstep-desktop-ai`
+| Logic of the AI panel of kSTEP Desktop (unpublished, `dev.kstep.desktop.ai`, ADR-0056)
+| Packages `extract`, `keys`, `llm`, `prompt`, `provider`, `repair`, `settings`; no project dependencies. Not described wave by wave here; see ADR-0056 and the later desktop ADRs.
 |===
 
 == Native runtime archive

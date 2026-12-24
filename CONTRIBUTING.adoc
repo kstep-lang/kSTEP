@@ -1,0 +1,79 @@
+= Contributing to kSTEP
+
+This file collects the working rules of the repository. It states only what the repository itself shows (build files, the CI
+workflow, the ADRs); where a rule is a maintainer convention that CI does not enforce, it says so. kSTEP is a pre-release
+project (see link:README.adoc[README] and link:docs/status.adoc[Status] for what is and is not verified).
+
+== Build and test
+
+* JDK 21 is required. The Gradle wrapper pins the Gradle version. Details and the native prerequisites are in
+  link:docs/building.adoc[Building].
+* The documented command is `./gradlew clean check`. Running `clean` first is the maintainer's habit (an incremental run can come
+  from the build cache and prove nothing); for a result you want to rely on, use `./gradlew clean check --no-build-cache`. A run
+  that finishes in a few seconds came from the cache and does not count as a verification.
+* Without OpenCascade (OCCT) or the PlaneGCS bridge the OCCT- and PlaneGCS-dependent tests skip themselves; the build is green
+  but proves nothing about geometry. The strict form fails instead of skipping:
+  `./gradlew clean check -Pkstep.occt.require=true -Pkstep.planegcs.require=true`.
+* macOS Apple Silicon: `brew install opencascade eigen boost` (see link:docs/building.adoc[Building]). Ubuntu 26.04 (OCCT 7.9, the
+  CI job `build-native`): the packages are listed in `docs/building.adoc` and `.github/workflows/ci.yml`.
+* Not covered: Windows and Intel Macs for the native bridges. CI also has a Windows job without native bridges.
+* Look at the skipped counters in `**/build/test-results/test/TEST-*.xml` after a strict run before you call it verified.
+* A local green build does not replace the GitHub CI result; check the CI run after a push.
+
+== Branches and releases
+
+* The default branch is `master`.
+* Work on a feature branch. Feature branches stay local (they are not pushed); a release is a local squash merge onto `master`,
+  followed by the push of `master`. Never `--force`-push.
+* The release procedure is in link:docs/releasing.adoc[Releasing].
+
+== Architecture decision records (ADRs)
+
+* One file per decision: `docs/adr/ADR-NNNN-short-title.adoc`. Take the next free number (at the time of writing ADR-0184;
+  ADR-0001 to ADR-0003 are not in this repository, see link:docs/adr/README.adoc[docs/adr/README.adoc]).
+* Sections used by the recent ADRs (see for example ADR-0183): `Status`, `Context`, `Decisions`, `API` (where there is one),
+  `Consequences`, `Verification`, `Not tested`.
+* Status wording: state what was verified and how ("Verified by local tests only; CI not run" is a fact about the time of
+  writing and stays). Use "implemented, released in vX.Y.Z" once a release carries it, and "implemented (unreleased)" only
+  before that. Do not rewrite history in an old ADR; add an "Amended by ADR-NNNN" note.
+
+== Tests
+
+* Every new feature needs targeted tests (happy path, failure cases, and for security-relevant code negative and tamper tests).
+* Never hard-code `/` as a path separator in tests; use `File` or `Path`. The CI also runs on Windows.
+* Give timing limits in tests at least 30 seconds (maintainer convention: the macOS CI runner is much slower than a development
+  machine; CI does not enforce this).
+* Load fixtures with `getResourceAsStream` from the test resources, not by absolute path.
+* CI skip guard: the job "check (ubuntu-26.04, OCCT + PlaneGCS required)" fails when an OCCT-gated test was skipped, unless the
+  test name contains one of two markers (see the step "Verify the OCCT-gated test suites actually ran" in
+  `.github/workflows/ci.yml`; copy the strings from there):
+  `fails predictably when the native bridge is unavailable` (tests that only run when OCCT is absent) and
+  `skipped when FreeCAD is not installed` (tests that need the FreeCAD application). A new test that skips on purpose on the
+  runners needs one of these markers in its name. Do not weaken the guard.
+* Golden or reference files must not depend on fonts or platform details of the machine that produced them.
+
+== Code
+
+* Kotlin. Logging only through kotlin-logging (`io.github.oshai:kotlin-logging`); a runnable module needs an SLF4J backend, or
+  the logger is silent.
+* kSTEP as a whole stays on JDK 21 (it is distributed to end users as a CLI and a desktop app).
+* Security checklist for new code (the reviews in the ADRs use it): URL and path whitelists, no private ranges; limits and
+  timeouts for every input of unknown size (denial of service); no shared message digest instances between threads; close native
+  handles and streams (resource leaks, including native meshes); no keys, secrets or file contents in logs or exception messages.
+* ktlint is part of `check`. Run `./gradlew ktlintFormat` before committing.
+* Native code (`kstep-geometry/src/main/cpp`, `kstep-constraints/src/main/cpp`): changing it makes the next build recompile the
+  bridge.
+
+== Documentation
+
+* Project documentation and `README.adoc` are AsciiDoc and in English.
+* Diagrams are written in kUML (the `[kuml]` block of the `kuml-asciidoc` extension), not as hand-drawn images. This is how the
+  existing documentation does it; do not add another diagram tool.
+* Say what is and what is not verified. Do not write "verified" for something that only compiled, and do not state a limit as
+  fixed that was not tested. When a limit changes, update README, `docs/status.adoc`, `docs/roadmap.adoc` and the CHANGELOG
+  together.
+
+== Out of scope for this file
+
+* Licence headers in source files (a separate decision; not decided here).
+* The kstep.dev website is a separate repository and has to be updated by hand when README or status wording changes.

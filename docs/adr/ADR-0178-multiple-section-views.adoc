@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (unreleased). Verified by local tests only; CI not run. Extends ADR-0176 (full section view; its
+Accepted, implemented (released in v0.10.0). Verified by local tests only; CI not run. Extends ADR-0176 (full section view; its
 decision D1 "exactly one section per drawing" is superseded in part by this ADR). Related: ADR-0166, ADR-0168, ADR-0170,
 ADR-0177 (muffler showcase).
 

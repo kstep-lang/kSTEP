@@ -7,7 +7,7 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(21) // JDK policy: kSTEP as a whole stays on 21 (see CLAUDE.md's JDK-Versions-Policy).
+    jvmToolchain(21) // JDK policy: kSTEP as a whole stays on 21 (see CONTRIBUTING.adoc, "Code").
 }
 
 application {

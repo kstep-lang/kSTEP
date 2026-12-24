@@ -1,6 +1,7 @@
 = Building
 
-Requires JDK 21. The Gradle wrapper pins Gradle 9.6.1.
+Requires JDK 21. The Gradle wrapper pins Gradle 9.6.1. The repository's working rules (branches, tests, ADRs) are in
+link:../CONTRIBUTING.adoc[CONTRIBUTING].
 
 [source,shell]
 ----

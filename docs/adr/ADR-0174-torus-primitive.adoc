@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (unreleased). Related: ADR-0107 (cone and sphere), ADR-0140 (recess), ADR-0038 (face type counts,
+Accepted, implemented (released in v0.10.0). Related: ADR-0107 (cone and sphere), ADR-0140 (recess), ADR-0038 (face type counts,
 B-spline surfaces on import).
 
 == Context

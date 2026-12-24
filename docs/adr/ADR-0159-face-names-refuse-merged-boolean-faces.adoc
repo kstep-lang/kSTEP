@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP wave 4b, unreleased). Extends ADR-0134 (persistent face names). Format version stays 1.
+Accepted, implemented (kSTEP wave 4b, released in v0.10.0). Extends ADR-0134 (persistent face names). Format version stays 1.
 
 == Context
 

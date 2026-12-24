@@ -1,0 +1,40 @@
+= Security policy
+
+kSTEP is a pre-release project (version 0.x). Only the latest release receives fixes; older releases are not maintained.
+There is no service-level agreement, no bug bounty and no guarantee of a CVE identifier. Reports are handled on a best-effort basis.
+
+== Reporting a vulnerability
+
+Do not describe a vulnerability in a public issue.
+
+The preferred channel is a private GitHub security advisory for this repository
+(`https://github.com/kstep-lang/kSTEP/security/advisories/new`). *Open point for the maintainer:* private vulnerability reporting
+was checked read-only on 2026-12-24 and is currently *not enabled* for this repository. Until the maintainer enables it
+(repository settings, "Code security"), that link does not work for reporters. Until then, open a public issue that says only that
+you have a security report and asks for a private contact channel, without any technical detail.
+
+== What is in scope
+
+* The command-line tool `kstep` (`export`, `import`, `render`, `drawing`, `asciidoc`, `mcp`), the MCP server, the STEP import
+  worker and the desktop app.
+* The handling of untrusted input files: STEP files read by `kstep import` and by `read_pmi` are read in a supervised worker
+  subprocess with limits (documented in ADR-0038, ADR-0164 and ADR-0133). Memory exhaustion, hangs, crashes of the
+  supervisor and escapes from the documented path boundaries count as findings.
+* The path boundaries of the opt-in MCP tools (working folder, no symbolic links, no overwrite; ADR-0133).
+
+== What is not a vulnerability
+
+* *Scripts are trusted input.* A `*.kstep.kts` script is Kotlin code that runs with the rights of the user: the script host
+  deliberately has no sandbox (see `KStepScriptHost`), and `kstep mcp --allow-scripts` lets an MCP client run such scripts
+  (the tool description says so). Running a malicious script is not a vulnerability; only run scripts you trust, and start the
+  MCP server with `--allow-scripts` only for clients you trust.
+* On Windows the private folder of the desktop app is only checked for links, type and owner, and there is no worker sandbox
+  (documented in `docs/usage.adoc`).
+* Weaknesses in third-party libraries (OpenCascade, PlaneGCS, the JDK, the Kotlin compiler) should be reported to the upstream
+  projects. Tell us as well if kSTEP makes the weakness reachable.
+* Unmaintained releases and branches.
+
+== What is not verified
+
+There was no external security audit. The checks listed in the ADRs were made by the project itself. The macOS dmg is signed and
+notarised by the release pipeline; the signature of every release asset was not checked independently for this file.

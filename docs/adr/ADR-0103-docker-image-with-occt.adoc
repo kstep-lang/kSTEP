@@ -3,6 +3,8 @@
 
 == Status
 
+Amended by ADR-0154: since v0.10.0 the macOS arm64 dmg also redistributes OCCT (unmodified Homebrew libraries); the container variant is no longer the only exception. The statements below about the archives, the tap and the Debian package still hold.
+
 Accepted except for the open questions below. Implemented on a feature branch (Welle DIST-4). Decides Q1 of ADR-0101 (publish an image
 with OCCT: yes, as a separate tag), and supersedes ADR-0005 and ADR-0100 D3 in part: the container variant `<version>-occt`
 redistributes the unmodified Ubuntu OCCT 7.9 packages. Archives, the Homebrew tap, the Debian package and the JVM-only image still

@@ -235,14 +235,14 @@ comment naming the earlier, wrongly-passing version, so a future revert
 of `LIGHT_DIRECTION` back to `VIEW_DIRECTION` fails loudly instead of
 silently reintroducing a flat-looking viewer.
 
-This is the concrete reason CLAUDE.md's renderer-validation routine
+This is the concrete reason the project's renderer-validation routine (the maintainer's working notes)
 requires an actual look at generated images before writing the word
 "verified" -- a fully green, unmodified test suite had already shipped
 this defect once.
 
 === Module naming: `kstep-viewer`, not `kstep-desktop`
 
-Chosen (design-team decision, see CLAUDE.md's UI/UX-Design-Team convention)
+Chosen (design-team decision, see the maintainer's UI/UX design-team convention of that time)
 over `kstep-desktop` specifically to avoid ever being confused with
 `kuml-dev/kUML`'s existing `kuml-desktop` module, which is a full editor
 (menus, file management, multi-diagram workspace). `kstep-viewer` is,
@@ -300,8 +300,8 @@ after the successful handle lookup (still under `g_mutex`), calls
 including a `Standard_Failure` unwind out of step 3. Without it, every
 triangulate-then-discard call would permanently grow the registered
 shape's stored triangulation, a silent native memory leak indistinguishable
-from a slow leak in production (CLAUDE.md's "Resource-Leak bei nativen
-Meshes" security checklist item, made concrete). The cost is re-meshing on
+from a slow leak in production (the "resource leak with native meshes" item of the project's
+security checklist, made concrete). The cost is re-meshing on
 every call (0.3-0.9 ms measured for a box/fillet) -- acceptable for a
 static single-shape viewer; a future animated/interactive viewer
 (Folge-Welle V-2+) may want to revisit this trade-off if per-frame
@@ -419,7 +419,7 @@ state must be a state the user can read, not a silent gap).
 
 == Security
 
-Mirrors CLAUDE.md's Kotlin-project security checklist, applied to this
+Mirrors the project's Kotlin security checklist (CONTRIBUTING.adoc, "Code"), applied to this
 wave's actual surface:
 
 [cols="2,4", options="header"]

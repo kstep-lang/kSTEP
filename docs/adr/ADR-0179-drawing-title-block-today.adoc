@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (unreleased). Verified by local tests only; CI not run. Extends ADR-0171 (title block), whose decision
+Accepted, implemented (released in v0.10.0). Verified by local tests only; CI not run. Extends ADR-0171 (title block), whose decision
 D6 ("`date` is free text, no automatic today") stays true for every value except the keyword defined here.
 
 == Context

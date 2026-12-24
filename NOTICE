@@ -96,9 +96,11 @@ for the exception text). No OCCT binary, header, or source is vendored in
 this repository; the JNI shim dynamically links against the system OCCT
 installation present on the build machine, and compilation is skipped
 entirely when that installation is absent (see
-docs/adr/ADR-0005-occt-jni-bridge.adoc). This product does not currently
-bundle or redistribute any OCCT binary, with one exception: the container image variant `<version>-occt` (ADR-0103, see the
-paragraph on the container images below).
+docs/adr/ADR-0005-occt-jni-bridge.adoc). OCCT binaries are redistributed
+in exactly two places: the container image variant `<version>-occt` (ADR-0103, see the paragraph on the container images below)
+and, since v0.10.0, the macOS arm64 dmg `kSTEP-<version>.dmg` (ADR-0154, see the paragraph on the macOS dmg below). The releases
+v0.6.0 to v0.9.3 did not carry OCCT in the dmg. The JVM zip, the native runtime archives, the Homebrew tap formula and the Debian
+package do not contain OCCT (see below).
 
 This product's kstep-constraints module vendors the PlaneGCS 2D geometric
 constraint solver (Salusoft89's standalone WASM-bindings fork of the
@@ -158,11 +160,43 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 kSTEP native runtime archives (release assets since ADR-0100, and the Homebrew tap that installs them): the OCCT bridge dynamically
-links OpenCascade Technology (LGPL 2.1 with exception). OCCT is not redistributed in the archives, in the tap or in any release
-asset (the container image variant `<version>-occt` is the one exception, see below); it must be installed separately (Homebrew `opencascade`, or the distribution package). No Java runtime is bundled either.
+links OpenCascade Technology (LGPL 2.1 with exception). OCCT is not part of the archives, of the tap formula (which installs the Homebrew `opencascade` package as a dependency) or of the
+Debian package (a `Depends` on the Ubuntu `libocct-*-7.9` packages); it must be installed separately (Homebrew `opencascade`, or the
+distribution package). No Java runtime is bundled either. Two redistributions of OCCT exist: the container image variant
+`<version>-occt` and, since v0.10.0, the macOS dmg (both described below).
 
-kSTEP Desktop macOS app (opt-in build, ADR-0082): the app bundles a jlink runtime of OpenJDK 21 (GPLv2 with the Classpath
-Exception); its license texts stay in the bundle under `Contents/runtime/Contents/Home/legal`. Not a release artefact.
+kSTEP Desktop macOS app (ADR-0082): the app bundles a jlink runtime of OpenJDK 21 (GPLv2 with the Classpath
+Exception); its license texts stay in the bundle under `Contents/runtime/Contents/Home/legal`. The app is a release asset
+(`kSTEP-<version>.dmg`, macOS arm64) since v0.9.0 (ADR-0142).
+
+kSTEP macOS dmg (since v0.10.0, ADR-0154). Since v0.10.0 the dmg built by the release workflow redistributes native libraries as
+separate, dynamically linked files in `kSTEP.app/Contents/Frameworks`: the unmodified arm64 code of Homebrew bottles of
+Open CASCADE Technology (OCCT; the release job installs the Homebrew formula `opencascade` and stops unless it is 7.9.x, see
+`.github/workflows/release.yml`), oneTBB, FreeType, libpng and Brotli (about thirty libraries in all, ADR-0154), whose install names
+and library search paths were rewritten to be relative to the app and which were re-signed. kSTEP's own two bridge libraries
+(OCCT bridge, Apache-2.0; PlaneGCS bridge, which contains the vendored PlaneGCS solver, LGPL-2.0-or-later, and compiled-in Eigen
+and Boost headers) are in the same directory. The statement on PlaneGCS above therefore applies to the dmg as well. Releases
+v0.6.0 to v0.9.3 did not carry these libraries in the dmg. Licences, as recorded in
+`kstep-desktop/packaging/macos/native-licenses.tsv` (the build stops for a library whose Homebrew licence data differs):
+OCCT: LGPL-2.1-only with the OCCT Exception 1.0 (texts as above); oneTBB: Apache-2.0; FreeType: FTL (chosen from FTL or
+GPL-2.0-or-later); libpng: libpng-2.0; Brotli: MIT; PlaneGCS: LGPL-2.0-or-later; Eigen: MPL-2.0 with a few Apache-2.0 and BSD
+parts; Boost headers: BSL-1.0. The licence texts, a notice file, the licence manifest and a written source offer
+(`SOURCE-OFFER.txt`, generated from `scripts/release/desktop-source-offer.txt`: exact upstream versions, source URLs and SHA-256
+checksums read from the Homebrew keg metadata, the PlaneGCS source at the git tag of the release, a three-year written offer via
+https://github.com/kstep-lang/kSTEP/issues) are inside the app under `Contents/Resources/licenses` and are shown under
+About > Licenses. The OCCT upstream source is at https://dev.opencascade.org (the tag of the Homebrew version, e.g. `V7_9_3`);
+the kSTEP source is at https://github.com/kstep-lang/kSTEP (tag `v<version>`). The wording of the source offer is a first
+version and not legal advice.
+Replacement of a library: every library is a separate file in `Contents/Frameworks` with the install id `@loader_path/<name>`, so
+an ABI-compatible arm64 build of the same name can be copied over it; `docs/building.adoc` ("Replacing a bundled library (LGPL)")
+describes the steps (including `codesign --force --deep --sign -` to re-sign the copy). A replaced copy loses the Developer ID
+signature, the Hardened Runtime and the notarisation. Not verified: that a replaced library loads and runs in a copy re-signed
+this way on a second Mac (the release workflow tests the replacement on a copy of the build runner; ADR-0154), and the behaviour
+under Gatekeeper and under library validation of the Hardened Runtime for a copy signed by another identity. Also not verified:
+that the notarisation of the v0.10.0 dmg covered the embedded libraries beyond what the release pipeline reports (the release
+carries the marker asset `kSTEP-0.10.0.dmg.notarised`, produced by the pipeline), and a systematic test of the downloaded dmg on a
+second Mac. Whether the `SOURCE-OFFER.txt` and licence files inside the released v0.10.0 dmg are complete was not checked by
+opening the downloaded dmg for this note; the build scripts and ADR-0154 say they are placed there.
 
 kSTEP container images (ADR-0101, ADR-0103). The image `ghcr.io/kstep-lang/kstep-cli:<version>` contains no OCCT. It is based on
 Eclipse Temurin (GPL-2.0 with the Classpath Exception) and Ubuntu packages, each under its own licence; the sources are available from

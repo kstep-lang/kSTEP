@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP wave 4a, unreleased). Amends ADR-0135 (pockets on curved faces).
+Accepted, implemented (kSTEP wave 4a, released in v0.10.0). Amends ADR-0135 (pockets on curved faces).
 
 == Context
 

@@ -3,6 +3,8 @@
 
 == Status
 
+Amended by ADR-0103 and ADR-0154: the "nothing is shipped" consequence below describes the state when this ADR was written. Since v0.6.0 the `-occt` container image and, since v0.10.0, the macOS dmg redistribute OCCT (LGPL).
+
 Accepted, implemented (kSTEP Welle G). Extends ADR-0005 and ADR-0006, which built both JNI bridges for
 linux-x86-64 only.
 

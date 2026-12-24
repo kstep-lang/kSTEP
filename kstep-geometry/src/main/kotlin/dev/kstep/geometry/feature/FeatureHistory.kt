@@ -76,7 +76,8 @@ class FeatureHistoryException(
  * change the sequence is not recorded; every state is checked with [FeatureRebuilder.validateStructure] before
  * it enters the history (an empty sequence is allowed). Adding, removing and moving keep the indices of later
  * features consistent. NOT thread-safe: confine an instance to one thread or synchronise externally. The
- * history lives in memory only; there is no serialised feature format.
+ * history itself lives in memory only; a feature list can be stored and read with
+ * [dev.kstep.geometry.feature.io.FeatureHistoryFormat] (Welle G10a, ADR-0117).
  */
 class FeatureHistory(
     initial: FeatureSequence = FeatureSequence(emptyList()),

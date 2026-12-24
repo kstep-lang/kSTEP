@@ -12,7 +12,7 @@ import java.io.File
  * containing an actual `MANIFOLD_SOLID_BREP`, for manual re-import into a third-party STEP
  * viewer, alongside `FreeCadValidationExportTest`'s existing product-structure-only fixture.
  *
- * kSTEP-ADR-0001's V1 acceptance criterion 2 ("a B-Rep object is exported via STEP and opens in a
+ * the V1 acceptance criterion 2 ("a B-Rep object is exported via STEP and opens in a
  * common STEP viewer") could not be satisfied by V1 itself -- V1 deliberately excludes B-Rep
  * geometry entirely, so `Part21Writer`'s own output carries no shape a viewer could render at
  * all. This is the first file in this repository whose STEP output contains real, viewable

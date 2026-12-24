@@ -1,5 +1,5 @@
 // hello-invalid.kstep.kts -- demonstrates the aggregating root(ValidationResult) form
-// (kSTEP-ADR-0001 acceptance criterion #3): an empty product id violates product's WHERE rule
+// (V1 acceptance criterion #3): an empty product id violates product's WHERE rule
 // (kstep_wr1: SELF.id <> ''), collected into the resulting KStepModel.violations as a structured
 // KSTEP-W-001 DslViolation instead of aborting the script. Everything else about the product is
 // deliberately valid (including a real frame_of_reference) so the one violation this fixture

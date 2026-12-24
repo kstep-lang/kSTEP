@@ -3,7 +3,7 @@ package dev.kstep.geometry
 /**
  * STEP Application Protocol schema identifier that OCCT's `STEPControl_Writer` should tag an
  * exported file with (`Interface_Static "write.step.schema"`). Defaults to [AP242DIS] throughout
- * this module, matching the rest of kSTEP's AP242 focus (see kSTEP-ADR-0001).
+ * this module, matching the rest of kSTEP's AP242 focus (see the V1 scope decision, kept in the author's project notes).
  */
 enum class StepSchema(
     internal val occtValue: String,

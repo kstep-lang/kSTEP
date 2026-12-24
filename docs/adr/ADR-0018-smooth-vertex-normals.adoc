@@ -545,7 +545,7 @@ triangle from one `MeshProjection.project` call shares one source mesh's
 | Crease-angle heuristic
 | Not needed -- OCCT does not smooth across `TopoDS_Face` boundaries by
   construction (Context), so kSTEP's existing "edges stay sharp" property
-  (CLAUDE.md's Renderer-Sizing-Heuristik note) already holds without any
+  (the project's renderer rule "edges stay sharp") already holds without any
   additional angle threshold.
 
 | A "smooth shading on/off" toggle

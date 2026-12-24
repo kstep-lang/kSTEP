@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (unreleased). Related: ADR-0166 (drawing views), ADR-0169 (vector PDF), ADR-0171 (title block),
+Accepted, implemented (released in v0.10.0). Related: ADR-0166 (drawing views), ADR-0169 (vector PDF), ADR-0171 (title block),
 ADR-0172 (overall dimensions), ADR-0136/0137 (sketch DXF export).
 
 == Context

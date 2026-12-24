@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (unreleased). Amends ADR-0174 (D1, "no DSL"). Related: ADR-0036 (mirror and scale as script functions).
+Accepted, implemented (released in v0.10.0). Amends ADR-0174 (D1, "no DSL"). Related: ADR-0036 (mirror and scale as script functions).
 
 == Context
 

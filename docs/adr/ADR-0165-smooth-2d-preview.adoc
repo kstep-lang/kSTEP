@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (unreleased). Supersedes condition 6 of ADR-0018 (PNG and SVG stay flat-shaded). Related: ADR-0011
+Accepted, implemented (released in v0.10.0). Supersedes condition 6 of ADR-0018 (PNG and SVG stay flat-shaded). Related: ADR-0011
 (headless preview), ADR-0018 (smooth vertex normals), ADR-0049 (mesh tolerance), ADR-0105 (per-pixel depth buffer),
 ADR-0119 (face colours in the preview).
 

@@ -560,7 +560,7 @@ the flag the output is unchanged.
 
 `--out` overrides the derived output path; `--output json` renders the
 same information as a JSON document instead of human-readable text —
-useful for tool/LLM consumption (kSTEP-ADR-0001 acceptance criterion
+useful for tool/LLM consumption (V1 acceptance criterion
 #3). The two `root(...)` forms differ in what happens to a validation
 failure: `root(entity)` takes an already-`getOrThrow()`-unwrapped
 entity, so an `Invalid` result aborts the script immediately; passing

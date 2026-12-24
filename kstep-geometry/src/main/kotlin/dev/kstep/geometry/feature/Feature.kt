@@ -65,7 +65,11 @@ data class ExtrudeFeature(
  * @property edgeIndices 0-based edge indices into `baseIndex`'s shape, in the same opaque,
  *   construction-order-dependent ordering [dev.kstep.geometry.OcctKernel.fillet] itself uses. This
  *   wave inherits that limitation as-is -- see [dev.kstep.geometry.OcctKernel.fillet]'s KDoc and
- *   ADR-0008's "Geometrie Welle 5b" row: a stable, geometric edge identity remains unsolved.
+ *   ADR-0008's "Geometrie Welle 5b" row. The opaque index is still construction-order dependent; a stable
+ *   edge identity exists in other forms: geometric selection ([SelectEdges], ADR-0031), [TrackedEdges] and
+ *   [GeneratedEdges] (ADR-0033, ADR-0034) and, for faces, [GeneratedFaces] (ADR-0134). Known limits: a name that a boolean
+ *   merges into another edge or face is refused (ADR-0159, ADR-0160), and some operations record no history (see the
+ *   KDoc of [GeneratedFaces]).
  */
 data class FilletFeature(
     val baseIndex: Int,
@@ -425,8 +429,9 @@ data class GeneratedFaces(
  * Replays [dev.kstep.geometry.OcctKernel.shell] (Welle Q, ADR-0037): hollows the shape of feature [baseIndex], opening
  * the faces [openFaces] and growing a wall of [thickness] (> 0) in [direction]. A tracked edge can be followed through
  * an INWARD shell (the original edges stay the edges of the outer skin); an OUTWARD shell cannot be tracked through.
- * A shell is not a generator: the new inner wall has no persistent names yet -- name edges at their generator
- * before the shell.
+ * For edge names a shell is a generator: an INWARD shell gives the inner wall persistent names (Welle T, ADR-0041,
+ * `ShellInnerEdges` and `ShellInnerFaces`), a shell of either direction the offset names (Welle G4, ADR-0110), see
+ * [GeneratedEdges]. For persistent FACE names ([GeneratedFaces]) a shell is not a generator.
  */
 data class ShellFeature(
     val baseIndex: Int,

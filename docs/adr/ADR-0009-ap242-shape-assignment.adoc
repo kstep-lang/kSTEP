@@ -227,7 +227,7 @@ code with less expressive test coverage for the same guarantee.
 
 == Security
 
-Applying the kSTEP security checklist (CLAUDE.md):
+Applying the kSTEP security checklist (CONTRIBUTING.adoc, "Code"):
 
 [cols="2,4", options="header"]
 |===

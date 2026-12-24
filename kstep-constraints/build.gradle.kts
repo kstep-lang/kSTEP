@@ -104,8 +104,8 @@ val nativeLibraryFileName = "libkstep_planegcs_bridge.${nativePlatform?.libExten
 // itself make the onlyIf/doFirst/CommandLineArgumentProvider lambdas below CC-safe, because they
 // still close over this build script *instance* to reach these vals. Configuration Cache is not
 // enabled in gradle.properties, so this is a known, pre-existing, non-blocking issue shared with
-// kstep-geometry and kstep-express -- not fixed in this wave (see CLAUDE.md's "Multi-OS-Pipeline-
-// Patterns" table for the eventual fix pattern, `object : Action<Task>`).
+// kstep-geometry and kstep-express -- not fixed in this wave (the eventual fix pattern is
+// `object : Action<Task>` with plain values captured outside the action).
 val eigenPresent = File(eigenIncludeDir.get(), "Eigen/QR").isFile
 val boostPresent = File(boostIncludeDir.get(), "boost/graph/adjacency_list.hpp").isFile
 val compilerAvailable =

@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (unreleased). Verified by local tests only; CI not run. Extends ADR-0166 (views), ADR-0172 (opt-in
+Accepted, implemented (released in v0.10.0). Verified by local tests only; CI not run. Extends ADR-0166 (views), ADR-0172 (opt-in
 style of a drawing option) and ADR-0176 (section views). kSTEP has no database, so no migration is involved.
 
 == Context

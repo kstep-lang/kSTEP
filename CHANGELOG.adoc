@@ -25,6 +25,28 @@ minor versions may contain breaking changes.
 * Verified: local tests on macOS arm64 with OCCT (area against analytic references, STEP round trip, feature history, hostile
   input to the native function); Linux, Windows and CI not run.
 
+=== Documented
+
+* OCCT redistribution: `NOTICE` and `README.adoc` said that no OCCT binary is redistributed except the `-occt` container image; since
+  v0.10.0 the macOS arm64 dmg also redistributes OCCT and its libraries (ADR-0154). `NOTICE` has a new dmg section (licences,
+  source offer, replacement of a library). Not verified: replacing a library in the notarised app on a second Mac, and the
+  notarisation of the embedded libraries beyond what the release pipeline reports.
+* The vendored AP242 excerpt has twenty-eight declarations (20 `ENTITY`, 8 `TYPE`), not nineteen (README).
+* `docs/modules.adoc`: module list and project dependencies re-read from the build files (17 modules); the MCP server registers 20
+  tools always and up to 23 with `kstep mcp --allow-scripts`.
+* ADR status lines of the waves shipped in v0.10.0 say "released in v0.10.0" instead of "unreleased"; amendment notes in ADR-0103
+  and ADR-0026.
+* Removed citations of ADR-0001 to ADR-0003, which are not in this repository (`docs/adr/README.adoc`); the criteria that the
+  repository states are summarised in `docs/roadmap.adoc`.
+* Stale KDoc in `FeatureRebuilder`, `FeatureHistory` and `Feature` (stored format, persistent names, shells as generators) and
+  references to a `CLAUDE.md` that is not in the repository replaced; new `CONTRIBUTING.adoc` and `SECURITY.adoc`.
+* PMI waves 6a to 6h: ADR-0164 has a "Verification status at release" section. Later CI runs of the pushed wave commits succeeded; the
+  written PMI was not checked with foreign CAD.
+* `docs/status.adoc`, "Open decisions": the AP242 edition identifier of exported files (edition 1 in `FILE_SCHEMA`, PMI layouts
+  checked against an edition 2 draft) is documented as open and not decided.
+* Verified: `./gradlew clean :kstep-core:check --no-build-cache`, ktlint and compile of the touched modules, see the commit message.
+  Not run: strict OCCT/PlaneGCS build, full `check`, CI, Linux, Windows, any test of a downloaded dmg.
+
 == 0.10.0 — 2026-12-24 (pre-release)
 
 Technical drawings grow up (sections, centre lines, title block date, PNG output), PMI arrives, and there is a torus. The

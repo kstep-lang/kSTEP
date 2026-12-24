@@ -55,7 +55,7 @@ engineering domain.
 
 V1 deliberately starts narrow: a single Application Protocol (AP242), scoped
 down to product structure and metadata (see
-link:docs/roadmap.adoc[Roadmap] and kSTEP-ADR-0001). Geometry was added
+link:docs/roadmap.adoc[Roadmap] and the V1 scope decision (kept in the author's project notes, not in this repository)). Geometry was added
 afterwards as an optional layer.
 
 == Status
@@ -76,14 +76,19 @@ link:CHANGELOG.adoc[CHANGELOG]. What is in place:
   solver, placed assemblies, colours (with transparency, also on edges and per placed occurrence) and layers
   in export and import, and headless preview rendering. Both native bridges need
   system libraries (Linux x86-64 or macOS arm64) and are part of neither the
-  release zip nor the Maven Central jars.
+  release zip nor the Maven Central jars; the macOS arm64 dmg has contained them since v0.10.0 (ADR-0154).
 
-Not yet available: PMI beyond waves 6a to 6e (datums, a linear distance and diameter, radius and width with a plus/minus tolerance, flatness, cylindricity and straightness, and parallelism, perpendicularity and position with a datum system, by selector or by persistent face name, since v0.10.0, see ADR-0164), face names for every operation (face names exist for faces generated from extrude, revolve and single-body sweep
+Not yet available: PMI beyond the export scope of waves 6a to 6e (waves 6f to 6h of ADR-0164 add import of the kSTEP layout, a schema-layout check and MCP access; all of waves 6a to 6h are in v0.10.0; the CI runs of the pushed wave commits succeeded afterwards, but the written PMI was not checked with foreign CAD, so AP242 PMI interoperability is not verified; the exported datums, a linear distance and diameter, radius and width with a plus/minus tolerance, flatness, cylindricity and straightness, and parallelism, perpendicularity and position with a datum system, by selector or by persistent face name, since v0.10.0, see ADR-0164), face names for every operation (face names exist for faces generated from extrude, revolve and single-body sweep
 profile edges, and through draft, thicken and recess since v0.9.0; pockets on curved faces and sweep/loft have edge names), Windows and Intel Mac support for the native bridges, and interoperability checks beyond
 OpenCascade-based readers (OCCT, FreeCAD).
 
 The wave-by-wave log is in link:docs/status.adoc[Status]; open points are in
 the link:docs/roadmap.adoc[Roadmap]. Both say what is and is not verified.
+
+== Contributing and security
+
+See link:CONTRIBUTING.adoc[CONTRIBUTING] for the build, test, branch and ADR rules and link:SECURITY.adoc[SECURITY] for how to
+report a vulnerability (and what is not one: scripts are trusted input).
 
 == Installation
 
@@ -96,6 +101,8 @@ the link:docs/roadmap.adoc[Roadmap]. Both say what is and is not verified.
 * *Homebrew* (tap `kstep-lang/homebrew-kstep`, public): `brew install kstep-lang/kstep/kstep` installs the native archive with
   `opencascade` and `openjdk@21`. Checked with v0.6.0 on Apple Silicon (`brew install`, `brew test`, `brew linkage`, `brew audit --strict`;
   `occt: available`); Linuxbrew is unverified.
+* *macOS app* (`kSTEP-<version>.dmg`, Apple Silicon, since v0.9.0; Developer ID signed and notarised by the release pipeline): since v0.10.0 it
+  includes OpenCascade and PlaneGCS (ADR-0154); earlier releases are JVM-only. Not verified: a Gatekeeper test of the downloaded dmg on a second Mac.
 * *Container images* (ADR-0101 and ADR-0103; built and pushed by the release workflow since v0.6.0, the ghcr package is public and an anonymous
   pull of both tags was checked): `ghcr.io/kstep-lang/kstep-cli:<version>` is JVM-only (linux/amd64 and linux/arm64) and
   `ghcr.io/kstep-lang/kstep-cli:<version>-occt` adds OCCT 7.9 from Ubuntu 26.04 and the native bridges (*linux/amd64 only*; an arm64
@@ -336,7 +343,7 @@ full attribution.
 
 A small excerpt of the real AP242 EXPRESS schema
 (`kstep-express/src/main/resources/dev/kstep/express/codegen/ap242-v1-entities.exp`
-— nineteen declarations, mostly verbatim (two spots deliberately
+— twenty-eight declarations (20 `ENTITY` and 8 `TYPE`), mostly verbatim (two spots deliberately
 adapted), not the complete 2,122-entity schema) is copied from
 the official CAx-IF/MBx-IF-published `ap242ed2_dis2_mim_lf_v1.101.exp`
 (ISO TS 10303-442 AP242 EXPRESS MIM Long Form, v1.101, 2019); see
@@ -358,10 +365,11 @@ https://dev.opencascade.org[Open CASCADE Technology (OCCT)] library
 Open CASCADE Exception 1.0 — see
 https://dev.opencascade.org/resources/licensing. No OCCT binary, header,
 or source is vendored in this repository, and this product does not
-currently bundle or redistribute any OCCT binary, except the container image variant `<version>-occt` (first published
-with v0.6.0), which contains the unmodified Ubuntu OCCT packages; see link:NOTICE[NOTICE]
-and `docs/adr/ADR-0005-occt-jni-bridge.adoc` for the full license and
-provenance discussion.
+currently bundle or redistribute any OCCT binary in the JVM zip, the native archives, the Debian package or the Maven Central jars.
+It does redistribute OCCT in two places: the container image variant `<version>-occt` (first published with v0.6.0), which contains
+the unmodified Ubuntu OCCT packages, and, since v0.10.0, the macOS arm64 dmg, which contains the unmodified Homebrew OCCT libraries
+and their dependencies (ADR-0154). See link:NOTICE[NOTICE] and `docs/adr/ADR-0005-occt-jni-bridge.adoc` for the full license and
+provenance discussion, including what is not verified about replacing a library inside the notarised app.
 
 == Native runtime archive (opt-in)
 

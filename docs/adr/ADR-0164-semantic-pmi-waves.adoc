@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, waves 6a to 6f implemented (unreleased). Related: ADR-0009 (Part 21 merge), ADR-0027, ADR-0039 (face styles by face
+Accepted, waves 6a to 6h implemented, released in v0.10.0 (pre-release, 2026-12-24); verification limits: see "Verification status at release" under Verification. Related: ADR-0009 (Part 21 merge), ADR-0027, ADR-0039 (face styles by face
 index), ADR-0134 (generated faces), ADR-0156 (saved views, the model for extra entities), ADR-0159 (merged faces are
 refused), ADR-0160.
 
@@ -121,19 +121,19 @@ Each wave about two hours including reviews; the order is the dependency order.
 
 * *6a (this ADR):* the native face-to-entity numbers, datums on planar faces, the linear distance between two parallel
   planes with a plus/minus tolerance, export, self check, DSL and tests.
-* *6b (done, unreleased):* persistent names. `GeneratedFaces` and `FaceIndices` as PMI targets against the end shape of a
+* *6b (done, released in v0.10.0):* persistent names. `GeneratedFaces` and `FaceIndices` as PMI targets against the end shape of a
   `FeatureSequence`: a virtual final consumer in `TrackingPlanner` and `FeatureRebuilder.rebuild(sequence,
   finalFaceQueries)`; refusal as in ADR-0159. Depends on 6a.
-* *6c (done, unreleased):* sizes: `diameter` and `radius` of one cylinder face and `width` between two opposite
+* *6c (done, released in v0.10.0):* sizes: `diameter` and `radius` of one cylinder face and `width` between two opposite
   parallel planar faces (`dimensional_size`, a width on a `composite_shape_aspect`), by selector or by persistent name.
   Needs no native change: the face query already returned a point on the cylinder axis. Depends on 6a (and 6b for names).
-* *6d (done, unreleased):* form tolerances without a datum: `flatness` on a planar face, `cylindricity` and
+* *6d (done, released in v0.10.0):* form tolerances without a datum: `flatness` on a planar face, `cylindricity` and
   `straightness` on a cylindrical face, by selector or by persistent name. Needs no native change. Depends on 6a (and
   6b for names).
-* *6e (done, unreleased):* datum systems and position/orientation tolerances: `parallelism`, `perpendicularity` and
+* *6e (done, released in v0.10.0):* datum systems and position/orientation tolerances: `parallelism`, `perpendicularity` and
   `position` with one to three datums on a planar or cylindrical face, by selector or by persistent name, no modifiers.
   Needs no native change. Depends on 6a and 6d.
-* *6f (done, unreleased):* import of the PMI layout kSTEP writes, shown in `kstep import` (JSON key `pmi`, text block),
+* *6f (done, released in v0.10.0):* import of the PMI layout kSTEP writes, shown in `kstep import` (JSON key `pmi`, text block),
   see "Wave 6f" below. Pure Kotlin on the Part 21 reader, no native change. Depends on 6a to 6e.
 * *6f-2 (open):* mapping of the `ADVANCED_FACE` entity numbers to face indices of the imported shape (needs the native
   entity-to-shape lookup of the transfer process, to be checked against OCCT 7.9 and 8.0 before use), assignment of the items to
@@ -141,7 +141,7 @@ Each wave about two hours including reviews; the order is the dependency order.
   cross-check with OCCT's GD&T reader (`STEPCAFControl_Reader`, `XCAFDoc_DimTolTool`).
 * *6g (done):* the entity layouts were checked against the AP242 edition 2 MIM long form, DIS2 draft (see "Wave 6g");
   attribute table derived from the schema, no excerpt stored.
-* *6h (done, unreleased):* MCP access: the tool `read_pmi` for the PMI of a STEP file in the working folder, and
+* *6h (done, released in v0.10.0):* MCP access: the tool `read_pmi` for the PMI of a STEP file in the working folder, and
   `include_pmi` on `run_script` for the PMI of a script result (see "Wave 6h").
 * *Later, not planned here:* presentation (preview, desktop, saved views with PMI), modifiers (MMC, LMC, envelope),
   all-around, composite and statistical tolerances, fits, angular dimensions, edges and axes as targets, contour datums.
@@ -538,6 +538,20 @@ without datums, composite tolerances, units other than millimetre, import of PMI
   (branch not pushed), so OCCT 7.9 and Linux were not exercised for this wave.
 * Not done: reading the PMI with OCCT's GD&T reader (`STEPCAFControl_Reader` with GD&T mode), checking with FreeCAD or any
   foreign CAD (the schema check is wave 6g).
+
+=== Verification status at release
+
+The sentences above ("CI was not run", "OCCT 7.9 was not exercised") describe the state when each wave was written and are kept
+as history. Waves 6a to 6h shipped in v0.10.0 (2026-12-24). Checked afterwards with `gh run list --workflow ci.yml` (read-only):
+
+* The CI runs on the pushed commits of waves 6c (`ec4f2eff`, run 49652461438), 6e (`cd68a48c`, run 50672606099), 6f (`1f16c59b`, run 50693893069),
+  6g (`7ee9c1d9`, run 50708910567) and 6h (`e0a7876b`, run 50724869342) have conclusion `success`. Each run lists the jobs
+  "check (ubuntu-26.04, OCCT + PlaneGCS required)" and "check (macos-latest arm64, OCCT + PlaneGCS required)" as successful; the
+  Ubuntu job uses OCCT 7.9. Wave 6d (`4031ca08`) has no run of its own that was found; its code is part of the tree of the
+  run for 6e. The per-test results and skip counters inside those job logs were not inspected for this note.
+* The local OCCT 8.0.2 build problem mentioned for 6d and 6e was fixed in `dbe9cf30` ("Build against OpenCASCADE 8.0, keep 7.x").
+* Still true: nothing here was checked with foreign CAD or a foreign PMI reader (see "Not done" above and "Not covered" below).
+  Interoperability of the written AP242 PMI is not verified.
 
 == Not covered
 

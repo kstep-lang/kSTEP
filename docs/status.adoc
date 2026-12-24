@@ -377,7 +377,7 @@ See xref:roadmap.adoc#roadmap[Roadmap] for the full divergence inventory and wha
   value whose meaning could change on the far side of the export
   boundary.
   **Acceptance-criterion honesty**:
-  kSTEP-ADR-0001 names a lossless roundtrip through an external
+  the V1 scope decision (kept in the author's project notes, not in this repository) names a lossless roundtrip through an external
   CAD/PLM tool (e.g. FreeCAD) as the real-world bar for Part 21
   export/import. Checks on 2026-10-22: FreeCAD 1.x (OCCT 7.8)
   reads a kSTEP product-structure file without error or warning, but
@@ -397,7 +397,7 @@ See xref:roadmap.adoc#roadmap[Roadmap] for the full divergence inventory and wha
   GLB honour placements since ADR-0035. Geometry can only be produced where a system OCCT bridge is built (Linux x86-64 or macOS arm64). This wave's acceptance test is a self-roundtrip only
   (`Part21Reader.read(Part21Writer.write(header, model)) == model`,
   verified in `Part21RoundtripTest`). This closes the kSTEP-own-format
-  half of the ADR-0001 bar, not the external-interop half; see
+  half of the V1 acceptance bar, not the external-interop half; see
   xref:roadmap.adoc#roadmap[Roadmap], which carries the FreeCAD/external-tool
   gap forward explicitly rather than overclaiming it.
 * `kstep-step21` itself is still a library API (no CLI wiring of its own);
@@ -596,8 +596,8 @@ scan before either lands.
   (the concise `getOrThrow()` pattern) or a raw `ValidationResult` — the
   latter *aggregates* every violation across every registered root into
   `KStepModel.violations` instead of aborting the script at the first bad
-  entity, the preferred form for LLM/JSON consumption (kSTEP-ADR-0001
-  acceptance criterion #3). `KStepScriptHost.eval` (a `File` or inline
+  entity, the preferred form for LLM/JSON consumption (V1 acceptance
+  criterion #3). `KStepScriptHost.eval` (a `File` or inline
   `String` overload) compiles and runs a script and maps *every* outcome —
   never a thrown exception or a raw stack trace — into a structured
   `KStepScriptOutcome`: `Success`, `CompilationError` (`KSTEP-S-001`, a
@@ -1058,7 +1058,7 @@ scan before either lands.
   sub-assembly colours, transparent instance colours with render opacity) and documents the two failed gates (Welle Z, AA).
   It also refuses a `SURFACE_STYLE_TRANSPARENT` outside 0..1 before OCCT reads it: OCCT 7.9.2 (Ubuntu 26.04) aborts the process on
   such a value. Release v0.4.0 (2026-11-12, pre-release) contains everything before. Only the JVM-only CLI zip has no native bridges, like the earlier
-  releases; the native archives of v0.6.0 do. Still open: PMI beyond waves 6a to 6e of ADR-0164 (datums, a linear distance, diameter, radius and width sizes, flatness, cylindricity and straightness, and parallelism, perpendicularity and position with a datum system, also by persistent face names; since v0.10.0, unchecked with foreign CAD; 6f done: import of that layout; 6g done: layouts checked against the AP242 edition 2 DIS2 draft, no excerpt stored; 6h done: MCP access with `read_pmi` and `run_script` `include_pmi`; open: 6f-2 face index mapping and a check with OCCT's GD&T reader, and the practice-level TBC points), drawing views (waves 7a to 7m, ADR-0166 to ADR-0181, since v0.10.0; open: dialog options for views, projection, sheet, scale, title block, dimensions, sections, centre lines and PNG, feature dimensions), Windows and Intel Macs for the
+  releases; the native archives of v0.6.0 do. Still open: PMI beyond the export scope of waves 6a to 6e of ADR-0164 (waves 6f to 6h add import, the schema check and MCP access; waves 6a to 6h are all in v0.10.0; datums, a linear distance, diameter, radius and width sizes, flatness, cylindricity and straightness, and parallelism, perpendicularity and position with a datum system, also by persistent face names; since v0.10.0, unchecked with foreign CAD; 6f done: import of that layout; 6g done: layouts checked against the AP242 edition 2 DIS2 draft, no excerpt stored; 6h done: MCP access with `read_pmi` and `run_script` `include_pmi`; open: 6f-2 face index mapping and a check with OCCT's GD&T reader, and the practice-level TBC points), drawing views (waves 7a to 7m, ADR-0166 to ADR-0181, since v0.10.0; open: dialog options for views, projection, sheet, scale, title block, dimensions, sections, centre lines and PNG, feature dimensions), Windows and Intel Macs for the
   native bridges, interoperability beyond OpenCascade-based readers.
 
 A native runtime archive for the host platform exists (ADR-0050): macOS arm64 verified locally, Linux x86-64 verified by a CI step on the archive. v0.6.0 is the first release that carries native archives (linux-x86-64, macos-aarch64; unsigned, not notarized), a Debian package (`kstep_0.6.0_amd64.deb`, Ubuntu 26.04 amd64, `Depends` on OCCT 7.9 and OpenJDK 21) and container images (`ghcr.io/kstep-lang/kstep-cli:0.6.0`, JVM-only, amd64 and arm64; `:0.6.0-occt`, amd64, OCCT 7.9 from unmodified Ubuntu packages, LGPL material in `/usr/share/doc/kstep`, ADR-0100 to ADR-0103). The jobs `native`, `deb`, `apt-repo`, `docker-build` and `docker-publish` ran on GitHub for the first time with this release (the `deb` gate failed once on `lintian` errors, was fixed, and the second run passed; `apt-repo` and `homebrew-tap` were skipped because their secrets were not set then; the Maven Central upload ran and the twelve library modules of 0.6.0 are on Maven Central); before that they were verified locally on Apple Silicon only (scripts with self-tests, `actionlint`/`yamllint`, arm64 image natively, amd64 images and the `occt` stage under emulation with stand-in bridges, the `.deb` with real `dpkg-deb`/`lintian` and an emulated installation). Published: GitHub pre-release assets and both image tags on `ghcr.io` (package public; an anonymous pull of both tags was confirmed, and the `-occt` image reports `occt: available 7.9.2` under amd64 emulation). The three channel repositories are public: `kstep-lang/apt` (served at `https://apt.kstep.dev`, installation checked in a clean Ubuntu 26.04 container), `kstep-lang/homebrew-kstep` (formula updated to 0.6.0 by its workflow; `brew install`, `brew test`, `brew linkage` and `brew audit --strict` passed on macOS arm64) and `kstep-lang/scoop-kstep` (manifest updated to 0.6.0 by its workflow, hash equal to the release digest). Not verified: Linux with Linuxbrew, Scoop on Windows (never run there), the automatic repository update after a release (`APT_DISPATCH_TOKEN` and `HOMEBREW_TAP_TOKEN` are set since 2026-11-29 but unproven; the Scoop bucket polls instead). The release `.deb` itself was installed in a clean Ubuntu 26.04 container (amd64, emulated) and reported `occt: available 7.9.2`, then exported and re-imported a boolean-cut part. A STEP export with geometry from the `-occt` image (amd64, emulated) and its re-import were checked once (volume 3000 mm3, 8 faces, no AP242 findings). The wording of the LGPL source offer (`SOURCE-OFFER.txt`) is a first version, not legal advice.
@@ -1109,7 +1109,7 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   (ADR-0028), the colour is a curve style on every curve, written as the last block, opaque only (alpha below 1 fails closed).
   Opt-in: without a placement or colour on a sketch usage the files are byte-identical to before. Pure Kotlin for sketch-only
   scripts. Not covered: kSTEP Desktop/MCP UI, 3D preview, translucent wireframe colours, sketch colour via a sub-assembly, DXF/SVG placement.
-* Wave 6h (ADR-0164, v0.10.0): PMI over MCP. `kstep mcp --allow-scripts` adds `read_pmi` (PMI of a STEP file in the working folder, read in a supervised worker without OCCT, 500 items, 256 KiB) and `run_script` takes `include_pmi` (PMI of the written file, also in a dry run). Same JSON as the `pmi` key of `kstep import`, but `partIndex` is always `null`. Local tests only; CI not run.
+* Wave 6h (ADR-0164, v0.10.0): PMI over MCP. `kstep mcp --allow-scripts` adds `read_pmi` (PMI of a STEP file in the working folder, read in a supervised worker without OCCT, 500 items, 256 KiB) and `run_script` takes `include_pmi` (PMI of the written file, also in a dry run). Same JSON as the `pmi` key of `kstep import`, but `partIndex` is always `null`. Written with local tests only; the CI run of the pushed commit (`e0a7876b`, run 50724869342) succeeded afterwards (ADR-0164, "Verification status at release"). Not checked with foreign CAD.
 * Welle L3 (ADR-0133, v0.9.0): sketches and the model check in MCP and kSTEP Desktop. `kstep mcp --allow-scripts` adds `run_script`
   (opt-in, local code with the user's rights, working-folder boundary without links, 120 s limit, 1 MiB output bound, child process
   of the desktop export worker); the CLI error of a failing sketch is a structured `sketch_failed` with a `sketch` block, and the
@@ -1194,3 +1194,35 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
 * Wave 7m (ADR-0181, v0.10.0): PNG output of drawings (`--out x.png`, `--png-width` 800 to 8000, 3600 by default; MCP `png_width`), 8-bit greyscale, strokes at least 1.5 pixels, limits 64 million pixels and 16 MiB. The text uses the font of the machine that renders it. No desktop export entry. Verified visually on macOS only; CI green on 2026-12-23.
 * Wave 8b (ADR-0182, unreleased): single B-spline/NURBS surface patch as one face (`OcctKernel.makeBsplineSurface`, `bsplineSurface(...)`, `BsplineSurfaceFeature` / JSON `bspline-surface`). Clamped knots only, limits 64 x 64 points, degree 8, weights 1e-3 to 1e3. Local tests on macOS arm64 with OCCT; CI not run.
 * Wave 8c (ADR-0183, unreleased): helix as one edge in a wire (`OcctKernel.makeHelix`, `helix(...)`, `HelixFeature` / JSON `helix`). Right- or left-handed, at most 1000 turns, STEP as `GEOMETRIC_CURVE_SET`; no face, no solid, empty preview. Local tests on macOS arm64 with OCCT; CI not run.
+
+[#open-decisions]
+== Open decisions
+
+=== AP242 edition identifier of exported files (open, not decided)
+
+Facts, as found in the repository on 2026-12-24 (no code was changed to document them):
+
+* Every export declares the AP242 *edition 1* object identifier in `FILE_SCHEMA`:
+  `AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }`. The strings are in
+  `kstep-shape/src/main/kotlin/dev/kstep/shape/Ap242ShapeExporter.kt` (line 44), `kstep-mcp/.../tools/ExportPart21Tool.kt`
+  (line 37) and `kstep-script/.../KStepModel.kt` (line 553), and they are expected by `KStepMcpServerTest` (line 156) and
+  `KStepScriptHostTest` (line 48). 66 `.step` fixture and golden files under the test resources declare the same identifier
+  (counted with `rg -l "10303 442 1 1 4" --glob '*.step' --glob '*.stp'`, build directories excluded). The identifier was set
+  deliberately in the release that added the edition to the default `FILE_SCHEMA` (see the CHANGELOG, after a finding of the NIST
+  STEP File Analyzer).
+* The semantic PMI that the same exporter writes (ADR-0164) is checked in wave 6g against `{ 1 0 10303 442 3 1 4 }`, the
+  AP242 *edition 2* MIM long form, file `ap242ed2_dis2_mim_lf_v1.101.exp`, a *DIS2 draft* and not the final standard
+  (`kstep-shape/src/test/kotlin/dev/kstep/shape/pmi/Ap242PmiSchemaTable.kt`, line 6; ADR-0164, "Wave 6g"). The vendored
+  schema excerpt (`ap242-v1-entities.exp`, see NOTICE) comes from the same edition 2 DIS2 file and has no `SCHEMA` identifier of
+  its own in the part that was read.
+* PMI is written into the same file under the edition 1 identifier: a file declares edition 1 but contains entities whose layout
+  was checked against an edition 2 draft.
+
+Consequence, stated honestly: a reader that validates strictly against edition 1 may reject or ignore the PMI entities, and a
+reader that trusts the declared edition may interpret them wrongly. This was *not tested* with a foreign reader. The written PMI
+is not known to be accepted by third-party PMI tools (ADR-0164, "Not covered").
+
+Decision to be made by the owner, *open*: either declare edition 2 (then the golden files, the expectations above and the
+edition used for the geometry subset need a coordinated change and a check of the foreign readers listed in the interoperability
+notes), or keep edition 1 and restrict the PMI to what edition 1 allows (or to a separate, clearly named output variant).
+Neither is decided here.

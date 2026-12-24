@@ -22,7 +22,7 @@ private fun loadFixture(name: String): String =
  * [FreeCadValidationExportTest], but driving the whole `kstep export` pipeline (script text ->
  * [KStepScriptHost] -> [Part21Writer]) rather than calling the `kstep-core` builders directly
  * from Kotlin. Loads the fixture from test resources via `getResourceAsStream` (never an
- * absolute vault/repo path -- see this repo's CLAUDE.md CI-safety rule), matching every other
+ * absolute vault/repo path -- CI-safety rule in CONTRIBUTING.adoc), matching every other
  * fixture-driven test in this module.
  */
 class KStepScriptExportTest :
@@ -36,7 +36,7 @@ class KStepScriptExportTest :
 
             val exported = Part21Writer.write(success.model.header, success.model.roots)
 
-            // Automated half of kSTEP-ADR-0001's acceptance criterion #4: parse(export(model)) == model.
+            // Automated half of the V1 acceptance criterion #4: parse(export(model)) == model.
             val result = Part21Reader.read(exported)
             result.isFullySuccessful shouldBe true
 

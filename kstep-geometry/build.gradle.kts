@@ -30,7 +30,7 @@ dependencies {
     // `decodeTriangles` this module's own MeshCompositionTest exercises directly, OCCT-free) hits
     // kotlin-logging's Slf4jLoggerFactory internals and fails with NoClassDefFoundError on
     // org.slf4j.LoggerFactory itself -- NOT merely "falls back to a NOP logger" (that milder
-    // failure mode is what CLAUDE.md's Kotlin-logging convention describes for a *missing
+    // failure mode is what the project's Kotlin-logging convention (CONTRIBUTING.adoc) describes for a *missing
     // backend* with slf4j-api still present; this module was missing slf4j-api's own presence on
     // the classpath entirely, a strictly worse gap this dependency closes). Same
     // testRuntimeOnly(libs.slf4j.simple) kstep-viewer's build.gradle.kts already carries, added
@@ -111,9 +111,8 @@ val nativeLibraryFileName = "libkstep_occt_bridge.${nativePlatform?.libExtension
 // plain-typed values does not by itself avoid that. This was previously (incorrectly) documented
 // here as safe, citing kstep-express/build.gradle.kts as a working precedent; that module has the
 // identical problem (`generateExpressKotlin`), so it is not actually a counter-example. Neither
-// task has been converted to the `object : Action<Task>` pattern from CLAUDE.md's
-// "Multi-OS-Pipeline-Patterns" table (or moved out of a custom task entirely, per that table's
-// last row) because Configuration Cache is not enabled in gradle.properties -- so this is a
+// task has been converted to the `object : Action<Task>` pattern (or moved out of a custom task entirely, which the maintainer's working notes
+// recommend for custom tasks that read external directories) because Configuration Cache is not enabled in gradle.properties -- so this is a
 // latent, pre-existing issue affecting two modules, not a regression, and not yet blocking.
 val occtHeadersPresent = File(occtIncludeDir.get(), "Standard_Version.hxx").isFile
 val compilerAvailable =

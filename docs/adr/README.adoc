@@ -1,0 +1,5 @@
+= Architecture decision records
+
+ADR-0001 to ADR-0003 predate this directory and are not in the repository; they are kept in the author's project notes.
+The numbering of the ADRs in this directory starts at ADR-0004. Where a document cites "the V1 scope decision" or a V1
+acceptance criterion by number, it means that earlier record.

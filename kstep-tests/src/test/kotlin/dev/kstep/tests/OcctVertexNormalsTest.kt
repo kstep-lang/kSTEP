@@ -75,8 +75,8 @@ class OcctVertexNormalsTest :
         // a: curved face -- at least one vertex normal measurably diverges from its OWN
         // triangle's flat face normal (proves genuine per-vertex smoothing on the fillet's curved
         // region, unlike test b's exact planar equality). OCCT triangulates each TopoDS_Face with
-        // its own separate Poly_Triangulation (CLAUDE.md's Renderer-Sizing-Heuristik note: "Kanten
-        // bleiben scharf" -- edges are NOT smoothed across face boundaries), so this deliberately
+        // its own separate Poly_Triangulation (the project's "edges stay sharp" rule:
+        // edges are NOT smoothed across face boundaries), so this deliberately
         // checks divergence WITHIN one triangle's own reading, not equality of same-position
         // vertices reached via different triangles (which can legitimately belong to different
         // faces, and therefore different, independently-smoothed normals -- verified empirically:

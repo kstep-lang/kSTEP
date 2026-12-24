@@ -111,7 +111,7 @@ data class KStepModel(
 
 /**
  * Builder receiver for [stepFile]. Two ways to register a root, both supported deliberately
- * (kSTEP-ADR-0001's acceptance criterion #3 discussion, see the M2 scripting-wave plan):
+ * (the V1 acceptance criterion #3 discussion, see the M2 scripting-wave plan):
  *
  * - [root] with an already-unwrapped entity — the concise `getOrThrow()` pattern. A validation
  *   failure throws *inside the script body*, before this builder or [stepFile] ever runs, so

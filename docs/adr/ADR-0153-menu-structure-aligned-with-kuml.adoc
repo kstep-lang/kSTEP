@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP Desktop wave 5, unreleased). Amends ADR-0072 (File menu) and ADR-0074 (View menu) and the place
+Accepted, implemented (kSTEP Desktop wave 5, released in v0.10.0). Amends ADR-0072 (File menu) and ADR-0074 (View menu) and the place
 of the MCP entry of ADR-0095. Covered by headless tests; no window was driven by hand.
 
 == Context

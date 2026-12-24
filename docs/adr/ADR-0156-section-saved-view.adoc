@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (unreleased). Related: ADR-0155 (section view), ADR-0009 (number lexemes), ADR-0098 (MCP file actions).
+Accepted, implemented (released in v0.10.0). Related: ADR-0155 (section view), ADR-0009 (number lexemes), ADR-0098 (MCP file actions).
 
 == Context
 

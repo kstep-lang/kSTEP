@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (unreleased). Verified by local tests only; CI not run. Related: ADR-0166 (drawing views), ADR-0168
+Accepted, implemented (released in v0.10.0). Verified by local tests only; CI not run. Related: ADR-0166 (drawing views), ADR-0168
 (MCP and desktop), ADR-0169 (vector PDF), ADR-0170 (sheet formats and scales), ADR-0171 (title block), ADR-0172 (overall
 dimensions), ADR-0173 (DXF). D1 (one section per drawing) is superseded in part by ADR-0178 (up to four sections).
 

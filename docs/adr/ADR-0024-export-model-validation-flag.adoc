@@ -61,7 +61,7 @@ later.
   and are not covered.
 * (Struck by wave I1: `kstep render` and `kstep asciidoc` now have `--validate`, see below.)
 * `KStepScriptHost` itself still does not validate.
-* ADR-0001 acceptance criterion #2 (interoperability with an external tool) is unaffected by this ADR.
+* V1 acceptance criterion #2 (interoperability with an external tool) is unaffected by this ADR.
 
 == Render and asciidoc (wave I1)
 

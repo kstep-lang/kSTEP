@@ -601,7 +601,7 @@ private:
  * Grund: BRepMesh_IncrementalMesh MUTIERT die Eingabe-Shape (die Triangulierung wird in der
  * TShape abgelegt). Ohne dieses Aufraeumen bliebe ein in g_shapes registrierter, nach aussen
  * "unveraenderlicher" Shape nach jedem Viewer-Aufruf dauerhaft groesser, und niemand saehe es
- * -- genau der "Resource-Leak bei nativen Meshes" der CLAUDE.md-Sicherheits-Pruefliste. Preis:
+ * -- genau der "Resource-Leak bei nativen Meshes" der Sicherheits-Pruefliste des Projekts (CONTRIBUTING.adoc, Abschnitt "Code"). Preis:
  * erneutes Meshen bei jedem Aufruf (gemessen 0,3-0,9 ms fuer Box/Fillet). Fuer eine statische
  * Einzeldarstellung ist das kein Preis.
  *

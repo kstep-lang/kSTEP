@@ -17,7 +17,7 @@ import java.io.File
 
 /**
  * Not a regression test in the usual sense — this writes a real, on-disk STEP Part 21 file so it
- * can be manually re-imported into a third-party STEP viewer (FreeCAD), which is ADR-0001's V1
+ * can be manually re-imported into a third-party STEP viewer (FreeCAD), which is the V1
  * acceptance criterion #2 ("validiert erfolgreich in einem gängigen STEP-Viewer"). The roundtrip
  * assertion below is the automated half of that criterion; the FreeCAD import is the manual half,
  * done separately against the file this test produces at `build/freecad-validation/`.

@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (kSTEP wave M13, unreleased; contour cut D11 in wave M13b). Related: ADR-0152 (exploded view), ADR-0055 (visibility),
+Accepted, implemented (kSTEP wave M13, released in v0.10.0; contour cut D11 in wave M13b). Related: ADR-0152 (exploded view), ADR-0055 (visibility),
 ADR-0105 (depth buffer), ADR-0096 and ADR-0097 (MCP).
 
 Saved-View export: ADR-0156. It adds to D1 and does not change it: the script stays unchanged and the section is still

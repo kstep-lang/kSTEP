@@ -521,7 +521,7 @@ Point count remains this module's real DoS lever, but the round-1 cap was
   (not `companion object`) convention as `OcctBridge` -- verify with
   `nm -D --defined-only` after any signature change.
 * `./gradlew clean` is required before every build in this repository's
-  own convention (see CLAUDE.md) -- the native `.so` rebuild costs
+  own working rule (the maintainer's working notes) -- the native `.so` rebuild costs
   roughly 20-35 seconds per full `clean check` run on the machine this
   wave was implemented on; budgeted for, not optimized away.
 

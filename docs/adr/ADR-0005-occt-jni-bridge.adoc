@@ -13,7 +13,7 @@ Superseded in part by ADR-0103: the container image variant `<version>-occt` red
 
 == Context
 
-Per kSTEP-ADR-0001 (V1 scope reduction, recorded in the project vault, not this
+Per the V1 scope decision (V1 scope reduction, kept in the author's project notes, not in this
 repository), V1 deliberately excludes B-Rep geometry and PMI, leaving V1's
 Part 21 output with no shape a STEP viewer can render at all. README's
 Roadmap has carried "Later: geometry via an OpenCascade (OCCT) bridge" since

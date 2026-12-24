@@ -3,7 +3,7 @@
 
 == Status
 
-Accepted, implemented (unreleased). Related: ADR-0011 (headless preview), ADR-0136 (sketch drawings), ADR-0157
+Accepted, implemented (released in v0.10.0). Related: ADR-0011 (headless preview), ADR-0136 (sketch drawings), ADR-0157
 (view presets), ADR-0164 (PMI), ADR-0165 (smooth 2D preview), ADR-0167 (STEP input and assemblies).
 
 == Context

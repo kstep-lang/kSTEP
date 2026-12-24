@@ -33,8 +33,9 @@ import dev.kstep.geometry.select.TopologySelectionException
  * measurable shape.
  *
  * Edges can be addressed by opaque index, geometrically ([SelectEdges], [TrackedEdges], ADR-0031) or by
- * what generated them ([GeneratedEdges], Welle N, ADR-0033). Undo/redo lives in [FeatureHistory]; there is
- * no feature-tree UI and no serialization. See `docs/adr/ADR-0015-parametric-feature-history-foundation.adoc`.
+ * what generated them ([GeneratedEdges], Welle N, ADR-0033). Undo/redo lives in [FeatureHistory]; the stored
+ * (JSON) form of a feature list is [dev.kstep.geometry.feature.io.FeatureHistoryFormat] (Welle G10a, ADR-0117) and the
+ * desktop app shows the list in a Features panel (Welle G10b, ADR-0118). See `docs/adr/ADR-0015-parametric-feature-history-foundation.adoc`.
  */
 object FeatureRebuilder {
     /**
