@@ -117,6 +117,17 @@ class GuardTest(unittest.TestCase):
         allow = "dev.a.BenchOcctTest | all | occt-only benchmark\n"
         self.assertEqual(self.run_guard(kinds=("planegcs",), allow=allow), [])
 
+    def test_planegcs_only_job_ignores_classes_that_also_need_occt(self):
+        # the job without OCCT passes --kind planegcs only: a class needing both bridges skips there because of OCCT
+        self.add_source("kstep-c", "dev.c", "PlaneGcsSolverTest", symbol="PlaneGcsAvailability")
+        self.add_report("kstep-c", "dev.c.PlaneGcsSolverTest", [("ok", False)])
+        both = self.root / "kstep-c/src/test/kotlin/dev/c/CliSketchExportTest.kt"
+        both.write_text("package dev.c\n\nclass CliSketchExportTest : StringSpec({ OcctAvailability.Available; PlaneGcsAvailability.Available })\n")
+        self.add_report("kstep-c", "dev.c.CliSketchExportTest", [("sketch export", True)])
+        self.assertEqual(self.run_guard(kinds=("planegcs",)), [])
+        errors = self.run_guard(kinds=("occt", "planegcs"))
+        self.assertTrue(any("skipped although" in e for e in errors))
+
     def test_stale_allowlist_entry_fails(self):
         self.add_source("kstep-a", "dev.a", "FooOcctTest")
         self.add_report("kstep-a", "dev.a.FooOcctTest", [("ok", False)])

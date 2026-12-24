@@ -66,12 +66,17 @@ def find_test_sources(root: Path):
         yield path
 
 
-def gated_classes(root: Path, symbols) -> dict[str, Path]:
-    """FQCN -> source file for every concrete test class in a file that references one of the symbols."""
+def gated_classes(root: Path, symbols, excluded_symbols=()) -> dict[str, Path]:
+    """FQCN -> source file for every concrete test class in a file that references one of the symbols.
+
+    Files that also reference one of excluded_symbols are left out: in a job without OCCT, a test that needs
+    both bridges skips because of OCCT and says nothing about PlaneGCS."""
     found: dict[str, Path] = {}
     for path in find_test_sources(root):
         text = path.read_text(encoding="utf-8", errors="replace")
         if not any(symbol in text for symbol in symbols):
+            continue
+        if any(symbol in text for symbol in excluded_symbols):
             continue
         package = PACKAGE_RE.search(text)
         prefix = package.group(1) + "." if package else ""
@@ -141,7 +146,9 @@ def verify(root: Path, kinds: list[str], platform: str, allowlist_path: Path | N
     for kind in kinds:
         spec = KINDS[kind]
         label = spec["label"]
-        gated = gated_classes(root, spec["symbols"])
+        # OCCT is not required in this job (planegcs only): sources that also need OCCT cannot run here.
+        excluded = KINDS["occt"]["symbols"] if kind == "planegcs" and "occt" not in kinds else ()
+        gated = gated_classes(root, spec["symbols"], excluded)
         all_gated.update(gated)
         glob_files = {name: p for name, p in results.items() if fnmatch.fnmatch(f"TEST-{name}.xml", spec["name_glob"])}
         if not glob_files:
