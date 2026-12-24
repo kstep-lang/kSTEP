@@ -1,5 +1,6 @@
 package dev.kstep.cli
 
+import dev.kstep.core.io.AtomicFileWriter
 import dev.kstep.geometry.BoundingBox
 import dev.kstep.geometry.ColoredMesh
 import dev.kstep.geometry.FaceColouring
@@ -310,7 +311,7 @@ private fun renderImported(
                 command.height,
                 GlbExtras(scriptName = File(command.path).name),
             )
-        File(outPath).writeBytes(rendered.bytes)
+        AtomicFileWriter.write(out, rendered.bytes, createParentDirectories = false)
         return RenderReport(outPath, format, colored.mesh.triangleCount)
     } catch (e: IllegalArgumentException) {
         model.close()

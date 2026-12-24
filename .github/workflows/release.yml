@@ -80,6 +80,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read # the CI gate reads the ci.yml runs of the tagged commit (ADR-0184)
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       version: ${{ steps.resolve.outputs.version }}
@@ -144,6 +145,19 @@ jobs:
           fi
           echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
 
+      - name: CI is green for the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT: ${{ steps.onmaster.outputs.commit }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: bash tools/scripts/release/check-ci-green.sh
+        # ADR-0184: a release is built only from a commit whose ci.yml run on master succeeded, so a tag
+        # pushed before or despite a red or cancelled CI cannot ship. Fails closed (API errors, no run,
+        # a run still in progress); `publish` needs this job, so nothing is published. A dry run only warns.
+        # Before the expensive build steps on purpose. Needs the ci.yml run to still exist: a rebuild of a
+        # tag whose CI runs have expired (retention) is blocked by design; re-run CI on that commit first.
+
       - name: Detect publishing support in the tagged source
         id: pubsupport
         run: |
@@ -198,7 +212,9 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          # Same reasoning as ci.yml: a release build must never write the shared cache.
+          # ADR-0184: a release build must never write the shared cache (release artifacts must not come
+          # from a poisoned cache); it only reads what the master CI runs wrote. Not
+          # `github.ref != 'refs/heads/master'`: on a tag push that is always true, so the literal says it.
           cache-read-only: true
 
       - name: Install Skiko runtime libraries

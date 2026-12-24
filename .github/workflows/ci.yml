@@ -38,7 +38,8 @@ jobs:
   build:
     name: check (ubuntu-latest, OCCT absent)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Job timeout > sum of the step timeouts (apt 40 + check 30 + staging 5), ADR-0184.
+    timeout-minutes: 80
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,6 +50,10 @@ jobs:
 
       - name: Self-test release scripts
         run: bash scripts/release/test-release-scripts.sh
+
+      - name: Self-test the CI skip guard
+        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py'
+        # ADR-0184: the guard must not get looser unnoticed; its tests include the negative cases.
         # scripts/release/*.sh back .github/workflows/release.yml (ADR-0025). Runs in seconds
         # and guards them against regressions on every PR, long before a tag is pushed.
 
@@ -115,15 +120,17 @@ jobs:
       - name: Set up Gradle (with dependency + build cache)
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          # Defense in depth on top of the SHA pin above: even a compromised action running
-          # under this exact pinned commit could still try to poison the Gradle
-          # dependency/build cache that setup-gradle writes on push:master runs (the cache
-          # is read-only on PRs and other branches already). Refusing to write here closes
-          # that persistence path entirely -- worth the lost cache-warming benefit on this
-          # branch-protected job.
-          cache-read-only: true
+          # ADR-0184: the Gradle cache is written ONLY by runs on master (push:master);
+          # pull requests, workflow_dispatch from branches and every other ref stay
+          # read-only. `github.ref` is refs/pull/N/merge on PRs, so PR code can never write
+          # into the cache that master and the release workflow read. The action is
+          # SHA-pinned. Residual risk: a compromised action at exactly this pinned commit,
+          # or code already merged to master, could still poison the cache; release.yml
+          # therefore never writes it (it only reads what master CI wrote).
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
 
       - name: ./gradlew clean check
+        timeout-minutes: 30
         run: ./gradlew clean check -Pkstep.planegcs.require=true --stacktrace
         # -Pkstep.planegcs.require=true: PlaneGcsBridgeSmokeTest must NOT silently skip here --
         # Eigen/Boost are installed above, so an Unavailable solver means a real regression.
@@ -131,62 +138,9 @@ jobs:
         # expected to skip, and that skip path is part of what this job verifies.
 
       - name: Verify the PlaneGCS-gated test suites actually ran (not skipped)
-        run: |
-          shopt -s globstar nullglob
-          files=(**/build/test-results/test/TEST-*PlaneGcs*.xml)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "::error::No PlaneGCS test result files matched" \
-                 "**/build/test-results/test/TEST-*PlaneGcs*.xml. Either the PlaneGCS test" \
-                 "classes were renamed/moved, or -Pkstep.planegcs.require=true never" \
-                 "reached Gradle -- this job would then give no PlaneGCS coverage at all" \
-                 "while still reporting green."
-            exit 1
-          fi
-          python3 - "${files[@]}" <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-
-          # Two Kotest cases are deliberately INVERSE-gated (`.config(enabled = !available)`):
-          # PlaneGcsBridgeSmokeTest's "solving fails predictably when the native bridge is
-          # unavailable" and "planeGcsSourceCommit fails predictably ...". They assert
-          # graceful degradation when PlaneGCS is UNAVAILABLE, so in this job -- which
-          # requires PlaneGCS to be present via -Pkstep.planegcs.require=true -- they are
-          # *expected* to be skipped. Only the normal `enabled = available` cases must have
-          # actually run, so skips are only a problem for testcases that do NOT carry this
-          # marker.
-          INVERSE_GATED_MARKER = "fails predictably when the native bridge is unavailable"
-
-          unexpected_skips = []
-          for path in sys.argv[1:]:
-              root = ET.parse(path).getroot()
-              for testcase in root.iter("testcase"):
-                  if testcase.find("skipped") is None:
-                      continue
-                  name = testcase.get("name", "<unnamed>")
-                  if INVERSE_GATED_MARKER in name:
-                      continue
-                  unexpected_skips.append(f"{path}::{name}")
-
-          if unexpected_skips:
-              print(
-                  "::error::" + str(len(unexpected_skips)) + " PlaneGCS-gated test(s) were "
-                  "skipped even though this job passed -Pkstep.planegcs.require=true. The "
-                  "'-P' property name has likely drifted from what "
-                  "kstep-tests/build.gradle.kts reads (it wires it into the "
-                  "'kstep.planegcs.require' system property), so it silently fell back to "
-                  "its 'false' default and every PlaneGcsAvailability-gated case reverted "
-                  "to a silent skip. Unexpectedly skipped: " + "; ".join(unexpected_skips)
-              )
-              sys.exit(1)
-
-          print(
-              "OK: checked " + str(len(sys.argv) - 1) + " PlaneGCS test result file(s), "
-              "no unexpectedly skipped testcase."
-          )
-          PY
-        # Symmetric to build-native's "Verify the OCCT-gated test suites actually ran"
-        # guard: that step only exists in build-native (OCCT is absent here by design),
-        # but PlaneGCS is required in both jobs, so this guard applies in both.
+        run: python3 scripts/ci/verify-native-gated-tests.py --kind planegcs --platform linux --allowlist scripts/ci/native-gated-allowlist.txt
+        # ADR-0184: scans the test sources for every class that references the PlaneGCS gate and requires
+        # a result file for each; only the inverse-gated marker may skip. OCCT is absent here by design.
 
       - name: Stage and verify Maven artifacts (no upload)
         run: |
@@ -220,7 +174,8 @@ jobs:
   build-native:
     name: check (ubuntu-26.04, OCCT + PlaneGCS required)
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    # Job timeout > sum of the step timeouts (apt 40 + check 45 + archive 10), ADR-0184.
+    timeout-minutes: 105
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -308,12 +263,11 @@ jobs:
       - name: Set up Gradle (with dependency + build cache)
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          # See the identical comment on job 'build''s setup-gradle step: defense in depth
-          # against cache poisoning surviving beyond a single (even correctly SHA-pinned)
-          # compromised run.
-          cache-read-only: true
+          # See the comment on job 'build''s setup-gradle step (ADR-0184): write on master only.
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
 
       - name: ./gradlew clean check (native paths required)
+        timeout-minutes: 45
         run: |
           ./gradlew clean check \
             -Pkstep.occt.require=true \
@@ -321,139 +275,18 @@ jobs:
             -Pkstep.sandbox.require=true \
             --stacktrace
 
-      - name: Verify the OCCT-gated test suites actually ran (not skipped)
-        run: |
-          shopt -s globstar nullglob
-          files=(**/build/test-results/test/TEST-*Occt*.xml)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "::error::No OCCT test result files matched" \
-                 "**/build/test-results/test/TEST-*Occt*.xml. Either the OCCT test" \
-                 "classes were renamed/moved, or -Pkstep.occt.require=true never" \
-                 "reached Gradle -- this job would then give no OCCT coverage at all" \
-                 "while still reporting green."
-            exit 1
-          fi
-          python3 - "${files[@]}" <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-
-          # Three Kotest cases are deliberately INVERSE-gated (`.config(enabled = !available)`):
-          # OcctBridgeSmokeTest's "makeBox fails predictably when the native bridge is
-          # unavailable" and "occtVersion fails predictably ...", plus
-          # OcctFeatureOperationsTest's "extrudeProfile fails predictably ...". They assert
-          # graceful degradation when OCCT is UNAVAILABLE, so in this job -- which requires
-          # OCCT to be present via -Pkstep.occt.require=true -- they are *expected* to be
-          # skipped. Only the normal `enabled = available` cases must have actually run, so
-          # skips are only a problem for testcases that do NOT carry this marker.
-          INVERSE_GATED_MARKER = "fails predictably when the native bridge is unavailable"
-          # OcctFreeCadImportTest's live case needs the FreeCAD application, which these
-          # runners do not install; it skips itself by design and carries this marker.
-          FREECAD_GATED_MARKER = "skipped when FreeCAD is not installed"
-
-          unexpected_skips = []
-          for path in sys.argv[1:]:
-              root = ET.parse(path).getroot()
-              for testcase in root.iter("testcase"):
-                  if testcase.find("skipped") is None:
-                      continue
-                  name = testcase.get("name", "<unnamed>")
-                  if INVERSE_GATED_MARKER in name or FREECAD_GATED_MARKER in name:
-                      continue
-                  unexpected_skips.append(f"{path}::{name}")
-
-          if unexpected_skips:
-              print(
-                  "::error::" + str(len(unexpected_skips)) + " OCCT-gated test(s) were "
-                  "skipped even though this job passed -Pkstep.occt.require=true. The "
-                  "'-P' property name has likely drifted from what "
-                  "kstep-tests/build.gradle.kts and/or kstep-render/build.gradle.kts read "
-                  "(they wire it into the 'kstep.occt.require' system property), so it "
-                  "silently fell back to its 'false' default and every "
-                  "OcctAvailability-gated case reverted to a silent skip. Unexpectedly "
-                  "skipped: " + "; ".join(unexpected_skips)
-              )
-              sys.exit(1)
-
-          print(
-              "OK: checked " + str(len(sys.argv) - 1) + " OCCT test result file(s), "
-              "no unexpectedly skipped testcase."
-          )
-          PY
-        # The TKDESTEP guard above only checks that this runner's shared libraries are
-        # new enough; it says nothing about whether the -P flag this step relies on
-        # still reaches Gradle. Renaming kstep.occt.require in the build scripts
-        # without updating this workflow would otherwise regress silently to green.
-        #
-        # Parses each result file's <testcase> elements individually (rather than summing
-        # the suite-level `skipped="N"` attribute) so the three intentionally
-        # inverse-gated "fails predictably when the native bridge is unavailable" cases --
-        # which MUST skip whenever OCCT is present, i.e. exactly the state this job runs
-        # in -- don't get counted as a regression. xml.etree over grep also means a
-        # result file in an unexpected shape (missing/reordered attributes, a different
-        # report layout) raises a Python traceback instead of silently short-circuiting
-        # the pipeline under `bash -e` and swallowing the intended ::error:: diagnostic.
-
-      - name: Verify the PlaneGCS-gated test suites actually ran (not skipped)
-        run: |
-          shopt -s globstar nullglob
-          files=(**/build/test-results/test/TEST-*PlaneGcs*.xml)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "::error::No PlaneGCS test result files matched" \
-                 "**/build/test-results/test/TEST-*PlaneGcs*.xml. Either the PlaneGCS test" \
-                 "classes were renamed/moved, or -Pkstep.planegcs.require=true never" \
-                 "reached Gradle -- this job would then give no PlaneGCS coverage at all" \
-                 "while still reporting green."
-            exit 1
-          fi
-          python3 - "${files[@]}" <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-
-          # Two Kotest cases are deliberately INVERSE-gated (`.config(enabled = !available)`):
-          # PlaneGcsBridgeSmokeTest's "solving fails predictably when the native bridge is
-          # unavailable" and "planeGcsSourceCommit fails predictably ...". They assert
-          # graceful degradation when PlaneGCS is UNAVAILABLE, so in this job -- which
-          # requires PlaneGCS to be present via -Pkstep.planegcs.require=true -- they are
-          # *expected* to be skipped. Only the normal `enabled = available` cases must have
-          # actually run, so skips are only a problem for testcases that do NOT carry this
-          # marker.
-          INVERSE_GATED_MARKER = "fails predictably when the native bridge is unavailable"
-
-          unexpected_skips = []
-          for path in sys.argv[1:]:
-              root = ET.parse(path).getroot()
-              for testcase in root.iter("testcase"):
-                  if testcase.find("skipped") is None:
-                      continue
-                  name = testcase.get("name", "<unnamed>")
-                  if INVERSE_GATED_MARKER in name:
-                      continue
-                  unexpected_skips.append(f"{path}::{name}")
-
-          if unexpected_skips:
-              print(
-                  "::error::" + str(len(unexpected_skips)) + " PlaneGCS-gated test(s) were "
-                  "skipped even though this job passed -Pkstep.planegcs.require=true. The "
-                  "'-P' property name has likely drifted from what "
-                  "kstep-tests/build.gradle.kts reads (it wires it into the "
-                  "'kstep.planegcs.require' system property), so it silently fell back to "
-                  "its 'false' default and every PlaneGcsAvailability-gated case reverted "
-                  "to a silent skip. Unexpectedly skipped: " + "; ".join(unexpected_skips)
-              )
-              sys.exit(1)
-
-          print(
-              "OK: checked " + str(len(sys.argv) - 1) + " PlaneGCS test result file(s), "
-              "no unexpectedly skipped testcase."
-          )
-          PY
-        # Symmetric to the OCCT guard above, for the same reason: -Pkstep.planegcs.require
-        # is also passed in this job, so its skip-suppression path deserves the same proof
-        # that it actually ran rather than silently degrading to a no-op skip.
+      - name: Verify the native-gated test suites actually ran (not skipped)
+        run: python3 scripts/ci/verify-native-gated-tests.py --kind occt --kind planegcs --platform linux --allowlist scripts/ci/native-gated-allowlist.txt
+        # ADR-0184: one script for both gates (before: two inline Python blocks that only matched result files
+        # named *Occt* / *PlaneGcs*). It scans the sources for every class that references OcctAvailability,
+        # PlaneGcsAvailability or the require properties and demands a result file for each; unexpected skips and
+        # classes that ran zero tests fail. The skip markers are unchanged. The -P flags could drift from what the
+        # build scripts read; this step is what notices.
 
       # ADR-0050: the opt-in native runtime archive for this host. Built and unpacked in a fresh
       # directory, then smoke-tested with a real STL render. Not a release step.
       - name: Build and verify the native runtime archive (ADR-0050)
+        timeout-minutes: 10
         run: |
           VERSION=$(sed -n 's/^ *version = "\(.*\)"/\1/p' build.gradle.kts | head -1)
           ./gradlew :kstep-cli:nativeRuntimeZip -Pkstep.native.embedInJar=false \
@@ -482,7 +315,9 @@ jobs:
   build-native-macos:
     name: check (macos-latest arm64, OCCT + PlaneGCS required)
     runs-on: macos-latest
-    timeout-minutes: 60
+    # Real step durations on master (2026-12): check 48-52 min. Job timeout > sum of the
+    # step timeouts (brew 15 + check 70 + desktop bundle 30), ADR-0184.
+    timeout-minutes: 120
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -501,6 +336,7 @@ jobs:
           fi
 
       - name: Install OCCT, Eigen and Boost
+        timeout-minutes: 15
         run: |
           brew update --quiet
           brew install opencascade eigen boost
@@ -541,10 +377,11 @@ jobs:
       - name: Set up Gradle (with dependency + build cache)
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          # See the identical comment on job 'build''s setup-gradle step.
-          cache-read-only: true
+          # See the comment on job 'build''s setup-gradle step (ADR-0184): write on master only.
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
 
       - name: ./gradlew clean check (native paths required)
+        timeout-minutes: 70
         run: |
           ./gradlew clean check \
             -Pkstep.occt.require=true \
@@ -552,47 +389,13 @@ jobs:
             --stacktrace
 
       - name: Verify the native-gated test suites actually ran (not skipped)
-        run: |
-          python3 - <<'PY'
-          import glob
-          import sys
-          import xml.etree.ElementTree as ET
-
-          # macOS ships bash 3.2 (no globstar), so globbing is done in Python here. Same
-          # rules as the Linux native job: only the INVERSE-gated "fails predictably when
-          # the native bridge is unavailable" cases may skip.
-          INVERSE_GATED_MARKER = "fails predictably when the native bridge is unavailable"
-          # OcctFreeCadImportTest's live case needs the FreeCAD application, which these
-          # runners do not install; it skips itself by design and carries this marker.
-          FREECAD_GATED_MARKER = "skipped when FreeCAD is not installed"
-
-          for label, pattern in (("OCCT", "TEST-*Occt*.xml"), ("PlaneGCS", "TEST-*PlaneGcs*.xml")):
-              files = glob.glob("**/build/test-results/test/" + pattern, recursive=True)
-              if not files:
-                  print("::error::No " + label + " test result files matched " + pattern +
-                        " -- the test classes were renamed/moved or the require flag never "
-                        "reached Gradle; this job would give no " + label + " coverage.")
-                  sys.exit(1)
-              unexpected = []
-              for path in files:
-                  for testcase in ET.parse(path).getroot().iter("testcase"):
-                      if testcase.find("skipped") is None:
-                          continue
-                      name = testcase.get("name", "<unnamed>")
-                      if INVERSE_GATED_MARKER in name or FREECAD_GATED_MARKER in name:
-                          continue
-                      unexpected.append(path + "::" + name)
-              if unexpected:
-                  print("::error::" + str(len(unexpected)) + " " + label + "-gated test(s) were "
-                        "skipped although the require flag was passed: " + "; ".join(unexpected))
-                  sys.exit(1)
-              print("OK: checked " + str(len(files)) + " " + label +
-                    " test result file(s), no unexpectedly skipped testcase.")
-          PY
+        run: python3 scripts/ci/verify-native-gated-tests.py --kind occt --kind planegcs --platform macos --allowlist scripts/ci/native-gated-allowlist.txt
+        # Same script as the Linux native job (ADR-0184), now without inline Python or globstar (macOS bash is 3.2).
 
       # ADR-0154: the app with bundled geometry, its linkage and licence gates, and the smoke test with the Homebrew
       # kegs hidden (the script does that only on GitHub Actions).
       - name: Build and verify the desktop app with bundled natives
+        timeout-minutes: 30
         env:
           MACOSX_DEPLOYMENT_TARGET: '14.0'
         run: |
@@ -637,9 +440,11 @@ jobs:
       - name: Set up Gradle (with dependency + build cache)
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: true
+          # See the comment on job 'build''s setup-gradle step (ADR-0184): write on master only.
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
 
       - name: ./gradlew clean check
+        timeout-minutes: 60
         shell: bash
         run: ./gradlew clean check --continue --stacktrace
 

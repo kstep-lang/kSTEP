@@ -1830,5 +1830,43 @@ STUB
   contains "$WORK/err" "file not found"; check "verify-dmg --natives --signed: accepted" $?
 fi
 
+# ---- check-ci-green (release gate, ADR-0184) -----------------------------------------
+G="$HERE/check-ci-green.sh"
+if command -v jq >/dev/null 2>&1; then
+  ev() { printf '%s' "$1" | bash "$G" --evaluate >"$WORK/out" 2>"$WORK/err"; }
+  ev '[{"status":"completed","conclusion":"success","created_at":"2026-12-01T10:00:00Z"}]'; check "gate: one successful run passes" $?
+  ev '[]'; [ $? -eq 1 ]; check "gate: no run fails" $?
+  contains "$WORK/out" "no ci.yml run"; check "gate: no run says so" $?
+  ev '[{"status":"in_progress","conclusion":null,"created_at":"2026-12-01T10:00:00Z"}]'; [ $? -eq 1 ]; check "gate: running fails" $?
+  contains "$WORK/out" "still queued or in progress"; check "gate: running says so" $?
+  ev '[{"status":"completed","conclusion":"failure","created_at":"2026-12-01T10:00:00Z"}]'; [ $? -eq 1 ]; check "gate: failure fails" $?
+  ev '[{"status":"completed","conclusion":"cancelled","created_at":"2026-12-01T10:00:00Z"}]'; [ $? -eq 1 ]; check "gate: cancelled fails" $?
+  ev '[{"status":"completed","conclusion":"failure","created_at":"2026-12-01T10:00:00Z"},{"status":"completed","conclusion":"success","created_at":"2026-12-01T11:00:00Z"}]'; check "gate: newer success after an older failure passes" $?
+  ev '[{"status":"completed","conclusion":"success","created_at":"2026-12-01T10:00:00Z"},{"status":"completed","conclusion":"failure","created_at":"2026-12-01T11:00:00Z"}]'; [ $? -eq 1 ]; check "gate: newer failure after an older success fails" $?
+  ev '[{"status":"completed","conclusion":"success","created_at":"2026-12-01T10:00:00Z"},{"status":"queued","conclusion":null,"created_at":"2026-12-01T11:00:00Z"}]'; [ $? -eq 1 ]; check "gate: a queued run next to a success fails" $?
+  ev '[{"status":"completed","conclusion":null,"created_at":"2026-12-01T10:00:00Z"}]'; [ $? -eq 1 ]; check "gate: completed without conclusion fails" $?
+
+  # fetch mode with a fake gh on PATH
+  FAKE="$WORK/fakebin"; mkdir -p "$FAKE"
+  SHA="0123456789abcdef0123456789abcdef01234567"
+  fakegh() { printf '#!/usr/bin/env bash\n%s\n' "$1" > "$FAKE/gh"; chmod +x "$FAKE/gh"; }
+  fakegh 'echo "[{\"status\":\"completed\",\"conclusion\":\"success\",\"created_at\":\"2026-12-01T10:00:00Z\"}]"'
+  expect_rc "gate fetch: green" 0 env PATH="$FAKE:$PATH" GH_TOKEN=x REPO=a/b COMMIT="$SHA" bash "$G"
+  fakegh 'echo "[{\"status\":\"completed\",\"conclusion\":\"failure\",\"created_at\":\"2026-12-01T10:00:00Z\"}]"'
+  expect_rc "gate fetch: red fails" 1 env PATH="$FAKE:$PATH" GH_TOKEN=x REPO=a/b COMMIT="$SHA" bash "$G"
+  contains "$WORK/err" "::error::"; check "gate fetch: red emits ::error::" $?
+  expect_rc "gate fetch: red in a dry run is only a warning" 0 env PATH="$FAKE:$PATH" GH_TOKEN=x REPO=a/b COMMIT="$SHA" DRY_RUN=true bash "$G"
+  contains "$WORK/out" "::warning::"; check "gate fetch: dry run emits ::warning::" $?
+  fakegh 'echo "boom" >&2; exit 1'
+  expect_rc "gate fetch: an API failure fails closed" 1 env PATH="$FAKE:$PATH" GH_TOKEN=x REPO=a/b COMMIT="$SHA" bash "$G"
+  expect_rc "gate fetch: an API failure also fails in a dry run" 1 env PATH="$FAKE:$PATH" GH_TOKEN=x REPO=a/b COMMIT="$SHA" DRY_RUN=true bash "$G"
+  fakegh 'echo "[]"'
+  expect_rc "gate fetch: no run fails" 1 env PATH="$FAKE:$PATH" GH_TOKEN=x REPO=a/b COMMIT="$SHA" bash "$G"
+  expect_rc "gate fetch: rejects a short commit" 2 env PATH="$FAKE:$PATH" GH_TOKEN=x REPO=a/b COMMIT=abc bash "$G"
+  expect_rc "gate fetch: rejects a hostile repo name" 2 env PATH="$FAKE:$PATH" GH_TOKEN=x REPO='a/b;rm' COMMIT="$SHA" bash "$G"
+else
+  echo "SKIP: jq not installed, check-ci-green.sh not tested" >&2
+fi
+
 echo "PASS $PASSED/$TOTAL"
 [ "$PASSED" -eq "$TOTAL" ]

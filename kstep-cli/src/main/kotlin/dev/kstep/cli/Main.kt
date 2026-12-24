@@ -1,6 +1,7 @@
 package dev.kstep.cli
 
 import dev.kstep.asciidoc.OnErrorPolicy
+import dev.kstep.core.io.AtomicFileWriter
 import dev.kstep.mcp.runStdioServerWith
 import dev.kstep.preview.RenderFormat
 import dev.kstep.script.KStepScriptHost
@@ -19,6 +20,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import java.io.File
+import java.nio.file.Path
 import kotlin.system.exitProcess
 
 // Deliberately plain outLine/errLine (CliOutput.kt), not kotlin-logging (kSTEP M2 Welle 2 scope decision): this is a
@@ -1096,7 +1098,7 @@ private fun exportModel(
     val outPath = command.outPath ?: deriveOutputPath(command.scriptPath)
     // The complete text exists before the file is opened, so a failure above never leaves a
     // partial or truncated output file behind.
-    File(outPath).writeText(text)
+    AtomicFileWriter.writeString(Path.of(outPath), text, createParentDirectories = false)
     if (command.jsonOutput) {
         outLine(
             buildJsonObject {

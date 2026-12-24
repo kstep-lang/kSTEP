@@ -25,6 +25,18 @@ minor versions may contain breaking changes.
 * Verified: local tests on macOS arm64 with OCCT (area against analytic references, STEP round trip, feature history, hostile
   input to the native function); Linux, Windows and CI not run.
 
+=== Changed
+
+* CI and release hardening (ADR-0184, stabilisation S2): the Gradle cache is now written by runs on master and stays read-only on
+  pull requests and in `release.yml`; the job timeouts exceed the sum of their step timeouts (macOS native 60 to 120 minutes); the
+  release workflow refuses a tag whose `ci.yml` run on master is missing, still running, failed or cancelled (fails closed; a
+  dry run only warns); one script, `scripts/ci/verify-native-gated-tests.py`, checks that every OCCT/PlaneGCS-gated test class ran
+  and did not skip (before: only result files named `*Occt*` / `*PlaneGcs*`), with the skip markers unchanged.
+* Output files are written atomically (ADR-0184): `kstep export`, the render output of `kstep import`, the AP242 exporters
+  (`Ap242ShapeExporter.exportToFile`, `Ap242SketchExporter.exportToFile`) and the `drawing` MCP tool write to a hidden temporary
+  file in the target directory and move it into place, so a failure no longer leaves a truncated file and an existing file stays
+  intact. An existing target is replaced by a new file (its old permissions are not kept).
+
 === Documented
 
 * OCCT redistribution: `NOTICE` and `README.adoc` said that no OCCT binary is redistributed except the `-occt` container image; since

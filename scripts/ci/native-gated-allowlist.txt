@@ -1,0 +1,7 @@
+# Test classes that reference the OCCT/PlaneGCS gate but legitimately skip or do not run in the CI jobs that
+# require the native bridges. ADR-0184. Format: fully.qualified.ClassName | all or linux,macos | reason.
+# Every entry needs a reason; an entry that no longer matches a gated class fails the guard (stale). An allowlisted
+# class is exempt from the "has a result file" and the "no unexpected skip" checks, so keep this list short and
+# prefer the two fixed skip markers in test names over new entries.
+dev.kstep.desktop.run.WarmWorkerTimingTest | all | opt-in benchmark, enabled only with -Pkstep.desktop.bench=true; prints a timing table and asserts nothing about correctness
+dev.kstep.tests.GltfValidationExportTest | all | its two Khronos gltf-validator cases are opt-in (-Pkstep.gltf.validate=true needs node and npm ci in scripts/); the .glb fixture case is not covered by this guard

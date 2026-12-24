@@ -1,5 +1,6 @@
 package dev.kstep.mcp.tools
 
+import dev.kstep.core.io.AtomicFileWriter
 import dev.kstep.geometry.drawing.TitleBlockDate
 import dev.kstep.mcp.DrawingDocumentFormat
 import dev.kstep.mcp.DrawingRunRequest
@@ -29,9 +30,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
-import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption
 import java.time.Clock
 import kotlin.math.roundToInt
 
@@ -589,17 +588,13 @@ private fun writeOut(
     root: Path,
 ): CallToolResult {
     try {
-        // CREATE_NEW never follows a link at the target and never replaces a file.
-        Files.write(out, outcome.document, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+        // No-clobber and atomic (ADR-0184): an existing file or link at the target is never touched,
+        // and a failure leaves neither a partial output nor a stray temporary file behind.
+        AtomicFileWriter.write(out, outcome.document, replaceExisting = false, createParentDirectories = false)
     } catch (_: FileAlreadyExistsException) {
         // appeared meanwhile: it is not ours, so it is left alone
         return drawingFailedError("io_error", "the output file appeared meanwhile and is never replaced")
     } catch (_: IOException) {
-        try {
-            Files.deleteIfExists(out)
-        } catch (_: IOException) {
-            // nothing more to do
-        }
         return drawingFailedError("io_error", "the drawing could not be written")
     }
     val relative = root.relativize(out).toString().replace('\\', '/')

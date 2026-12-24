@@ -1,0 +1,112 @@
+= ADR-0184: CI cache, timeouts, release gate, skip guard and atomic output files (stabilisation S2)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Part of the stabilisation series after the 2026-12-24 review (S2). No change to the
+product features; the only code that ships is `AtomicFileWriter`. Related: ADR-0025 (release workflow), ADR-0026 (macOS native
+CI job), ADR-0154 (desktop bundle).
+
+== Context
+
+Five weaknesses of the build and release path were found in the review:
+
+. Every `setup-gradle` step was `cache-read-only: true`, and the comments claimed the cache was written on `push:master`.
+  Nobody wrote it, so every CI run was cold.
+. The macOS native job had `timeout-minutes: 60` while its `check` step alone takes 48 to 52 minutes (last three master runs),
+  followed by the desktop bundle. A slow runner would cancel the job.
+. A tag could be pushed (or a `workflow_dispatch` started) for a commit whose CI run on master was red, still running or
+  cancelled. `release.yml` did not look.
+. The skip guard that proves the OCCT/PlaneGCS-gated tests actually ran matched only result files named `*Occt*` or
+  `*PlaneGcs*`. About 167 test files reference the gate (`OcctAvailability`, `PlaneGcsAvailability`, the `require` properties);
+  most have no "Occt" in the class name (for example `HelixValidationTest`, `CliRenderIntegrationTest`), so a silent skip
+  there went unnoticed. The guard was also duplicated in four inline Python blocks.
+. Output files (`.step`, `.svg`, rendered meshes, drawings) were written in place with `Files.writeString` or
+  `File.writeBytes`: a failure or a kill in the middle left a truncated file, and an existing file was already damaged.
+
+== Decisions
+
+* *D1: Gradle cache written on master only.* In `ci.yml` all four `setup-gradle` steps use
+  `cache-read-only: ${{ github.ref != 'refs/heads/master' }}`. On pull requests `github.ref` is `refs/pull/N/merge`, so PR
+  code can never write the cache that master and the release read. The action stays SHA-pinned. Residual risk, accepted: a
+  compromised action at exactly the pinned commit, or code already merged to master, could poison the cache. `release.yml`
+  keeps `cache-read-only: true` (a tag push is never `refs/heads/master`, so the expression would always be true; the literal
+  says so): release artifacts must never come from a cache a release run itself could have written. Cache keys are per job and
+  operating system; the effect shows from the second master run on. A master run cancelled by a later push (`cancel-in-progress`)
+  writes no cache.
+* *D2: timeouts.* The job timeout is larger than the sum of its step timeouts. macOS: brew 15 + `check` 70 + desktop bundle 30 =
+  115, job 120 (was 60). Linux native: apt 40 + `check` 45 + archive 10, job 105 (was 60). Linux without OCCT: apt 40 + `check`
+  30 + staging, job 80 (was 45). Windows: `check` step 60, job 90 unchanged. Measured durations of the `check` step in the last
+  three master runs: macOS 48 to 52 min, Ubuntu 26.04 29 to 33 min, Ubuntu latest 21 to 22 min, Windows 16 to 17 min. The
+  job limits are therefore ceilings against hangs, not expectations.
+* *D3: release gate.* `release.yml` job `build` has a new step `CI is green for the tagged commit`, right after `Tag is on
+  master` and before every expensive step, running `scripts/release/check-ci-green.sh`. It asks `gh api` for the `ci.yml` push
+  runs of the exact commit on master and passes only if there is at least one run, none is queued or in progress, and the newest
+  one concluded `success`. The job gets `actions: read` in addition to `contents: read`. Everything else fails closed: no run
+  (CI never ran, or the run expired), a running run, a failed or cancelled run, and any API error. `publish` needs `build`, so a
+  failing gate publishes nothing. In a `workflow_dispatch` dry run a "not green" verdict is only a warning (nothing is
+  published); an API error still fails. There is no skip input: a rebuild of an old tag whose CI runs have expired is blocked
+  on purpose, re-run CI on that commit first.
+* *D4: skip guard.* `scripts/ci/verify-native-gated-tests.py` replaces all four inline blocks in `ci.yml`.
+  It scans the test sources for every concrete test class in a file that references the gate, derives the fully qualified
+  name, and requires a `TEST-<fqcn>.xml` for each (a renamed, moved or never-run class is an error). The old name glob stays as
+  a lower bound. The skip rule is unchanged and strict: only the two existing markers (`fails predictably when the native bridge
+  is unavailable`, `skipped when FreeCAD is not installed`) may skip; no marker was added; a class that ran zero tests is an
+  error. Classes that legitimately do not run in a job go into `scripts/ci/native-gated-allowlist.txt`, one line each with
+  platform list and a reason; an allowlist entry that no longer matches a class is itself an error.
+* *D5: atomic output files.* `dev.kstep.core.io.AtomicFileWriter` writes the bytes to a hidden temporary file
+  (`.kstep-<uuid>.tmp`) in the *target directory* (same file system), forces them to disk, and moves it into place with
+  `ATOMIC_MOVE`. The temporary file is always deleted. If the file system cannot move atomically, a replacing move is the
+  fallback. With `replaceExisting = false` the target is created with a hard link (atomic, never replaces anything, also not a
+  link); where hard links do not work it falls back to a move without replacement, which leaves a small race window.
+  It is used by `Ap242ShapeExporter.exportToFile` (both overloads), `Ap242SketchExporter` (all `exportToFile` overloads),
+  `kstep export` (`Main.kt`), the render output of `kstep import` and the `drawing` MCP tool (no-clobber). The exporters create
+  missing parent directories as before; the CLI and MCP outputs never did and keep failing with their existing `io_error`
+  (`createParentDirectories = false`).
+
+== API
+
+[source,kotlin]
+----
+object AtomicFileWriter {
+    fun write(target: Path, bytes: ByteArray, replaceExisting: Boolean = true, hooks: Hooks = ..., createParentDirectories: Boolean = true): Path
+    fun writeString(target: Path, text: String, replaceExisting: Boolean = true, hooks: Hooks = ..., createParentDirectories: Boolean = true): Path
+    class Hooks(beforeMove: (Path) -> Unit, move: (Path, Path, Array<CopyOption>) -> Unit) // test seam
+}
+----
+
+The result is the absolute, normalized path actually written.
+
+== Consequences
+
+* *Cache poisoning.* The CI cache is now a shared writable resource of master runs. The accepted risk is stated in D1. If it is
+  no longer acceptable, set the expression back to `true`; nothing else depends on it.
+* *Release depends on CI retention.* The gate needs the `ci.yml` run of the tagged commit to exist. GitHub keeps runs for 90
+  days by default, so an old tag cannot be rebuilt without re-running CI.
+* *A later push can cancel the CI run of the tagged commit* (`cancel-in-progress`); the gate then reports `cancelled`. Re-run the
+  run with `gh run rerun`.
+* *Behaviour of output files.* Kept as before: missing parent directories are created, an existing file is replaced, a symbolic
+  link at the target is followed (the file behind it is replaced, the link stays), the new file has the default permissions of a
+  freshly created file. Changed: an existing target is replaced by a new file, so its previous permissions and owner are not
+  kept; and a failed write leaves the old file intact instead of damaged. `ConvertFiles.writeAtomic` and
+  `PrivateConfigFile.writeAtomic` have their own security semantics and are not touched.
+* The `drawing` tool no longer deletes the target after a failed write (there is nothing partial to delete, and it could
+  delete a file that is not ours).
+
+== Verification
+
+Run locally on macOS arm64 (OCCT from Homebrew): `./gradlew clean check -Pkstep.occt.require=true -Pkstep.planegcs.require=true
+--no-build-cache --continue`, BUILD SUCCESSFUL in 23 min 47 s, 7557 tests, 0 failures, 105 skipped, then the guard script against those
+result files (OK: 171 OCCT-gated classes, 174 result files, 2 allowlisted). `actionlint` reports only the findings that
+existed before this change (unknown label `ubuntu-26.04`, two shellcheck notes in untouched blocks). The self-tests are `scripts/release/test-release-scripts.sh`
+(gate logic, with a fake `gh`), `python3 -m unittest discover -s scripts/ci` (skip guard, including negative cases) and
+`AtomicFileWriterTest` (in `kstep-tests`, no OCCT needed).
+
+== Not tested
+
+* `ATOMIC_MOVE` onto a file that another process holds open on Windows (the fallback exists; there is no Windows run of this
+  code).
+* A real release run. The gate can only be proved with a `workflow_dispatch` run with `dry_run=true` after the push.
+* The effect of the cache change and of the new timeouts: visible only in the next CI runs on master (the cache from the second
+  run on).
+* The skip guard on the Linux runners: it was run against the result files of a local macOS arm64 run only.

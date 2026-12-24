@@ -1,5 +1,6 @@
 package dev.kstep.shape
 
+import dev.kstep.core.io.AtomicFileWriter
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.sketch.SolvedSketch
 import dev.kstep.step21.Part21Document
@@ -8,7 +9,6 @@ import dev.kstep.step21.Part21Header
 import dev.kstep.step21.Part21SimpleInstance
 import dev.kstep.step21.Part21Value
 import dev.kstep.step21.Part21Writer
-import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -274,10 +274,5 @@ object Ap242SketchExporter {
     private fun write(
         text: String,
         target: Path,
-    ): Path {
-        val absolute = target.toAbsolutePath().normalize()
-        Files.createDirectories(absolute.parent)
-        Files.writeString(absolute, text)
-        return absolute
-    }
+    ): Path = AtomicFileWriter.writeString(target, text)
 }

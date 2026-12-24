@@ -234,4 +234,36 @@ class Ap242SketchExporterTest :
                 dir.toFile().deleteRecursively()
             }
         }
+
+        "exportToFile into an unwritable location keeps an existing file and leaves no temporary file" {
+            val dir = Files.createTempDirectory("kstep-sketch-export-")
+            try {
+                val blocker = dir.resolve("blocker")
+                Files.writeString(blocker, "keep")
+                shouldThrow<java.io.IOException> {
+                    Ap242SketchExporter.exportToFile(
+                        header,
+                        SketchAssignment(SketchFixtures.pd(), listOf(quarterArc)),
+                        blocker.resolve("sketch.step"),
+                    )
+                }
+                Files.readString(blocker) shouldBe "keep"
+
+                val existing = dir.resolve("existing.step")
+                Files.writeString(existing, "old")
+                Files.createDirectory(dir.resolve("asdir.step"))
+                shouldThrow<java.io.IOException> {
+                    Ap242SketchExporter.exportToFile(
+                        header,
+                        SketchAssignment(SketchFixtures.pd(), listOf(quarterArc)),
+                        dir.resolve("asdir.step"),
+                    )
+                }
+                Files.readString(existing) shouldBe "old"
+                val names = Files.list(dir).use { stream -> stream.map { it.fileName.toString() }.toList() }
+                names.none { it.startsWith(".kstep-") } shouldBe true
+            } finally {
+                dir.toFile().deleteRecursively()
+            }
+        }
     })

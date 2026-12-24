@@ -75,6 +75,8 @@ class CliExportIntegrationTest :
             result.exitCode shouldBe 0
             result.stdout.trim() shouldBe "Exported 1 root(s) to bracket-default-out.step"
             File(workDir, "bracket-default-out.step").exists() shouldBe true
+            // ADR-0184: the output is written atomically, no temporary file is left behind.
+            workDir.list().orEmpty().none { it.startsWith(".kstep-") } shouldBe true
         }
 
         "\"--out\" overrides the derived output path" {

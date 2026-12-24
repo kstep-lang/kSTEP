@@ -1,5 +1,6 @@
 package dev.kstep.shape
 
+import dev.kstep.core.io.AtomicFileWriter
 import dev.kstep.shape.pmi.Ap242Pmi
 import dev.kstep.shape.pmi.PartPmi
 import dev.kstep.shape.pmi.PmiContext
@@ -629,10 +630,7 @@ object Ap242ShapeExporter {
         pmi: List<PartPmi> = emptyList(),
     ): Path {
         val text = export(header, roots, assignments, placements, usageStyles, sketches, pmi)
-        val absolute = target.toAbsolutePath().normalize()
-        Files.createDirectories(absolute.parent)
-        Files.writeString(absolute, text)
-        return absolute
+        return AtomicFileWriter.writeString(target, text)
     }
 
     /** [export] plus writing the result to [target]. Returns the absolute, normalized path actually written. */
@@ -642,10 +640,7 @@ object Ap242ShapeExporter {
         target: Path,
     ): Path {
         val text = export(header, assignment)
-        val absolute = target.toAbsolutePath().normalize()
-        Files.createDirectories(absolute.parent)
-        Files.writeString(absolute, text)
-        return absolute
+        return AtomicFileWriter.writeString(target, text)
     }
 
     private class WrittenStep(
