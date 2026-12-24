@@ -22,7 +22,7 @@ Verified by code grep only. The text of ISO 10303-42 is not in the repository an
 | Item | Status | Evidence
 
 | Torus primitive | missing (now added) | no `makeTorus` before this wave; "torus" occurred only as a face-type key (`GeomAbs_Torus`) and arises from fillets and revolves
-| B-spline / NURBS surfaces | read on import only | counted as `bsplineSurface` (ADR-0038); no modelling API
+| B-spline / NURBS surfaces | read on import only (historical; a single patch is created since ADR-0182) | counted as `bsplineSurface` (ADR-0038); no modelling API at the time of this analysis
 | Helix / threads | missing | no code found
 | Spline / ellipse sketch curves | missing | no hit in `kstep-sketch` or `kstep-script`
 | Faceted geometry (AP242 tessellated) | not verified | a grep for `tessellated|faceted` only hits preview-mesh code and notes, not AP242 tessellated entities; not checked in depth
@@ -61,7 +61,7 @@ Not tested: fillet, shell, pocket, draft and recess on a torus; drawing views of
 
 == Open points (order)
 
-. B-spline surfaces (modelling API)
+. B-spline surfaces (modelling API): first step done in ADR-0182 (single clamped patch as a face); open: trimming, sewing and thickening into a solid, unclamped knots
 . Helix and threads
 . Spline and ellipse sketch curves
 . Faceted geometry (AP242 tessellated)

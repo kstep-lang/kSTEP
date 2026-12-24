@@ -10,6 +10,7 @@ import dev.kstep.geometry.RevolveAxisSpec
 import dev.kstep.geometry.ShellDirection
 import dev.kstep.geometry.feature.BooleanFeature
 import dev.kstep.geometry.feature.BoxFeature
+import dev.kstep.geometry.feature.BsplineSurfaceFeature
 import dev.kstep.geometry.feature.ChamferFeature
 import dev.kstep.geometry.feature.ConeFeature
 import dev.kstep.geometry.feature.CylinderFeature
@@ -52,6 +53,7 @@ internal object FeatureParameterText {
             is ConeFeature -> "cone"
             is SphereFeature -> "sphere"
             is TorusFeature -> "torus"
+            is BsplineSurfaceFeature -> "B-spline surface"
             is CylinderFeature -> "cylinder"
             is RevolveFeature -> "revolve"
             is TranslateFeature -> "translate"
@@ -116,6 +118,11 @@ internal object FeatureParameterText {
             is ConeFeature -> "r ${number(feature.radius1)}→${number(feature.radius2)} · h ${number(feature.height)}"
             is SphereFeature -> "r ${number(feature.radius)}"
             is TorusFeature -> "R ${number(feature.majorRadius)} · r ${number(feature.minorRadius)}"
+            is BsplineSurfaceFeature -> {
+                val size = "${feature.controlPoints.size}×${feature.controlPoints.firstOrNull()?.size ?: 0}"
+                "$size · degree ${feature.degreeU}×${feature.degreeV}" +
+                    if (feature.weights != null) " · rational" else ""
+            }
             is CylinderFeature -> "r ${number(feature.radius)} · h ${number(feature.height)}"
             is RevolveFeature -> "${number(feature.angleDegrees)}° · ${axis(feature.axis)}"
             is TranslateFeature -> "Δ ${numbers(feature.dx, feature.dy, feature.dz)}"

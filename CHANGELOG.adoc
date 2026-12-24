@@ -7,6 +7,16 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added
+
+* B-spline / NURBS surface patch (ADR-0182, wave 8b): `OcctKernel.makeBsplineSurface`, the script function
+  `bsplineSurface(...)` and `BsplineSurfaceFeature` (JSON tag `bspline-surface`). One clamped tensor-product patch, 2 to 64
+  control points per direction (at most 4096), degree 1 to 8, optional weights (1e-3 to 1e3) and optional clamped knot
+  vectors (`BsplineKnots`). The result is ONE face, not a solid (volume 0). Out of scope: trimming, sewing or thickening
+  into a solid, unclamped or periodic knots, persistent face names, MCP, a desktop dialog to create a patch.
+* Verified: local tests on macOS arm64 with OCCT (area against analytic references, STEP round trip, feature history, hostile
+  input to the native function); Linux, Windows and CI not run.
+
 == 0.10.0 — 2026-12-24 (pre-release)
 
 Technical drawings grow up (sections, centre lines, title block date, PNG output), PMI arrives, and there is a torus. The

@@ -1700,6 +1700,39 @@ and a sphere radius is at most 5e6. A torus is a ring torus: the major radius mu
 In a `.kstep.kts` script the function `torus(...)` is available without import; cone and sphere are still kernel calls (ADR-0175).
 See ADR-0107, ADR-0174 and ADR-0175.
 
+== B-spline surface patch (ADR-0182)
+
+[source,kotlin]
+----
+// Bilinear patch 10 x 20: controlPoints[i][j], i = rows (U), j = columns (V)
+val flat = bsplineSurface(
+    listOf(
+        listOf(Point3(0.0, 0.0, 0.0), Point3(0.0, 20.0, 0.0)),
+        listOf(Point3(10.0, 0.0, 0.0), Point3(10.0, 20.0, 0.0)),
+    ),
+    degreeU = 1, degreeV = 1,
+)
+
+// Rational quarter cylinder (r = 10, h = 5): degree 2 along the arc, weights 1, sqrt(2)/2, 1
+val quarter = bsplineSurface(
+    listOf(
+        listOf(Point3(10.0, 0.0, 0.0), Point3(10.0, 0.0, 5.0)),
+        listOf(Point3(10.0, 10.0, 0.0), Point3(10.0, 10.0, 5.0)),
+        listOf(Point3(0.0, 10.0, 0.0), Point3(0.0, 10.0, 5.0)),
+    ),
+    degreeU = 2, degreeV = 1,
+    weights = listOf(listOf(1.0, 1.0), listOf(0.7071067811865476, 0.7071067811865476), listOf(1.0, 1.0)),
+)
+----
+
+The result is one face and no solid: `topology.faces == 1`, `solids == 0`, volume 0; use `faces.single().area` for its area.
+Rows and columns are 2 to 64 each (at most 4096 points), the degrees are 1 to 8 and below the point count of their direction,
+coordinates are finite and within +/-1e7, weights are within 1e-3 to 1e3. Without `uKnots` / `vKnots` the knots are clamped
+uniform on 0 to 1; explicit `BsplineKnots(values, multiplicities)` must be clamped (end multiplicity `degree + 1`, interior
+multiplicity 1 to `degree`, multiplicities summing to `points + degree + 1`). Not available: trimming, sewing patches or
+thickening into a solid, unclamped or periodic knots, persistent face names, an MCP entry, a desktop dialog. Solid-only
+operations such as `shell` reject a patch. STEP export and re-import work (the face comes back as `bsplineSurface`).
+
 == 2D drawings from the 3D model (ADR-0166)
 
 `kstep drawing` derives orthographic views with hidden lines from the shape of a script and writes one SVG, one vector

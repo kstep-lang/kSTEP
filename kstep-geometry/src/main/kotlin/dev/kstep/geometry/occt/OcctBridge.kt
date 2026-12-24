@@ -220,6 +220,23 @@ object OcctBridge {
         dz: Double,
     ): Long
 
+    /**
+     * Single clamped B-spline/NURBS patch as one face (ADR-0182). Poles row-major (U rows, V cols), 3 doubles each;
+     * [weights] is null or row-major with one entry per pole; knots are compact (distinct values + multiplicities).
+     */
+    external fun nativeMakeBsplineSurface(
+        rows: Int,
+        cols: Int,
+        poles: DoubleArray?,
+        weights: DoubleArray?,
+        degreeU: Int,
+        degreeV: Int,
+        uKnots: DoubleArray?,
+        uMults: IntArray?,
+        vKnots: DoubleArray?,
+        vMults: IntArray?,
+    ): Long
+
     /** [nativeRevolveProfile] about an arbitrary line in the XY plane (ADR-0107). */
     external fun nativeRevolveProfileLine(
         profileXy: DoubleArray,

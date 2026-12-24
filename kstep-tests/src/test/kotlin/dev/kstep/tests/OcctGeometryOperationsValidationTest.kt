@@ -55,6 +55,27 @@ class OcctGeometryOperationsValidationTest :
             shouldThrow<IllegalArgumentException> { OcctKernel.makeCone(1.0, 2.0, 1.0, dirX = Double.NaN) }
         }
 
+        "makeBsplineSurface rejects bad grids, degrees, weights and knots before any native call" {
+            val p =
+                dev.kstep.geometry.select
+                    .Point3(0.0, 0.0, 0.0)
+            val one = listOf(listOf(p, p))
+            shouldThrow<IllegalArgumentException> { OcctKernel.makeBsplineSurface(one, 1, 1) }.message!! shouldContain
+                "rows"
+            val square = listOf(listOf(p, p), listOf(p, p))
+            shouldThrow<IllegalArgumentException> {
+                OcctKernel.makeBsplineSurface(
+                    square,
+                    2,
+                    1,
+                )
+            }.message!! shouldContain
+                "degreeU"
+            shouldThrow<IllegalArgumentException> {
+                OcctKernel.makeBsplineSurface(square, 1, 1, listOf(listOf(1.0, 0.0), listOf(1.0, 1.0)))
+            }.message!! shouldContain "weights[0][1]"
+        }
+
         "makeTorus rejects bad radii, ordering, slenderness, centre and direction" {
             listOf(
                 0.0,

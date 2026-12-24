@@ -170,6 +170,75 @@ class OcctGeometryOperationsNativeHostileInputTest :
             rejected { torus.invoke(OcctBridge, 10.0, 2.0, 1e300, 0.0, 0.0, 0.0, 0.0, 1.0) }
             rejected { torus.invoke(OcctBridge, 10.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) }
 
+            // ADR-0182: B-spline surface patch.
+            val bs =
+                method(
+                    "nativeMakeBsplineSurface",
+                    int,
+                    int,
+                    DoubleArray::class.java,
+                    DoubleArray::class.java,
+                    int,
+                    int,
+                    DoubleArray::class.java,
+                    IntArray::class.java,
+                    DoubleArray::class.java,
+                    IntArray::class.java,
+                )
+            val poles = doubleArrayOf(0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0)
+            val ends = doubleArrayOf(0.0, 1.0)
+            val mults = intArrayOf(2, 2)
+
+            fun bsplineCall(
+                rows: Int = 2,
+                cols: Int = 2,
+                p: DoubleArray? = poles,
+                w: DoubleArray? = null,
+                du: Int = 1,
+                dv: Int = 1,
+                uk: DoubleArray? = ends,
+                um: IntArray? = mults,
+                vk: DoubleArray? = ends,
+                vm: IntArray? = mults,
+            ) = bs.invoke(OcctBridge, rows, cols, p, w, du, dv, uk, um, vk, vm)
+            // The unmodified call must work and yield a handle; closing it keeps the registry clean.
+            val handle = bsplineCall() as Long
+            handle shouldNotBe 0L
+            OcctBridge.nativeReleaseShape(handle)
+            rejected { bsplineCall(p = null) }
+            rejected { bsplineCall(uk = null) }
+            rejected { bsplineCall(um = null) }
+            rejected { bsplineCall(vk = null) }
+            rejected { bsplineCall(vm = null) }
+            rejected { bsplineCall(p = DoubleArray(11)) }
+            rejected { bsplineCall(p = DoubleArray(13)) }
+            rejected { bsplineCall(rows = 65536, cols = 65536) }
+            rejected { bsplineCall(rows = Int.MAX_VALUE, cols = Int.MAX_VALUE) }
+            rejected { bsplineCall(rows = 1) }
+            rejected { bsplineCall(rows = -1) }
+            rejected {
+                bsplineCall(
+                    p = doubleArrayOf(0.0, 0.0, Double.NaN, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+                )
+            }
+            rejected { bsplineCall(p = DoubleArray(12) { 1e300 }) }
+            rejected { bsplineCall(w = doubleArrayOf(1.0, 0.0, 1.0, 1.0)) }
+            rejected { bsplineCall(w = doubleArrayOf(1.0, 1.0, 1.0)) }
+            rejected { bsplineCall(w = doubleArrayOf(1.0, Double.NaN, 1.0, 1.0)) }
+            rejected { bsplineCall(w = doubleArrayOf(1.0, 1e4, 1.0, 1.0)) }
+            rejected { bsplineCall(du = 9) }
+            rejected { bsplineCall(du = 0) }
+            rejected { bsplineCall(du = 2) }
+            rejected { bsplineCall(uk = doubleArrayOf(1.0, 0.0)) }
+            rejected { bsplineCall(uk = doubleArrayOf(0.0, 1e-12)) }
+            rejected { bsplineCall(uk = doubleArrayOf(0.0, Double.NaN)) }
+            rejected { bsplineCall(um = intArrayOf(2, 3)) }
+            rejected { bsplineCall(um = intArrayOf(1, 2)) }
+            rejected { bsplineCall(um = intArrayOf(2, 2, 2)) }
+            rejected { bsplineCall(uk = doubleArrayOf(0.0, 0.5, 1.0), um = intArrayOf(2, 1, 2)) }
+            rejected { bsplineCall(uk = doubleArrayOf(0.0, 0.5, 1.0), um = intArrayOf(2, 2, 2)) }
+            rejected { bsplineCall(vk = doubleArrayOf(0.0, 1.0, 2.0)) }
+
             val square = doubleArrayOf(1.0, 0.0, 2.0, 0.0, 2.0, 1.0, 1.0, 1.0)
             val profile = method("nativeRevolveProfileLine", d, dbl, dbl, dbl, dbl, dbl)
             val profileNamed = method("nativeRevolveProfileLineNamed", d, dbl, dbl, dbl, dbl, dbl, d, d, maps)

@@ -1,6 +1,7 @@
 package dev.kstep.geometry.feature.io
 
 import dev.kstep.geometry.BooleanOperation
+import dev.kstep.geometry.BsplineKnots
 import dev.kstep.geometry.GeneratedRole
 import dev.kstep.geometry.LoftSection
 import dev.kstep.geometry.NeutralPlane
@@ -151,6 +152,21 @@ internal object ValueEncoder {
         }
 
     fun direction(d: Direction3): JsonObject = point3(Point3(d.x, d.y, d.z))
+
+    fun point3Rows(rows: List<List<Point3>>): JsonArray =
+        JsonArray(rows.map { row -> JsonArray(row.map { point3(it) }) })
+
+    fun doubleRows(rows: List<List<Double>>): JsonArray = JsonArray(rows.map { row -> JsonArray(row.map { num(it) }) })
+
+    fun knots(k: BsplineKnots?): JsonElement =
+        if (k == null) {
+            JsonNull
+        } else {
+            buildJsonObject {
+                put("values", JsonArray(k.values.map { num(it) }))
+                put("multiplicities", JsonArray(k.multiplicities.map { JsonPrimitive(it) }))
+            }
+        }
 
     fun points(list: List<ProfilePoint>): JsonArray = JsonArray(list.map { point2(it) })
 

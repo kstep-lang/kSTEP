@@ -71,6 +71,11 @@
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <TColgp_Array2OfPnt.hxx>
+#include <TColStd_Array2OfReal.hxx>
+#include <TColStd_Array1OfReal.hxx>
+#include <TColStd_Array1OfInteger.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -474,6 +479,15 @@ constexpr double kMaxConeSlenderness = 1000.0;
 constexpr double kMaxSphereRadius = 5e6;
 constexpr double kMaxTorusMajorRadius = 5e6;
 constexpr double kMaxTorusSlenderness = 1000.0;
+// ADR-0182: B-spline surface patch limits. Hand-synchronized with OcctKernel.MAX_BSPLINE_* (NativeCodeContractTest).
+constexpr int kMaxBsplinePointsPerDirection = 64;
+constexpr int kMaxBsplinePoints = 4096;
+constexpr int kMinBsplinePointsPerDirection = 2;
+constexpr int kMaxBsplineDegree = 8;
+constexpr double kMinBsplineWeight = 1e-3;
+constexpr double kMaxBsplineWeight = 1e3;
+constexpr double kMinBsplineKnotGap = 1e-9;
+constexpr double kBsplineFaceTolerance = 1e-7;
 constexpr double kOrthonormalTolerance = 1e-9;
 
 // ------------------------------------------------------------------------------------------
@@ -790,6 +804,33 @@ bool postCheckSolid(JNIEnv* env, const TopoDS_Shape& shape, const char* fnName, 
     }
     if (!r.positiveVolume) {
         throwJava(env, exClass, fn + ": resulting solid has zero volume");
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Checks a freshly built single face (ADR-0182): OCCT validity, exactly one face, positive area. Throws a Java
+ * exception of class [exClass] and returns false when it fails. Must be called without g_mutex held.
+ */
+bool postCheckFace(JNIEnv* env, const TopoDS_Shape& shape, const char* fnName, const char* exClass) {
+    const std::string fn(fnName);
+    int faces = 0;
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+        ++faces;
+    }
+    if (faces != 1) {
+        throwJava(env, exClass, fn + ": result does not have exactly one face");
+        return false;
+    }
+    if (!BRepCheck_Analyzer(shape).IsValid()) {
+        throwJava(env, exClass, fn + ": resulting face failed OCCT's own validity check");
+        return false;
+    }
+    GProp_GProps props;
+    BRepGProp::SurfaceProperties(shape, props);
+    if (!(props.Mass() > kMinDimension * kMinDimension)) {
+        throwJava(env, exClass, fn + ": resulting face has zero area (degenerate patch)");
         return false;
     }
     return true;
@@ -4489,6 +4530,146 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeTorus(
         throwJava(env, "java/lang/IllegalStateException", std::string("Native error building torus: ") + e.what());
     } catch (...) {
         throwJava(env, "java/lang/IllegalStateException", "Unknown native error building torus");
+    }
+    return 0;
+}
+
+// ---- ADR-0182: single clamped B-spline / NURBS patch as one face ----
+JNIEXPORT jlong JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeMakeBsplineSurface(
+    JNIEnv* env, jobject /*self*/, jint rows, jint cols, jdoubleArray polesArr, jdoubleArray weightsArr, jint degreeU,
+    jint degreeV, jdoubleArray uKnotsArr, jintArray uMultsArr, jdoubleArray vKnotsArr, jintArray vMultsArr) {
+    auto reject = [&](const std::string& what) {
+        throwJava(env, "java/lang/IllegalArgumentException", "nativeMakeBsplineSurface: " + what);
+        return static_cast<jlong>(0);
+    };
+    if (polesArr == nullptr || uKnotsArr == nullptr || uMultsArr == nullptr || vKnotsArr == nullptr ||
+        vMultsArr == nullptr) {
+        return reject("poles and knot arrays must not be null");
+    }
+    if (rows < kMinBsplinePointsPerDirection || rows > kMaxBsplinePointsPerDirection ||
+        cols < kMinBsplinePointsPerDirection || cols > kMaxBsplinePointsPerDirection) {
+        return reject("rows and cols must be within " + std::to_string(kMinBsplinePointsPerDirection) + ".." +
+                      std::to_string(kMaxBsplinePointsPerDirection));
+    }
+    const long long count = static_cast<long long>(rows) * static_cast<long long>(cols);
+    if (count > kMaxBsplinePoints) {
+        return reject("at most " + std::to_string(kMaxBsplinePoints) + " control points");
+    }
+    if (static_cast<long long>(env->GetArrayLength(polesArr)) != count * 3) {
+        return reject("poles must have rows*cols*3 entries");
+    }
+    if (weightsArr != nullptr && static_cast<long long>(env->GetArrayLength(weightsArr)) != count) {
+        return reject("weights must have rows*cols entries");
+    }
+    if (degreeU < 1 || degreeU > kMaxBsplineDegree || degreeU >= rows || degreeV < 1 || degreeV > kMaxBsplineDegree ||
+        degreeV >= cols) {
+        return reject("degrees must be within 1.." + std::to_string(kMaxBsplineDegree) + " and below the point counts");
+    }
+    const jsize nu = env->GetArrayLength(uKnotsArr);
+    const jsize nv = env->GetArrayLength(vKnotsArr);
+    if (nu < 2 || nv < 2 || nu > rows + degreeU + 1 || nv > cols + degreeV + 1 ||
+        env->GetArrayLength(uMultsArr) != nu || env->GetArrayLength(vMultsArr) != nv) {
+        return reject("knot and multiplicity arrays must have equal lengths of at least 2 and at most points+degree+1");
+    }
+    std::vector<double> poles(static_cast<size_t>(count) * 3);
+    env->GetDoubleArrayRegion(polesArr, 0, static_cast<jsize>(count * 3), poles.data());
+    std::vector<double> weights;
+    if (weightsArr != nullptr) {
+        weights.resize(static_cast<size_t>(count));
+        env->GetDoubleArrayRegion(weightsArr, 0, static_cast<jsize>(count), weights.data());
+    }
+    std::vector<double> uk(static_cast<size_t>(nu)), vk(static_cast<size_t>(nv));
+    std::vector<jint> um(static_cast<size_t>(nu)), vm(static_cast<size_t>(nv));
+    env->GetDoubleArrayRegion(uKnotsArr, 0, nu, uk.data());
+    env->GetDoubleArrayRegion(vKnotsArr, 0, nv, vk.data());
+    env->GetIntArrayRegion(uMultsArr, 0, nu, um.data());
+    env->GetIntArrayRegion(vMultsArr, 0, nv, vm.data());
+    if (env->ExceptionCheck()) {
+        return 0;
+    }
+    for (size_t i = 0; i < poles.size(); ++i) {
+        if (!std::isfinite(poles[i]) || std::abs(poles[i]) > kMaxAbsCoordinate) {
+            return reject("pole " + std::to_string(i / 3) + " must be finite and within +/-" +
+                          std::to_string(kMaxAbsCoordinate));
+        }
+    }
+    for (size_t i = 0; i < weights.size(); ++i) {
+        if (!std::isfinite(weights[i]) || weights[i] < kMinBsplineWeight || weights[i] > kMaxBsplineWeight) {
+            return reject("weight " + std::to_string(i) + " must be finite and within [" +
+                          std::to_string(kMinBsplineWeight) + ", " + std::to_string(kMaxBsplineWeight) + "]");
+        }
+    }
+    auto checkKnots = [&](const std::vector<double>& k, const std::vector<jint>& m, int points, int degree,
+                          const char* name) -> bool {
+        long long sum = 0;
+        for (size_t i = 0; i < k.size(); ++i) {
+            if (!std::isfinite(k[i]) || std::abs(k[i]) > kMaxAbsCoordinate ||
+                (i > 0 && !(k[i] - k[i - 1] >= kMinBsplineKnotGap))) {
+                reject(std::string(name) + " must be finite, within +/-" + std::to_string(kMaxAbsCoordinate) +
+                       " and strictly increasing (index " + std::to_string(i) + ")");
+                return false;
+            }
+            const bool end = (i == 0 || i + 1 == k.size());
+            if (end ? (m[i] != degree + 1) : (m[i] < 1 || m[i] > degree)) {
+                reject(std::string(name) + " multiplicity at index " + std::to_string(i) + " is invalid");
+                return false;
+            }
+            sum += m[i];
+        }
+        if (sum != static_cast<long long>(points) + degree + 1) {
+            reject(std::string(name) + " multiplicities must sum to points + degree + 1");
+            return false;
+        }
+        return true;
+    };
+    if (!checkKnots(uk, um, rows, degreeU, "uKnots") || !checkKnots(vk, vm, cols, degreeV, "vKnots")) {
+        return 0;
+    }
+    try {
+        TColgp_Array2OfPnt polesArray(1, rows, 1, cols);
+        TColStd_Array2OfReal weightsArray(1, rows, 1, cols);
+        for (int i = 0; i < rows; ++i) {
+            for (int j = 0; j < cols; ++j) {
+                const size_t idx = static_cast<size_t>(i) * static_cast<size_t>(cols) + static_cast<size_t>(j);
+                polesArray.SetValue(i + 1, j + 1, gp_Pnt(poles[idx * 3], poles[idx * 3 + 1], poles[idx * 3 + 2]));
+                weightsArray.SetValue(i + 1, j + 1, weights.empty() ? 1.0 : weights[idx]);
+            }
+        }
+        TColStd_Array1OfReal uKnotArray(1, nu), vKnotArray(1, nv);
+        TColStd_Array1OfInteger uMultArray(1, nu), vMultArray(1, nv);
+        for (jsize i = 0; i < nu; ++i) {
+            uKnotArray.SetValue(i + 1, uk[static_cast<size_t>(i)]);
+            uMultArray.SetValue(i + 1, um[static_cast<size_t>(i)]);
+        }
+        for (jsize i = 0; i < nv; ++i) {
+            vKnotArray.SetValue(i + 1, vk[static_cast<size_t>(i)]);
+            vMultArray.SetValue(i + 1, vm[static_cast<size_t>(i)]);
+        }
+        Handle(Geom_BSplineSurface) surface =
+            weights.empty()
+                ? new Geom_BSplineSurface(polesArray, uKnotArray, vKnotArray, uMultArray, vMultArray, degreeU, degreeV,
+                                          Standard_False, Standard_False)
+                : new Geom_BSplineSurface(polesArray, weightsArray, uKnotArray, vKnotArray, uMultArray, vMultArray,
+                                          degreeU, degreeV, Standard_False, Standard_False);
+        BRepBuilderAPI_MakeFace maker(surface, kBsplineFaceTolerance);
+        if (!maker.IsDone()) {
+            throwJava(env, "java/lang/IllegalStateException", "BRepBuilderAPI_MakeFace did not complete");
+            return 0;
+        }
+        TopoDS_Shape result(maker.Shape());
+        if (!postCheckFace(env, result, "nativeMakeBsplineSurface", "java/lang/IllegalStateException")) {
+            return 0;
+        }
+        return registerShape(std::move(result));
+    } catch (const Standard_Failure& e) {
+        throwJava(env, "java/lang/IllegalStateException",
+                  std::string("OCCT error building B-spline surface: ") + e.GetMessageString());
+    } catch (const std::exception& e) {
+        throwJava(env, "java/lang/IllegalStateException",
+                  std::string("Native error building B-spline surface: ") + e.what());
+    } catch (...) {
+        throwJava(env, "java/lang/IllegalStateException", "Unknown native error building B-spline surface");
     }
     return 0;
 }

@@ -3,6 +3,7 @@ package dev.kstep.geometry.feature.io
 import dev.kstep.geometry.BlendedEdges
 import dev.kstep.geometry.BooleanOperation
 import dev.kstep.geometry.BooleanSection
+import dev.kstep.geometry.BsplineKnots
 import dev.kstep.geometry.ExternalGenerationSource
 import dev.kstep.geometry.GeneratedRole
 import dev.kstep.geometry.GenerationSource
@@ -42,6 +43,7 @@ import dev.kstep.geometry.ShellOffsetFaces
 import dev.kstep.geometry.SweepPath
 import dev.kstep.geometry.feature.BooleanFeature
 import dev.kstep.geometry.feature.BoxFeature
+import dev.kstep.geometry.feature.BsplineSurfaceFeature
 import dev.kstep.geometry.feature.ChamferFeature
 import dev.kstep.geometry.feature.ConeFeature
 import dev.kstep.geometry.feature.CylinderFeature
@@ -203,6 +205,22 @@ class FeatureHistoryFormatTest :
                 ConeFeature(3.0, 1.0, 5.0, 1.0, 2.0, 3.0, 0.0, 1.0, 0.0),
                 SphereFeature(2.5, 1.0, 1.0, 1.0),
                 TorusFeature(10.0, 2.0, 1.0, 2.0, 3.0, 0.0, 1.0, 0.0),
+                BsplineSurfaceFeature(
+                    listOf(
+                        listOf(Point3(0.0, 0.0, 0.0), Point3(0.0, 1.0, 0.5)),
+                        listOf(Point3(1.0, 0.0, 0.5), Point3(1.0, 1.0, 0.0)),
+                    ),
+                    1,
+                    1,
+                ),
+                BsplineSurfaceFeature(
+                    List(3) { i -> List(4) { j -> Point3(i.toDouble(), j.toDouble(), 0.5 * i * j) } },
+                    2,
+                    3,
+                    List(3) { i -> List(4) { j -> 1.0 + 0.25 * i + 0.5 * j } },
+                    BsplineKnots(listOf(0.0, 1.0), listOf(3, 3)),
+                    BsplineKnots(listOf(0.0, 2.5), listOf(4, 4)),
+                ),
                 CylinderFeature(2.0, 6.0, 1.0, 2.0, 3.0, 1.0, 0.0, 0.0),
                 RevolveFeature(
                     listOf(ProfilePoint(1.0, 0.0), ProfilePoint(2.0, 0.0), ProfilePoint(2.0, 3.0)),

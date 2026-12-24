@@ -489,7 +489,7 @@ tests for both (mode 000 only when not root, not Windows); worker start: `Import
 
 * Colours and layers of assembly instances (component labels): counted, not reported. Edge and vertex colours, invisibility.
 * Imported colours in `--render`; `--render` keeps its palette.
-* NURBS creation in kSTEP (there is no sweep, loft or spline operation). The only true B-spline input is a foreign file
+* NURBS creation in kSTEP (historical: a single patch can be created since ADR-0182; there was no such operation when this ADR was written). The only true B-spline input is a foreign file
   (`freecad-loft-1.1.4.step`, written by FreeCAD 1.1.4). The round trips of kSTEP-built shapes cover planes, cylinders,
   spheres, tori (fillet) and cylinders (revolution), not B-splines.
 * `SHAPE_REPRESENTATION_RELATIONSHIP` chains and diamonds in the pre-transfer check (chains of 3000 and diamonds of 20

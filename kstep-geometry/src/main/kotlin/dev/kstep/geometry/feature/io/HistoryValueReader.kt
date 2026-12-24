@@ -1,5 +1,6 @@
 package dev.kstep.geometry.feature.io
 
+import dev.kstep.geometry.BsplineKnots
 import dev.kstep.geometry.RevolveAxisSpec
 import dev.kstep.geometry.SweepPath
 import dev.kstep.geometry.feature.io.FeatureHistoryFormatErrorKind.INVALID_VALUE
@@ -8,6 +9,7 @@ import dev.kstep.geometry.feature.io.FeatureHistoryFormatErrorKind.MISSING_FIELD
 import dev.kstep.geometry.feature.io.FeatureHistoryFormatErrorKind.NON_FINITE_NUMBER
 import dev.kstep.geometry.feature.io.FeatureHistoryFormatErrorKind.UNKNOWN_FIELD
 import dev.kstep.geometry.feature.io.FeatureHistoryFormatErrorKind.WRONG_TYPE
+import dev.kstep.geometry.select.Point3
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -197,6 +199,56 @@ class HistoryValueReader internal constructor(
         o: JsonObject,
         key: String,
     ): List<Int> = array(o, key).mapIndexed { i, e -> intOf(e, "$path/$key/$i") }
+
+    /** The array [key] as finite `Double`s. */
+    fun doubles(
+        o: JsonObject,
+        key: String,
+    ): List<Double> = array(o, key).mapIndexed { i, e -> doubleOf(e, "$path/$key/$i") }
+
+    private fun rows(
+        o: JsonObject,
+        key: String,
+    ): List<JsonArray> =
+        array(o, key).mapIndexed { i, row ->
+            val a = row as? JsonArray ?: fail(WRONG_TYPE, "element must be an array", "$key/$i")
+            if (a.size >
+                FeatureHistoryFormat.MAX_ARRAY_ELEMENTS
+            ) {
+                fail(LIMIT_EXCEEDED, "'$key/$i' has too many elements", "$key/$i")
+            }
+            a
+        }
+
+    /** The array of arrays [key] as rows of `Double`s (ADR-0182). */
+    fun doubleRows(
+        o: JsonObject,
+        key: String,
+    ): List<List<Double>> =
+        rows(o, key).mapIndexed { i, row -> row.mapIndexed { j, e -> doubleOf(e, "$path/$key/$i/$j") } }
+
+    /** The array of arrays [key] as rows of [Point3] objects (ADR-0182). */
+    fun point3Rows(
+        o: JsonObject,
+        key: String,
+    ): List<List<Point3>> =
+        rows(o, key).mapIndexed { i, row ->
+            row.mapIndexed { j, e ->
+                val po = e as? JsonObject ?: fail(WRONG_TYPE, "element must be an object", "$key/$i/$j")
+                ValueDecoder.point3(po, at(key).at(i).at(j))
+            }
+        }
+
+    /** [BsplineKnots] stored under [key] (`values` and `multiplicities`) or an explicit `null` (ADR-0182). */
+    fun knotsOrNull(
+        o: JsonObject,
+        key: String,
+    ): BsplineKnots? {
+        val ko = objOrNull(o, key) ?: return null
+        val r = at(key)
+        r.requireOnlyKeys(ko, "values", "multiplicities")
+        return BsplineKnots(r.doubles(ko, "values"), r.ints(ko, "multiplicities"))
+    }
 
     /** A [RevolveAxisSpec] stored under [key]. */
     fun revolveAxis(

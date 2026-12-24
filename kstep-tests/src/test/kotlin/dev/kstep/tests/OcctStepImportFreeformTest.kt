@@ -20,8 +20,8 @@ import java.io.File
 /**
  * Freeform (B-spline) faces and curved solids through the import path (ADR-0038).
  *
- * kSTEP has no operation that creates NURBS surfaces (no sweep, loft or spline), so the only true B-spline input is
- * a file written by a foreign tool (`freecad-loft-1.1.4.step`). The kSTEP-authored round trips below cover the
+ * kSTEP creates a B-spline face only through `makeBsplineSurface` (ADR-0182, covered in `OcctBsplineSurfaceTest`), so
+ * the true foreign B-spline input here is a file written by another tool (`freecad-loft-1.1.4.step`). The kSTEP-authored round trips below cover the
  * curved surfaces kSTEP CAN create (fillets: cylinders, tori, spheres; revolution: cylinders) and do not claim
  * to cover B-splines.
  */

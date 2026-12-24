@@ -1,6 +1,7 @@
 package dev.kstep.geometry.feature
 
 import dev.kstep.geometry.BooleanOperation
+import dev.kstep.geometry.BsplineKnots
 import dev.kstep.geometry.GeneratedRole
 import dev.kstep.geometry.GenerationSource
 import dev.kstep.geometry.LoftSection
@@ -16,6 +17,7 @@ import dev.kstep.geometry.ShellDirection
 import dev.kstep.geometry.SweepPath
 import dev.kstep.geometry.select.EdgeSelector
 import dev.kstep.geometry.select.FaceSelector
+import dev.kstep.geometry.select.Point3
 import dev.kstep.geometry.select.SelectionTolerance
 
 /**
@@ -24,7 +26,7 @@ import dev.kstep.geometry.select.SelectionTolerance
  *
  * Two kinds of case: root features that build a shape from scalars ([BoxFeature],
  * [ExtrudeFeature], [CylinderFeature],
- * [ConeFeature], [SphereFeature], [TorusFeature], [RevolveFeature], [SweepRegionFeature], [LoftFeature]) and [DerivedFeature]s that consume one or
+ * [ConeFeature], [SphereFeature], [TorusFeature], [BsplineSurfaceFeature], [RevolveFeature], [SweepRegionFeature], [LoftFeature]) and [DerivedFeature]s that consume one or
  * more EARLIER shapes of the same sequence, referenced by index ([FilletFeature],
  * [ChamferFeature], [TranslateFeature], [MirrorFeature], [ScaleFeature], [ShellFeature], [PocketFeature],
  * [DraftFeature], [ThickenFeature], [RecessFeature], [BooleanFeature], [HoleFeature]). The split exists so
@@ -130,6 +132,25 @@ data class TorusFeature(
     val dirY: Double = 0.0,
     val dirZ: Double = 1.0,
 ) : Feature
+
+/**
+ * Replays [dev.kstep.geometry.OcctKernel.makeBsplineSurface] (ADR-0182). A root feature without persistent names;
+ * its result is a single face, not a solid. The lists are held as given: pass immutable lists, a later change to a
+ * mutable list would change the feature.
+ */
+data class BsplineSurfaceFeature(
+    val controlPoints: List<List<Point3>>,
+    val degreeU: Int,
+    val degreeV: Int,
+    val weights: List<List<Double>>? = null,
+    val uKnots: BsplineKnots? = null,
+    val vKnots: BsplineKnots? = null,
+) : Feature {
+    /** Short on purpose: rebuild errors embed the feature text and a grid has up to 4096 points. */
+    override fun toString(): String =
+        "BsplineSurfaceFeature(${controlPoints.size}x${controlPoints.firstOrNull()?.size ?: 0} points, " +
+            "degree ${degreeU}x$degreeV, rational=${weights != null})"
+}
 
 /** Replays [dev.kstep.geometry.OcctKernel.makeCylinder]. */
 data class CylinderFeature(

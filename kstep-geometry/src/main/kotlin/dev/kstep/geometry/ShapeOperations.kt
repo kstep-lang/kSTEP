@@ -35,6 +35,19 @@ fun torus(
 ): OcctShape = OcctKernel.makeTorus(majorRadius, minorRadius, center.x, center.y, center.z, axis.x, axis.y, axis.z)
 
 /**
+ * A single clamped B-spline/NURBS patch as a one-face shape (no solid). `controlPoints[i][j]`: `i` along U (rows), `j`
+ * along V (columns). All limits are checked by [OcctKernel.makeBsplineSurface]. See ADR-0182.
+ */
+fun bsplineSurface(
+    controlPoints: List<List<Point3>>,
+    degreeU: Int,
+    degreeV: Int,
+    weights: List<List<Double>>? = null,
+    uKnots: BsplineKnots? = null,
+    vKnots: BsplineKnots? = null,
+): OcctShape = OcctKernel.makeBsplineSurface(controlPoints, degreeU, degreeV, weights, uKnots, vKnots)
+
+/**
  * A hollowed copy of [shape]: the faces [openFaces] selects are removed and the wall grows [thickness] inward (the
  * default, the outer surface stays) or outward. Matches exactly one or more faces; use `Faces.atMax(Direction3.Z)`,
  * `Faces.nearest(x, y, z)` etc. and `expected = 1` through [OcctKernel.shell] when a tie must be an error. See

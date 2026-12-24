@@ -165,6 +165,30 @@ object OcctKernel {
     /** A torus' major radius may be at most this times its minor radius (keeps thin tubes meshable, ADR-0174). */
     const val MAX_TORUS_SLENDERNESS: Double = 1000.0
 
+    /** Largest number of control points per direction of [makeBsplineSurface] (decision, ADR-0182). */
+    const val MAX_BSPLINE_POINTS_PER_DIRECTION: Int = 64
+
+    /** Largest total number of control points of [makeBsplineSurface] (decision, ADR-0182). */
+    const val MAX_BSPLINE_POINTS: Int = 4096
+
+    /** Smallest number of control points per direction of [makeBsplineSurface] (degree 1 needs two). */
+    const val MIN_BSPLINE_POINTS_PER_DIRECTION: Int = 2
+
+    /** Highest degree per direction of [makeBsplineSurface] (decision, ADR-0182). */
+    const val MAX_BSPLINE_DEGREE: Int = 8
+
+    /** Smallest accepted NURBS weight (decision, bounds the numerical conditioning, ADR-0182). */
+    const val MIN_BSPLINE_WEIGHT: Double = 1e-3
+
+    /** Largest accepted NURBS weight (decision, ADR-0182). */
+    const val MAX_BSPLINE_WEIGHT: Double = 1e3
+
+    /** Smallest gap between two distinct knot values (decision, ADR-0182). */
+    const val MIN_BSPLINE_KNOT_GAP: Double = 1e-9
+
+    /** Tolerance of the face built on a B-spline surface (`Precision::Confusion()`, ADR-0182). */
+    const val BSPLINE_FACE_TOLERANCE: Double = 1e-7
+
     /** Shortest accepted profile segment, circle radius, loop mean width, path segment and loft section gap of
      *  [sweepRegion] and [loft]. Measured (OCCT 7.9.3): pipes with a profile feature of 1e-5 or less crash the
      *  process with SIGSEGV; 1e-4 works. See docs/adr/ADR-0108-sweep-and-loft.adoc. */
@@ -681,6 +705,72 @@ object OcctKernel {
                 throw e
             } catch (e: RuntimeException) {
                 throw OcctGeometryException("OCCT failed to construct torus (R=$majorRadius, r=$minorRadius)", e)
+            }
+        return OcctShape(handle)
+    }
+
+    /**
+     * Builds one non-periodic, clamped tensor-product B-spline or NURBS patch as a shape with exactly ONE face (no shell,
+     * no solid, volume 0; ADR-0182). `controlPoints[i][j]` has `i` along U (rows) and `j` along V (columns). [weights] (same
+     * shape, optional) makes the patch rational. Without [uKnots] / [vKnots] the knots are clamped uniform on `[0, 1]`.
+     *
+     * @throws IllegalArgumentException if grid size, degrees, coordinates, weights or knots violate the limits of
+     *   ADR-0182 (the message names the offending index).
+     * @throws OcctUnavailableException if the native bridge is not available.
+     * @throws OcctGeometryException if OCCT rejects the patch (for example a degenerate patch of zero area).
+     */
+    fun makeBsplineSurface(
+        controlPoints: List<List<Point3>>,
+        degreeU: Int,
+        degreeV: Int,
+        weights: List<List<Double>>? = null,
+        uKnots: BsplineKnots? = null,
+        vKnots: BsplineKnots? = null,
+    ): OcctShape {
+        BsplineSurfaceValidation.validate(controlPoints, degreeU, degreeV, weights, uKnots, vKnots)
+        val rows = controlPoints.size
+        val cols = controlPoints[0].size
+        val u = uKnots ?: BsplineSurfaceValidation.clampedUniform(rows, degreeU)
+        val v = vKnots ?: BsplineSurfaceValidation.clampedUniform(cols, degreeV)
+        val poles = DoubleArray(rows * cols * 3)
+        var k = 0
+        for (i in 0 until rows) {
+            for (j in 0 until cols) {
+                val p = controlPoints[i][j]
+                poles[k++] = p.x
+                poles[k++] = p.y
+                poles[k++] = p.z
+            }
+        }
+        val flatWeights =
+            weights?.let { w ->
+                DoubleArray(rows * cols).also { out ->
+                    var n = 0
+                    for (i in 0 until rows) for (j in 0 until cols) out[n++] = w[i][j]
+                }
+            }
+        requireAvailable()
+        val handle =
+            try {
+                OcctBridge.nativeMakeBsplineSurface(
+                    rows,
+                    cols,
+                    poles,
+                    flatWeights,
+                    degreeU,
+                    degreeV,
+                    u.values.toDoubleArray(),
+                    u.multiplicities.toIntArray(),
+                    v.values.toDoubleArray(),
+                    v.multiplicities.toIntArray(),
+                )
+            } catch (e: IllegalArgumentException) {
+                throw e
+            } catch (e: RuntimeException) {
+                throw OcctGeometryException(
+                    "OCCT failed to construct B-spline surface (${rows}x$cols, degree ${degreeU}x$degreeV)",
+                    e,
+                )
             }
         return OcctShape(handle)
     }

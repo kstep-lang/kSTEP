@@ -30,6 +30,24 @@ class NativeCodeContractTest :
             constant("kMaxTorusSlenderness") shouldBe OcctKernel.MAX_TORUS_SLENDERNESS
         }
 
+        "the B-spline surface limits match the native bridge source (ADR-0182)" {
+            val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
+
+            fun intConstant(name: String) =
+                Regex("""constexpr int $name = ([0-9]+);""").find(cpp)!!.groupValues[1].toInt()
+
+            fun constant(name: String) =
+                Regex("""constexpr double $name = ([0-9.eE+-]+);""").find(cpp)!!.groupValues[1].toDouble()
+            intConstant("kMaxBsplinePointsPerDirection") shouldBe OcctKernel.MAX_BSPLINE_POINTS_PER_DIRECTION
+            intConstant("kMaxBsplinePoints") shouldBe OcctKernel.MAX_BSPLINE_POINTS
+            intConstant("kMinBsplinePointsPerDirection") shouldBe OcctKernel.MIN_BSPLINE_POINTS_PER_DIRECTION
+            intConstant("kMaxBsplineDegree") shouldBe OcctKernel.MAX_BSPLINE_DEGREE
+            constant("kMinBsplineWeight") shouldBe OcctKernel.MIN_BSPLINE_WEIGHT
+            constant("kMaxBsplineWeight") shouldBe OcctKernel.MAX_BSPLINE_WEIGHT
+            constant("kMinBsplineKnotGap") shouldBe OcctKernel.MIN_BSPLINE_KNOT_GAP
+            constant("kBsplineFaceTolerance") shouldBe OcctKernel.BSPLINE_FACE_TOLERANCE
+        }
+
         "cone, sphere, torus and revolve-about-line symbols exist on both sides" {
             val cpp = java.io.File("src/main/cpp/kstep_occt_bridge.cpp").readText()
             val declared =
@@ -40,6 +58,7 @@ class NativeCodeContractTest :
                 "nativeMakeCone",
                 "nativeMakeSphere",
                 "nativeMakeTorus",
+                "nativeMakeBsplineSurface",
                 "nativeRevolveProfileLine",
                 "nativeRevolveProfileLineNamed",
                 "nativeRevolveRegionLine",

@@ -25,6 +25,7 @@ import dev.kstep.geometry.ShellOffsetEdges
 import dev.kstep.geometry.ShellOffsetFaces
 import dev.kstep.geometry.feature.BooleanFeature
 import dev.kstep.geometry.feature.BoxFeature
+import dev.kstep.geometry.feature.BsplineSurfaceFeature
 import dev.kstep.geometry.feature.ChamferFeature
 import dev.kstep.geometry.feature.ConeFeature
 import dev.kstep.geometry.feature.CylinderFeature
@@ -85,6 +86,7 @@ internal object BuiltInKinds {
             "cone",
             "sphere",
             "torus",
+            "bspline-surface",
             "cylinder",
             "revolve",
             "translate",
@@ -231,6 +233,15 @@ internal class FeatureEncoder(
                     put("dirX", num(f.dirX))
                     put("dirY", num(f.dirY))
                     put("dirZ", num(f.dirZ))
+                }
+            is BsplineSurfaceFeature ->
+                obj("bspline-surface") {
+                    put("controlPoints", ValueEncoder.point3Rows(f.controlPoints))
+                    put("degreeU", JsonPrimitive(f.degreeU))
+                    put("degreeV", JsonPrimitive(f.degreeV))
+                    put("weights", f.weights?.let { ValueEncoder.doubleRows(it) } ?: JsonNull)
+                    put("uKnots", ValueEncoder.knots(f.uKnots))
+                    put("vKnots", ValueEncoder.knots(f.vKnots))
                 }
             is CylinderFeature ->
                 obj("cylinder") {
@@ -569,6 +580,17 @@ internal class FeatureDecoder(
                     r.double(o, "dirX"),
                     r.double(o, "dirY"),
                     r.double(o, "dirZ"),
+                )
+            }
+            "bspline-surface" -> {
+                r.requireOnlyKeys(o, "controlPoints", "degreeU", "degreeV", "weights", "uKnots", "vKnots")
+                BsplineSurfaceFeature(
+                    r.point3Rows(o, "controlPoints"),
+                    r.int(o, "degreeU"),
+                    r.int(o, "degreeV"),
+                    if (r.isNull(o, "weights")) null else r.doubleRows(o, "weights"),
+                    r.knotsOrNull(o, "uKnots"),
+                    r.knotsOrNull(o, "vKnots"),
                 )
             }
             "cylinder" -> {

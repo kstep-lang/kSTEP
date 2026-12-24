@@ -4,6 +4,7 @@ import dev.kstep.geometry.BooleanOperation
 import dev.kstep.geometry.ProfilePoint
 import dev.kstep.geometry.feature.BooleanFeature
 import dev.kstep.geometry.feature.BoxFeature
+import dev.kstep.geometry.feature.BsplineSurfaceFeature
 import dev.kstep.geometry.feature.ConeFeature
 import dev.kstep.geometry.feature.CylinderFeature
 import dev.kstep.geometry.feature.ExtrudeFeature
@@ -16,6 +17,7 @@ import dev.kstep.geometry.feature.SphereFeature
 import dev.kstep.geometry.feature.TorusFeature
 import dev.kstep.geometry.feature.TranslateFeature
 import dev.kstep.geometry.feature.io.FeatureHistoryFormat
+import dev.kstep.geometry.select.Point3
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -65,6 +67,10 @@ class FeatureTreeModelTest :
             ) shouldBe "h 10 · 4 pts"
             params(SphereFeature(5.0)) shouldBe "r 5"
             params(TorusFeature(10.0, 2.0)) shouldBe "R 10 · r 2"
+            val patch = List(3) { i -> List(4) { j -> Point3(i.toDouble(), j.toDouble(), 0.0) } }
+            params(BsplineSurfaceFeature(patch, 2, 3)) shouldBe "3×4 · degree 2×3"
+            params(BsplineSurfaceFeature(patch, 2, 3, List(3) { List(4) { 1.0 } })) shouldBe
+                "3×4 · degree 2×3 · rational"
         }
 
         "numbers: four decimals, no trailing zeros, minus zero is zero" {

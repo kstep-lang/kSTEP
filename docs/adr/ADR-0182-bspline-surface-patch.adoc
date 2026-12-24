@@ -1,0 +1,98 @@
+= ADR-0182: B-spline / NURBS surface patch (wave 8b)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Follows ADR-0174 (open point 1, "B-spline surfaces (modelling API)"). Related: ADR-0038
+(B-spline faces are only read on import and counted as `bsplineSurface`), ADR-0175 (script function precedent).
+
+== Context
+
+Until now kSTEP could read B-spline faces from foreign STEP files but could not create one (ADR-0174 gap analysis). This
+wave adds the smallest useful step: one control-point patch, with optional weights and knots, as a shape with exactly one
+face.
+
+== Decisions
+
+* *D1: scope.* One non-periodic tensor-product B-spline or NURBS patch, returned as an `OcctShape` with exactly ONE face
+  (a bare `TopoDS_Face`, no shell, no solid). Volume is 0; topology is faces = 1, solids = 0.
+* *D2: layout.* `controlPoints[i][j]`: `i` is the U index (rows, OCCT `UPoles`), `j` the V index (columns). Rows and columns are
+  each 2..64, at most 4096 points in total, and the grid must be rectangular.
+* *D3: degree.* `degreeU` and `degreeV` in 1..8, with `degreeU < rows` and `degreeV < cols`.
+* *D4: coordinates.* Finite, `|c| <= MAX_ABS_COORDINATE` (1e7).
+* *D5: weights.* Optional, same shape as the grid, finite, within `[MIN_BSPLINE_WEIGHT = 1e-3, MAX_BSPLINE_WEIGHT = 1e3]`. The
+  bound is a decision, not a measurement; it limits the numerical conditioning. If all weights are equal OCCT treats the
+  surface as non-rational, and STEP then has the non-rational form. The feature JSON keeps the weights as given.
+* *D6: knots.* Optional per direction as `BsplineKnots(values, multiplicities)` (distinct values plus multiplicities). Values
+  are strictly increasing with a gap of at least `MIN_BSPLINE_KNOT_GAP` (1e-9), finite, `|v| <= 1e7`; both lists have equal size, at
+  least 2. Only CLAMPED knot vectors in this wave: the end multiplicities must be exactly `degree + 1`; interior
+  multiplicities are `1..degree` (the patch stays at least C0); the multiplicities sum to `points + degree + 1`. Default:
+  clamped uniform on `[0, 1]` with `n - p + 1` distinct values `i / (n - p)`. The default is computed ONLY in Kotlin
+  (`BsplineSurfaceValidation.clampedUniform`); the native side always receives explicit knots and re-validates everything.
+* *D7: construction.* `Geom_BSplineSurface(poles, [weights], uKnots, vKnots, uMults, vMults, p, q, false, false)`, then
+  `BRepBuilderAPI_MakeFace(surface, BSPLINE_FACE_TOLERANCE)` with 1e-7 (`Precision::Confusion()`, mirrored constant).
+* *D8: native post-check `postCheckFace`.* `BRepCheck_Analyzer` valid, exactly one face, and `BRepGProp::SurfaceProperties` area
+  greater than `MIN_DIMENSION^2`. A failure is an `IllegalStateException`, which Kotlin turns into `OcctGeometryException`
+  (degenerate patches: all points equal, a collapsed row). `postCheckSolid` cannot be reused because it needs a positive
+  volume. Self-intersections of the patch are NOT checked.
+* *D9: errors.* Argument errors are `IllegalArgumentException` (Kotlin first, the native side mirrors every rule). Unavailable
+  OCCT gives `OcctUnavailableException` (validation runs before the availability check). An OCCT failure gives
+  `OcctGeometryException`. Messages name the offending index and never print the whole grid; `BsplineSurfaceFeature.toString`
+  is short for the same reason (rebuild errors embed it).
+* *D10: STEP.* Written by the generic OCCT writer. A bare face is written and read back (see Verification):
+  `B_SPLINE_SURFACE_WITH_KNOTS`, plus `RATIONAL_B_SPLINE_SURFACE` in the complex entity for rational patches. Re-import
+  classifies the face as `bsplineSurface`.
+* *D11: persistence.* No persistent names. Root feature `BsplineSurfaceFeature`, JSON tag `bspline-surface`
+  (`controlPoints`, `degreeU`, `degreeV`, `weights`, `uKnots`, `vKnots`; optional fields are written as `null`). The format
+  change is additive: no version bump; older readers reject the unknown tag (as with the torus). The decoder checks types
+  and structure only; the geometry rules are checked by the kernel at rebuild. `BsplineSurfaceFeature` holds the lists it
+  is given: pass immutable lists.
+* *D12: out of scope.* Trimming and trimmed surfaces; sewing several patches or thickening a patch into a solid (follow-up);
+  unclamped or periodic knots; persistent face names; an MCP entry; interpolation or fitting through points; a desktop UI to
+  create a patch (the feature tree only shows `rows x cols, degree p x q, rational`); widening `FaceKind` (a B-spline face
+  stays `OTHER`). Solid-only operations (shell, pocket, draft, ...) reject a patch with "needs exactly one solid"; boolean,
+  fillet and chamfer fail through the solid check.
+* *D13: limits were measured.* Largest case (64 x 64 points, degree 8 x 8, wavy surface): Measured (OCCT 7.9.x, macOS arm64): build
+  15 ms; build, area and `triangulateForPreview` together 119 ms. The limits 64 / 4096 / 8 stay decisions, not
+  consequences of that measurement.
+
+== API
+
+[source,kotlin]
+----
+OcctKernel.makeBsplineSurface(controlPoints, degreeU, degreeV, weights = null, uKnots = null, vKnots = null): OcctShape
+bsplineSurface(...)   // script function, same arguments (default import dev.kstep.geometry.*)
+BsplineSurfaceFeature(controlPoints, degreeU, degreeV, weights, uKnots, vKnots)
+----
+
+JNI: `nativeMakeBsplineSurface(rows, cols, poles, weights, degreeU, degreeV, uKnots, uMults, vKnots, vMults)`. The native side
+checks nulls, `rows * cols` in 64 bit, every array length before reading, degrees, finiteness and range of every pole, weight
+and knot, knot order, and multiplicities; it copies with `GetDoubleArrayRegion`, so no array is pinned and nothing leaks on an
+early return. The limits are mirrored constants (`kMaxBsplinePoints...`) compared by `NativeCodeContractTest`.
+
+== Consequences
+
+* No migration (no database; the history format only gains a tag, see D11).
+* The script function name `bsplineSurface` and the class `BsplineKnots` were checked by grep against the generated AP242 types
+  and the other default imports: no clash (generated classes are PascalCase `BSplineSurface...`).
+* The comment "kSTEP has no operation that creates NURBS surfaces" in `OcctStepImportFreeformTest` was corrected.
+
+== Verification
+
+Local tests on macOS arm64 with OCCT (`-Pkstep.occt.require=true`); CI not run (the wave is committed locally only).
+
+* Patch area: bilinear 2 x 2 (200), degree-2 bulge (against an independent Gauss-Legendre integral, relative 1e-5), rational
+  quarter cylinder (`pi * r * h / 2`, relative 1e-3). The bounding box of the bulge and of the rational patch matches the
+  surface, not the control polygon (z up to `h / 4`).
+* STEP round trip of a bare face: `B_SPLINE_SURFACE_WITH_KNOTS` (and `RATIONAL_B_SPLINE_SURFACE`) in the file, re-import gives
+  one `bsplineSurface` face of the same area (relative 1e-6). No shell wrapper was needed.
+* Feature history: rebuild, parameter change, undo and redo. JSON round trip with and without weights and knots, unknown key,
+  wrong types.
+* Hostile input to `nativeMakeBsplineSurface` (null arrays, short and long arrays, 65536 x 65536, NaN, bad weights, degrees,
+  knots and multiplicities): rejected, no crash.
+
+== Not tested
+
+* A tight comparison of the preview mesh with the surface (only "has triangles").
+* Self-intersecting patches (not checked, D8).
+* Linux, Windows and CI.

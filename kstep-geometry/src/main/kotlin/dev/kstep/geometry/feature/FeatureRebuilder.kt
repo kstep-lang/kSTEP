@@ -339,6 +339,15 @@ object FeatureRebuilder {
                     feature.dirY,
                     feature.dirZ,
                 )
+            is BsplineSurfaceFeature ->
+                OcctKernel.makeBsplineSurface(
+                    feature.controlPoints,
+                    feature.degreeU,
+                    feature.degreeV,
+                    feature.weights,
+                    feature.uKnots,
+                    feature.vKnots,
+                )
             is RevolveFeature -> OcctKernel.revolveProfile(feature.profile, feature.angleDegrees, feature.axis)
             is TranslateFeature -> OcctKernel.translate(built[feature.baseIndex], feature.dx, feature.dy, feature.dz)
             is MirrorFeature ->
@@ -740,6 +749,7 @@ object FeatureRebuilder {
             is ConeFeature,
             is SphereFeature,
             is TorusFeature,
+            is BsplineSurfaceFeature,
             is RevolveFeature,
             is ExtrudeRegionFeature,
             is RevolveRegionFeature,

@@ -101,6 +101,8 @@ object KStepScriptCompilationConfiguration : ScriptCompilationConfiguration({
         // or any other default import.
         // Wave 8a-2 (ADR-0175) adds the script function torus(...); checked by grep: no `torus` exists in the generated
         // AP242 types or any other default import.
+        // Wave 8b (ADR-0182) adds the script function bsplineSurface(...) and BsplineKnots; checked by grep: neither
+        // name exists in the generated AP242 types or any other default import (those are PascalCase `BSplineSurface...`).
         // Welle G1 (ADR-0107) adds RevolveAxisSpec and RevolveAxisLine; checked by grep: neither name exists in the
         // generated AP242 types or any other default import.
         // Welle G2 (ADR-0108) adds SweepPath, PathSegment and LoftSection; checked by grep, no collision.
