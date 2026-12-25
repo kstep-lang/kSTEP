@@ -30,8 +30,16 @@ class McpScriptRunner(
                             addAll(
                                 listOf("--format", request.format, "--out", request.out.toString(), "--output", "json"),
                             )
-                            // ADR-0188: STEP output always reports the measured shapes; fixed order before --validate.
-                            if (request.format == "step") add("--measure")
+                            // ADR-0188: STEP output reports the measured shapes unless the caller does not want them; fixed
+                            // order before --validate.
+                            if (request.format == "step" && request.measure) add("--measure")
+                            // ADR-0193: overrides travel in a file in the private temp folder of this run, never as
+                            // arguments; the supervisor removes the folder on every path.
+                            if (request.parameters.isNotEmpty()) {
+                                add(ParameterFile.FLAG)
+                                add(ParameterFile.write(workerTmp, request.parameters).toString())
+                            }
+                            if (request.partReport) add("--part-report")
                             if (request.validateModel) add("--validate")
                         },
                         timeoutMillis,

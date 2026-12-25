@@ -30,6 +30,7 @@ import dev.kstep.script.PartHandle
 import dev.kstep.script.stepFile
 import dev.kstep.shape.Ap242ShapeExporter
 import dev.kstep.shape.ShapeAssignment
+import dev.kstep.shape.SketchAssignment
 import dev.kstep.shape.Vec3
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
@@ -106,6 +107,7 @@ private fun usage(
 private val foreignRegistrations: Map<String, KStepModelBuilder.() -> Unit> =
     mapOf(
         "raw product" to { root(foreignDefinition("A").formation.ofProduct) },
+        "sketch" to { sketchShape(SketchAssignment(foreignDefinition("A"), emptyList())) },
         "raw formation" to { root(foreignDefinition("A").formation) },
         "raw definition" to { root(foreignDefinition("A")) },
         "usage parent" to { root(usage(foreignDefinition("A"), foreignDefinition("B"))) },

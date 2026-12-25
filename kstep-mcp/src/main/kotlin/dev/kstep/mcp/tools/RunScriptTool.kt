@@ -36,7 +36,7 @@ import java.nio.file.attribute.BasicFileAttributes
 private val logger = KotlinLogging.logger {}
 
 private const val TOOL_NAME = "run_script"
-private const val MAX_RESPONSE_BYTES = 64 * 1024
+internal const val MAX_RESPONSE_BYTES = 64 * 1024
 private const val MAX_SKETCHES = 64
 private const val MAX_FINDING_LINES = 20
 private const val MAX_DIAGNOSTIC_LINES = 5
@@ -228,11 +228,18 @@ private fun toResult(
     validate: Boolean,
     keptOut: Path?,
     pmi: JsonObject?,
-): CallToolResult {
+): CallToolResult = failureResult(response) ?: successResult(response.json!!, validate, keptOut, pmi)
+
+/** The error answer of a run for [toolName], or `null` when the worker reported success. */
+internal fun failureResult(
+    response: ScriptRunResponse,
+    toolName: String = TOOL_NAME,
+): CallToolResult? {
     if (response.timedOut) {
         return runScriptFailedError(
             "timeout",
             "the script ran longer than the limit and was stopped",
+            toolName = toolName,
         )
     }
     val json =
@@ -240,19 +247,22 @@ private fun toResult(
             ?: return runScriptFailedError(
                 "script_failed",
                 "the worker produced no readable result" + (response.exitCode?.let { " (exit code $it)" } ?: ""),
+                toolName = toolName,
             )
     return when (json.str("status")) {
-        "success" -> successResult(json, validate, keptOut, pmi)
-        "error" -> errorResult(json)
-        else -> runScriptFailedError("script_failed", "the worker result has no status")
+        "success" -> null
+        "error" -> errorResult(json, toolName)
+        else -> runScriptFailedError("script_failed", "the worker result has no status", toolName = toolName)
     }
 }
 
-private fun successResult(
+/** The success answer of a run; [maxBytes] bounds the structured content (ADR-0193 passes a smaller share). */
+internal fun successResult(
     json: JsonObject,
     validate: Boolean,
     keptOut: Path?,
     pmi: JsonObject?,
+    maxBytes: Int = MAX_RESPONSE_BYTES,
 ): CallToolResult {
     val sketchCount = json.int("sketchCount") ?: 0
     val curveCount = json.int("curveCount") ?: 0
@@ -278,7 +288,7 @@ private fun successResult(
             if (withSketches) put("sketches", JsonArray(sketches)) else put("truncated", true)
         }
 
-    fun tooBig(o: JsonObject) = o.toString().toByteArray(Charsets.UTF_8).size > MAX_RESPONSE_BYTES
+    fun tooBig(o: JsonObject) = o.toString().toByteArray(Charsets.UTF_8).size > maxBytes
     var structured = build(true)
     // bound the answer: the worker's JSON is hostile input. The measurements win over the sketches.
     if (tooBig(structured)) structured = build(false)
@@ -297,7 +307,7 @@ private fun successResult(
     val pmiBlock =
         pmi?.let {
             val left =
-                MAX_RESPONSE_BYTES - structured.toString().toByteArray(Charsets.UTF_8).size - PMI_KEY_OVERHEAD_BYTES
+                maxBytes - structured.toString().toByteArray(Charsets.UTF_8).size - PMI_KEY_OVERHEAD_BYTES
             boundedPmi(it, left)
         }
     if (pmiBlock != null) structured = JsonObject(structured + ("pmi" to pmiBlock))
@@ -342,7 +352,10 @@ private fun sketchLine(element: JsonElement): JsonObject? {
     }
 }
 
-private fun errorResult(json: JsonObject): CallToolResult {
+private fun errorResult(
+    json: JsonObject,
+    toolName: String,
+): CallToolResult {
     val kind = json.str("errorKind").orEmpty()
     val message = json.str("message") ?: json.str("reason") ?: kind.ifBlank { "the script failed" }
     if (kind == "runtime_error" && json.str("code") == "KSTEP-S-020") {
@@ -350,6 +363,7 @@ private fun errorResult(json: JsonObject): CallToolResult {
             "expectation_failed",
             message,
             expectations = cleanExpectations(json["expectations"]),
+            toolName = toolName,
         )
     }
     return when (kind) {
@@ -368,7 +382,7 @@ private fun errorResult(json: JsonObject): CallToolResult {
                 ((sketch?.get("details") as? JsonArray) ?: JsonArray(emptyList())).mapNotNull {
                     (it as? JsonPrimitive)?.contentOrNull
                 }
-            runScriptFailedError(kind, message, clean, details)
+            runScriptFailedError(kind, message, clean, details, toolName = toolName)
         }
         "model_validation_failed" ->
             runScriptFailedError(
@@ -376,22 +390,26 @@ private fun errorResult(json: JsonObject): CallToolResult {
                 "model validation found violations",
                 null,
                 findingLines(json),
+                toolName = toolName,
             )
-        "model_validation_unavailable" -> runScriptFailedError(kind, message)
+        "model_validation_unavailable" -> runScriptFailedError(kind, message, toolName = toolName)
         "sketch_required" ->
             runScriptFailedError(
                 kind,
                 "this script registers no sketch, so there is nothing to draw; add sketchShape(...). Nothing was written",
+                toolName = toolName,
             )
-        "sketch_export_failed" -> runScriptFailedError(kind, "the sketch drawing could not be written: $message")
+        "sketch_export_failed" ->
+            runScriptFailedError(kind, "the sketch drawing could not be written: $message", toolName = toolName)
         "compilation_error" ->
             runScriptFailedError(
                 "script_failed",
                 "the script did not compile",
                 null,
                 diagnosticLines(json),
+                toolName = toolName,
             )
-        else -> runScriptFailedError("script_failed", message)
+        else -> runScriptFailedError("script_failed", message, toolName = toolName)
     }
 }
 
@@ -422,7 +440,7 @@ private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)
 private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
 
 /** Removes [dir] and everything below it without following links; failures are only logged (a dry-run leftover). */
-private fun deleteRecursively(dir: Path) {
+internal fun deleteRecursively(dir: Path) {
     try {
         Files.walkFileTree(
             dir,

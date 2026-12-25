@@ -126,7 +126,11 @@ class UsageErrorTest :
                     "      --set <part>.<name>=<number>         Override a part parameter (by param) of the script; repeatable,",
                     "                                            also with --target/--all-targets",
                 )
-            val allLines = USAGE_TEXT.lines()
+            // ADR-0193 adds one line to the mcp block.
+            val mcpLine =
+                "                                            (experimental: --allow-scripts also adds list_parameters, set_parameters)"
+            USAGE_TEXT.lines().count { it == mcpLine } shouldBe 1
+            val allLines = USAGE_TEXT.lines().filterNot { it == mcpLine }
             val at = allLines.indexOf(setLines.first())
             allLines.subList(at, at + setLines.size) shouldBe setLines
             val nowLines = allLines.take(at) + allLines.drop(at + setLines.size)

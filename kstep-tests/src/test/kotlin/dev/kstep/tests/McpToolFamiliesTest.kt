@@ -99,6 +99,17 @@ class McpToolFamiliesTest :
                     { RenderRunResponse(null, null) },
                 )
             val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
-            for (n in listOf("run_script", "read_pmi", "drawing", "measure", "render")) names shouldContain n
+            for (n in listOf(
+                "run_script",
+                "list_parameters",
+                "set_parameters",
+                "read_pmi",
+                "drawing",
+                "measure",
+                "render",
+            )) {
+                names shouldContain n
+            }
+            names.size shouldBe 27
         }
     })

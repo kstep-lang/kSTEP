@@ -291,7 +291,8 @@ needs at least one `sketchShape(...)`, otherwise the tool answers `sketch_requir
 after 120 s (`timeout`). The answer lists each sketch with `status` (`fully_constrained`, `under_constrained`,
 `over_constrained`, `failed`), `degreesOfFreedom` and `curveCount`; failures come as `sketch_failed` (with a `sketch` block),
 `sketch_solver_unavailable`, `model_validation_failed`, `model_validation_unavailable` or `script_failed`. Only the first
-failing sketch is reported. Without `--allow-scripts` the tool does not exist. Since ADR-0186 `--allow-scripts` offers only `run_script`; `read_pmi` and `drawing` have their own flags. Each flag may be given once, in any order; a duplicate or unknown flag is a usage error (exit 2).
+failing sketch is reported. Without `--allow-scripts` the tool does not exist. Since ADR-0186 `read_pmi` and `drawing` have their own flags. Since ADR-0193 `--allow-scripts` offers three tools:
+`run_script` and, experimental, `list_parameters` and `set_parameters` (see <<mcp-parameters>>). Each flag may be given once, in any order; a duplicate or unknown flag is a usage error (exit 2).
 
 `kstep mcp --allow-pmi-read` offers `read_pmi` (wave 6h, ADR-0164): it reads the semantic PMI (datums, a linear distance,
 diameter, radius and width, flatness, cylindricity, straightness, parallelism, perpendicularity and position) of a STEP file
@@ -907,6 +908,68 @@ A failure names the parameter in `parameter` of `RuntimeError` and of the JSON o
 | `KSTEP-P-006` | A key that is not `<partId>.<name>`.
 | `KSTEP-P-007` | A bad declaration: name, default or bound not finite, empty range, default outside it, unit over 16 characters.
 |===
+
+[#mcp-parameters]
+=== Parameters over MCP (experimental, ADR-0193)
+
+With `kstep mcp --allow-scripts` an agent can read and change part parameters. Both tools *execute the script as local
+code with your user rights*: use only scripts you trust.
+
+* `list_parameters` takes `script` (a `*.kstep.kts` file in the working folder) and returns the parts, their parameters
+  and their feature protocol.
+* `set_parameters` takes `script` and `values`, an object from the key `<partId>.<name>` to a number. It runs the script
+  with these values, measures the shapes and reports the values used.
+
+Example call of `set_parameters`:
+
+[source,json]
+----
+{"script": "plate.kstep.kts", "values": {"PLATE-001.width": 120}}
+----
+
+Answer (`structuredContent`, shortened):
+
+[source,json]
+----
+{"status": "ok", "experimental": true, "partCount": 1, "parameterCount": 1, "featureCount": 0,
+ "shapeCount": 1, "written": null, "measurements": {"available": true, "unit": "mm"},
+ "changed": [{"key": "PLATE-001.width", "value": 120.0, "default": 80.0}],
+ "parts": [{"id": "PLATE-001", "name": "Plate with hole",
+   "parameters": [{"name": "width", "key": "PLATE-001.width", "type": "double", "value": 120.0, "default": 80.0,
+     "min": 40.0, "max": 200.0, "unit": "mm", "overridden": true}],
+   "features": []}],
+ "truncated": false}
+----
+
+`set_parameters` also reports `sketchCount`, `curveCount`, `validated`, `sketches` and `expectationsChecked` like
+`run_script`.
+
+A failure has `errorKind`, `code`, `message` and `parameter` (`null` when no single parameter is affected):
+
+[cols="1,1,3"]
+|===
+| `errorKind` | Code | Meaning
+
+| `parameter_error` | `KSTEP-P-001` to `007` | An override or a declaration is not accepted, see the table above.
+| `part_error` | `KSTEP-P-010` to `018` | A `part` block failed, see "Codes of the block".
+| `invalid_result` | none | The run did not report a value that was asked for. It is never reported as success.
+| `timeout`, `script_failed`, `expectation_failed`, ... | none | As for `run_script`.
+| `malformed_input` | none | Wrong argument, `values` missing, not an object or empty, or a path that is not allowed.
+|===
+
+Limits and behaviour:
+
+* *Nothing is saved.* The script file is never changed, no STEP file is kept and no value stays set: the next call starts
+  from the defaults. To keep a changed part as a file use `kstep export --set`.
+* Each call runs the whole script (up to 120 s), also `list_parameters`. The two tools run one at a time.
+* The list holds only what the run reached.
+* At most 512 values, keys of at most 265 characters. Of parts without parameters only the first ones are listed (64
+  parts in total), with at most 512 features.
+* The answer is at most 64 KiB. When it is shortened, `truncated` is `true` and `truncation` says how much is left out;
+  `partCount`, `parameterCount` and `featureCount` stay the full numbers.
+* If `values` holds the same JSON name twice, the last one counts.
+* Characters outside ASCII appear as `?` in error messages and in the text part of an answer; `id`, `name` and `key` in
+  `structuredContent` are kept, so a reported key can be used again.
 
 === Codes of the block
 

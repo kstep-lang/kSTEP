@@ -126,7 +126,7 @@ class McpReadPmiTest :
                     .listTools()
                     .tools
                     .map { it.name }
-            both.size shouldBe 22
+            both.size shouldBe 24
         }
 
         "the description tells the limits" {

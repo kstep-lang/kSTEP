@@ -1,6 +1,8 @@
 package dev.kstep.mcp
 
 import dev.kstep.core.DslViolation
+import dev.kstep.mcp.tools.MAX_PARAMETER_KEY_CHARS
+import dev.kstep.mcp.tools.plainText
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
@@ -471,6 +473,7 @@ fun runScriptFailedError(
     sketch: kotlinx.serialization.json.JsonObject? = null,
     lines: List<String> = emptyList(),
     expectations: kotlinx.serialization.json.JsonArray? = null,
+    toolName: String = "run_script",
 ): CallToolResult {
     val cleanMessage = runErrorText(message)
     val cleanLines = lines.take(RUN_ERROR_LINES_MAX).map { runErrorText(it) }
@@ -479,7 +482,7 @@ fun runScriptFailedError(
             listOf(
                 TextContent(
                     text =
-                        "run_script failed ($errorKind): $cleanMessage" +
+                        "$toolName failed ($errorKind): $cleanMessage" +
                             cleanLines.joinToString("") { "\n- $it" },
                 ),
             ),
@@ -494,6 +497,35 @@ fun runScriptFailedError(
             },
     )
 }
+
+/**
+ * A `KSTEP-P-nnn` failure of `list_parameters` or `set_parameters` (ADR-0193): [code] `001` to `007` is a
+ * `parameter_error`, `010` to `018` a `part_error`. Message and [parameter] are cut and reduced to printable ASCII;
+ * `parameter` is an explicit JSON `null` when no single parameter is affected.
+ */
+fun parameterToolError(
+    toolName: String,
+    code: String,
+    message: String,
+    parameter: String?,
+): CallToolResult {
+    val kind = if ((code.takeLast(3).toIntOrNull() ?: 0) < FIRST_PART_CODE) "parameter_error" else "part_error"
+    val cleanMessage = plainText(runErrorText(message), RUN_ERROR_TEXT_MAX)
+    val cleanParameter = parameter?.let { plainText(it, MAX_PARAMETER_KEY_CHARS) }
+    return CallToolResult(
+        content = listOf(TextContent(text = "$toolName failed ($kind $code): $cleanMessage")),
+        isError = true,
+        structuredContent =
+            buildJsonObject {
+                put("errorKind", kind)
+                put("code", code)
+                put("message", cleanMessage)
+                put("parameter", cleanParameter)
+            },
+    )
+}
+
+private const val FIRST_PART_CODE = 10
 
 /**
  * A `read_pmi` failure (ADR-0164 wave 6h). [errorKind] is one of the import error kinds of the worker (`not_step`,

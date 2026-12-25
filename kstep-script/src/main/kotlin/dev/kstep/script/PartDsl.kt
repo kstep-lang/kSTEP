@@ -89,6 +89,13 @@ data class FeatureRecord(
     val outcome: FeatureOutcome,
 )
 
+/** One finished part of the run and its feature protocol (ADR-0193). Experimental until 1.0. */
+data class PartSummary(
+    val id: String,
+    val name: String,
+    val features: List<FeatureRecord>,
+)
+
 /** How a `feature(...)` block ended. Experimental until 1.0. */
 sealed interface FeatureOutcome {
     data object Ok : FeatureOutcome

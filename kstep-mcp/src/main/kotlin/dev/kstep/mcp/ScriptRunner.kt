@@ -1,5 +1,7 @@
 package dev.kstep.mcp
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
 
@@ -22,6 +24,12 @@ data class ScriptRunRequest(
     val out: Path,
     /** The worker's format id: `step` (default), `dxf` or `svg` (sketch drawings, ADR-0137). */
     val format: String = "step",
+    /** Part parameter overrides keyed `<partId>.<name>` (ADR-0193); values only, never script text. */
+    val parameters: Map<String, Double> = emptyMap(),
+    /** Measure the registered shapes (STEP output only, ADR-0188). */
+    val measure: Boolean = true,
+    /** Ask the worker for its `partReport` object (ADR-0193). */
+    val partReport: Boolean = false,
 )
 
 /**
@@ -33,3 +41,15 @@ data class ScriptRunResponse(
     val timedOut: Boolean = false,
     val exitCode: Int? = null,
 )
+
+/**
+ * Lets at most one run of [delegate] happen at a time. `list_parameters` and `set_parameters` share one instance
+ * (ADR-0193); `run_script` is not serialised.
+ */
+internal class SerializingScriptRunner(
+    private val delegate: ScriptRunner,
+) : ScriptRunner {
+    private val lock = Mutex()
+
+    override suspend fun run(request: ScriptRunRequest): ScriptRunResponse = lock.withLock { delegate.run(request) }
+}

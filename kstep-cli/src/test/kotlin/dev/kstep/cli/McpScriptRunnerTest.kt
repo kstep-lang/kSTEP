@@ -6,6 +6,7 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.jsonPrimitive
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
@@ -100,6 +101,55 @@ class McpScriptRunnerTest :
                 ).run(request)
             response.json shouldBe null
             response.timedOut shouldBe false
+        }
+
+        "overrides travel in a file that exists at start and is gone afterwards; no value is an argument"
+            .config(timeout = 60.seconds) {
+                val values = (0 until 512).associate { "part.p$it" to 123456.5 + it }
+                for ((timeout, stand) in listOf(30_000L to "lines", 400L to "sleep")) {
+                    var command = emptyList<String>()
+                    var atStart: Map<String, Double>? = null
+                    var file: Path? = null
+                    val factory: (Long, Int) -> ImportWorkerSupervisor = { t, stdout ->
+                        ImportWorkerSupervisor(
+                            t,
+                            maxStdoutBytes = stdout,
+                            start = { built ->
+                                command = built
+                                file = Path.of(built[built.indexOf("--parameters-file") + 1])
+                                atStart = ParameterFile.read(file!!)
+                                val args = if (stand == "sleep") listOf("sleep") else listOf("lines")
+                                ProcessBuilder(
+                                    listOf(
+                                        ImportWorkerLaunch.javaExecutable(),
+                                        "-Xmx64m",
+                                        "-cp",
+                                        System.getProperty("java.class.path"),
+                                        FakeScriptChild::class.java.name,
+                                    ) + args,
+                                ).start()
+                            },
+                        )
+                    }
+                    val response =
+                        McpScriptRunner(timeout, supervisorFactory = factory)
+                            .run(request.copy(parameters = values, partReport = true))
+                    response.timedOut shouldBe (stand == "sleep")
+                    atStart shouldBe values
+                    Files.exists(file!!) shouldBe false
+                    command.none { it.contains("123456") || it.contains("part.p") } shouldBe true
+                    command.takeLast(4) shouldBe
+                        listOf("--measure", "--parameters-file", file.toString(), "--part-report")
+                }
+            }
+
+        "without measure there is no --measure, and --validate stays last" {
+            val seen = mutableListOf<List<String>>()
+            McpScriptRunner(30_000, supervisorFactory = lines("{}", seen = seen))
+                .run(request.copy(measure = false, partReport = true, validateModel = true))
+            seen.single() shouldNotContain "--measure"
+            seen.single() shouldNotContain "--parameters-file"
+            seen.single().takeLast(2) shouldBe listOf("--part-report", "--validate")
         }
 
         "output that is not a JSON object gives no result" {

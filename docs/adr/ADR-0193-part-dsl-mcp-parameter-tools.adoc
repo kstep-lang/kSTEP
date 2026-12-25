@@ -1,0 +1,42 @@
+= ADR-0193: Part DSL, MCP tools for parameters (P3)
+
+== Status
+
+Accepted. Experimental until 1.0. Amends ADR-0186 (D2) and ADR-0192.
+
+== Context
+
+ADR-0192 gave parts parameters that a host can override. An MCP client had no way to see or change them.
+
+== Decision
+
+* **E1 Permission.** `list_parameters` and `set_parameters` exist only with `kstep mcp --allow-scripts`. No new flag: the
+  risk class is the same, the script runs as local code, and the same `ScriptRunner` instance is used. Without the flag
+  they do not exist.
+* **E2 Execution.** Like `run_script`: `McpScriptRunner`, `ImportWorkerSupervisor`, `DesktopExportWorker`, 120 s, bounded
+  output. The STEP file goes to a throw-away folder. The script file is never changed and nothing is kept.
+* **E3 Overrides in a file.** `McpScriptRunner` writes `parameters.json` into the private temp folder of the run, which the
+  supervisor removes on every path, and passes `--parameters-file <path>`. A command line cannot hold 512 keys of 265
+  characters on Windows, and stdin of the worker is closed at once. The worker accepts only a regular file of at most
+  1 MiB with a flat object of finite numbers.
+* **E4 Checks in two places.** `kstep-mcp` must not depend on `kstep-script` (ADR-0024). The tool checks what has to be
+  bounded before transport (object, count, key length, finite JSON number). Key form, unknown names, `Int` values and
+  ranges are checked by the host in the worker.
+* **E5 Character set.** Part ids may be non-ASCII, but the worker's stdout has the console charset. `parameters.json` and
+  the success line with a part report are written ASCII-escaped, so a reported `key` can be used again unchanged.
+* **E6 `run_script` is unchanged** (answer, error texts, arguments). `kstep export --output json` has no new public field.
+* **The worker's document is hostile.** The answer is rebuilt from known keys; numbers must be finite; lists are capped.
+  `set_parameters` reports success only if every requested key comes back as `overridden`.
+* **Size.** The answer (structured content plus encoded text) is at most 64 KiB; changed values come first, then
+  parameters, then features, and the answer says what is missing. The part report lists at most 64 parts (all parts with
+  parameters among them) and 512 features; the features together are also limited to 256 KiB, because 512 long
+  non-ASCII names and messages would exceed the 1 MiB the worker output may have.
+* **Serialised.** The two new tools share one lock, so at most one of their workers runs at a time.
+
+== Consequences
+
+* Listing parameters costs a whole script run; there is no cache.
+* Nothing is stored: a changed part can be measured over MCP but not saved. `kstep export --set` does that.
+* No OS sandbox, as for `run_script`.
+* `--allow-scripts` now unlocks three tools.
+* Verified on macOS arm64; Linux and Windows count as verified only after CI.

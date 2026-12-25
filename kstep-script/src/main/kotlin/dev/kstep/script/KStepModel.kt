@@ -113,6 +113,11 @@ data class KStepModel(
      * the run actually reached is listed.
      */
     val parameters: List<ParamInfo> = emptyList(),
+    /**
+     * The finished `part { }` blocks of this run in run order (ADR-0193). A part that failed is not listed.
+     * Experimental until 1.0.
+     */
+    val parts: List<PartSummary> = emptyList(),
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -171,6 +176,7 @@ class KStepModelBuilder internal constructor(
             .groupBy { it.key.substringBeforeLast('.') }
             .mapValues { (_, entries) -> entries.associate { it.key.substringAfterLast('.') to it.value } }
     private val declaredParameters = mutableListOf<ParamInfo>()
+    private val finishedParts = mutableListOf<PartSummary>()
     private var partsWithParameters = 0
     private var declaredExportTargets: List<ScriptExportTarget>? = null
     private var declaredDrawing: DrawingSpec? = null
@@ -249,7 +255,9 @@ class KStepModelBuilder internal constructor(
         val parameters = scope.parameters()
         if (parameters.isNotEmpty()) partsWithParameters++
         declaredParameters += parameters
-        return PartHandle(definition, shape, scope.history(), parameters)
+        val history = scope.history()
+        finishedParts += PartSummary(id, name, history)
+        return PartHandle(definition, shape, history, parameters)
     }
 
     // ADR-0192: the early checks see only product definitions. Walk everything registered and refuse any second product
@@ -788,6 +796,7 @@ class KStepModelBuilder internal constructor(
             drawing = declaredDrawing,
             expectationsChecked = expectationsEvaluated,
             parameters = declaredParameters.toList(),
+            parts = finishedParts.toList(),
         )
     }
 }

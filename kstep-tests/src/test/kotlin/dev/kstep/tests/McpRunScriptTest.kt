@@ -133,7 +133,7 @@ class McpRunScriptTest :
             without.size shouldBe 20
             val with = clientFor(buildServer(scriptRunner = FakeRunner())).listTools().tools
             with.map { it.name } shouldContain "run_script"
-            with.size shouldBe 21
+            with.size shouldBe 23
             with.first { it.name == "run_script" }.description!! shouldStartWith
                 "Executes the script as local code with your user rights."
         }

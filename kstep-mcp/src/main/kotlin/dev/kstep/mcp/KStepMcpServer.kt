@@ -21,6 +21,7 @@ import dev.kstep.mcp.tools.registerExportPart21Tool
 import dev.kstep.mcp.tools.registerGetEntityTool
 import dev.kstep.mcp.tools.registerListEntitiesTool
 import dev.kstep.mcp.tools.registerMeasureTool
+import dev.kstep.mcp.tools.registerParameterTools
 import dev.kstep.mcp.tools.registerReadPmiTool
 import dev.kstep.mcp.tools.registerRenderTool
 import dev.kstep.mcp.tools.registerRunScriptTool
@@ -55,7 +56,8 @@ private const val BASE_TOOL_COUNT = 20
  * entities plus six support entities the codegen-generated shapes now require — plus, since ADR-0023,
  * `product_definition_occurrence` and the three `*_attribute` entities) as `build_*`
  * tools, `export_part21` (wrapping `kstep-step21`'s `Part21Writer` unmodified), and the
- * `list_entities`/`get_entity` introspection tools (plus `run_script` when a [ScriptRunner] is given, ADR-0133, and
+ * `list_entities`/`get_entity` introspection tools (plus `run_script`, `list_parameters` and `set_parameters` when a
+ * [ScriptRunner] is given, ADR-0133 and ADR-0193, and
  * `read_pmi` plus the `include_pmi` argument of `run_script` when a [PmiReader] is given, ADR-0164 wave 6h) —
  * `drawing` when a [DrawingRunner] is given, ADR-0168) —
  * all sharing one [EntityStore], scoped to
@@ -83,7 +85,7 @@ fun buildServer(
  * positional overload of [buildServer].
  */
 data class McpCapabilities(
-    /** `run_script` (`--allow-scripts`), ADR-0133. */
+    /** `run_script` (ADR-0133), `list_parameters` and `set_parameters` (ADR-0193), all with `--allow-scripts`. */
     val scriptRunner: ScriptRunner? = null,
     /** `read_pmi` and `run_script`'s `include_pmi` (`--allow-pmi-read`), ADR-0164 wave 6h. */
     val pmiReader: PmiReader? = null,
@@ -133,9 +135,13 @@ fun buildServer(
     val serialReader = pmiReader?.let { SerializingPmiReader(it) }
     if (scriptRunner != null) {
         registerRunScriptTool(server, scriptRunner, pmiReader = serialReader)
-        toolCount++
+        // ADR-0193: the two parameter tools share one lock, so at most one of their workers runs at a time.
+        registerParameterTools(server, SerializingScriptRunner(scriptRunner))
+        toolCount += 3
     } else {
-        logger.info { "run_script disabled; start with 'kstep mcp --allow-scripts' to enable" }
+        logger.info {
+            "run_script, list_parameters and set_parameters disabled; start with 'kstep mcp --allow-scripts' to enable"
+        }
     }
     if (serialReader != null) {
         registerReadPmiTool(server, serialReader)

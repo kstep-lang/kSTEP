@@ -19,6 +19,9 @@ probe in `detect()`. Not started; the plan keeps its place in the stabilisation 
 
 === D2 Split MCP flags
 
+Amended by ADR-0193: `--allow-scripts` also offers `list_parameters` and `set_parameters`, which run scripts like
+`run_script`.
+
 `kstep mcp --allow-scripts` offers only `run_script`. `--allow-pmi-read` offers `read_pmi`, `--allow-drawing` offers `drawing`.
 Each flag may appear once, in any order. A duplicate or unknown flag, or a flag before `mcp`, is `ShowUsage(1)` (the CLI
 convention, not exit 2). `include_pmi` of `run_script` stays bound to the PMI reader. The MCP child processes run without an OS

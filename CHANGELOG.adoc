@@ -7,6 +7,13 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0193)
+
+* MCP tools `list_parameters` and `set_parameters`, only with `kstep mcp --allow-scripts`: list the parts of a script
+  with their parameters and feature protocol, and run a script with other parameter values. Both execute the script,
+  write nothing and save nothing. Answers are limited to 64 KiB.
+* `KStepModel.parts` (`PartSummary`: id, name, features of each finished part).
+
 === Added (experimental, ADR-0192)
 
 * Part parameters: `val width by param(80.0, range = 10.0..200.0)` in a `part` block, host overrides keyed
@@ -37,7 +44,8 @@ minor versions may contain breaking changes.
 
 === Changed (breaking)
 
-* `kstep mcp --allow-scripts` now enables only `run_script`. `read_pmi` and `drawing` have their own opt-ins
+* `kstep mcp --allow-scripts` now enables only `run_script` (since ADR-0193 also `list_parameters` and
+  `set_parameters`). `read_pmi` and `drawing` have their own opt-ins
   `--allow-pmi-read` and `--allow-drawing` (ADR-0186 D2); a duplicate or unknown flag is a usage error (exit 2).
   The CLI warns on stderr that `run_script` and `drawing` run without an OS sandbox.
 

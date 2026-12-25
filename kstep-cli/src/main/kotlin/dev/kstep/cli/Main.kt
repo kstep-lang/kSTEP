@@ -48,6 +48,7 @@ val COMMAND_HELP: Map<String, String> =
                                             --allow-drawing the drawing tool (runs scripts as local code),
                                             --allow-measure the measure tool (reads a STEP file, runs no code),
                                             --allow-render the render tool (runs scripts as local code)
+                                            (experimental: --allow-scripts also adds list_parameters, set_parameters)
 """,
         "export" to
             """  kstep export <script.kstep.kts> [opts]   Export a *.kstep.kts script to a STEP Part 21 file
@@ -222,6 +223,10 @@ sealed interface CliCommand {
         val measure: Boolean = false,
         /** `kstep export --set`: part parameter overrides keyed `<partId>.<name>` (ADR-0192). */
         val parameters: Map<String, Double> = emptyMap(),
+        /** The overrides of the MCP tool `set_parameters` in a file (ADR-0193). Only the desktop export worker sets it. */
+        val parametersFile: String? = null,
+        /** Add the `partReport` object to the JSON result (ADR-0193). Only the desktop export worker sets it. */
+        val partReport: Boolean = false,
     ) : CliCommand
 
     /**
@@ -1224,7 +1229,10 @@ fun main(args: Array<String>) {
         is CliCommand.StartMcpServer ->
             runBlocking {
                 if (command.allowScripts || command.allowDrawing || command.allowRender) {
-                    errLine("run_script/drawing/render run scripts in a supervised subprocess without OS sandbox.")
+                    errLine(
+                        "run_script/list_parameters/set_parameters/drawing/render run scripts in a supervised " +
+                            "subprocess without OS sandbox.",
+                    )
                 }
                 runStdioServerWith(
                     McpCapabilities(
@@ -1359,7 +1367,7 @@ private fun exportModel(
     // partial or truncated output file behind.
     AtomicFileWriter.writeString(Path.of(outPath), text, createParentDirectories = false)
     if (command.jsonOutput) {
-        outLine(
+        val document =
             buildJsonObject {
                 put("status", "success")
                 put("outPath", outPath)
@@ -1378,8 +1386,10 @@ private fun exportModel(
                         },
                     )
                 }
-            }.toString(),
-        )
+                if (command.partReport) put("partReport", partReportJson(model.parts, model.parameters))
+            }.toString()
+        // ADR-0193: part ids may be non-ASCII and the console charset of the reader is not ours to choose.
+        outLine(if (command.partReport) asciiJson(document) else document)
     } else {
         outLine(stepSuccessText(model.roots.size, shapeCount, geometry, outPath))
         if (validation != null) outLine(validation.passedText())

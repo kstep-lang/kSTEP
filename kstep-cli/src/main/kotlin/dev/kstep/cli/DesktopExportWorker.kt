@@ -4,6 +4,7 @@ import dev.kstep.preview.RenderFormat
 import dev.kstep.render.drawing.DrawingFormat
 import dev.kstep.script.ScriptExportFormat
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
+import java.nio.file.Path
 import kotlin.system.exitProcess
 
 /**
@@ -13,7 +14,7 @@ import kotlin.system.exitProcess
  *
  * It accepts exactly these argument shapes and nothing else (strict whitelist, [parse]):
  * `<script> --format glb|stl|3mf|step|dxf|svg|drawing|drawing-pdf|drawing-dxf|drawing-png --out <path> --output json`, optionally followed by
- * `--section-view <spec>` (`step` only, [SectionViewArg], ADR-0156), then optionally `--measure` (`step` only, ADR-0188, sent by the MCP script runner) and then by one final `--validate`
+ * `--section-view <spec>` (`step` only, [SectionViewArg], ADR-0156), then optionally `--measure` (`step` only, ADR-0188, sent by the MCP script runner), `--parameters-file <path>` and `--part-report` (both `step` only, ADR-0193, sent by the MCP script runner) and then by one final `--validate`
  * (the model check, ADR-0133; not allowed with `dxf`/`svg`, ADR-0137). `drawing`, `drawing-pdf`, `drawing-dxf` and `drawing-png` (ADR-0168, ADR-0169, ADR-0173, ADR-0181; not the sketch `dxf`) take instead only the
  * optional `--projection first|third`, `--views a,b` and `--isometric`. Any other flag, order or count ends with [USAGE_EXIT_CODE]. The mesh formats run `kstep render` (which already fails closed for STL/3MF, ADR-0049), STEP runs
  * `kstep export`.
@@ -37,6 +38,7 @@ object DesktopExportWorker {
     private const val BASE_ARG_COUNT = 7
     private const val VALIDATE_FLAG = "--validate"
     private const val MEASURE_FLAG = "--measure"
+    private const val PART_REPORT_FLAG = "--part-report"
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -49,12 +51,23 @@ object DesktopExportWorker {
         }
         ImportWatchdog(ORPHAN_ARM_MILLIS) { Runtime.getRuntime().halt(ImportWorkerLaunch.ORPHAN_EXIT_CODE) }.start()
         when (command) {
-            is CliCommand.Export -> runExport(command)
+            is CliCommand.Export -> runExport(withParameters(command))
             is CliCommand.Render -> runRender(command, includeParts = false)
             is CliCommand.ExportSketch -> runExportSketch(command)
             is CliCommand.ExportDrawing -> runExportDrawing(command)
             else -> exitProcess(USAGE_EXIT_CODE)
         }
+    }
+
+    /** Reads the file of `--parameters-file` (ADR-0193) into [CliCommand.Export.parameters]; ends the worker if unusable. */
+    private fun withParameters(command: CliCommand.Export): CliCommand.Export {
+        val file = command.parametersFile ?: return command
+        val values = ParameterFile.read(Path.of(file))
+        if (values == null) {
+            errLine("kstep desktop export worker: unusable parameters file")
+            exitProcess(USAGE_EXIT_CODE)
+        }
+        return command.copy(parameters = values)
     }
 
     /**
@@ -73,7 +86,8 @@ object DesktopExportWorker {
         ) {
             return parseDrawing(args)
         }
-        // fixed order: [--section-view <spec>] [--measure] (then the one final --validate, taken off above)
+        // fixed order: [--section-view <spec>] [--measure] [--parameters-file <path>] [--part-report] (then the one
+        // final --validate, taken off above)
         var position = 0
         var sectionView: SectionViewRequest? = null
         if (rest.getOrNull(position) == SectionViewArg.FLAG) {
@@ -83,12 +97,22 @@ object DesktopExportWorker {
         }
         val measure = rest.getOrNull(position) == MEASURE_FLAG
         if (measure) position += 1
+        var parametersFile: String? = null
+        if (rest.getOrNull(position) == ParameterFile.FLAG) {
+            val path = rest.getOrNull(position + 1) ?: return null
+            if (path.isBlank() || path.startsWith("-") || path.any { it.isISOControl() }) return null
+            parametersFile = path
+            position += 2
+        }
+        val partReport = rest.getOrNull(position) == PART_REPORT_FLAG
+        if (partReport) position += 1
         if (position != rest.size) return null
         val (script, formatFlag, format, outFlag, out, outputFlag, json) = args.take(BASE_ARG_COUNT)
         if (formatFlag != "--format" || outFlag != "--out" || outputFlag != "--output" || json != "json") return null
         if (script.isBlank() || script.startsWith("-") || out.isBlank() || out.startsWith("-")) return null
         if (script.any { it.isISOControl() } || out.any { it.isISOControl() }) return null
-        if ((sectionView != null || measure) && format != "step") return null
+        val stepOnly = sectionView != null || measure || parametersFile != null || partReport
+        if (stepOnly && format != "step") return null
         if (format == "dxf" || format == "svg") {
             if (validate) return null
             return CliCommand.ExportSketch(
@@ -106,6 +130,8 @@ object DesktopExportWorker {
                 requireGeometry = false,
                 sectionView = sectionView,
                 measure = measure,
+                parametersFile = parametersFile,
+                partReport = partReport,
             )
         }
         val renderFormat =

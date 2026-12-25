@@ -1191,6 +1191,8 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
 * Wave 7m (ADR-0181, v0.10.0): PNG output of drawings (`--out x.png`, `--png-width` 800 to 8000, 3600 by default; MCP `png_width`), 8-bit greyscale, strokes at least 1.5 pixels, limits 64 million pixels and 16 MiB. The text uses the font of the machine that renders it. No desktop export entry. Verified visually on macOS only; CI green on 2026-12-23.
 * Wave 8b (ADR-0182, unreleased): single B-spline/NURBS surface patch as one face (`OcctKernel.makeBsplineSurface`, `bsplineSurface(...)`, `BsplineSurfaceFeature` / JSON `bspline-surface`). Clamped knots only, limits 64 x 64 points, degree 8, weights 1e-3 to 1e3. Local tests on macOS arm64 with OCCT; CI not run.
 * Wave 8c (ADR-0183, unreleased): helix as one edge in a wire (`OcctKernel.makeHelix`, `helix(...)`, `HelixFeature` / JSON `helix`). Right- or left-handed, at most 1000 turns, STEP as `GEOMETRIC_CURVE_SET`; no face, no solid, empty preview. Local tests on macOS arm64 with OCCT; CI not run.
+* Part DSL P3 (ADR-0193, experimental): MCP tools `list_parameters` and `set_parameters` behind `--allow-scripts`, run
+  by the same worker as `run_script`. Checked on macOS arm64 only so far; Linux and Windows are covered once CI has run.
 
 [#open-decisions]
 == Open decisions
