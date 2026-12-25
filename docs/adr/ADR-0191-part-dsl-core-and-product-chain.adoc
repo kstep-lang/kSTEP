@@ -1,0 +1,35 @@
+= ADR-0191: Part DSL, core and product chain (P1)
+
+== Status
+
+Accepted. Experimental until 1.0.
+
+== Context
+
+Every part in a script needs contexts, product, formation, product definition, `root(...)` and `shape(...)`. That is about
+twenty lines before the first line of geometry, and the two registrations are easy to get out of step.
+
+== Decision
+
+* **Script rerun (draft B).** `part(id, name) { ... }` runs its block immediately. There is no deferred model, no cache and
+  no new file format: a change of the script evaluates the whole script again.
+* **Member, not extension.** `part` is a member of `KStepModelBuilder`; `feature` and `result` are members of `PartScope`.
+  A script function `part` with another signature stays reachable because the member needs a block. For the same reason
+  `block` has no default.
+* **`@KStepDsl` is not a protection.** The outer builder carries no marker, so it stays reachable inside a part. Nested
+  parts are refused at run time (`KSTEP-P-012`), a scope used after its block too (`KSTEP-P-016`).
+* **Suppressed marker instead of a wrapper.** A failing feature attaches a suppressed `FeatureContext` to the original
+  exception and rethrows it. Wrapping would lose the structured codes, the `getOrThrow` recognition and the exception
+  class that the preview and drawing renderers read. The host adds `feature 'X' failed: ` to the message only.
+* **Double registration.** The part's own definition with the same shape instance is ignored (colour and layer still
+  apply); a different shape is `KSTEP-P-015`; a raw definition with the same part number is `KSTEP-P-011` in both orders.
+  Scripts without `part` are unchanged. A failed block registers nothing of its own and does not reserve the part number.
+* **Codes.** `KSTEP-P-010` to `KSTEP-P-018`; `001` to `009` are reserved for the next step (P2).
+* **Limits.** id 200, part name 256, feature name 128 characters, 256 features per part. Echoed values are shortened to
+  64 printable ASCII characters, recorded failure messages to 512 characters.
+
+== Consequences
+
+* The written STEP file of a part block equals the file of the raw chain with the same identifiers and values.
+* Not included: parameters, MCP access, material, caching of features, a limit on the number of parts.
+* Existing example scripts are not converted.

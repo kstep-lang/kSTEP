@@ -814,6 +814,64 @@ never mistaken for such a delimiter opener, even though a `-----------` run
 alone is indistinguishable from one — the scanner checks the line above it
 first, matching Asciidoctor's own rule (Stolperfalle 12 in the ADR).
 
+== Part blocks (experimental, ADR-0191)
+
+`part(id, name) { ... }` inside `stepFile` creates one part with its whole product chain. The API is experimental and may
+change until 1.0. This plate with a bore is complete and runs as it is:
+
+[source,kotlin]
+----
+stepFile(fileName = "plate-with-hole.step") {
+    part("PLATE-001", "Plate with hole") {
+        val blank = feature("blank") { OcctKernel.makeBox(40.0, 40.0, 10.0) }
+        result(feature("bore") { OcctKernel.hole(blank, diameter = 8.0, depth = 10.0, x = 20.0, y = 20.0, z = 10.0) })
+    }
+}
+----
+
+The block is ordinary Kotlin that runs at once. Its one result shape is named with `result(shape, name = "")`, which must
+be called exactly once. `part` registers the product definition as a root and the shape for export and preview; do not call
+`root(...)` or `shape(...)` for it.
+
+Generated identifiers and values:
+
+* product `"<id>"` with the given name, formation `"<id>-F"`, product definition `"<id>-D"`;
+* contexts, shared by all parts of one `stepFile` block: application `configuration control`, product context
+  `engineering` / `mechanical`, definition context `engineering` / `design`.
+
+`part` returns a handle with `productDefinition`, `shape` and `history`. Use `handle.productDefinition` with `place`,
+`style`, `styleFaces`, `pmi`, `drawing(of = ...)` and `nextAssemblyUsageOccurrence`.
+
+`feature(name) { ... }` only labels and records a step: it returns what the block returns, and an error message names the
+innermost feature (`feature 'bore' failed: ...`). An unnamed step is `feature-<number>`. It is not a geometry `Feature`, not
+a `FeatureSequence`, and nothing is cached: every run evaluates the whole script again.
+
+Mixing with the raw chain:
+
+* A part number belongs to one `part` or to raw product definitions, never both, in either order (`KSTEP-P-011`).
+* Registering the part's own definition again with `root(...)`, or with `shape(...)` and the same shape instance, adds
+  nothing; a colour or layer given there is applied. Another shape for it is refused (`KSTEP-P-015`).
+* Scripts without `part` behave exactly as before.
+
+A script's own function named `part` keeps working as long as its signature differs from `part(String, String, block)`:
+`part(id)` or `part(id, name)` without a block still reach it. A top-level function with the member's signature is hidden
+by the member; a local function declared inside `stepFile` wins over it.
+
+[cols="1,4"]
+|===
+| Code | Meaning
+
+| `KSTEP-P-010` | Part id, part name or feature name is blank, has control characters or is too long (id 200, name 256, feature 128).
+| `KSTEP-P-011` | The part number is already used by another part or a raw product definition.
+| `KSTEP-P-012` | `part(...)` inside a `part` block.
+| `KSTEP-P-013` | The block ended without `result(...)`.
+| `KSTEP-P-014` | `result(...)` called twice.
+| `KSTEP-P-015` | A second, different shape for the part's product definition.
+| `KSTEP-P-016` | The part scope was used after its block had ended.
+| `KSTEP-P-017` | A feature name is used twice in one part.
+| `KSTEP-P-018` | More than 256 features in one part.
+|===
+
 == Measurements and expectations in scripts (ADR-0188)
 
 `kstep export script.kstep.kts --measure` measures every `shape(...)` of the script after it ran and, with `--output json`, adds a

@@ -231,6 +231,9 @@ object KStepScriptHost {
 
     private fun mapRuntimeException(error: Throwable): KStepScriptOutcome {
         val message = error.message
+        // ADR-0191: an exception from a part feature carries the feature name as a suppressed marker.
+        val context = error.suppressed.filterIsInstance<FeatureContext>().firstOrNull()
+        val prefix = context?.let { "feature '${PartRules.shown(it.feature)}' failed: " }.orEmpty()
         return if (message != null && message.startsWith(VALIDATION_FAILURE_MARKER)) {
             KStepScriptOutcome.ValidationErrors(
                 violations =
@@ -240,14 +243,14 @@ object KStepScriptHost {
                             entityName = "(unknown -- getOrThrow() aborted the script before stepFile could run)",
                             ruleLabel = null,
                             expressionText = null,
-                            message = message.removePrefix(VALIDATION_FAILURE_MARKER).trim(),
+                            message = prefix + message.removePrefix(VALIDATION_FAILURE_MARKER).trim(),
                         ),
                     ),
             )
         } else {
-            structuredFailure(error)
+            structuredFailure(error, prefix)
                 ?: KStepScriptOutcome.RuntimeError(
-                    message = message ?: (error::class.qualifiedName ?: "unknown error"),
+                    message = prefix + (message ?: (error::class.qualifiedName ?: "unknown error")),
                     exceptionClass = error::class.qualifiedName ?: "unknown",
                 )
         }
@@ -256,7 +259,10 @@ object KStepScriptHost {
     // Welle L (ADR-0031): sketch and edge-selection failures are user-facing, structured families
     // with their own codes. They may arrive wrapped (FeatureRebuildException carries the selector
     // failure as its cause), so the cause chain is walked (bounded). No stack trace is ever kept.
-    private fun structuredFailure(error: Throwable): KStepScriptOutcome.RuntimeError? {
+    private fun structuredFailure(
+        error: Throwable,
+        prefix: String,
+    ): KStepScriptOutcome.RuntimeError? {
         var current: Throwable? = error
         var depth = 0
         while (current != null && depth < MAX_CAUSE_DEPTH) {
@@ -294,6 +300,8 @@ object KStepScriptHost {
                     // ADR-0188: expectations declared by the script failed.
                     is ExpectationFailedException ->
                         KStepScriptOutcomeCodes.EXPECTATION_FAILED to (current.message ?: "expectation failed")
+                    // ADR-0191: part { } blocks.
+                    is PartException -> current.code to (current.message ?: "invalid part")
                     // ADR-0164: semantic PMI of the export.
                     is PmiException -> KStepScriptOutcomeCodes.PMI_INVALID to (current.message ?: "invalid PMI")
                     // ADR-0080: input files read next to the script.
@@ -308,7 +316,7 @@ object KStepScriptHost {
                 }
             if (code != null && text != null) {
                 return KStepScriptOutcome.RuntimeError(
-                    message = "[$code] $text",
+                    message = "[$code] $prefix$text",
                     exceptionClass = current::class.qualifiedName ?: "unknown",
                     code = code,
                     sketch = sketchFailureOf(current),

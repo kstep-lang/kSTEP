@@ -7,6 +7,12 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0191)
+
+* `part(id, name) { ... }` in `stepFile`: one block creates product, formation, product definition and the shared
+  contexts and registers the `result(...)` shape; `feature(name) { ... }` labels steps and names the failing one in script
+  errors. New codes `KSTEP-P-010` to `KSTEP-P-018`. The API may change until 1.0.
+
 === Fixed (S8, ADR-0190)
 
 * Centre lines are no longer dropped in views that have no cutting-plane mark of their own: a mark hides only centre

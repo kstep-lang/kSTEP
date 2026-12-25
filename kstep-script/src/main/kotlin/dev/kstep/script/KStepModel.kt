@@ -2,6 +2,13 @@ package dev.kstep.script
 
 import dev.kstep.core.DslViolation
 import dev.kstep.core.ValidationResult
+import dev.kstep.core.ap242.applicationContext
+import dev.kstep.core.ap242.product
+import dev.kstep.core.ap242.productContext
+import dev.kstep.core.ap242.productDefinition
+import dev.kstep.core.ap242.productDefinitionContext
+import dev.kstep.core.ap242.productDefinitionFormation
+import dev.kstep.core.getOrThrow
 import dev.kstep.generated.ap242v1.NextAssemblyUsageOccurrence
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.geometry.OcctKernel
@@ -148,6 +155,12 @@ class KStepModelBuilder internal constructor(
     private var declaredDrawing: DrawingSpec? = null
     private val styles = java.util.IdentityHashMap<ProductDefinition, StyleAccumulator>()
 
+    // Parts created by part(...) (ADR-0191): their definitions with the one registered shape, and the used part numbers.
+    private val partDefinitions = java.util.IdentityHashMap<ProductDefinition, OcctShape>()
+    private val partIds = HashSet<String>()
+    private var partRunning = false
+    private var partContexts: PartContexts? = null
+
     // Colours and layers of one part (ADR-0039), collected in any call order and applied in build().
     private class StyleAccumulator {
         var colour: StepColour? = null
@@ -158,7 +171,127 @@ class KStepModelBuilder internal constructor(
 
     /** Registers an already-validated entity (typically the result of a builder's `getOrThrow()`). */
     fun root(entity: Any) {
+        addRoot(entity)
+    }
+
+    /**
+     * Experimental until 1.0. Creates one part: product, formation `"<id>-F"` and product definition `"<id>-D"` with
+     * the shared contexts, registered as a root together with the shape the block passes to [PartScope.result]
+     * (ADR-0191). A block that fails leaves nothing behind. Parts cannot be nested, and a part number can be used by
+     * only one part or raw product definition (`KSTEP-P-011`).
+     */
+    fun part(
+        id: String,
+        name: String,
+        block: PartScope.() -> Unit,
+    ): PartHandle {
+        // Before the block runs: the line of the part(...) call itself.
+        val line = ScriptCallSite.line(scriptSourceName)
+        if (partRunning) {
+            throw PartException(KStepPartCodes.NESTED_PART, "part(...) cannot be called inside a part block")
+        }
+        PartRules.requireText("part id", id, PartRules.MAX_PART_ID)
+        PartRules.requireText("part name", name, PartRules.MAX_PART_NAME)
+        requireFreePartId(id)
+        val scope = PartScope(id)
+        partRunning = true
+        try {
+            scope.block()
+        } finally {
+            scope.close()
+            partRunning = false
+        }
+        val shape =
+            scope.shape
+                ?: throw PartException(
+                    KStepPartCodes.MISSING_RESULT,
+                    "part '${PartRules.shown(id)}': the block ended without result(...)",
+                )
+        // Again: the block itself may have registered raw roots or shapes.
+        requireFreePartId(id)
+        val definition = newPartDefinition(id, name)
+        validRoots += definition
+        registeredShapes += ShapeAssignment(definition, shape, scope.shapeName)
+        shapeLines += line
+        partDefinitions[definition] = shape
+        partIds += id
+        return PartHandle(definition, shape, scope.history())
+    }
+
+    private fun requireFreePartId(id: String) {
+        val used =
+            id in partIds ||
+                validRoots.any { it is ProductDefinition && it.formation.ofProduct.id == id } ||
+                registeredShapes.any { it.productDefinition.formation.ofProduct.id == id }
+        if (used) throw duplicatePart(id)
+    }
+
+    private fun duplicatePart(id: String) =
+        PartException(KStepPartCodes.DUPLICATE_PART, "part number '${PartRules.shown(id)}' is already used")
+
+    private fun newPartDefinition(
+        id: String,
+        partName: String,
+    ): ProductDefinition {
+        val contexts = partContexts ?: newPartContexts().also { partContexts = it }
+        val partProduct =
+            product(id) {
+                name = partName
+                frameOfReference = setOf(contexts.product)
+            }.getOrThrow()
+        val partFormation = productDefinitionFormation("$id-F") { ofProduct = partProduct }.getOrThrow()
+        return productDefinition("$id-D") {
+            formation = partFormation
+            frameOfReference = contexts.definition
+        }.getOrThrow()
+    }
+
+    private fun newPartContexts(): PartContexts {
+        val application = applicationContext { application = "configuration control" }.getOrThrow()
+        val productCtx =
+            productContext {
+                name = "engineering"
+                frameOfReference = application
+                disciplineType = "mechanical"
+            }.getOrThrow()
+        val definitionCtx =
+            productDefinitionContext {
+                name = "engineering"
+                frameOfReference = application
+                lifeCycleStage = "design"
+            }.getOrThrow()
+        return PartContexts(productCtx, definitionCtx)
+    }
+
+    // A definition created by part(...) is already a root; a foreign one must not reuse a part number.
+    private fun addRoot(entity: Any) {
+        if (entity is ProductDefinition && partIds.isNotEmpty()) {
+            if (partDefinitions.containsKey(entity)) return
+            val number = entity.formation.ofProduct.id
+            if (number in partIds) throw duplicatePart(number)
+        }
         validRoots += entity
+    }
+
+    // True when the part-owned definition is registered again with its own shape: then only the style applies.
+    private fun isRegisteredPartShape(
+        productDefinition: ProductDefinition,
+        shape: OcctShape,
+    ): Boolean {
+        if (partIds.isEmpty()) return false
+        val number = productDefinition.formation.ofProduct.id
+        val own = partDefinitions[productDefinition]
+        if (own == null) {
+            if (number in partIds) throw duplicatePart(number)
+            return false
+        }
+        if (own !== shape) {
+            throw PartException(
+                KStepPartCodes.SECOND_SHAPE,
+                "part '${PartRules.shown(number)}' already has a shape; part(...) registered it",
+            )
+        }
+        return true
     }
 
     /**
@@ -171,6 +304,10 @@ class KStepModelBuilder internal constructor(
      * same wave.
      */
     fun shape(assignment: ShapeAssignment) {
+        if (isRegisteredPartShape(assignment.productDefinition, assignment.shape)) {
+            applyStyle(assignment.productDefinition, assignment.style)
+            return
+        }
         registeredShapes += assignment.copy(style = ShapeStyle.NONE)
         shapeLines += ScriptCallSite.line(scriptSourceName)
         applyStyle(assignment.productDefinition, assignment.style)
@@ -240,8 +377,10 @@ class KStepModelBuilder internal constructor(
         colour: StepColour? = null,
         layer: String? = null,
     ) {
-        registeredShapes += ShapeAssignment(productDefinition, shape, shapeName)
-        shapeLines += ScriptCallSite.line(scriptSourceName)
+        if (!isRegisteredPartShape(productDefinition, shape)) {
+            registeredShapes += ShapeAssignment(productDefinition, shape, shapeName)
+            shapeLines += ScriptCallSite.line(scriptSourceName)
+        }
         if (colour != null || layer != null) style(productDefinition, colour, layer)
     }
 
@@ -477,7 +616,7 @@ class KStepModelBuilder internal constructor(
      */
     fun <T : Any> root(result: ValidationResult<T>) {
         when (result) {
-            is ValidationResult.Valid -> validRoots += result.value
+            is ValidationResult.Valid -> addRoot(result.value)
             is ValidationResult.Invalid -> collectedViolations += result.violations
         }
     }
@@ -496,12 +635,13 @@ class KStepModelBuilder internal constructor(
         entities.forEach { entity ->
             when {
                 entity is ValidationResult.Valid<*> ->
-                    validRoots +=
+                    addRoot(
                         requireNotNull(entity.value) {
                             "roots(...): a ValidationResult.Valid root must not wrap a null value"
-                        }
+                        },
+                    )
                 entity is ValidationResult.Invalid -> collectedViolations += entity.violations
-                else -> validRoots += entity
+                else -> addRoot(entity)
             }
         }
     }
