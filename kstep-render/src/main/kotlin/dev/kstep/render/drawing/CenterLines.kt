@@ -49,8 +49,8 @@ object CenterLines {
 
     /**
      * Places [items] of a view at sheet offset ([offsetX], [offsetY]) and scale [f]. Lines that lie on one of the
-     * [avoid] lines (cutting-plane marks, sheet coordinates, `x1 y1 x2 y2`) are dropped: the section line has
-     * precedence over the centre line.
+     * [avoid] lines (cutting-plane marks of the same view, sheet coordinates, `x1 y1 x2 y2`) are dropped when they run
+     * along such a piece (overlap > 0.05 mm): the section line has precedence over the centre line.
      */
     fun build(
         items: List<ViewCenterItem>,
@@ -115,7 +115,14 @@ object CenterLines {
         if (abs(ax * by - ay * bx) / (la * lb) > PARALLEL_SIN) return false
         // normal distance of the start point to the infinite line through `other`
         val dist = abs((x1 - other[0]) * by - (y1 - other[1]) * bx) / lb
-        return dist <= COLLINEAR_DIST_MM
+        if (dist > COLLINEAR_DIST_MM) return false
+        // overlap along the direction of `other`: collinear lines that only share a gap do not hide each other
+        val ux = bx / lb
+        val uy = by / lb
+        val a1 = (x1 - other[0]) * ux + (y1 - other[1]) * uy
+        val a2 = (x2 - other[0]) * ux + (y2 - other[1]) * uy
+        val overlap = minOf(maxOf(a1, a2), lb) - maxOf(minOf(a1, a2), 0.0)
+        return overlap > COLLINEAR_DIST_MM
     }
 
     /** All straight pieces of the cutting-plane marks, the lines a centre line must not double. */

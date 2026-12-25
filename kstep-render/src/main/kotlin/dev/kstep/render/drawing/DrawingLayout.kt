@@ -236,7 +236,7 @@ object DrawingLayout {
             }
             val sorted = p.views.sortedBy { order.indexOf(it.view) }
             val dims = dimensionsOf(sorted, dimWarnings)
-            val sec = sectionOutputs(sections, p.sections, sorted, chosen.factor, 0.0, 0.0)
+            val sec = sectionOutputs(sections, p.sections, sorted, chosen.factor, 0.0, 0.0, dims, dimWarnings)
             return LaidOutDrawing(
                 sorted,
                 width,
@@ -246,7 +246,7 @@ object DrawingLayout {
                 dimensions = dims,
                 sections = sec.first,
                 cuttingPlanes = sec.second,
-                centerlines = centerlinesOf(centerlines, sorted, sec.first, sec.second),
+                centerlines = centerlinesOf(centerlines, sorted, sec.first, sec.second, sections.map { it.parent }),
             )
         }
         val frame = SheetFrame.areaOf(sheet)
@@ -310,7 +310,7 @@ object DrawingLayout {
             }
         val sorted = shifted.sortedBy { order.indexOf(it.view) }
         val dims = dimensionsOf(sorted, dimWarnings)
-        val sec = sectionOutputs(sections, content.sections, sorted, chosen.factor, dx, dy)
+        val sec = sectionOutputs(sections, content.sections, sorted, chosen.factor, dx, dy, dims, dimWarnings)
         return LaidOutDrawing(
             sorted,
             sheet.widthMm,
@@ -323,7 +323,7 @@ object DrawingLayout {
             dims,
             sections = sec.first,
             cuttingPlanes = sec.second,
-            centerlines = centerlinesOf(centerlines, sorted, sec.first, sec.second),
+            centerlines = centerlinesOf(centerlines, sorted, sec.first, sec.second, sections.map { it.parent }),
         )
     }
 
@@ -333,17 +333,33 @@ object DrawingLayout {
         placedViews: List<PlacedView>,
         placedSections: List<PlacedSection>,
         planes: List<PlacedCuttingPlane>,
+        planeParents: List<DrawingView>,
     ): List<PlacedCenterLines> {
         if (input == null) return emptyList()
-        val avoid = CenterLines.cuttingLines(planes)
+        // a cutting-plane mark only hides centre lines of its own parent view (ADR-0190 D1); `planes` follow the
+        // declaration order of the sections, as does `planeParents`
+        val aligned = planes.size == planeParents.size
         val result = ArrayList<PlacedCenterLines>()
         for (v in placedViews) {
             val items = input.views[v.view] ?: continue
+            val avoid =
+                if (aligned) {
+                    CenterLines.cuttingLines(
+                        planes.filterIndexed {
+                            i,
+                            _,
+                            ->
+                            planeParents[i] == v.view
+                        },
+                    )
+                } else {
+                    emptyList()
+                }
             result += CenterLines.build(items, v.offsetX, v.offsetY, v.scale, avoid)
         }
         for (s in placedSections) {
             val items = input.sections[s.name] ?: continue
-            result += CenterLines.build(items, s.offsetX, s.offsetY, s.scale, avoid)
+            result += CenterLines.build(items, s.offsetX, s.offsetY, s.scale)
         }
         return result.filter { !it.isEmpty }
     }
@@ -382,8 +398,11 @@ object DrawingLayout {
         f: Double,
         dx: Double,
         dy: Double,
+        dims: List<PlacedDimension>,
+        warnings: MutableList<String>,
     ): Pair<List<PlacedSection>, List<PlacedCuttingPlane>> {
         if (inputs.isEmpty() || positions.size != inputs.size) return emptyList<PlacedSection>() to emptyList()
+        val obstacles = CuttingPlaneMarks.dimensionObstacles(dims)
         val sections = ArrayList<PlacedSection>()
         val planes = ArrayList<PlacedCuttingPlane>()
         var total = 0
@@ -441,7 +460,7 @@ object DrawingLayout {
                     ),
                 )
             val parent = placedViews.first { it.view == input.parent }
-            planes += CuttingPlaneMarks.build(parent, input.trace, input.section.name)
+            planes += CuttingPlaneMarks.build(parent, input.trace, input.section.name, obstacles, warnings)
         }
         return sections to planes
     }

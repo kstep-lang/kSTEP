@@ -1,0 +1,48 @@
+= ADR-0190: Drawing centre lines and section letters (stabilisation S8)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Stabilisation series S8.
+
+== Context
+
+Two defects of the drawing sheet showed up in the render checks.
+
+* Centre lines vanished from views that carry no cutting-plane mark. `DrawingLayout.centerlinesOf` built one `avoid`
+  list from the marks of all sections and passed it to every view. Aligned views share sheet coordinates, so a mark in
+  the front view hid the axis centre line of the side or top view lying on the same sheet line. In addition
+  `CenterLines.collinear` compared only direction and distance to the infinite line, never the overlap along it.
+* Section letters collided with dimensions. `CuttingPlaneMarks.letterAt` put the letter at a fixed gap beside the line
+  end without any check. Below the view it hit the width value, to the right the rotated height value, because the
+  overall dimensions sit below and to the right.
+
+== Decisions
+
+=== D1 Centre lines: scope by parent view, require overlap
+
+* `centerlinesOf` receives the parent view of each section (same order as the planes). A main view is checked only
+  against the marks of its own sections; section views are not checked against any mark. If the two lists differ in
+  size, nothing is hidden.
+* `CenterLines.collinear` projects both segments on the direction of the mark and counts a line as hidden only if the
+  overlap is longer than 0.05 mm. A collinear line separated by a gap is kept.
+* Both are needed: the mark overshoots the view by 3 mm and the arrows reach 4 mm, so overlap alone does not separate
+  views, and scoping alone would hide a line that merely continues the mark.
+
+=== D2 Section letters: fixed candidate order
+
+* `CuttingPlaneMarks.dimensionObstacles` turns the placed dimensions into boxes (extension lines, dimension line,
+  arrowheads, value text, rotated text included).
+* Per line end the first collision-free candidate wins: K1 the former position, K2 beside the arrow tip in viewing
+  direction, K3 outside the dimensions in the outward direction, past every box that crosses the letter strip.
+* A collision is a strict overlap of the letter box widened by a clearance of 1.0 mm (`OverallDimensions.TEXT_CLEAR`).
+  Boxes are checked in list order, without sorting by floating-point keys.
+* If K3 still collides (not reachable with the strip rule, kept as a guard) the layout adds
+  `section <name>: letter overlaps a dimension` to its warnings.
+* `extras` is unchanged and gets no obstacles, so sheet sizes and all golden files stay as they were. K3 needs 18.5 mm
+  below the view where at least 21.5 mm are reserved.
+
+== Not in S8
+
+* Letters of several sections against each other.
+* Letters against centre lines.

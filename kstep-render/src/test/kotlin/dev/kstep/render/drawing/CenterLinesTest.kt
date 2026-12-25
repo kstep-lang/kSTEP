@@ -94,4 +94,13 @@ class CenterLinesTest :
                     .toDouble()
             CenterLines.MIN_SPOKE_PAPER_MM shouldBe 6.0
         }
+
+        "collinear lines without overlap are kept, an overlap of 2 mm is dropped" {
+            // mark on y = 10 from x 0..20 (sheet coordinates); centre line (after its 3 mm overshoot) x 21..41 vs 18..38
+            val avoid = listOf(doubleArrayOf(0.0, 10.0, 20.0, 10.0))
+            val gap = CenterLines.build(listOf(ViewCenterItem.Line(24.0, 0.0, 44.0, 0.0)), 0.0, 10.0, 1.0, avoid)
+            gap.segments.size shouldBe 1
+            val over = CenterLines.build(listOf(ViewCenterItem.Line(19.0, 0.0, 44.0, 0.0)), 0.0, 10.0, 1.0, avoid)
+            over.segments.size shouldBe 0
+        }
     })

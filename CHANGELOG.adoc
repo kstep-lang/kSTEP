@@ -7,6 +7,13 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Fixed (S8, ADR-0190)
+
+* Centre lines are no longer dropped in views that have no cutting-plane mark of their own: a mark hides only centre
+  lines of its own parent view, and only where they actually overlap it.
+* Section letters move clear of dimension lines and values (fixed order: default, beside the arrow tip, outside the
+  dimensions). Sheet sizes do not change.
+
 === Changed (breaking)
 
 * `kstep mcp --allow-scripts` now enables only `run_script`. `read_pmi` and `drawing` have their own opt-ins

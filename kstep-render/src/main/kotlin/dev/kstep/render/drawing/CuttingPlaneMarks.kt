@@ -32,6 +32,53 @@ object CuttingPlaneMarks {
     const val LETTER_H: Double = 5.0
     private const val LETTER_GAP = 1.5
 
+    /** Free space kept between a section letter and a dimension element (equals [OverallDimensions.TEXT_CLEAR]). */
+    const val CLEARANCE: Double = OverallDimensions.TEXT_CLEAR
+
+    /**
+     * Boxes (minX, minY, maxX, maxY, sheet mm) of everything the [dims] draw: extension lines, dimension lines, arrowheads
+     * and value texts. Section letters keep clear of them (ADR-0190 D2). Non-finite values are skipped.
+     */
+    internal fun dimensionObstacles(dims: List<PlacedDimension>): List<DoubleArray> {
+        val out = ArrayList<DoubleArray>()
+
+        fun add(
+            minX: Double,
+            minY: Double,
+            maxX: Double,
+            maxY: Double,
+        ) {
+            if (minX.isFinite() && minY.isFinite() && maxX.isFinite() && maxY.isFinite()) {
+                out += doubleArrayOf(minX, minY, maxX, maxY)
+            }
+        }
+
+        fun segment(l: DoubleArray) {
+            val h = OverallDimensions.LINE_W / 2
+            add(minOf(l[0], l[2]) - h, minOf(l[1], l[3]) - h, maxOf(l[0], l[2]) + h, maxOf(l[1], l[3]) + h)
+        }
+        for (d in dims) {
+            d.extensionLines.forEach(::segment)
+            segment(d.dimensionLine)
+            for (a in d.arrows) {
+                add(
+                    minOf(a[0], a[2], a[4]),
+                    minOf(a[1], a[3], a[5]),
+                    maxOf(a[0], a[2], a[4]),
+                    maxOf(a[1], a[3], a[5]),
+                )
+            }
+            val t = d.text
+            val tw = TitleBlockText.widthMm(t.text, t.fontSizeMm)
+            if (t.rotationDeg == 0.0) {
+                add(t.x, t.y - t.fontSizeMm, t.x + tw, t.y)
+            } else {
+                add(t.x - t.fontSizeMm, t.y - tw, t.x, t.y)
+            }
+        }
+        return out
+    }
+
     /** Space the mark needs beyond the scaled bounding box of [parent] at scale [f]; measures the geometry [build] makes. */
     fun extras(
         parent: ProjectedView,
@@ -81,6 +128,8 @@ object CuttingPlaneMarks {
         parent: PlacedView,
         trace: SectionTrace,
         name: String,
+        obstacles: List<DoubleArray> = emptyList(),
+        warnings: MutableList<String>? = null,
     ): PlacedCuttingPlane {
         val p = parent.projected
         val f = parent.scale
@@ -94,6 +143,8 @@ object CuttingPlaneMarks {
             parent.offsetX + f * p.maxX,
             parent.offsetY - f * p.maxY,
             parent.offsetY - f * p.minY,
+            obstacles,
+            warnings,
         )
     }
 
@@ -108,6 +159,8 @@ object CuttingPlaneMarks {
         bx2: Double,
         byTop: Double,
         byBot: Double,
+        obstacles: List<DoubleArray> = emptyList(),
+        warnings: MutableList<String>? = null,
     ): PlacedCuttingPlane {
         require(f.isFinite() && f > 0) { "invalid scale factor" }
         val s = trace.arrowSign.toDouble()
@@ -175,23 +228,81 @@ object CuttingPlaneMarks {
             )
         }
 
+        val letterW = TitleBlockText.widthMm(name, LETTER_H)
+        var overlapWarned = false
+
+        fun hits(
+            x: Double,
+            y: Double,
+        ): Boolean =
+            obstacles.any {
+                x - CLEARANCE < it[2] &&
+                    it[0] < x + letterW + CLEARANCE &&
+                    y - LETTER_H - CLEARANCE < it[3] &&
+                    it[1] < y + CLEARANCE
+            }
+
         fun letterAt(
             ex: Double,
             ey: Double,
             outX: Double,
             outY: Double,
         ): DimensionTextItem {
-            val w = TitleBlockText.widthMm(name, LETTER_H)
-            val x: Double
-            val y: Double
-            if (outY != 0.0) {
-                x = ex - w / 2
-                y = if (outY < 0) ey - LETTER_GAP else ey + LETTER_GAP + LETTER_H
+            val w = letterW
+            val vertical = outY != 0.0
+            // K1: beside the line end, outward
+            val x1: Double
+            val y1: Double
+            if (vertical) {
+                x1 = ex - w / 2
+                y1 = if (outY < 0) ey - LETTER_GAP else ey + LETTER_GAP + LETTER_H
             } else {
-                x = if (outX < 0) ex - LETTER_GAP - w else ex + LETTER_GAP
-                y = ey + LETTER_H / 2
+                x1 = if (outX < 0) ex - LETTER_GAP - w else ex + LETTER_GAP
+                y1 = ey + LETTER_H / 2
             }
-            return DimensionTextItem(x, y, LETTER_H, name, 0.0)
+            if (obstacles.isEmpty() || !hits(x1, y1)) return DimensionTextItem(x1, y1, LETTER_H, name, 0.0)
+            // K2: beside the arrow tip, in the viewing direction
+            val x2: Double
+            val y2: Double
+            if (vertical) {
+                val tipX = ex + dx * ARROW_LEN
+                x2 = if (dx > 0) tipX + LETTER_GAP else tipX - LETTER_GAP - w
+                y2 = ey + LETTER_H / 2
+            } else {
+                val tipY = ey + dy * ARROW_LEN
+                x2 = ex - w / 2
+                y2 = if (dy < 0) tipY - LETTER_GAP else tipY + LETTER_GAP + LETTER_H
+            }
+            if (!hits(x2, y2)) return DimensionTextItem(x2, y2, LETTER_H, name, 0.0)
+            // K3: outside everything that crosses the letter's strip
+            var x3 = x1
+            var y3 = y1
+            if (vertical) {
+                val strip = obstacles.filter { x1 - CLEARANCE < it[2] && it[0] < x1 + w + CLEARANCE }
+                if (strip.isNotEmpty()) {
+                    y3 =
+                        if (outY < 0) {
+                            minOf(y1, strip.minOf { it[1] } - LETTER_GAP)
+                        } else {
+                            maxOf(y1, strip.maxOf { it[3] } + LETTER_GAP + LETTER_H)
+                        }
+                }
+            } else {
+                val strip = obstacles.filter { y1 - LETTER_H - CLEARANCE < it[3] && it[1] < y1 + CLEARANCE }
+                if (strip.isNotEmpty()) {
+                    x3 =
+                        if (outX < 0) {
+                            minOf(x1, strip.minOf { it[0] } - LETTER_GAP - w)
+                        } else {
+                            maxOf(x1, strip.maxOf { it[2] } + LETTER_GAP)
+                        }
+                }
+            }
+            if (hits(x3, y3) && !overlapWarned) {
+                overlapWarned = true
+                warnings?.add("section $name: letter overlaps a dimension")
+            }
+            return DimensionTextItem(x3, y3, LETTER_H, name, 0.0)
         }
         return PlacedCuttingPlane(
             name,
