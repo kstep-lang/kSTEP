@@ -1,0 +1,155 @@
+= ADR-0196: Status model and report format `verify-report/1`
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. From the first release that ships `kstep verify`, the format changes only by
+additions. Verified by local tests on macOS arm64 only; CI not run.
+
+== Context
+
+Requirements and rules are to be checked against a model or a part (`requirement { }`, `kstep verify`, later rule
+packages). The result words end up in archived technical documentation, so they are hard to change afterwards. kUML
+intends to write the same format, without a shared library. This wave builds only the data model, the reader, the
+writer and the schema. No rule is executed.
+
+== Decisions
+
+D1. Hand-written codec over `JsonElement`, no `@Serializable` classes and no serialization compiler plugin (pattern of
+ADR-0117). The generated decoder accepts quoted numbers, and its error messages quote the input.
+
+D2. `verdict` is not a constructor parameter; it is computed. When reading, the stored value is compared with the
+computed one, and a difference is the error `VERDICT_MISMATCH`. A forged `passed` cannot be produced through the API.
+
+D3. Precedence: `violated` > `incomplete` > `passed_with_waivers` > `passed`. A violation that was found stays one,
+whatever else is still missing. Neither of the two upper verdicts is a pass.
+
+D4. Checked means `satisfied` or `violated`. Without a checked result (empty, or only `not_applicable`) the verdict is
+`incomplete`.
+
+D5. A waiver applies only if `on <= asOf` and (`until` is absent or `asOf <= until`). On the day `until` it still
+applies. `until < on` is invalid. The status always stays `violated`. A waiver dated in the future does not apply
+either.
+
+D6. `asOf` is mandatory. The module has no call of the system clock (a test checks the sources).
+
+D7. All header fields are mandatory, including the empty lists `packages` and `outOfScope`. Absent is not the same as
+empty.
+
+D8. Known optional fields may be absent, but not `null`. Code and schema agree on this.
+
+D9. The module is not published (`nonPublishedModules`): it has no user yet. `kstep-script` is published, so as soon as
+it depends on `kstep-rules`, this module must move to `publishedModules` and `scripts/release/published-artifacts.txt`.
+
+D10. No `KSTEP-...` error code in this wave. The `KSTEP-V-` prefix, proposed for verification, is already used by the
+desktop error parser (`KSTEP-V-000`). Open for the wave that adds the command.
+
+=== Status words
+
+Result: `satisfied`, `violated`, `not_applicable`, `not_checked`. Verdict: `passed`, `passed_with_waivers`,
+`violated`, `incomplete`. An unknown value of either is an error, so a newer word can never be read as a pass.
+
+=== Verdict
+
+The first matching line wins.
+
+[cols="3,2"]
+|===
+| Condition | Verdict
+
+| at least one `violated` without an effective waiver | `violated`
+| at least one `not_checked`, or no `satisfied` and no `violated` | `incomplete`
+| at least one `violated` (all with an effective waiver) | `passed_with_waivers`
+| otherwise | `passed`
+|===
+
+=== The requests of the kUML side
+
+All thirteen requests made from the kUML work are taken over. Points made more precise:
+
+* `subject`: only `kind` and `id` are mandatory; `name`, `path`, `file`, `line` are optional. `path` is a *model* path
+  (for example `Vehicle::Engine`), `file` a file path. `line` needs `file`.
+* `requirement`: `id` and `textHash` are mandatory, `source` is optional. `textHash` is the SHA-256, in lower-case hex,
+  of the UTF-8 text after CRLF and CR became LF, without trimming and without Unicode normalization. This wave checks
+  the format only.
+* `measurement`: `value` is mandatory, `limit`, `margin` (negative: limit missed) and `unit` are optional. `margin` is
+  not checked against `status`.
+* `redacted: true` lives in `measurement` and forbids `value`, `limit` *and* `margin`, because value plus margin gives
+  the limit away. `unit` stays allowed. The free text of `reason` cannot be checked; that is the writer's duty.
+* Paths are checked in `inputs.path`, `subject.file`, `evidence.path` (relative, `/` only) and, less strictly, in
+  `subject.path` and `requirement.source` (no local place). Free texts are not searched for paths.
+* `packages[]` is `{id, edition, sha256, coverage}`, `outOfScope[]` is `{rule, domain, reason}`, all mandatory.
+  `outOfScope` does not count in the verdict. A reader cannot tell whether a tool moved unchecked rules of its own
+  domain there.
+* In addition, a result has the optional field `attestation` (`by`, `on`, `evidence {path, sha256}`), only on
+  `satisfied` or `violated`, not dated after `asOf`.
+
+`domain` is an open dotted lower-case name, for example `geometry`, `model.sysml2`, `model.erm`, `process`. `rule` is
+opaque; `package@edition#rule` is a convention only. `waiver` and `attestation` are statements, not signatures.
+
+== API
+
+Package `dev.kstep.rules.report`: `RuleStatus`, `Verdict` (`Verdict.of(results, asOf)`), `RuleResult` with `Subject`,
+`RequirementRef`, `Measurement` (`Values`, `Redacted`), `Waiver`, `Attestation`, `Evidence`; `VerifyReport` (created
+with `VerifyReport.of`, which copies all lists) with `ToolInfo`, `ReportInput`, `RulePackageRef`, `OutOfScopeRule`;
+`VerifyReportFormat` (`encode`, `decode`, `read`), `VerifyReportFormatException` (`kind`, `path` as a JSON pointer),
+`ReportLimits`.
+
+The writer uses a fixed key order, four spaces, LF and a final newline. Optional fields are left out, never written as
+`null`. `redacted: false` is read but never written. Unknown fields are ignored and are lost when the report is written
+again. The writer refuses a report the reader would reject for its size. Error messages carry no field contents and no
+`cause`; only unknown enum words and duplicate keys are quoted, masked and at most 64 characters.
+
+=== Limits
+
+[cols="3,2"]
+|===
+| Limit | Value
+
+| document | 8 MiB (UTF-8 bytes)
+| nesting | 32
+| values in total (object keys are not counted) | 500 000
+| `results`, `outOfScope` | 10 000 each
+| `inputs` / `packages` | 1 000 / 256
+| identifiers, names, `role`, `by`, `edition`, `tool.*` | 256 characters
+| `domain`, `subject.kind` / `unit` | 128 / 32
+| paths, `source` | 1 024
+| `reason`, `coverage`, `notice` | 4 096
+| number literal | 64
+|===
+
+Before the JSON parser runs, one linear pass (a copy of the guard of ADR-0117) checks depth, counts and string length,
+refuses duplicate or escaped keys, raw control characters in strings, and every unquoted token that is not `true`,
+`false`, `null` or a JSON number, also inside ignored fields.
+
+=== Schema and examples
+
+* Schema: `kstep-rules/src/main/resources/dev/kstep/rules/verify-report-1.schema.json` (JSON Schema 2020-12, no `$id`
+  because there is no published URL).
+* Examples: `kstep-rules/src/test/resources/verify-report/`, with `examples.json` as the index
+  (`valid[].{file, verdict}`, `invalid[].{file, error, schemaRejects}`; `schemaRejects: null` marks a file that is not
+  a JSON document for a validator). kUML may pin a copy.
+
+What the code accepts, the schema accepts; the code may be stricter. The schema cannot see: duplicate keys, the size in
+bytes, real calendar days, whether a waiver has expired, format characters, the order of dates.
+
+== Consequences
+
+* Relation to ADR-0188: in the next wave `ExpectationValue.Unavailable` becomes `not_checked` with a reason. This wave
+  does not change `expectShape`.
+* The module depends on no other kSTEP module; its only library is `kotlinx-serialization-json`, already used elsewhere.
+* A report is not a declaration of conformity; the default `notice` says so.
+
+== Verification
+
+Local tests of the module (`./gradlew :kstep-rules:check`) on macOS arm64: verdict combinations, model and path rules,
+round trip and a byte-exact golden file, hostile input, a seeded mutation test, the example files, the schema against
+the examples and written reports, and a check that no source reads the clock.
+
+== Not tested
+
+* Linux and Windows (CI not run).
+* The schema with an independent validator: the tests use a small evaluator of their own that fails on unknown
+  keywords. ECMA-262 behaviour of the patterns was not run.
+* No report written by kUML was read; no tool writes or reads this format yet.
+* Memory use with documents at the size limit was not measured.

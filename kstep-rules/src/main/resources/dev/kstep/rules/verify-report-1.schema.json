@@ -1,0 +1,640 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Verification report, verify-report/1",
+    "description": "Looser than a conforming reader: it cannot see duplicate keys, the size in bytes, real calendar days, expired waivers, format characters or the order of dates. Unknown fields are allowed and ignored.",
+    "type": "object",
+    "required": [
+        "schema",
+        "tool",
+        "asOf",
+        "inputs",
+        "packages",
+        "results",
+        "outOfScope",
+        "verdict",
+        "notice"
+    ],
+    "properties": {
+        "schema": {
+            "const": "verify-report/1"
+        },
+        "tool": {
+            "type": "object",
+            "required": [
+                "name",
+                "version"
+            ],
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                },
+                "version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                }
+            }
+        },
+        "asOf": {
+            "type": "string",
+            "pattern": "^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "inputs": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+                "$ref": "#/$defs/input"
+            }
+        },
+        "packages": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+                "$ref": "#/$defs/package"
+            }
+        },
+        "results": {
+            "type": "array",
+            "maxItems": 10000,
+            "items": {
+                "$ref": "#/$defs/result"
+            }
+        },
+        "outOfScope": {
+            "type": "array",
+            "maxItems": 10000,
+            "items": {
+                "$ref": "#/$defs/outOfScope"
+            }
+        },
+        "verdict": {
+            "enum": [
+                "passed",
+                "passed_with_waivers",
+                "violated",
+                "incomplete"
+            ]
+        },
+        "notice": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "\\S"
+        }
+    },
+    "allOf": [
+        {
+            "if": {
+                "required": [
+                    "verdict"
+                ],
+                "properties": {
+                    "verdict": {
+                        "const": "passed"
+                    }
+                }
+            },
+            "then": {
+                "properties": {
+                    "results": {
+                        "items": {
+                            "required": [
+                                "status"
+                            ],
+                            "properties": {
+                                "status": {
+                                    "enum": [
+                                        "satisfied",
+                                        "not_applicable"
+                                    ]
+                                }
+                            }
+                        },
+                        "contains": {
+                            "required": [
+                                "status"
+                            ],
+                            "properties": {
+                                "status": {
+                                    "enum": [
+                                        "satisfied"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "if": {
+                "required": [
+                    "verdict"
+                ],
+                "properties": {
+                    "verdict": {
+                        "const": "passed_with_waivers"
+                    }
+                }
+            },
+            "then": {
+                "properties": {
+                    "results": {
+                        "items": {
+                            "allOf": [
+                                {
+                                    "required": [
+                                        "status"
+                                    ],
+                                    "properties": {
+                                        "status": {
+                                            "enum": [
+                                                "satisfied",
+                                                "not_applicable",
+                                                "violated"
+                                            ]
+                                        }
+                                    }
+                                },
+                                {
+                                    "if": {
+                                        "required": [
+                                            "status"
+                                        ],
+                                        "properties": {
+                                            "status": {
+                                                "enum": [
+                                                    "violated"
+                                                ]
+                                            }
+                                        }
+                                    },
+                                    "then": {
+                                        "required": [
+                                            "waiver"
+                                        ]
+                                    }
+                                }
+                            ]
+                        },
+                        "contains": {
+                            "required": [
+                                "waiver"
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "if": {
+                "required": [
+                    "verdict"
+                ],
+                "properties": {
+                    "verdict": {
+                        "const": "violated"
+                    }
+                }
+            },
+            "then": {
+                "properties": {
+                    "results": {
+                        "contains": {
+                            "required": [
+                                "status"
+                            ],
+                            "properties": {
+                                "status": {
+                                    "enum": [
+                                        "violated"
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ],
+    "$defs": {
+        "input": {
+            "type": "object",
+            "required": [
+                "role",
+                "path",
+                "sha256"
+            ],
+            "properties": {
+                "role": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                },
+                "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?![\\s\\S]*[\\\\:])(?!/)(?![\\s\\S]*//)(?![\\s\\S]*/$)(?!(?:[\\s\\S]*/)?\\.{1,2}(?:/|$))[\\s\\S]*\\S[\\s\\S]*$"
+                },
+                "sha256": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64,
+                    "pattern": "^[0-9a-f]{64}$"
+                }
+            }
+        },
+        "package": {
+            "type": "object",
+            "required": [
+                "id",
+                "edition",
+                "sha256",
+                "coverage"
+            ],
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                },
+                "edition": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                },
+                "sha256": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64,
+                    "pattern": "^[0-9a-f]{64}$"
+                },
+                "coverage": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "pattern": "\\S"
+                }
+            }
+        },
+        "outOfScope": {
+            "type": "object",
+            "required": [
+                "rule",
+                "domain",
+                "reason"
+            ],
+            "properties": {
+                "rule": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                },
+                "domain": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9_-]+)*$"
+                },
+                "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "pattern": "\\S"
+                }
+            }
+        },
+        "subject": {
+            "type": "object",
+            "required": [
+                "kind",
+                "id"
+            ],
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "\\S"
+                },
+                "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                },
+                "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                },
+                "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?![ \\t]*[/\\\\])(?![ \\t]*[A-Za-z]:[\\\\/])(?![ \\t]*[fF][iI][lL][eE]:)(?!(?:[\\s\\S]*[/\\\\])?\\.\\.(?:[/\\\\]|$))[\\s\\S]*\\S[\\s\\S]*$"
+                },
+                "file": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?![\\s\\S]*[\\\\:])(?!/)(?![\\s\\S]*//)(?![\\s\\S]*/$)(?!(?:[\\s\\S]*/)?\\.{1,2}(?:/|$))[\\s\\S]*\\S[\\s\\S]*$"
+                },
+                "line": {
+                    "type": "integer",
+                    "minimum": 1
+                }
+            },
+            "allOf": [
+                {
+                    "if": {
+                        "required": [
+                            "line"
+                        ]
+                    },
+                    "then": {
+                        "required": [
+                            "file"
+                        ]
+                    }
+                }
+            ]
+        },
+        "requirement": {
+            "type": "object",
+            "required": [
+                "id",
+                "textHash"
+            ],
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                },
+                "textHash": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64,
+                    "pattern": "^[0-9a-f]{64}$"
+                },
+                "source": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?![ \\t]*[/\\\\])(?![ \\t]*[A-Za-z]:[\\\\/])(?![ \\t]*[fF][iI][lL][eE]:)(?!(?:[\\s\\S]*[/\\\\])?\\.\\.(?:[/\\\\]|$))[\\s\\S]*\\S[\\s\\S]*$"
+                }
+            }
+        },
+        "measurement": {
+            "type": "object",
+            "required": [],
+            "properties": {
+                "value": {
+                    "type": "number"
+                },
+                "limit": {
+                    "type": "number"
+                },
+                "margin": {
+                    "type": "number"
+                },
+                "unit": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32,
+                    "pattern": "\\S"
+                },
+                "redacted": {
+                    "type": "boolean"
+                }
+            },
+            "allOf": [
+                {
+                    "if": {
+                        "required": [
+                            "redacted"
+                        ],
+                        "properties": {
+                            "redacted": {
+                                "const": true
+                            }
+                        }
+                    },
+                    "then": {
+                        "not": {
+                            "anyOf": [
+                                {
+                                    "required": [
+                                        "value"
+                                    ]
+                                },
+                                {
+                                    "required": [
+                                        "limit"
+                                    ]
+                                },
+                                {
+                                    "required": [
+                                        "margin"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    "else": {
+                        "required": [
+                            "value"
+                        ]
+                    }
+                }
+            ]
+        },
+        "waiver": {
+            "type": "object",
+            "required": [
+                "reason",
+                "by",
+                "on"
+            ],
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "pattern": "\\S"
+                },
+                "by": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                },
+                "on": {
+                    "type": "string",
+                    "pattern": "^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                },
+                "until": {
+                    "type": "string",
+                    "pattern": "^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                }
+            }
+        },
+        "attestation": {
+            "type": "object",
+            "required": [
+                "by",
+                "on",
+                "evidence"
+            ],
+            "properties": {
+                "by": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                },
+                "on": {
+                    "type": "string",
+                    "pattern": "^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                },
+                "evidence": {
+                    "type": "object",
+                    "required": [
+                        "path",
+                        "sha256"
+                    ],
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1024,
+                            "pattern": "^(?![\\s\\S]*[\\\\:])(?!/)(?![\\s\\S]*//)(?![\\s\\S]*/$)(?!(?:[\\s\\S]*/)?\\.{1,2}(?:/|$))[\\s\\S]*\\S[\\s\\S]*$"
+                        },
+                        "sha256": {
+                            "type": "string",
+                            "minLength": 64,
+                            "maxLength": 64,
+                            "pattern": "^[0-9a-f]{64}$"
+                        }
+                    }
+                }
+            }
+        },
+        "result": {
+            "type": "object",
+            "required": [
+                "rule",
+                "domain",
+                "subject",
+                "status"
+            ],
+            "properties": {
+                "rule": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                },
+                "domain": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z0-9_-]+)*$"
+                },
+                "subject": {
+                    "$ref": "#/$defs/subject"
+                },
+                "requirement": {
+                    "$ref": "#/$defs/requirement"
+                },
+                "status": {
+                    "enum": [
+                        "satisfied",
+                        "violated",
+                        "not_applicable",
+                        "not_checked"
+                    ]
+                },
+                "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "pattern": "\\S"
+                },
+                "measurement": {
+                    "$ref": "#/$defs/measurement"
+                },
+                "waiver": {
+                    "$ref": "#/$defs/waiver"
+                },
+                "attestation": {
+                    "$ref": "#/$defs/attestation"
+                }
+            },
+            "allOf": [
+                {
+                    "if": {
+                        "required": [
+                            "status"
+                        ],
+                        "properties": {
+                            "status": {
+                                "enum": [
+                                    "violated",
+                                    "not_applicable",
+                                    "not_checked"
+                                ]
+                            }
+                        }
+                    },
+                    "then": {
+                        "required": [
+                            "reason"
+                        ]
+                    }
+                },
+                {
+                    "if": {
+                        "required": [
+                            "waiver"
+                        ]
+                    },
+                    "then": {
+                        "properties": {
+                            "status": {
+                                "const": "violated"
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "required": [
+                            "attestation"
+                        ]
+                    },
+                    "then": {
+                        "properties": {
+                            "status": {
+                                "enum": [
+                                    "satisfied",
+                                    "violated"
+                                ]
+                            }
+                        }
+                    }
+                }
+            ]
+        }
+    }
+}

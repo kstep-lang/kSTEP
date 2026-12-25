@@ -69,9 +69,18 @@ val publishedModules: Map<String, String> =
     )
 
 // Application, Compose Desktop apps (kstep-viewer demo, kstep-desktop live preview, ADR-0051; kstep-desktop-ai, ADR-0056), integration tests,
-// namespace parent.
+// namespace parent. kstep-rules has no user yet (ADR-0196 D9); once the published kstep-script depends on it, it
+// must move to publishedModules and into scripts/release/published-artifacts.txt.
 val nonPublishedModules: Set<String> =
-    setOf(":kstep-cli", ":kstep-viewer", ":kstep-desktop", ":kstep-desktop-ai", ":kstep-tests", ":kstep-docs")
+    setOf(
+        ":kstep-cli",
+        ":kstep-viewer",
+        ":kstep-desktop",
+        ":kstep-desktop-ai",
+        ":kstep-tests",
+        ":kstep-docs",
+        ":kstep-rules",
+    )
 
 val kstepPublishingConfiguredMarker = "kstep.publishingConfigured"
 val mavenStagingDir = layout.buildDirectory.dir("maven-staging")

@@ -5,9 +5,9 @@ Facts in this file about module dependencies and MCP tools were re-read from `se
 The per-module "Current state" text is a log that grew by wave and is not rewritten wholesale; where an old sentence
 contradicts the module list below, the list below and the build files win.
 
-== Module list and project dependencies (as of v0.10.0 + wave 8c)
+== Module list and project dependencies (as of v0.10.0 + wave 8c, plus `kstep-rules`)
 
-The build includes 17 modules (`settings.gradle.kts`). `api` means the dependency is exposed in the module's public
+The build includes 18 modules (`settings.gradle.kts`). `api` means the dependency is exposed in the module's public
 signatures; `implementation` means it is not. Only project dependencies are listed.
 
 [cols="2,5"]
@@ -30,6 +30,7 @@ signatures; `implementation` means it is not. Only project dependencies are list
 | `kstep-viewer` | `implementation` kstep-geometry, kstep-render
 | `kstep-desktop` | `implementation` kstep-viewer, kstep-cli, kstep-desktop-ai, kstep-geometry, kstep-constraints, kstep-render
 | `kstep-desktop-ai` | none (unpublished, ADR-0056)
+| `kstep-rules` | none (unpublished, ADR-0196)
 | `kstep-tests` | `implementation` kstep-express, kstep-core, kstep-step21, kstep-script, kstep-mcp, kstep-cli, kstep-geometry, kstep-constraints, kstep-sketch, kstep-shape, kstep-render (test module)
 |===
 
@@ -631,6 +632,10 @@ and `validate_model`. Seven more are registered only when the matching runner is
 | `kstep-desktop-ai`
 | Logic of the AI panel of kSTEP Desktop (unpublished, `dev.kstep.desktop.ai`, ADR-0056)
 | Packages `extract`, `keys`, `llm`, `prompt`, `provider`, `repair`, `settings`; no project dependencies. Not described wave by wave here; see ADR-0056, ADR-0195 (the Anthropic client) and the later desktop ADRs.
+
+| `kstep-rules`
+| Status model and report format `verify-report/1` (experimental, unpublished, ADR-0196)
+| Data classes, computed verdict, strict JSON codec and JSON Schema. No rule is executed, no command uses it yet.
 |===
 
 == Native runtime archive

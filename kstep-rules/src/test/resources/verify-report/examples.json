@@ -1,0 +1,170 @@
+{
+    "valid": [
+        {
+            "file": "valid/minimal-passed.json",
+            "verdict": "passed"
+        },
+        {
+            "file": "valid/full-passed-with-waivers.json",
+            "verdict": "passed_with_waivers"
+        },
+        {
+            "file": "valid/violated.json",
+            "verdict": "violated"
+        },
+        {
+            "file": "valid/violated-expired-waiver.json",
+            "verdict": "violated"
+        },
+        {
+            "file": "valid/violated-and-not-checked.json",
+            "verdict": "violated"
+        },
+        {
+            "file": "valid/incomplete-not-checked.json",
+            "verdict": "incomplete"
+        },
+        {
+            "file": "valid/incomplete-empty.json",
+            "verdict": "incomplete"
+        },
+        {
+            "file": "valid/incomplete-only-not-applicable.json",
+            "verdict": "incomplete"
+        },
+        {
+            "file": "valid/redacted.json",
+            "verdict": "violated"
+        },
+        {
+            "file": "valid/kuml-model-domain.json",
+            "verdict": "passed"
+        },
+        {
+            "file": "valid/unknown-fields.json",
+            "verdict": "passed"
+        }
+    ],
+    "invalid": [
+        {
+            "file": "invalid/forged-passed-not-checked.json",
+            "error": "VERDICT_MISMATCH",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/forged-passed-violated.json",
+            "error": "VERDICT_MISMATCH",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/forged-expired-waiver.json",
+            "error": "VERDICT_MISMATCH",
+            "schemaRejects": false
+        },
+        {
+            "file": "invalid/forged-passed-empty.json",
+            "error": "VERDICT_MISMATCH",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/unknown-status.json",
+            "error": "UNKNOWN_VALUE",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/unknown-verdict.json",
+            "error": "UNKNOWN_VALUE",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/wrong-schema-version.json",
+            "error": "UNSUPPORTED_SCHEMA",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/missing-as-of.json",
+            "error": "MISSING_FIELD",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/impossible-date.json",
+            "error": "INVALID_VALUE",
+            "schemaRejects": false
+        },
+        {
+            "file": "invalid/missing-reason.json",
+            "error": "INVALID_VALUE",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/blank-reason.json",
+            "error": "INVALID_VALUE",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/waiver-on-satisfied.json",
+            "error": "INVALID_VALUE",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/attestation-on-not-checked.json",
+            "error": "INVALID_VALUE",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/redacted-with-value.json",
+            "error": "INVALID_VALUE",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/redacted-with-limit.json",
+            "error": "INVALID_VALUE",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/path-absolute.json",
+            "error": "INVALID_VALUE",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/path-parent.json",
+            "error": "INVALID_VALUE",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/path-drive.json",
+            "error": "INVALID_VALUE",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/path-unc.json",
+            "error": "INVALID_VALUE",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/number-as-string.json",
+            "error": "WRONG_TYPE",
+            "schemaRejects": true
+        },
+        {
+            "file": "invalid/number-nan.json",
+            "error": "NON_FINITE_NUMBER",
+            "schemaRejects": null
+        },
+        {
+            "file": "invalid/number-overflow.json",
+            "error": "NON_FINITE_NUMBER",
+            "schemaRejects": false
+        },
+        {
+            "file": "invalid/duplicate-key.json",
+            "error": "MALFORMED_JSON",
+            "schemaRejects": null
+        },
+        {
+            "file": "invalid/null-field.json",
+            "error": "WRONG_TYPE",
+            "schemaRejects": true
+        }
+    ]
+}

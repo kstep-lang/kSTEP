@@ -1,0 +1,98 @@
+{
+    "schema": "verify-report/1",
+    "tool": {
+        "name": "kstep",
+        "version": "0.11.0"
+    },
+    "asOf": "2027-01-15",
+    "inputs": [
+        {
+            "role": "script",
+            "path": "parts/bracket.kstep.kts",
+            "sha256": "21a0270b7f66a1e4c25933f13a1e5a1bbb4757578072930c8189131f9c6aaae1"
+        }
+    ],
+    "packages": [
+        {
+            "id": "werk-demo",
+            "edition": "2026-03",
+            "sha256": "bc4a71180870f7945155fbb02f4b0a2e3faa2a62d6d31b7039013055ed19869a",
+            "coverage": "Sections 3 and 4"
+        }
+    ],
+    "results": [
+        {
+            "rule": "werk-demo@2026-03#min-wall",
+            "domain": "geometry",
+            "subject": {
+                "kind": "part",
+                "id": "bracket",
+                "name": "Bracket",
+                "path": "Assembly::Bracket",
+                "file": "parts/bracket.kstep.kts",
+                "line": 12
+            },
+            "requirement": {
+                "id": "REQ-12",
+                "textHash": "9623b0262f30520a90928a246157cf8e12f0c1976e10779b17e3e84b5fb0c559",
+                "source": "https://example.org/req/12"
+            },
+            "status": "satisfied",
+            "measurement": {
+                "value": 1.6,
+                "limit": 2.0,
+                "margin": 0.4,
+                "unit": "kg"
+            },
+            "attestation": {
+                "by": "A. Tester",
+                "on": "2027-01-12",
+                "evidence": {
+                    "path": "evidence/scale.pdf",
+                    "sha256": "f469802a31447f90d6a033d43f18db7ebfbee7cc3c378024bcc0f1573d3feef8"
+                }
+            }
+        },
+        {
+            "rule": "werk-demo@2026-03#min-wall",
+            "domain": "geometry",
+            "subject": {
+                "kind": "part",
+                "id": "bracket"
+            },
+            "status": "violated",
+            "reason": "Wall thickness below the limit",
+            "measurement": {
+                "value": 1.6,
+                "limit": 2.0,
+                "margin": -0.4,
+                "unit": "mm"
+            },
+            "waiver": {
+                "reason": "Cast part, release note 0815",
+                "by": "I. B.",
+                "on": "2027-01-10",
+                "until": "2027-06-30"
+            }
+        },
+        {
+            "rule": "werk-demo@2026-03#thread",
+            "domain": "geometry",
+            "subject": {
+                "kind": "part",
+                "id": "bracket"
+            },
+            "status": "not_applicable",
+            "reason": "The part has no thread"
+        }
+    ],
+    "outOfScope": [
+        {
+            "rule": "werk-demo@2026-03#naming",
+            "domain": "model.sysml2",
+            "reason": "Not a geometry rule"
+        }
+    ],
+    "verdict": "passed_with_waivers",
+    "notice": "Only the rules listed in this report were checked, in the stated edition. This is not a declaration of conformity; the conformity assessment remains with the manufacturer."
+}

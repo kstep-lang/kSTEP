@@ -39,6 +39,8 @@ include(
     "kstep-mcp",
     "kstep-geometry",
     "kstep-constraints",
+    // Status model and report format `verify-report/1` (ADR-0196); no dependency on other modules.
+    "kstep-rules",
     // Constraint-sketch DSL (ADR-0031): joins kstep-constraints (PlaneGCS) and kstep-geometry
     // (profile regions) without making kstep-geometry depend on the solver.
     "kstep-sketch",

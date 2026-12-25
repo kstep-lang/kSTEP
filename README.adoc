@@ -297,6 +297,9 @@ link:docs/usage.adoc[Usage].
 | Logic of the desktop AI panel (not published): repair loop, key store access, consent settings, own minimal Anthropic Messages API client
   behind a hardened transport. Pure JVM, never on the worker class path or in the CLI zip.
 
+| `kstep-rules`
+| Status model and report format `verify-report/1` (experimental, unpublished, ADR-0196). No rule is executed yet.
+
 | `kstep-tests`
 | Cross-module integration tests (Kotest).
 |===

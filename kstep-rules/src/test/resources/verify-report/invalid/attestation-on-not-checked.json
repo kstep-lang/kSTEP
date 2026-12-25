@@ -1,0 +1,33 @@
+{
+    "schema": "verify-report/1",
+    "tool": {
+        "name": "kstep",
+        "version": "0.11.0"
+    },
+    "asOf": "2027-01-15",
+    "inputs": [],
+    "packages": [],
+    "results": [
+        {
+            "rule": "werk-demo@2026-03#min-wall",
+            "domain": "geometry",
+            "subject": {
+                "kind": "part",
+                "id": "bracket"
+            },
+            "status": "not_checked",
+            "reason": "later",
+            "attestation": {
+                "by": "A. Tester",
+                "on": "2027-01-12",
+                "evidence": {
+                    "path": "e.pdf",
+                    "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+                }
+            }
+        }
+    ],
+    "outOfScope": [],
+    "verdict": "incomplete",
+    "notice": "Only the rules listed in this report were checked, in the stated edition. This is not a declaration of conformity; the conformity assessment remains with the manufacturer."
+}
