@@ -65,4 +65,6 @@ data class PreviewRequest(
      * missing verdict yields [PreviewOutcome.ModelValidationFailed]. Off by default.
      */
     val validateModel: Boolean = false,
+    /** Part parameter overrides for the script evaluation (ADR-0192); used by `kstep export --target` mesh targets. */
+    val parameters: Map<String, Double> = emptyMap(),
 )

@@ -9,8 +9,14 @@ import dev.kstep.core.ap242.productDefinition
 import dev.kstep.core.ap242.productDefinitionContext
 import dev.kstep.core.ap242.productDefinitionFormation
 import dev.kstep.core.getOrThrow
+import dev.kstep.generated.ap242v1.DescriptionAttribute
+import dev.kstep.generated.ap242v1.IdAttribute
+import dev.kstep.generated.ap242v1.NameAttribute
 import dev.kstep.generated.ap242v1.NextAssemblyUsageOccurrence
+import dev.kstep.generated.ap242v1.Product
 import dev.kstep.generated.ap242v1.ProductDefinition
+import dev.kstep.generated.ap242v1.ProductDefinitionFormation
+import dev.kstep.generated.ap242v1.ProductDefinitionOccurrence
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.OcctShape
 import dev.kstep.geometry.ShapeMeasurement
@@ -102,6 +108,11 @@ data class KStepModel(
     val drawing: DrawingSpec? = null,
     /** Number of `expectShape { }` checks that were evaluated and passed (ADR-0188); a failing check never yields a model. */
     val expectationsChecked: Int = 0,
+    /**
+     * The parameters declared by the `part { }` blocks of this run, across all parts in run order (ADR-0192). Only what
+     * the run actually reached is listed.
+     */
+    val parameters: List<ParamInfo> = emptyList(),
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -151,6 +162,16 @@ class KStepModelBuilder internal constructor(
 
     // Read once at construction, inside the host's evaluation on the calling thread (ADR-0091); null elsewhere.
     private val scriptSourceName: String? = KStepScriptHost.currentSourceName()
+
+    // Host overrides (ADR-0192), read once like the source name; grouped by part id (split at the last dot).
+    private val overrides: Map<String, Map<String, Double>> =
+        KStepScriptHost
+            .currentParameters()
+            .entries
+            .groupBy { it.key.substringBeforeLast('.') }
+            .mapValues { (_, entries) -> entries.associate { it.key.substringAfterLast('.') to it.value } }
+    private val declaredParameters = mutableListOf<ParamInfo>()
+    private var partsWithParameters = 0
     private var declaredExportTargets: List<ScriptExportTarget>? = null
     private var declaredDrawing: DrawingSpec? = null
     private val styles = java.util.IdentityHashMap<ProductDefinition, StyleAccumulator>()
@@ -158,6 +179,7 @@ class KStepModelBuilder internal constructor(
     // Parts created by part(...) (ADR-0191): their definitions with the one registered shape, and the used part numbers.
     private val partDefinitions = java.util.IdentityHashMap<ProductDefinition, OcctShape>()
     private val partIds = HashSet<String>()
+    private val partProducts = HashMap<String, Product>()
     private var partRunning = false
     private var partContexts: PartContexts? = null
 
@@ -177,8 +199,11 @@ class KStepModelBuilder internal constructor(
     /**
      * Experimental until 1.0. Creates one part: product, formation `"<id>-F"` and product definition `"<id>-D"` with
      * the shared contexts, registered as a root together with the shape the block passes to [PartScope.result]
-     * (ADR-0191). A block that fails leaves nothing behind. Parts cannot be nested, and a part number can be used by
-     * only one part or raw product definition (`KSTEP-P-011`).
+     * (ADR-0191). What `part` registers itself is all or nothing: a failing block leaves no definition, shape,
+     * parameters or reserved part number. Calls the block made on the outer builder (`root`, `shape`, `style`, ...)
+     * stay if the script catches the error. Parts cannot be nested, and a part number can be used by only one product
+     * anywhere in the registered product structure (`KSTEP-P-011`). Parameters declared with [PartScope.param] take the
+     * host overrides for this part id (ADR-0192).
      */
     fun part(
         id: String,
@@ -193,7 +218,12 @@ class KStepModelBuilder internal constructor(
         PartRules.requireText("part id", id, PartRules.MAX_PART_ID)
         PartRules.requireText("part name", name, PartRules.MAX_PART_NAME)
         requireFreePartId(id)
-        val scope = PartScope(id)
+        val scope =
+            PartScope(
+                id,
+                overrides[id].orEmpty(),
+                partsWithParameters < ParamRules.MAX_PARTS_WITH_PARAMS,
+            )
         partRunning = true
         try {
             scope.block()
@@ -215,7 +245,43 @@ class KStepModelBuilder internal constructor(
         shapeLines += line
         partDefinitions[definition] = shape
         partIds += id
-        return PartHandle(definition, shape, scope.history())
+        partProducts[id] = definition.formation.ofProduct
+        val parameters = scope.parameters()
+        if (parameters.isNotEmpty()) partsWithParameters++
+        declaredParameters += parameters
+        return PartHandle(definition, shape, scope.history(), parameters)
+    }
+
+    // ADR-0192: the early checks see only product definitions. Walk everything registered and refuse any second product
+    // instance with a part's number, however it is reached. By identity, like Part21Writer deduplicates.
+    private fun requireUniquePartNumbers() {
+        val pending = ArrayDeque<Any>()
+        pending.addAll(validRoots)
+        registeredShapes.forEach { pending.add(it.productDefinition) }
+        registeredSketches.forEach { pending.add(it.productDefinition) }
+        registeredPlacements.forEach { pending.add(it.usage) }
+        registeredUsageStyles.forEach { pending.add(it.usage) }
+        val visited = java.util.IdentityHashMap<Any, Unit>()
+        while (pending.isNotEmpty()) {
+            val node = pending.removeLast()
+            if (visited.put(node, Unit) != null) continue
+            when (node) {
+                is Product -> {
+                    val own = partProducts[node.id]
+                    if (own != null && own !== node) throw duplicatePart(node.id)
+                }
+                is ProductDefinition -> pending.add(node.formation)
+                is ProductDefinitionFormation -> pending.add(node.ofProduct)
+                is NextAssemblyUsageOccurrence -> {
+                    pending.add(node.relatingProductDefinition)
+                    pending.add(node.relatedProductDefinition)
+                }
+                is ProductDefinitionOccurrence -> node.definition?.let { pending.add(it) }
+                is NameAttribute -> pending.add(node.namedItem)
+                is DescriptionAttribute -> pending.add(node.describedItem)
+                is IdAttribute -> pending.add(node.identifiedItem)
+            }
+        }
     }
 
     private fun requireFreePartId(id: String) {
@@ -699,6 +765,7 @@ class KStepModelBuilder internal constructor(
                 scriptSourceName,
             )
         }
+        if (partIds.isNotEmpty()) requireUniquePartNumbers()
         val part = declaredDrawing?.part
         if (part != null) {
             require(registeredShapes.any { it.productDefinition === part }) {
@@ -720,6 +787,7 @@ class KStepModelBuilder internal constructor(
             pmi = registeredPmi.toList(),
             drawing = declaredDrawing,
             expectationsChecked = expectationsEvaluated,
+            parameters = declaredParameters.toList(),
         )
     }
 }

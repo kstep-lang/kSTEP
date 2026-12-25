@@ -128,6 +128,8 @@ object KStepScriptCompilationConfiguration : ScriptCompilationConfiguration({
         "dev.kstep.sketch.*",
         // ShapeAssignment -- the type `shape(...)` registers on KStepModel.shapes.
         "dev.kstep.shape.*",
+        // ADR-0192 adds ParamInfo, ParamProvider and ParamType for `by param(...)`; checked by grep: none of these names
+        // exists in the generated AP242 types or any other default import.
         // stepFile { } / KStepModel / KStepModelBuilder, plus inputFile(...) / readInput(...) (ADR-0080; checked by
         // grep: no `inputFile`, `readInput` or `ScriptInput*` exists in the generated AP242 types or other imports).
         "dev.kstep.script.*",

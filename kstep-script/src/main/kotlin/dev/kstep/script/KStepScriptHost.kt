@@ -97,16 +97,32 @@ object KStepScriptHost {
     /** The source name of the running evaluation on this thread, or `null` (not inside the host). */
     internal fun currentSourceName(): String? = sourceName.get()
 
-    /** Evaluates a `*.kstep.kts` file. */
-    fun eval(file: File): KStepScriptOutcome = evalRecording(file).outcome
+    // Parameter overrides of the running evaluation (ADR-0192). Not on the input recorder, which is null for inline
+    // source. Set for every evaluation (also when empty) so a nested one inherits nothing; restored in a finally block.
+    private val parameterValues = ThreadLocal<Map<String, Double>?>()
+
+    /** The parameter overrides of the running evaluation on this thread; empty outside the host. */
+    internal fun currentParameters(): Map<String, Double> = parameterValues.get().orEmpty()
+
+    /**
+     * Evaluates a `*.kstep.kts` file. [parameters] override `by param(...)` values of the script's parts, keyed
+     * `"<partId>.<name>"` (split at the last dot); they are data only and never become source text (ADR-0192). An
+     * override the run does not use is an error (`KSTEP-P-001`).
+     */
+    fun eval(
+        file: File,
+        parameters: Map<String, Double> = emptyMap(),
+    ): KStepScriptOutcome = evalRecording(file, parameters).outcome
 
     /**
      * Evaluates a `*.kstep.kts` file and reports the input files the script named through `inputFile`/`readInput`
      * (ADR-0080): relative, `/`-separated, sorted, duplicate-free. A file is recorded before it is read, so a
      * missing file is reported too. Empty after a compilation error (the script never ran).
      */
-    fun evalRecording(file: File): RecordedEvaluation =
-        evalWith(createRecorder(file), file.name) { file.toScriptSource() }
+    fun evalRecording(
+        file: File,
+        parameters: Map<String, Double> = emptyMap(),
+    ): RecordedEvaluation = evalWith(createRecorder(file), file.name, parameters) { file.toScriptSource() }
 
     /**
      * Evaluates [code] as if it were the file [displayName] in [scriptDir] (ADR-0086): input files resolve against
@@ -117,27 +133,57 @@ object KStepScriptHost {
         code: String,
         displayName: String,
         scriptDir: File,
-    ): RecordedEvaluation = evalWith(createRecorderForDir(scriptDir), displayName) { code.toScriptSource(displayName) }
+        parameters: Map<String, Double> = emptyMap(),
+    ): RecordedEvaluation =
+        evalWith(createRecorderForDir(scriptDir), displayName, parameters) { code.toScriptSource(displayName) }
 
     private fun evalWith(
         recorder: InputRecorder?,
         scriptSourceName: String,
+        parameters: Map<String, Double>,
         source: () -> SourceCode,
     ): RecordedEvaluation {
+        val overrides = parameters.toMap()
+        // Before anything is compiled or run.
+        ParamRules.checkOverrides(overrides)?.let { return RecordedEvaluation(parameterFailure(it), emptyList()) }
         val previous = context.get()
         val previousName = sourceName.get()
+        val previousParameters = parameterValues.get()
         context.set(recorder)
         sourceName.set(scriptSourceName)
+        parameterValues.set(overrides)
         try {
-            val outcome = evalToOutcome { host.eval(source(), compilationConfig, null) }
+            val outcome =
+                requireUsedParameters(evalToOutcome { host.eval(source(), compilationConfig, null) }, overrides)
             val dependencies =
                 if (outcome is KStepScriptOutcome.CompilationError) emptyList() else recorder?.sorted().orEmpty()
             return RecordedEvaluation(outcome, dependencies)
         } finally {
             if (previous == null) context.remove() else context.set(previous)
             if (previousName == null) sourceName.remove() else sourceName.set(previousName)
+            if (previousParameters == null) parameterValues.remove() else parameterValues.set(previousParameters)
         }
     }
+
+    // Only a successful run is checked: a script error wins. A refused model is never handed out, so its native
+    // shapes are released here.
+    private fun requireUsedParameters(
+        outcome: KStepScriptOutcome,
+        overrides: Map<String, Double>,
+    ): KStepScriptOutcome {
+        if (outcome !is KStepScriptOutcome.Success) return outcome
+        val failure = ParamRules.checkUsed(overrides, outcome.model.parameters) ?: return outcome
+        outcome.model.shapes.forEach { assignment -> runCatching { assignment.shape.close() } }
+        return parameterFailure(failure)
+    }
+
+    private fun parameterFailure(failure: PartException): KStepScriptOutcome.RuntimeError =
+        KStepScriptOutcome.RuntimeError(
+            message = "[${failure.code}] ${failure.message}",
+            exceptionClass = PartException::class.qualifiedName ?: "unknown",
+            code = failure.code,
+            parameter = failure.parameter,
+        )
 
     // Same base the desktop derives from the script path: the real path of the script's folder. Failing to
     // resolve it just means no recorder (the helpers then answer NO_SCRIPT_FOLDER).
@@ -165,7 +211,8 @@ object KStepScriptHost {
     fun eval(
         code: String,
         fileName: String = "inline.kstep.kts",
-    ): KStepScriptOutcome = evalWith(null, fileName) { code.toScriptSource(fileName) }.outcome
+        parameters: Map<String, Double> = emptyMap(),
+    ): KStepScriptOutcome = evalWith(null, fileName, parameters) { code.toScriptSource(fileName) }.outcome
 
     // Wraps the actual host.eval(...) invocation itself in a broad catch: kotlin-scripting
     // normally reports both compile errors (ResultWithDiagnostics.Failure) and script-runtime
@@ -321,6 +368,7 @@ object KStepScriptHost {
                     code = code,
                     sketch = sketchFailureOf(current),
                     expectations = (current as? ExpectationFailedException)?.failures,
+                    parameter = (current as? PartException)?.parameter,
                 )
             }
             current = current.cause

@@ -120,7 +120,16 @@ class UsageErrorTest :
                     .readBytes()
                     .toString(Charsets.UTF_8)
             val beforeLines = before.lines()
-            val nowLines = USAGE_TEXT.lines()
+            // ADR-0192 adds the two --set lines inside the export block; the fixture stays the pre-S7 text.
+            val setLines =
+                listOf(
+                    "      --set <part>.<name>=<number>         Override a part parameter (by param) of the script; repeatable,",
+                    "                                            also with --target/--all-targets",
+                )
+            val allLines = USAGE_TEXT.lines()
+            val at = allLines.indexOf(setLines.first())
+            allLines.subList(at, at + setLines.size) shouldBe setLines
+            val nowLines = allLines.take(at) + allLines.drop(at + setLines.size)
             val common = beforeLines.size - 1
             nowLines.take(common) shouldBe beforeLines.take(common)
             nowLines.drop(common) shouldBe

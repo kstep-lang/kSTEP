@@ -23,13 +23,15 @@ twenty lines before the first line of geometry, and the two registrations are ea
   class that the preview and drawing renderers read. The host adds `feature 'X' failed: ` to the message only.
 * **Double registration.** The part's own definition with the same shape instance is ignored (colour and layer still
   apply); a different shape is `KSTEP-P-015`; a raw definition with the same part number is `KSTEP-P-011` in both orders.
+  _Amended by ADR-0192: `KSTEP-P-011` now covers the whole registered product structure._
   Scripts without `part` are unchanged. A failed block registers nothing of its own and does not reserve the part number.
 * **Codes.** `KSTEP-P-010` to `KSTEP-P-018`; `001` to `009` are reserved for the next step (P2).
+  _Amended by ADR-0192: `001` to `007` are the parameter codes._
 * **Limits.** id 200, part name 256, feature name 128 characters, 256 features per part. Echoed values are shortened to
   64 printable ASCII characters, recorded failure messages to 512 characters.
 
 == Consequences
 
 * The written STEP file of a part block equals the file of the raw chain with the same identifiers and values.
-* Not included: parameters, MCP access, material, caching of features, a limit on the number of parts.
+* Not included: parameters (_added by ADR-0192_), MCP access, material, caching of features, a limit on the number of parts.
 * Existing example scripts are not converted.

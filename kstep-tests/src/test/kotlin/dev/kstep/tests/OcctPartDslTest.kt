@@ -1,7 +1,18 @@
 package dev.kstep.tests
 
+import dev.kstep.core.ap242.applicationContext
+import dev.kstep.core.ap242.nameAttribute
 import dev.kstep.core.ap242.nextAssemblyUsageOccurrence
+import dev.kstep.core.ap242.product
+import dev.kstep.core.ap242.productContext
+import dev.kstep.core.ap242.productDefinition
+import dev.kstep.core.ap242.productDefinitionContext
+import dev.kstep.core.ap242.productDefinitionFormation
+import dev.kstep.core.ap242.productDefinitionOccurrence
 import dev.kstep.core.getOrThrow
+import dev.kstep.generated.ap242v1.NextAssemblyUsageOccurrence
+import dev.kstep.generated.ap242v1.ProductDefinition
+import dev.kstep.generated.ap242v1.ProductDefinitionOrReference
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.OcctShape
@@ -10,6 +21,7 @@ import dev.kstep.geometry.select.Faces
 import dev.kstep.geometry.style.StepColours
 import dev.kstep.script.FeatureOutcome
 import dev.kstep.script.KStepModel
+import dev.kstep.script.KStepModelBuilder
 import dev.kstep.script.KStepPartCodes
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
@@ -20,6 +32,7 @@ import dev.kstep.shape.Ap242ShapeExporter
 import dev.kstep.shape.ShapeAssignment
 import dev.kstep.shape.Vec3
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.doubles.plusOrMinus
@@ -51,6 +64,69 @@ private fun export(model: KStepModel): String =
         model.usageStyles,
         model.sketches,
         model.pmi,
+    )
+
+private fun foreignDefinition(id: String): ProductDefinition {
+    val application = applicationContext { application = "configuration control" }.getOrThrow()
+    val productCtx =
+        productContext {
+            name = "engineering"
+            frameOfReference = application
+            disciplineType = "mechanical"
+        }.getOrThrow()
+    val definitionCtx =
+        productDefinitionContext {
+            name = "engineering"
+            frameOfReference = application
+            lifeCycleStage = "design"
+        }.getOrThrow()
+    val made =
+        product(id) {
+            name = id
+            frameOfReference = setOf(productCtx)
+        }.getOrThrow()
+    val formation = productDefinitionFormation("$id-F") { ofProduct = made }.getOrThrow()
+    return productDefinition("$id-D") {
+        this.formation = formation
+        frameOfReference = definitionCtx
+    }.getOrThrow()
+}
+
+private fun usage(
+    parent: ProductDefinitionOrReference,
+    child: ProductDefinitionOrReference,
+): NextAssemblyUsageOccurrence =
+    nextAssemblyUsageOccurrence("U") {
+        name = "U"
+        relatingProductDefinition = parent
+        relatedProductDefinition = child
+    }.getOrThrow()
+
+// Every way a second product with the number of the part "A" can be registered (ADR-0192).
+private val foreignRegistrations: Map<String, KStepModelBuilder.() -> Unit> =
+    mapOf(
+        "raw product" to { root(foreignDefinition("A").formation.ofProduct) },
+        "raw formation" to { root(foreignDefinition("A").formation) },
+        "raw definition" to { root(foreignDefinition("A")) },
+        "usage parent" to { root(usage(foreignDefinition("A"), foreignDefinition("B"))) },
+        "usage child" to { root(usage(foreignDefinition("B"), foreignDefinition("A"))) },
+        "occurrence" to
+            {
+                val definitionOfA = foreignDefinition("A")
+                root(productDefinitionOccurrence("O") { definition = definitionOfA }.getOrThrow())
+            },
+        "attribute" to
+            {
+                val definitionOfA = foreignDefinition("A")
+                root(
+                    nameAttribute {
+                        attributeValue = "n"
+                        namedItem = definitionOfA
+                    }.getOrThrow(),
+                )
+            },
+        "placement" to { place(usage(foreignDefinition("B"), foreignDefinition("A"))) },
+        "instance style" to { styleInstance(usage(foreignDefinition("B"), foreignDefinition("A")), StepColours.RED) },
     )
 
 private fun box(): OcctShape = OcctKernel.makeBox(10.0, 10.0, 10.0)
@@ -242,6 +318,52 @@ class OcctPartDslTest :
             text shouldContain "NEXT_ASSEMBLY_USAGE_OCCURRENCE"
             text shouldContain "COLOUR"
             text shouldContain "DATUM_FEATURE"
+        }
+
+        "a second product with the number of a part is refused however it is registered".config(
+            enabled = available,
+            timeout = limit,
+        ) {
+            for ((label, register) in foreignRegistrations) {
+                withClue("$label after part") {
+                    code {
+                        stepFile("x.step") {
+                            part("A", "a") { result(box()) }
+                            register()
+                        }
+                    } shouldBe KStepPartCodes.DUPLICATE_PART
+                }
+                withClue("$label before part") {
+                    code {
+                        stepFile("x.step") {
+                            register()
+                            part("A", "a") { result(box()) }
+                        }
+                    } shouldBe KStepPartCodes.DUPLICATE_PART
+                }
+            }
+        }
+
+        "references to the part's own product are accepted".config(enabled = available, timeout = limit) {
+            val model =
+                stepFile("x.step") {
+                    val a = part("A", "a") { result(box()) }
+                    val b = part("B", "b") { result(box()) }
+                    val link = usage(a.productDefinition, b.productDefinition)
+                    root(link)
+                    place(link)
+                    styleInstance(link, StepColours.RED)
+                    root(a.productDefinition.formation)
+                    root(a.productDefinition.formation.ofProduct)
+                    root(foreignDefinition("C"))
+                    root(
+                        nameAttribute {
+                            attributeValue = "n"
+                            namedItem = a.productDefinition
+                        }.getOrThrow(),
+                    )
+                }
+            model.shapes shouldHaveSize 2
         }
 
         "a part using OCCT fails predictably when the native bridge is unavailable".config(

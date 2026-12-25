@@ -106,6 +106,30 @@ class CliExportTargetsOcctIntegrationTest :
             (File(dir, "box.stl").readBytes().size >= coarse.size) shouldBe true
         }
 
+        "--set reaches the mesh targets, which evaluate the script a second time".config(enabled = available) {
+            fun script(width: String): String =
+                """
+                stepFile(fileName = "x.step") {
+                    part("A", "a") {
+                        val width by param($width)
+                        result(OcctKernel.makeBox(width, 10.0, 10.0))
+                    }
+                    export { step("box.step"); stl("box.stl") }
+                }
+                """.trimIndent()
+            val overridden = File(root, "set").apply { mkdirs() }
+            File(overridden, "s.kstep.kts").writeText(script("10.0"))
+            val fixed = File(root, "fixed").apply { mkdirs() }
+            File(fixed, "s.kstep.kts").writeText(script("25.0"))
+
+            val set =
+                runner.run("export", File(overridden, "s.kstep.kts").path, "--all-targets", "--set", "A.width=25")
+            set.exitCode shouldBe 0
+            runner.run("export", File(fixed, "s.kstep.kts").path, "--all-targets").exitCode shouldBe 0
+
+            File(overridden, "box.stl").readBytes().contentEquals(File(fixed, "box.stl").readBytes()) shouldBe true
+        }
+
         "an existing second target stops the run before anything is written".config(enabled = available) {
             val dir = case()
             val keep = File(dir, "box.stl").apply { writeText("keep") }

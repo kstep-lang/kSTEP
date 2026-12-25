@@ -273,7 +273,7 @@ object PreviewRenderer {
             return PreviewOutcome.InvalidRequest("Error: --require-watertight is only valid with -f stl or -f 3mf")
         }
 
-        val evaluation = evalSource(request.source)
+        val evaluation = evalSource(request.source, request.parameters)
         val dependencies = evaluation.dependencies
         return when (val outcome = evaluation.outcome) {
             is KStepScriptOutcome.Success -> renderSuccess(request, outcome.model, dependencies)
@@ -303,13 +303,16 @@ object PreviewRenderer {
         }
     }
 
-    private fun evalSource(source: PreviewSource): RecordedEvaluation =
+    private fun evalSource(
+        source: PreviewSource,
+        parameters: Map<String, Double>,
+    ): RecordedEvaluation =
         when (source) {
-            is PreviewSource.ScriptFile -> KStepScriptHost.evalRecording(source.file)
+            is PreviewSource.ScriptFile -> KStepScriptHost.evalRecording(source.file, parameters)
             is PreviewSource.InlineScript ->
-                RecordedEvaluation(KStepScriptHost.eval(source.code, source.displayName), emptyList())
+                RecordedEvaluation(KStepScriptHost.eval(source.code, source.displayName, parameters), emptyList())
             is PreviewSource.BufferScript ->
-                KStepScriptHost.evalRecording(source.code, source.displayName, source.scriptDir)
+                KStepScriptHost.evalRecording(source.code, source.displayName, source.scriptDir, parameters)
         }
 
     private fun renderSuccess(

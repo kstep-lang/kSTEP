@@ -401,6 +401,8 @@ internal fun produceMeshTarget(
             withStep = false,
             outPathHint = null,
             meshToleranceMm = if (format.isMeshExport) command.toleranceMm else null,
+            // The second evaluation must see the same overrides as the planning one (ADR-0192).
+            parameters = command.parameters,
         )
     val outcome =
         try {
@@ -585,7 +587,7 @@ internal fun runExportSketch(command: CliCommand.ExportSketch) {
 /** Prints and exits 1 on any error; nothing is written before every selected target is checked and produced. */
 internal fun runExportTargets(command: CliCommand.ExportTargets) {
     val json = command.jsonOutput
-    val outcome = KStepScriptHost.eval(File(command.scriptPath))
+    val outcome = KStepScriptHost.eval(File(command.scriptPath), command.parameters)
     val model =
         when (outcome) {
             is KStepScriptOutcome.Success -> outcome.model

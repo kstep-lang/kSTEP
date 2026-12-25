@@ -55,6 +55,28 @@ class CliExportIntegrationTest :
 
         fun runCli(vararg args: String): CliInvocationResult = runner.run(*args)
 
+        "a --set outside the range exits 1 with code and parameter and writes nothing" {
+            val script = File(workDir, "param-range.kstep.kts")
+            script.writeText(
+                """
+                stepFile(fileName = "x.step") {
+                    part("PLT-001", "plate") {
+                        val width by param(80.0, range = 10.0..200.0)
+                        error("not reached with a bad override: " + width)
+                    }
+                }
+                """.trimIndent(),
+            )
+
+            val result = runCli("export", script.name, "--set", "PLT-001.width=500", "--output", "json")
+
+            result.exitCode shouldBe 1
+            val json = Json.parseToJsonElement(result.stdout.trim()).jsonObject
+            json["code"]!!.jsonPrimitive.content shouldBe "KSTEP-P-003"
+            json["parameter"]!!.jsonPrimitive.content shouldBe "PLT-001.width"
+            File(workDir, "param-range.step").exists() shouldBe false
+        }
+
         "export with no --out derives the output path from the script name and prints human-readable success" {
             val script = File(workDir, "bracket-default-out.kstep.kts")
             script.writeText(

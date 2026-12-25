@@ -7,6 +7,21 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0192)
+
+* Part parameters: `val width by param(80.0, range = 10.0..200.0)` in a `part` block, host overrides keyed
+  `<partId>.<name>` (`KStepScriptHost.eval(..., parameters)`), `kstep export --set`, `KStepModel.parameters`. New codes
+  `KSTEP-P-001` to `KSTEP-P-007`; `RuntimeError.parameter`.
+
+=== Changed (ADR-0192)
+
+* The muffler example scripts use a `part` block with five parameters. The exported file at the defaults is unchanged.
+
+=== Fixed (ADR-0192)
+
+* `KSTEP-P-011` also refuses a second product with a part's number that is brought in by a raw product or formation, an
+  end of an assembly usage, an occurrence, an attribute, a placement or an instance style.
+
 === Added (experimental, ADR-0191)
 
 * `part(id, name) { ... }` in `stepFile`: one block creates product, formation, product definition and the shared

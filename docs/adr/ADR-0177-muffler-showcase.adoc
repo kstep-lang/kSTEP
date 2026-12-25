@@ -69,3 +69,8 @@ opened in a PDF viewer.
 * A `kstep render --section` clip option so the cutaway needs no second script.
 * Hatching on the 3D cutaway.
 * A repo-root `examples/` directory.
+
+== Addendum (ADR-0192)
+
+Both scripts now use a `part` block with five `by param` values; at the defaults the exported file is unchanged. The cut
+box of the cutaway follows the body length and radius.

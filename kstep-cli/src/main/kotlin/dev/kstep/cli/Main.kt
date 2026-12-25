@@ -53,6 +53,8 @@ val COMMAND_HELP: Map<String, String> =
             """  kstep export <script.kstep.kts> [opts]   Export a *.kstep.kts script to a STEP Part 21 file
       --out <file.step>                    Output path (default: derived from the script name)
       --output json                        Emit the result as a JSON document instead of text
+      --set <part>.<name>=<number>         Override a part parameter (by param) of the script; repeatable,
+                                            also with --target/--all-targets
       --validate                           Run model-level validation (USEDIN/INVERSE/UNIQUE, acyclic
                                             assemblies); exit 1 on violations, nothing is written
       --measure                            Report volume, area, bounding box, centroid and validity of every
@@ -218,6 +220,8 @@ sealed interface CliCommand {
         val sectionView: SectionViewRequest? = null,
         /** `kstep export --measure`: report volume, area, bounding box, centroid and validity of every shape (ADR-0188). */
         val measure: Boolean = false,
+        /** `kstep export --set`: part parameter overrides keyed `<partId>.<name>` (ADR-0192). */
+        val parameters: Map<String, Double> = emptyMap(),
     ) : CliCommand
 
     /**
@@ -268,6 +272,8 @@ sealed interface CliCommand {
         val validate: Boolean = false,
         val requireGeometry: Boolean = false,
         val toleranceMm: Double? = null,
+        /** `--set` overrides, see [Export.parameters]. */
+        val parameters: Map<String, Double> = emptyMap(),
     ) : CliCommand
 
     data class Render(
@@ -547,9 +553,16 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
     var force = false
     var toleranceMm: Double? = null
     var toleranceSeen = false
+    val parameters = LinkedHashMap<String, Double>()
     var i = 0
     while (i < rest.size) {
         when (rest[i]) {
+            "--set" -> {
+                val text = rest.getOrNull(i + 1) ?: return missingValue("export", "--set")
+                val (key, value) = parseParameterOption(text) ?: return invalidValue("export", "--set", text)
+                if (parameters.put(key, value) != null) return givenTwice("export", "--set ${shown(key)}")
+                i += 2
+            }
             "--require-geometry" -> {
                 requireGeometry = true
                 i += 1
@@ -623,6 +636,7 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
             validate = validate,
             requireGeometry = requireGeometry,
             measure = measure,
+            parameters = parameters,
         )
     }
     if (measure) return notWith("export", "--measure", "--target/--all-targets")
@@ -646,10 +660,27 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
         validate = validate,
         requireGeometry = requireGeometry,
         toleranceMm = toleranceMm,
+        parameters = parameters,
     )
 }
 
 private const val MAX_EXPORT_TARGET_SELECTORS = 6
+
+private const val MAX_NUMBER_CHARS = 32
+
+// Strict decimal notation: toDoubleOrNull alone also takes NaN, Infinity, 8d, hex floats and blanks. No nested
+// quantifiers, and the length is checked first.
+private val PARAMETER_NUMBER = Regex("""[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d{1,3})?""")
+
+// `<partId>.<name>=<number>`, split at the last `=` (a part id may contain one). The host checks the key itself.
+private fun parseParameterOption(text: String): Pair<String, Double>? {
+    val split = text.lastIndexOf('=')
+    if (split <= 0) return null
+    val number = text.substring(split + 1)
+    if (number.length > MAX_NUMBER_CHARS || !PARAMETER_NUMBER.matches(number)) return null
+    val value = number.toDouble()
+    return if (value.isFinite()) text.substring(0, split) to value else null
+}
 
 // `convert <file|dir> --to okf|kts [--out <dir>] [--force] [--recursive] [--output json] [--title <t>] [--tag <t>]...`; any malformed combination -> UsageError.
 private fun resolveConvertCommand(rest: List<String>): CliCommand {
@@ -1244,7 +1275,7 @@ private fun deriveOutputPath(scriptPath: String): String =
     }
 
 internal fun runExport(command: CliCommand.Export) {
-    when (val outcome = KStepScriptHost.eval(File(command.scriptPath))) {
+    when (val outcome = KStepScriptHost.eval(File(command.scriptPath), command.parameters)) {
         is KStepScriptOutcome.Success -> writeExport(command, outcome)
         is KStepScriptOutcome.CompilationError -> printError(command.jsonOutput, outcome)
         is KStepScriptOutcome.NoModelProduced -> printError(command.jsonOutput, outcome)
@@ -1475,6 +1506,8 @@ private fun errorJson(outcome: KStepScriptOutcome): JsonObject =
                 if (sketch != null) put("sketch", sketchFailureJson(sketch))
                 val expectations = outcome.expectations
                 if (expectations != null) put("expectations", expectationsJson(expectations))
+                val parameter = outcome.parameter
+                if (parameter != null) put("parameter", parameter)
             }
         is KStepScriptOutcome.Success ->
             error("errorJson must never be called with a Success outcome")

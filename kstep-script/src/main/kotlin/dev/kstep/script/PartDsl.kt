@@ -14,8 +14,32 @@ import dev.kstep.geometry.OcctShape
 @Retention(AnnotationRetention.BINARY)
 annotation class KStepDsl
 
-/** Error codes of the `part { }` blocks (ADR-0191). `KSTEP-P-001` to `KSTEP-P-009` are reserved. */
+/**
+ * Error codes of the `part { }` blocks (ADR-0191) and of their parameters (ADR-0192). `KSTEP-P-008` and `KSTEP-P-009`
+ * are reserved.
+ */
 object KStepPartCodes {
+    /** An override was not used by the run: no parameter with that key took it. */
+    const val UNKNOWN_PARAMETER = "KSTEP-P-001"
+
+    /** An override value is NaN or infinite, or has a fraction or overflows for an `Int` parameter. */
+    const val PARAMETER_TYPE = "KSTEP-P-002"
+
+    /** An override is outside the range of the parameter. */
+    const val PARAMETER_RANGE = "KSTEP-P-003"
+
+    /** More than 64 parameters in one part, 8 parts with parameters, 512 overrides or a key longer than 265 characters. */
+    const val PARAMETER_LIMIT = "KSTEP-P-004"
+
+    /** A parameter name is declared twice in one part. */
+    const val DUPLICATE_PARAMETER = "KSTEP-P-005"
+
+    /** An override key does not have the form `<partId>.<name>`. */
+    const val PARAMETER_KEY = "KSTEP-P-006"
+
+    /** A bad declaration: name, non-finite default or bound, empty range, default outside it or an invalid unit. */
+    const val PARAMETER_DECLARATION = "KSTEP-P-007"
+
     /** A part id, part name or feature name is blank, has control characters or is too long. */
     const val INVALID_TEXT = "KSTEP-P-010"
 
@@ -44,10 +68,14 @@ object KStepPartCodes {
     const val TOO_MANY_FEATURES = "KSTEP-P-018"
 }
 
-/** A structured failure of a `part` block; [code] is one of [KStepPartCodes]. Experimental until 1.0. */
+/**
+ * A structured failure of a `part` block; [code] is one of [KStepPartCodes]. [parameter] is the sanitised parameter key
+ * for the parameter codes, otherwise `null`. Experimental until 1.0.
+ */
 class PartException(
     val code: String,
     message: String,
+    val parameter: String? = null,
 ) : RuntimeException(message)
 
 /**
@@ -72,23 +100,29 @@ sealed interface FeatureOutcome {
 }
 
 /**
- * What `part(...)` returns: the generated [productDefinition], its [shape] and the feature [history]. Deliberately not a
- * `data class`, so fields can be added later. Experimental until 1.0.
+ * What `part(...)` returns: the generated [productDefinition], its [shape], the feature [history] and the declared
+ * [parameters]. Deliberately not a `data class`, so fields can be added later. Experimental until 1.0.
  */
 class PartHandle internal constructor(
     val productDefinition: ProductDefinition,
     val shape: OcctShape,
     val history: List<FeatureRecord>,
+    val parameters: List<ParamInfo>,
 )
 
 /**
  * Receiver of a `part(...)` block. [feature] only labels and records a step (it is neither a geometry `Feature` nor
- * cached); [result] names the one shape of the part. Experimental until 1.0.
+ * cached); [result] names the one shape of the part; [param] declares a value the host may override. Experimental until
+ * 1.0.
  */
 @KStepDsl
 class PartScope internal constructor(
     private val partId: String,
+    private val overrides: Map<String, Double>,
+    private val parametersAllowed: Boolean,
 ) {
+    private val parameterNames = HashSet<String>()
+    private val declared = mutableListOf<ParamInfo>()
     private var closed = false
     private var startedFeatures = 0
     private val featureNames = HashSet<String>()
@@ -153,6 +187,152 @@ class PartScope internal constructor(
         shapeName = name
     }
 
+    /**
+     * A `Double` parameter: `val width by param(80.0, range = 10.0..200.0)`. The property name is the parameter name.
+     * A host override with the key `"<partId>.<name>"` replaces [default]. [unit] is a label only.
+     */
+    fun param(
+        default: Double,
+        range: ClosedFloatingPointRange<Double>? = null,
+        unit: String = "mm",
+    ): ParamProvider<Double> = ParamProvider { declareDouble(it, default, range, unit) }
+
+    /** An `Int` parameter: `val holes by param(8, range = 4..12)`. An override must be a whole number. */
+    fun param(
+        default: Int,
+        range: IntRange? = null,
+    ): ParamProvider<Int> = ParamProvider { declareInt(it, default, range) }
+
+    /** The parameters of this block in declaration order. */
+    internal fun parameters(): List<ParamInfo> = declared.toList()
+
+    private fun declareDouble(
+        name: String,
+        default: Double,
+        range: ClosedFloatingPointRange<Double>?,
+        unit: String,
+    ): Double {
+        requireDeclarable(name)
+        val min = range?.start
+        val max = range?.endInclusive
+        if (!default.isFinite()) throw declarationError(name, "the default must be a finite number")
+        if (min != null && max != null) {
+            if (!min.isFinite() || !max.isFinite()) throw declarationError(name, "the bounds must be finite numbers")
+            if (min > max) throw declarationError(name, "the range $min..$max is empty")
+            if (default < min || default > max) {
+                throw declarationError(name, "the default $default is outside $min..$max")
+            }
+        }
+        if (unit.length > ParamRules.MAX_UNIT || unit.any { it.isISOControl() }) {
+            throw declarationError(
+                name,
+                "the unit must be at most ${ParamRules.MAX_UNIT} characters without control characters",
+            )
+        }
+        val override = overrides[name]
+        if (override != null) {
+            if (!override.isFinite()) {
+                throw parameterError(KStepPartCodes.PARAMETER_TYPE, name, "the value must be a finite number")
+            }
+            if (min != null && max != null && (override < min || override > max)) {
+                throw parameterError(KStepPartCodes.PARAMETER_RANGE, name, "$override is outside $min..$max")
+            }
+        }
+        val value = override ?: default
+        register(name, ParamType.DOUBLE, value, default, min, max, unit, override != null)
+        return value
+    }
+
+    private fun declareInt(
+        name: String,
+        default: Int,
+        range: IntRange?,
+    ): Int {
+        requireDeclarable(name)
+        val min = range?.first
+        val max = range?.last
+        if (min != null && max != null) {
+            if (min > max) throw declarationError(name, "the range $min..$max is empty")
+            if (default < min || default > max) {
+                throw declarationError(name, "the default $default is outside $min..$max")
+            }
+        }
+        val override = overrides[name]?.let { wholeNumber(name, it) }
+        if (override != null && min != null && max != null && (override < min || override > max)) {
+            throw parameterError(KStepPartCodes.PARAMETER_RANGE, name, "$override is outside $min..$max")
+        }
+        val value = override ?: default
+        register(name, ParamType.INT, value, default, min, max, "", override != null)
+        return value
+    }
+
+    private fun wholeNumber(
+        name: String,
+        value: Double,
+    ): Int {
+        val fits = value >= Int.MIN_VALUE.toDouble() && value <= Int.MAX_VALUE.toDouble()
+        if (!value.isFinite() || !fits || value != kotlin.math.floor(value)) {
+            throw parameterError(KStepPartCodes.PARAMETER_TYPE, name, "$value is not an Int value")
+        }
+        return value.toInt()
+    }
+
+    private fun requireDeclarable(name: String) {
+        requireOpen()
+        if (!ParamRules.NAME.matches(name)) {
+            throw declarationError(name, "a parameter name must match ${ParamRules.NAME.pattern}")
+        }
+        if (name in parameterNames) {
+            throw parameterError(KStepPartCodes.DUPLICATE_PARAMETER, name, "the parameter is declared twice")
+        }
+        if (!parametersAllowed) {
+            throw parameterError(
+                KStepPartCodes.PARAMETER_LIMIT,
+                name,
+                "at most ${ParamRules.MAX_PARTS_WITH_PARAMS} parts may declare parameters",
+            )
+        }
+        if (declared.size >= ParamRules.MAX_PARAMS_PER_PART) {
+            throw parameterError(
+                KStepPartCodes.PARAMETER_LIMIT,
+                name,
+                "at most ${ParamRules.MAX_PARAMS_PER_PART} parameters per part",
+            )
+        }
+    }
+
+    private fun register(
+        name: String,
+        type: ParamType,
+        value: Number,
+        default: Number,
+        min: Number?,
+        max: Number?,
+        unit: String,
+        overridden: Boolean,
+    ) {
+        parameterNames += name
+        declared += ParamInfo(partId, name, type, value, default, min, max, unit, overridden)
+    }
+
+    private fun declarationError(
+        name: String,
+        problem: String,
+    ) = parameterError(KStepPartCodes.PARAMETER_DECLARATION, name, problem)
+
+    private fun parameterError(
+        code: String,
+        name: String,
+        problem: String,
+    ): PartException {
+        val key = "$partId.$name"
+        return PartException(
+            code,
+            "parameter '${PartRules.shown(key)}': $problem",
+            PartRules.shown(key, max = ParamRules.MAX_KEY),
+        )
+    }
+
     internal fun close() {
         closed = true
     }
@@ -198,8 +378,11 @@ internal object PartRules {
     const val NANOS_PER_MILLI = 1_000_000L
     private const val MAX_SHOWN = 64
 
-    /** A script-given value as it may appear in a message: at most 64 characters, printable ASCII only. */
-    fun shown(value: String): String = value.take(MAX_SHOWN).map { if (it in ' '..'~') it else '?' }.joinToString("")
+    /** A script- or host-given value as it may appear in a message: at most [max] characters, printable ASCII only. */
+    fun shown(
+        value: String,
+        max: Int = MAX_SHOWN,
+    ): String = value.take(max).map { if (it in ' '..'~') it else '?' }.joinToString("")
 
     fun requireText(
         what: String,

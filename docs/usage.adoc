@@ -839,7 +839,7 @@ Generated identifiers and values:
 * contexts, shared by all parts of one `stepFile` block: application `configuration control`, product context
   `engineering` / `mechanical`, definition context `engineering` / `design`.
 
-`part` returns a handle with `productDefinition`, `shape` and `history`. Use `handle.productDefinition` with `place`,
+`part` returns a handle with `productDefinition`, `shape`, `history` and `parameters`. Use `handle.productDefinition` with `place`,
 `style`, `styleFaces`, `pmi`, `drawing(of = ...)` and `nextAssemblyUsageOccurrence`.
 
 `feature(name) { ... }` only labels and records a step: it returns what the block returns, and an error message names the
@@ -848,7 +848,9 @@ a `FeatureSequence`, and nothing is cached: every run evaluates the whole script
 
 Mixing with the raw chain:
 
-* A part number belongs to one `part` or to raw product definitions, never both, in either order (`KSTEP-P-011`).
+* A part number belongs to one `part` or to raw entities, never both, in either order. This holds for a product with that
+  number anywhere in the registered product structure: roots, shapes, sketches, placements and instance styles
+  (`KSTEP-P-011`).
 * Registering the part's own definition again with `root(...)`, or with `shape(...)` and the same shape instance, adds
   nothing; a colour or layer given there is applied. Another shape for it is refused (`KSTEP-P-015`).
 * Scripts without `part` behave exactly as before.
@@ -857,12 +859,63 @@ A script's own function named `part` keeps working as long as its signature diff
 `part(id)` or `part(id, name)` without a block still reach it. A top-level function with the member's signature is hidden
 by the member; a local function declared inside `stepFile` wins over it.
 
+=== Parameters (ADR-0192)
+
+A part block can declare values that the host may override without editing the script:
+
+[source,kotlin]
+----
+stepFile(fileName = "plate.step") {
+    part("PLATE-001", "Plate with hole") {
+        val width by param(80.0, range = 40.0..200.0)
+        val holes by param(1, range = 1..3)
+        var plate = OcctKernel.makeBox(width, 40.0, 10.0)
+        for (i in 1..holes) {
+            plate = OcctKernel.hole(plate, diameter = 8.0, depth = 10.0, x = i * width / (holes + 1), y = 20.0, z = 10.0)
+        }
+        result(plate)
+    }
+}
+----
+
+[source,shell]
+----
+kstep export plate.kstep.kts --set PLATE-001.width=120 --set PLATE-001.holes=2
+----
+
+* `param(80, ...)` is an `Int`, `param(80.0, ...)` a `Double`. The unit (default `mm`) is a label only; nothing is converted.
+* The key is `<partId>.<name>`, split at the last dot. A value is a number, never source text. An `Int` parameter takes
+  whole numbers only.
+* Host API: `KStepScriptHost.eval(file, mapOf("PLATE-001.width" to 120.0))`, likewise `evalRecording`. The declared
+  parameters of a run are in `model.parameters` and `handle.parameters`.
+* The script is evaluated again as a whole. An override that the run did not use is an error, also when its declaration
+  sits in a branch that was not reached.
+* `--set` exists only for `kstep export`, not for `render` or `drawing`.
+* Each range is checked on its own. A combination of values can still fail in the geometry kernel.
+
+A failure names the parameter in `parameter` of `RuntimeError` and of the JSON output.
+
+[cols="1,4"]
+|===
+| Code | Meaning
+
+| `KSTEP-P-001` | An override that the run did not use.
+| `KSTEP-P-002` | An override that is not finite, or not an `Int` value for an `Int` parameter.
+| `KSTEP-P-003` | An override outside the range.
+| `KSTEP-P-004` | More than 64 parameters in a part, 8 parts with parameters, 512 overrides, or a key over 265 characters.
+| `KSTEP-P-005` | A parameter name declared twice in one part.
+| `KSTEP-P-006` | A key that is not `<partId>.<name>`.
+| `KSTEP-P-007` | A bad declaration: name, default or bound not finite, empty range, default outside it, unit over 16 characters.
+|===
+
+=== Codes of the block
+
 [cols="1,4"]
 |===
 | Code | Meaning
 
 | `KSTEP-P-010` | Part id, part name or feature name is blank, has control characters or is too long (id 200, name 256, feature 128).
-| `KSTEP-P-011` | The part number is already used by another part or a raw product definition.
+| `KSTEP-P-011` | The part number is already used anywhere in the registered product structure.
 | `KSTEP-P-012` | `part(...)` inside a `part` block.
 | `KSTEP-P-013` | The block ended without `result(...)`.
 | `KSTEP-P-014` | `result(...)` called twice.
@@ -2034,6 +2087,14 @@ kstep render kstep-tests/src/test/resources/examples/muffler-cutaway.kstep.kts -
 The drawing (A2, four views, title block, sections A-A and B-B) takes about 30 s. The cutaway is a separate script because
 `kstep render` has no clip or section option: the script removes a quarter of the part with `OcctKernel.cut`, so the image is
 real cut geometry without hatching. It shows the longitudinal section A-A and the cross section B-B through the middle baffle (ADR-0176, ADR-0178).
+
+Five dimensions are parameters (ADR-0192): `bodyLength`, `bodyRadius`, `wallThickness`, `baffleCount`, `holesPerRow`.
+A longer muffler with more baffles:
+
+[source,shell]
+----
+kstep export kstep-tests/src/test/resources/examples/muffler.kstep.kts --set MUF-001.bodyLength=400 --set MUF-001.baffleCount=4 --out muffler-400.step
+----
 
 == Sweep and loft (ADR-0108)
 

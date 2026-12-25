@@ -1,0 +1,61 @@
+= ADR-0192: Part DSL, parameters and overrides (P2)
+
+== Status
+
+Accepted. Experimental until 1.0. Amends ADR-0191.
+
+== Context
+
+A part block has fixed dimensions. To change one, the script file has to be edited. A host (CLI, later MCP) needs to
+change a value without touching or generating source text.
+
+== Decision
+
+* **Declaration.** `val width by param(80.0, range = 10.0..200.0, unit = "mm")` and `val holes by param(8, range = 4..12)`
+  in a `part` block. The property name is the parameter name (`[A-Za-z][A-Za-z0-9_]{0,63}`). `param(80, ...)` is an
+  `Int`, `param(80.0, ...)` a `Double`. The unit is a label only, nothing is converted.
+* **Script rerun.** An override changes the value the declaration returns. The whole script is evaluated; there is no
+  dependency graph and nothing is cached.
+* **Double channel.** The host passes `Map<String, Double>` keyed `"<partId>.<name>"`, as the last argument of `eval` and
+  `evalRecording`. A double holds every `Int` exactly and JSON numbers pass through. Values are never strings and never
+  become source text. The key is split at the **last** dot, because a part id may contain dots and a name cannot.
+* **Checks in three places.** The host checks count, key length, key form and finiteness before anything is compiled. The
+  declaration checks itself (also when an override is present), then the type and the range of the override. After a
+  successful run the host refuses overrides that no listed parameter took.
+* **The parameter list comes from the run.** `KStepModel.parameters` and `PartHandle.parameters` hold what the run
+  declared, in order. A branch that was not reached declares nothing, and overriding it is `KSTEP-P-001`. A script error
+  wins over `KSTEP-P-001`. A part that fails lists nothing, so its overrides count as unused.
+* **Codes.** `001` unused override, `002` not finite or not an `Int` value, `003` outside the range, `004` limit,
+  `005` name declared twice, `006` malformed key, `007` bad declaration. `008` and `009` stay reserved.
+  `RuntimeError.parameter` carries the sanitised key.
+* **Limits.** 64 parameters per part, 512 overrides, key at most 265 characters, unit at most 16. "At most 8 parts" counts
+  only parts that declare at least one parameter, so scripts of ADR-0191 with many parts stay valid.
+* **CLI.** `kstep export --set <part>.<name>=<number>`, repeatable, also with `--target` and `--all-targets`. The argument is
+  split at the last `=`, the number must be plain decimal notation. Mesh targets evaluate the script a second time, so
+  `PreviewRequest` carries the same overrides. `render`, `drawing`, the desktop workers and MCP have no option yet.
+* **`KSTEP-P-011` for the whole structure.** The checks of ADR-0191 see only product definitions. A raw product or
+  formation, an end of an assembly usage, an occurrence, an attribute or a placed or styled usage could bring a second
+  product with a part's number into the file. At the end of the `stepFile` block, when parts exist, everything registered is
+  walked (iteratively, by identity, like the Part 21 writer deduplicates) and any second product instance with a part's
+  number is refused. Scripts without `part` are unchanged.
+
+== Trust boundary
+
+A script is trusted local code (see `KStepScriptHost`). Only the override values are untrusted input: their number and
+length are checked before the regular expression runs, the expression has no nested repetition, and only sanitised,
+shortened keys appear in messages.
+
+== Muffler
+
+Both muffler scripts (ADR-0177) now use one part block with five parameters. Checked once on macOS arm64: at the default
+values, with a fixed time stamp, the exported STEP text of both scripts is byte for byte the text of the scripts at commit
+`54193692`, and volume, area, bounding box and centroid are equal. The test suite keeps the old numbers as constants with a
+relative tolerance of 1e-6. Each end of each range is built by a test with the other values at their defaults and gives one
+solid. Combinations of values are not covered.
+
+== Consequences
+
+* `PartHandle`, `KStepModel`, `RuntimeError` and `PreviewRequest` grew at the end; nothing is persisted.
+* Not included: derived values, material, MCP access, parameters in the success JSON of the CLI, caching.
+* The drawing of the muffler cannot be parametrised from the CLI; the host API can evaluate it.
+* Not verified: Linux and Windows outside CI, the STEP files in another CAD program.

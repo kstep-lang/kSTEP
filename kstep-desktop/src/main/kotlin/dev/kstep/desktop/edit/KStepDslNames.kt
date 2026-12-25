@@ -14,6 +14,7 @@ object KStepDslNames {
             "readInput",
             "part",
             "feature",
+            "param",
             "result",
             "roots",
             "root",

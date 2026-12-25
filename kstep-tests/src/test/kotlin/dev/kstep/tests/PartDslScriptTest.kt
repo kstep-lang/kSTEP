@@ -258,6 +258,15 @@ class PartDslScriptTest :
             again.roots shouldHaveSize 1
         }
 
+        "a script without parts may repeat a part number as before".config(timeout = limit) {
+            val model =
+                stepFile("x.step") {
+                    root(rawDefinition("A"))
+                    root(rawDefinition("A"))
+                }
+            model.roots shouldHaveSize 2
+        }
+
         "a script without parts may register one root twice as before".config(timeout = limit) {
             val raw = rawDefinition("A")
             val model =

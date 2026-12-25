@@ -139,5 +139,7 @@ sealed interface KStepScriptOutcome {
         val sketch: SketchFailure? = null,
         /** The failed `expectShape { }` checks behind a `KSTEP-S-020` error, or `null` (ADR-0188). */
         val expectations: List<ExpectationFailure>? = null,
+        /** The sanitised parameter key `<partId>.<name>` behind a `KSTEP-P-001` to `007` error, or `null` (ADR-0192). */
+        val parameter: String? = null,
     ) : KStepScriptOutcome
 }

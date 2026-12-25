@@ -9,6 +9,40 @@ class ExportTargetsResolveTest :
     StringSpec({
         fun resolve(vararg args: String): CliCommand = resolveCommand(arrayOf("export", *args))
 
+        "--set is repeatable and splits at the last equals sign" {
+            resolve("a.kstep.kts", "--set", "PLT-001.width=120", "--set", "A=B.w=-.5e+1") shouldBe
+                CliCommand.Export(
+                    scriptPath = "a.kstep.kts",
+                    outPath = null,
+                    jsonOutput = false,
+                    parameters = mapOf("PLT-001.width" to 120.0, "A=B.w" to -5.0),
+                )
+        }
+
+        "--set also applies to declared targets" {
+            resolve("a.kstep.kts", "--set", "A.w=2.", "--target", "step") shouldBe
+                CliCommand.ExportTargets(
+                    scriptPath = "a.kstep.kts",
+                    selection = ExportTargetSelection.Named(listOf("step")),
+                    outDir = null,
+                    force = false,
+                    jsonOutput = false,
+                    parameters = mapOf("A.w" to 2.0),
+                )
+        }
+
+        "a malformed --set is a usage error" {
+            val bad =
+                listOf("A.w", "=1", "A.w=", "A.w=NaN", "A.w=Infinity", "A.w=8d", "A.w=0x1p3", "A.w= 1", "A.w=1e999") +
+                    "A.w=1e1000" + "A.w=${"1".repeat(33)}" + "A.w=1,5"
+            for (text in bad) {
+                resolve("a.kstep.kts", "--set", text).shouldBeInstanceOf<CliCommand.UsageError>()
+            }
+            resolve("a.kstep.kts", "--set") shouldBe CliCommand.UsageError("export", "--set needs a value")
+            resolve("a.kstep.kts", "--set", "A.w=1", "--set", "A.w=2") shouldBe
+                CliCommand.UsageError("export", "--set A.w given twice")
+        }
+
         "--target step parses to a named selection" {
             resolve("a.kstep.kts", "--target", "step") shouldBe
                 CliCommand.ExportTargets(
