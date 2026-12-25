@@ -33,6 +33,16 @@ class AiArchitectureTest :
         test("the JDK http client only in JdkHttpTransport") {
             offenders(Regex("java\\.net\\.http")) { it == "provider/HttpTransport.kt" } shouldBe emptyList()
         }
+        test("no logger and no console output in the provider package") {
+            offenders(
+                Regex("KotlinLogging|LoggerFactory|System\\.getLogger|java\\.util\\.logging|\\blogger\\b|println"),
+            ) {
+                !it.startsWith("provider/")
+            } shouldBe emptyList()
+        }
+        test("the provider host is written only in Providers") {
+            offenders(Regex("api\\.anthropic\\.com")) { it == "provider/Providers.kt" } shouldBe emptyList()
+        }
         test("reveal() only in provider and keys") {
             offenders(Regex("\\.reveal\\(\\)")) { it.startsWith("provider/") || it.startsWith("keys/") } shouldBe
                 emptyList()

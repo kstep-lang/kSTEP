@@ -9,7 +9,6 @@ kotlin {
 }
 
 dependencies {
-    implementation(libs.koog.prompt.executor.anthropic.client)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlin.logging.jvm)
@@ -24,11 +23,8 @@ val testsResourcesDir: String = rootProject.file("kstep-tests/src/test/resources
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
     systemProperty("kstep.tests.resources", testsResourcesDir)
-    // DEBUG as default level proves what would leak if Koog's own loggers were not silenced; AiLogging.quiet() is
-    // what Main applies (ADR-0056).
+    // DEBUG as default level makes LeakTest strict: nothing may show up even when every logger talks (ADR-0056).
     systemProperty("org.slf4j.simpleLogger.defaultLogLevel", "debug")
-    systemProperty("org.slf4j.simpleLogger.log.ai.koog", "warn")
-    systemProperty("org.slf4j.simpleLogger.log.io.ktor", "warn")
     systemProperty("org.slf4j.simpleLogger.log.dev.kstep.desktop.ai", "info")
     systemProperty("kstep.ai.sources", file("src/main/kotlin/dev/kstep/desktop/ai").absolutePath)
 }

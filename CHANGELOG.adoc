@@ -7,6 +7,14 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Changed (ADR-0195)
+
+* The desktop AI panel talks to the Anthropic Messages API with its own minimal client; the Koog library and what only it
+  needed are no longer dependencies. Models, settings and stored keys are unchanged. `anthropic-version` is now
+  `2026-10-21` (before: `2023-06-01`). Still no streaming and no tools. Not checked against the real API.
+* The whole exchange, not only the response headers, now has a deadline, and the body of an error answer is no longer
+  read.
+
 === Added (experimental, ADR-0194)
 
 * `material(name, densityKgPerM3)` in a `part` block and the mass in kg of a part with one valid solid

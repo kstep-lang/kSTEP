@@ -500,8 +500,8 @@ val packagingJdk: Provider<String> =
         .launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) }
         .map { it.metadata.installationPath.asFile.absolutePath }
 
-// The JDK modules the app and the worker get (a fixed list: `jdeps --print-module-deps` cannot analyse this class path,
-// it aborts on the modular kotlinx-coroutines-reactive jar whose optional org.reactivestreams module is absent). The list
+// The JDK modules the app and the worker get (a fixed list, not derived: `jdeps --print-module-deps` aborted on an
+// earlier class path with a modular jar whose optional module was absent, and was not retried since). The list
 // covers the Kotlin script compiler, AWT/Skiko, the AI client's TLS (jdk.crypto.ec), zip file systems and charsets.
 // A script sees only these modules; a missing one surfaces as a script error, not as a crash (ADR-0082).
 val packagingBaseModules =

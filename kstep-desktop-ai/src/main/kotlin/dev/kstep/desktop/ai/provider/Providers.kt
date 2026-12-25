@@ -17,10 +17,14 @@ enum class AiProvider(
     val baseUrl: String get() = "https://$host"
 }
 
-/** A model offered for a provider; [id] is the Anthropic model id the request carries. */
+/**
+ * A model offered for a provider. [id] is what the settings file stores and the UI shows; [apiId] is the Anthropic model
+ * id the request carries (ADR-0195).
+ */
 data class AiModel(
     val id: String,
     val displayName: String,
+    val apiId: String = id,
 )
 
 object ProviderCatalog {
@@ -28,7 +32,7 @@ object ProviderCatalog {
         listOf(
             AiModel("claude-sonnet-5", "Sonnet 5"),
             AiModel("claude-opus-5", "Opus 5"),
-            AiModel("claude-haiku-4-5", "Haiku 4.5"),
+            AiModel("claude-haiku-4-5", "Haiku 4.5", apiId = "claude-haiku-4-5-20251001"),
         )
 
     fun models(p: AiProvider): List<AiModel> =

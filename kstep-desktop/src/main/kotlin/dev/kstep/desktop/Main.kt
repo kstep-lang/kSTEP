@@ -11,7 +11,7 @@ import dev.kstep.desktop.ui.runDesktopApp
  * lives in the `ui` package.
  */
 fun main(args: Array<String>) {
-    // Before the first logger exists: Koog logs whole prompts at DEBUG (ADR-0056).
+    // Before the first logger exists: slf4j-simple reads its levels once (ADR-0056, ADR-0195).
     AiLogging.quiet()
     // The JDK HTTP server reads its limits once, when its class loads (ADR-0095).
     McpHttpDefaults.apply()

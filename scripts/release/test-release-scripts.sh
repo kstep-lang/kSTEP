@@ -142,10 +142,16 @@ if command -v zip >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
   (cd "$WORK/d-nonotice" && zip -qr ../nonotice.zip kstep-cli-1.0.0)
   expect_rc "verify-dist rejects a missing NOTICE" 1 bash "$D" "$WORK/nonotice.zip" 1.0.0
 
-  r="$(mkdist ai)"; : > "$r/lib/prompt-executor-anthropic-client-jvm-1.3.0.jar"; : > "$r/lib/ktor-client-core-jvm-3.4.3.jar"
+  # both patterns on their own, so that neither hides a broken other one
+  r="$(mkdist ai)"; : > "$r/lib/kstep-desktop-ai-1.0.0.jar"
   (cd "$WORK/d-ai" && zip -qr ../ai.zip kstep-cli-1.0.0)
-  expect_rc "verify-dist rejects AI/LLM client jars" 1 bash "$D" "$WORK/ai.zip" 1.0.0
-  contains "$WORK/err" "AI/LLM client jars"; check "reports AI/LLM client jars" $?
+  expect_rc "verify-dist rejects the AI module jar" 1 bash "$D" "$WORK/ai.zip" 1.0.0
+  contains "$WORK/err" "AI/LLM client jars"; check "reports the AI module jar" $?
+
+  r="$(mkdist ktorclient)"; : > "$r/lib/ktor-client-core-jvm-3.4.3.jar"
+  (cd "$WORK/d-ktorclient" && zip -qr ../ktorclient.zip kstep-cli-1.0.0)
+  expect_rc "verify-dist rejects a Ktor client jar" 1 bash "$D" "$WORK/ktorclient.zip" 1.0.0
+  contains "$WORK/err" "AI/LLM client jars"; check "reports the Ktor client jar" $?
 
   # the Ktor SERVER jars of kstep-mcp are legitimate in the CLI zip: they must not trip the AI guard
   r="$(mkdist ktorserver)"; : > "$r/lib/ktor-server-core-jvm-3.4.3.jar"

@@ -1,0 +1,1 @@
+{"model":"claude-haiku-4-5-20251001","messages":[{"role":"user","content":[{"type":"text","text":"make a box"}]}],"max_tokens":8192,"stream":false,"system":[{"text":"You write kSTEP scripts.","type":"text"}],"tools":[]}

@@ -630,7 +630,7 @@ and `validate_model`. Seven more are registered only when the matching runner is
 
 | `kstep-desktop-ai`
 | Logic of the AI panel of kSTEP Desktop (unpublished, `dev.kstep.desktop.ai`, ADR-0056)
-| Packages `extract`, `keys`, `llm`, `prompt`, `provider`, `repair`, `settings`; no project dependencies. Not described wave by wave here; see ADR-0056 and the later desktop ADRs.
+| Packages `extract`, `keys`, `llm`, `prompt`, `provider`, `repair`, `settings`; no project dependencies. Not described wave by wave here; see ADR-0056, ADR-0195 (the Anthropic client) and the later desktop ADRs.
 |===
 
 == Native runtime archive

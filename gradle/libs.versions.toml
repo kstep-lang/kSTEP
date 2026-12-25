@@ -15,8 +15,6 @@ compose-multiplatform = "1.11.1"
 compose-material3 = "1.9.0"
 # Maven Central publishing (ADR-0043); same plugin and version as kUML.
 vanniktech-publish = "0.37.0"
-# kstep-desktop-ai (ADR-0056): Koog is used as a minimal Anthropic client only, never koog-agents.
-koog = "1.3.0"
 
 [libraries]
 antlr4 = { module = "org.antlr:antlr4", version.ref = "antlr" }
@@ -45,8 +43,6 @@ compose-ui-test-junit4 = { module = "org.jetbrains.compose.ui:ui-test-junit4", v
 # Test only: the desktop's scene tests feed Escape to dialogs through the dispatcher that the window owns in the app.
 # Same version as compose-multiplatform already puts on the runtime class path.
 androidx-navigationevent = { module = "androidx.navigationevent:navigationevent", version = "1.0.1" }
-
-koog-prompt-executor-anthropic-client = { module = "ai.koog:prompt-executor-anthropic-client-jvm", version.ref = "koog" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

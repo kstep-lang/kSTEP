@@ -3,6 +3,8 @@
 
 == Status
 
+Amended by ADR-0195 (Koog removed: own client for the Anthropic Messages API; affects D2, D3 in part, D12 and "Dependencies and licences"). The text below describes the state of D6a.
+
 Accepted (Welle D6a). The repair loop, the extractor, the error summary, the diff, the key store backends (against a fake process runner), the settings store, the guarded HTTP seam and the Koog client (against a fake transport) are covered by tests. The macOS keychain contract (`put`, `get`, `has`, `delete`) was run once against the real keychain on the development Mac (`./gradlew :kstep-desktop-ai:liveKeychainTest`). Not done in this wave: no call to a real provider (no key was used), the Linux Secret Service backend was only tested against a fake runner, and the panel was compiled and style-checked but not clicked through by hand in a running window.
 
 == Context
@@ -12,6 +14,8 @@ The desktop shows a script and its preview. The user wants to describe a change 
 == Decision
 
 D1. Module. A new unpublished module `kstep-desktop-ai` (pure JVM, no Compose, no dependency on kstep-cli, kstep-script or kstep-desktop). The script host is not even on its class path. Koog stays in this module only. kstep-desktop depends on it; the worker class path (`workerRuntime`, only `:kstep-cli`) never sees it (test `WorkerClasspathIsolationTest`-style check in `AiWiringTest`, and the new `verify-dist` guard for the CLI zip).
+
+_Replaced by ADR-0195._
 
 D2. Koog as a minimal client, spike result. Only `ai.koog:prompt-executor-anthropic-client-jvm:1.3.0` is used, no `koog-agents` (it would pull in Bedrock, OpenTelemetry and more). `AnthropicLLMClient` takes a `KoogHttpClient`, which is Koog's own interface; `GuardedKoogHttpClient` implements it on our own transport (JDK `HttpClient`, `Redirect.NEVER`, a byte cap, no logging of headers or bodies). Only `post` is implemented; `get`, `sse` and `lines` throw. The request body arrives as a JSON string, the response is decoded with `serializer(responseType.java)` and a `Json` configured like Koog's own (snake case, lenient). No Ktor client class is on the class path at all, so no exclude was needed. Spike points 1 to 3 were verified by `KoogAnthropicClientTest`; the prompt DSL (`prompt(id, LLMParams(maxTokens)) { system(); user(); assistant() }`) and the model constants (`AnthropicModels.Sonnet_5`, `Opus_5`, `Haiku_4_5`) exist in 1.3.0. The fallback (our own Messages API client without Koog) was not needed.
 
@@ -82,6 +86,8 @@ D10. Candidate check and the worker environment. The candidate is written by des
 
 D11. Output handling. Only the first fenced Kotlin block of an answer is used. Control characters, DEL, C1 and bidirectional controls (U+202A to U+202E, U+2066 to U+2069, the Trojan Source set) are refused, as is a literal occurrence of the configured key. Refusal reasons are fixed texts, never model content. Everything shown from the model is sanitised and drawn as plain text, never as markup or a link. Errors fed back to the model lose paths of all platforms, the candidate name and key-like strings.
 
+_Amended by ADR-0195: there are no Koog or Ktor loggers any more._
+
 D12. Logging. Koog logs the whole prompt (the user's script) at DEBUG, and `LLMClientException` appends the message of the cause. `AiLogging.quiet()` sets the slf4j-simple level of `ai.koog` and `io.ktor` to `warn` before the first logger (the configuration is read once per JVM); our own exceptions never carry a body, header or key. `LeakTest` runs with DEBUG as the default level and checks that a whole run with failures leaves key, prompt and script out of the log.
 
 D13. Apply. "Apply" replaces the editor buffer in one undo step (`EditorSession.applyProposal`), marks it dirty and writes nothing; saving stays an explicit act. There is no "Apply and run". The editor stays editable during a run; if it changed, the panel says so and shows the diff against the current text.
@@ -115,6 +121,8 @@ D13. Apply. "Apply" replaces the editor buffer in one undo step (`EditorSession.
 |===
 
 == Dependencies and licences
+
+_Superseded by ADR-0195: the artifacts listed here are no longer used._
 
 New runtime artifacts of the desktop (from `./gradlew :kstep-desktop-ai:dependencies --configuration runtimeClasspath`): `ai.koog` `prompt-executor-anthropic-client`, `prompt-executor-clients`, `prompt-llm`, `prompt-model`, `prompt-markdown`, `prompt-structure`, `agents-tools`, `agents-utils`, `utils`, `serialization-core`, `http-client-core` (all 1.3.0); `org.jetbrains.kotlinx` `kotlinx-io-core` and `kotlinx-io-bytestring` 0.9.0, `kotlinx-schema-*` 0.4.4; `org.jetbrains.kotlin:kotlin-reflect`; `org.reactivestreams:reactive-streams` 1.0.3. Koog and the kotlinx libraries are published by JetBrains under Apache-2.0; reactive-streams is public domain (CC0). This is from the projects' published licence statements: the local Gradle cache holds no POM licence fields, so it was not re-derived mechanically in this wave. No GPL or AGPL artifact is involved (no JSDAI). The CLI zip does not contain any of them (`verify-dist` guard, which rejects the Koog and Ktor client jars but not the Ktor server jars kstep-mcp legitimately ships).
 

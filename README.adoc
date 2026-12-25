@@ -294,7 +294,7 @@ link:docs/usage.adoc[Usage].
   Linux variant is not yet confirmed in CI.
 
 | `kstep-desktop-ai`
-| Logic of the desktop AI panel (not published): repair loop, key store access, consent settings, Koog-based Anthropic client
+| Logic of the desktop AI panel (not published): repair loop, key store access, consent settings, own minimal Anthropic Messages API client
   behind a hardened transport. Pure JVM, never on the worker class path or in the CLI zip.
 
 | `kstep-tests`

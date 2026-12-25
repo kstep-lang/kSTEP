@@ -411,9 +411,9 @@ class DesktopArchitectureTest :
                 .shouldBeEmpty()
         }
 
-        "Koog and the AI module's internals are not used directly in the desktop sources" {
+        "the AI module's HTTP internals are not used directly in the desktop sources" {
             sources()
-                .filter { (_, text) -> text.contains("import ai.koog") || text.contains("java.net.http") }
+                .filter { (_, text) -> text.contains("java.net.http") }
                 .map { root.relativize(it.first).toString() }
                 .shouldBeEmpty()
         }

@@ -41,19 +41,13 @@ class AiWiringTest :
             AiLimits(maxScriptBytes = EditorText.MAX_BYTES).maxScriptBytes shouldBe 1_048_576
         }
 
-        "the worker class path never carries Koog, an HTTP client or the AI module" {
+        "the worker class path never carries an HTTP client or the AI module" {
             val cp = System.getProperty("kstep.desktop.workerClasspath").orEmpty().split(java.io.File.pathSeparator)
             cp.isNotEmpty() shouldBe true
             cp
                 .filter { e ->
                     val n = e.substringAfterLast('/').substringAfterLast('\\')
-                    listOf(
-                        "prompt-executor",
-                        "koog",
-                        "ktor-client",
-                        "kstep-desktop-ai",
-                        "http-client-core",
-                    ).any { n.contains(it) }
+                    listOf("ktor-client", "kstep-desktop-ai").any { n.contains(it) }
                 }.shouldBeEmpty()
         }
 

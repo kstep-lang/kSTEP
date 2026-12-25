@@ -16,8 +16,8 @@ import dev.kstep.desktop.ai.llm.LlmClient
 import dev.kstep.desktop.ai.prompt.PromptBuilder
 import dev.kstep.desktop.ai.provider.AiModel
 import dev.kstep.desktop.ai.provider.AiProvider
+import dev.kstep.desktop.ai.provider.AnthropicMessagesClient
 import dev.kstep.desktop.ai.provider.JdkHttpTransport
-import dev.kstep.desktop.ai.provider.KoogAnthropicClient
 import dev.kstep.desktop.ai.provider.ProviderCatalog
 import dev.kstep.desktop.ai.repair.AiLimits
 import dev.kstep.desktop.ai.repair.CandidateCompiler
@@ -79,7 +79,7 @@ class AiController(
     private val sandbox: () -> WorkerSandbox = { WorkerSandbox.Unavailable("not detected") },
     private val limits: AiLimits = AiLimits(maxScriptBytes = EditorText.MAX_BYTES),
     private val clientFactory: (AiModel, Secret) -> LlmClient = { m, k ->
-        KoogAnthropicClient(m.id, k, JdkHttpTransport(), limits)
+        AnthropicMessagesClient(m, k, JdkHttpTransport(), limits)
     },
     private val historyStore: PromptHistoryStore = PromptHistoryStore(),
 ) : AutoCloseable {
