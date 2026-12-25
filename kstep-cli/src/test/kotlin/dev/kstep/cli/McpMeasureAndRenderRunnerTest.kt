@@ -95,14 +95,15 @@ class McpMeasureAndRenderRunnerTest :
         }
 
         "render: the worker arguments carry path, format, out, size and require-geometry" {
-            val args = mcpRenderWorkerArgs(renderRequest, Path.of("/tmp/x/render.png"))
-            args.first() shouldBe "/w/a.kstep.kts"
+            val outPath = Path.of("/tmp/x/render.png")
+            val args = mcpRenderWorkerArgs(renderRequest, outPath)
+            args.first() shouldBe renderRequest.scriptPath.toString()
             args shouldContain "--require-geometry"
             args shouldContain "json"
             args[args.indexOf("--width") + 1] shouldBe "640"
             args[args.indexOf("--height") + 1] shouldBe "480"
             args[args.indexOf("--format") + 1] shouldBe "png"
-            args[args.indexOf("--out") + 1] shouldBe "/tmp/x/render.png"
+            args[args.indexOf("--out") + 1] shouldBe outPath.toString()
         }
 
         "render: a success without an image file is no result" {
