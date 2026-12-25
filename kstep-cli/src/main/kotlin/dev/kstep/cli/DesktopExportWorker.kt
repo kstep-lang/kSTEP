@@ -13,7 +13,7 @@ import kotlin.system.exitProcess
  *
  * It accepts exactly these argument shapes and nothing else (strict whitelist, [parse]):
  * `<script> --format glb|stl|3mf|step|dxf|svg|drawing|drawing-pdf|drawing-dxf|drawing-png --out <path> --output json`, optionally followed by
- * `--section-view <spec>` (`step` only, [SectionViewArg], ADR-0156) and then by one final `--validate`
+ * `--section-view <spec>` (`step` only, [SectionViewArg], ADR-0156), then optionally `--measure` (`step` only, ADR-0188, sent by the MCP script runner) and then by one final `--validate`
  * (the model check, ADR-0133; not allowed with `dxf`/`svg`, ADR-0137). `drawing`, `drawing-pdf`, `drawing-dxf` and `drawing-png` (ADR-0168, ADR-0169, ADR-0173, ADR-0181; not the sketch `dxf`) take instead only the
  * optional `--projection first|third`, `--views a,b` and `--isometric`. Any other flag, order or count ends with [USAGE_EXIT_CODE]. The mesh formats run `kstep render` (which already fails closed for STL/3MF, ADR-0049), STEP runs
  * `kstep export`.
@@ -36,6 +36,7 @@ object DesktopExportWorker {
 
     private const val BASE_ARG_COUNT = 7
     private const val VALIDATE_FLAG = "--validate"
+    private const val MEASURE_FLAG = "--measure"
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -72,17 +73,22 @@ object DesktopExportWorker {
         ) {
             return parseDrawing(args)
         }
-        val sectionView =
-            when {
-                rest.isEmpty() -> null
-                rest.size == 2 && rest[0] == SectionViewArg.FLAG -> SectionViewArg.parse(rest[1]) ?: return null
-                else -> return null
-            }
+        // fixed order: [--section-view <spec>] [--measure] (then the one final --validate, taken off above)
+        var position = 0
+        var sectionView: SectionViewRequest? = null
+        if (rest.getOrNull(position) == SectionViewArg.FLAG) {
+            val spec = rest.getOrNull(position + 1) ?: return null
+            sectionView = SectionViewArg.parse(spec) ?: return null
+            position += 2
+        }
+        val measure = rest.getOrNull(position) == MEASURE_FLAG
+        if (measure) position += 1
+        if (position != rest.size) return null
         val (script, formatFlag, format, outFlag, out, outputFlag, json) = args.take(BASE_ARG_COUNT)
         if (formatFlag != "--format" || outFlag != "--out" || outputFlag != "--output" || json != "json") return null
         if (script.isBlank() || script.startsWith("-") || out.isBlank() || out.startsWith("-")) return null
         if (script.any { it.isISOControl() } || out.any { it.isISOControl() }) return null
-        if (sectionView != null && format != "step") return null
+        if ((sectionView != null || measure) && format != "step") return null
         if (format == "dxf" || format == "svg") {
             if (validate) return null
             return CliCommand.ExportSketch(
@@ -99,6 +105,7 @@ object DesktopExportWorker {
                 validate = validate,
                 requireGeometry = false,
                 sectionView = sectionView,
+                measure = measure,
             )
         }
         val renderFormat =

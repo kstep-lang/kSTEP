@@ -108,6 +108,9 @@ object KStepScriptCompilationConfiguration : ScriptCompilationConfiguration({
         // Welle G1 (ADR-0107) adds RevolveAxisSpec and RevolveAxisLine; checked by grep: neither name exists in the
         // generated AP242 types or any other default import.
         // Welle G2 (ADR-0108) adds SweepPath, PathSegment and LoftSection; checked by grep, no collision.
+        // ADR-0188 adds ShapeMeasurement and CentroidKind (geometry) plus expectShape { }, ShapeExpectationsBuilder,
+        // ExpectationFailure and ExpectationValue (script); checked by grep: no collision with the generated AP242 types or
+        // other default imports. Bare `expect` is a Kotlin soft keyword (multiplatform), hence the name `expectShape`.
         "dev.kstep.geometry.*",
         // ADR-0166: ProjectionMethod, DrawingView for `drawing { }`; checked by grep, no collision.
         "dev.kstep.geometry.drawing.*",

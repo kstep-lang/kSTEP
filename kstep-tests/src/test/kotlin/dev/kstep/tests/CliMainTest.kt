@@ -33,12 +33,19 @@ class CliMainTest :
             val all = CliCommand.StartMcpServer(allowScripts = true, allowPmiRead = true, allowDrawing = true)
             resolveCommand(arrayOf("mcp", "--allow-drawing", "--allow-scripts", "--allow-pmi-read")) shouldBe all
             resolveCommand(arrayOf("mcp", "--allow-pmi-read", "--allow-drawing", "--allow-scripts")) shouldBe all
+            resolveCommand(arrayOf("mcp", "--allow-measure")) shouldBe CliCommand.StartMcpServer(allowMeasure = true)
+            resolveCommand(arrayOf("mcp", "--allow-render")) shouldBe CliCommand.StartMcpServer(allowRender = true)
+            resolveCommand(arrayOf("mcp", "--allow-render", "--allow-measure")) shouldBe
+                CliCommand.StartMcpServer(allowMeasure = true, allowRender = true)
         }
 
         "duplicate, unknown and misplaced mcp flags are a usage error" {
             resolveCommand(arrayOf("mcp", "--allow-script")) shouldBe CliCommand.ShowUsage(1)
             resolveCommand(arrayOf("mcp", "--allow-scripts", "--allow-scripts")) shouldBe CliCommand.ShowUsage(1)
             resolveCommand(arrayOf("mcp", "--allow-drawing", "--allow-drawing")) shouldBe CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("mcp", "--allow-measure", "--allow-measure")) shouldBe CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("mcp", "--allow-render", "--allow-render")) shouldBe CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("--allow-render", "mcp")) shouldBe CliCommand.ShowUsage(1)
             resolveCommand(arrayOf("mcp", "--bogus")) shouldBe CliCommand.ShowUsage(1)
             resolveCommand(arrayOf("--allow-scripts", "mcp")) shouldBe CliCommand.ShowUsage(1)
         }
@@ -690,5 +697,28 @@ class CliMainTest :
                     arrayOf("drawing", "a.kts", "--out", "a.svg", "--bogus"),
                 )
             bad.forEach { resolveCommand(it) shouldBe CliCommand.ShowUsage(1) }
+        }
+        "export --measure is parsed and combines with --validate and --output json" {
+            resolveCommand(arrayOf("export", "a.kstep.kts", "--measure")) shouldBe
+                CliCommand.Export("a.kstep.kts", null, jsonOutput = false, measure = true)
+            val command =
+                resolveCommand(arrayOf("export", "--measure", "--validate", "--output", "json", "a.kstep.kts"))
+                    .shouldBeInstanceOf<CliCommand.Export>()
+            command.measure shouldBe true
+            command.validate shouldBe true
+            command.jsonOutput shouldBe true
+            resolveCommand(arrayOf("export", "a.kstep.kts")).shouldBeInstanceOf<CliCommand.Export>().measure shouldBe
+                false
+        }
+
+        "export --measure with a target is a usage error" {
+            resolveCommand(arrayOf("export", "a.kstep.kts", "--measure", "--target", "step")) shouldBe
+                CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("export", "a.kstep.kts", "--measure", "--all-targets")) shouldBe
+                CliCommand.ShowUsage(1)
+        }
+
+        "the usage text documents --measure" {
+            USAGE_TEXT shouldContain "--measure"
         }
     })

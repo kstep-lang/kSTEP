@@ -72,6 +72,9 @@ object KStepScriptOutcomeCodes {
 
     /** A `pmi(...)` request cannot be written: a datum or distance targets a non-planar or non-parallel face, a diameter or radius a non-cylindrical face, a width faces that are not opposite parallel planes, a datum reference is unknown, duplicate or the toleranced face itself, a parallelism or perpendicularity does not match the orientation of the primary datum, a label or tolerance is invalid, the nominal value disagrees with the geometry, or a face could not be verified against its STEP entity (ADR-0164). Wrong or ambiguous face selections keep `KSTEP-S-011`. */
     const val PMI_INVALID = "KSTEP-S-019"
+
+    /** An `expectShape { }` check failed: the measured volume, area, bounding box, centroid or validity differs from what the script asked for (ADR-0188). The outcome is a [KStepScriptOutcome.RuntimeError] carrying the failed checks in `expectations`. */
+    const val EXPECTATION_FAILED = "KSTEP-S-020"
 }
 
 /** One compiler diagnostic, stripped down to what a CLI/JSON consumer needs: no internal
@@ -134,5 +137,7 @@ sealed interface KStepScriptOutcome {
         val code: String = KStepScriptOutcomeCodes.RUNTIME_ERROR,
         /** The structured sketch failure behind a `KSTEP-S-009`/`KSTEP-S-010` error, or `null` (L3, ADR-0133). */
         val sketch: SketchFailure? = null,
+        /** The failed `expectShape { }` checks behind a `KSTEP-S-020` error, or `null` (ADR-0188). */
+        val expectations: List<ExpectationFailure>? = null,
     ) : KStepScriptOutcome
 }

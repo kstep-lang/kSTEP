@@ -309,6 +309,24 @@ file that is STEP but cannot be examined for PMI gives `status` `not_read`, not 
 way and reported as `pmi`; if that read fails, the run still succeeds with `pmi.status` `not_read`. The models built with the `build_*` tools have no geometry
 and therefore no PMI. Without `--allow-pmi-read` neither `read_pmi` nor `include_pmi` exists (`include_pmi` requires `--allow-pmi-read`).
 
+`kstep mcp --allow-measure` offers `measure` (S6, ADR-0188). It reads a STEP file in the working folder (`path`, `.step` or
+`.stp`, same path rules as `read_pmi`) in a separate, supervised process with the limits of `kstep import`, runs no script and needs
+OpenCascade. The answer lists, per part definition, `volume` (mm3), `area` (mm2), `boundingBox`, `centroid` (the volume
+centroid, or the surface centroid for a part without volume, `centroidKind` says which), `valid` and `solidCount`. These
+values are in part coordinates and are not placed; `totals` (`occurrenceCount`, summed `volume`, `boundingBox` of the
+assembly) come from the placed import. At most 100 parts are returned (`partsTruncated`) and the answer stays under 64 KiB.
+Errors: `geometry_unavailable`, `not_step`, `read_failed`, `external_reference`, `limit_exceeded`, `invalid_result` and the
+file errors of `read_pmi`.
+
+`kstep mcp --allow-render` offers `render`, which runs `*.kstep.kts` scripts as local code with your user rights (S6,
+ADR-0188). Arguments: `path` (a script of the working folder), `format` (`png`, the default, or `svg`), `width` and `height`
+(64 to 2048, default 800 x 600, at most 4 million pixels) and `out` (a new `.png` or `.svg`, matching `format`, in an
+existing folder of the working folder; an existing file is never replaced). Without `out` a PNG up to 1 MiB comes back as an
+image and an SVG up to 48 KiB as text; larger ones are `too_large_inline`. The script runs in a separate, supervised
+process (60 s, 2 GiB heap, one render at a time) and needs OpenCascade and at least one `shape(...)`; otherwise the answer is
+`geometry_unavailable` and no text card is drawn. Other errors: `script_failed`, `expectation_failed`, `timeout`,
+`too_large`, `io_error`, `invalid_result`.
+
 `kstep mcp --allow-drawing` offers `drawing`, which runs `*.kstep.kts` scripts as local code (wave 7b, ADR-0168): orthographic views with hidden lines (millimetres,
 scale 1:1 by default, optionally on a sheet A4 to A0 at a standard scale, needs OpenCascade) of a `*.kstep.kts` script or a `.step`/`.stp` file in the working folder. Arguments: `path`
 (required; a script ending is case-sensitive, `.step`/`.stp` in any case; a file outside the working folder, a link, a
@@ -795,6 +813,39 @@ A two-line ("setext") section title underline (`Title\n-----------\n`) is
 never mistaken for such a delimiter opener, even though a `-----------` run
 alone is indistinguishable from one — the scanner checks the line above it
 first, matching Asciidoctor's own rule (Stolperfalle 12 in the ADR).
+
+== Measurements and expectations in scripts (ADR-0188)
+
+`kstep export script.kstep.kts --measure` measures every `shape(...)` of the script after it ran and, with `--output json`, adds a
+`measurements` object (`available`, `unit` `mm`, `shapes` with `name`, `productDefinitionId`, `line`, `volume`, `area`,
+`boundingBox`, `centroid`, `centroidKind`, `valid`, `solidCount`, plus `shapesTruncated` after 64 shapes and `totals`). Without
+OpenCascade it reports `available: false` with a reason instead of failing. `--measure` is for the STEP target only
+(not with `--target` or `--all-targets`). `run_script` always adds the same `measurements` block to a STEP run, also a
+dry run. Units are millimetres, square millimetres and cubic millimetres; the numbers are the measured values of the shape
+in its own coordinates, placements of an assembly are not applied.
+
+`expectShape` checks a shape inside the script. The shape is measured at once, every failed check is collected, and the script
+fails at the end of the `stepFile { }` block with `KSTEP-S-020`:
+
+[source,kotlin]
+----
+stepFile(fileName = "bracket.step") {
+    shape(pd, box)
+    expectShape(box, "bracket") {
+        volumeBetween(5_999.0, 6_001.0)           // mm3
+        areaBetween(2_199.0, 2_201.0)             // mm2
+        boundingBoxWithin(0.0, 0.0, 0.0, 10.0, 20.0, 30.0)
+        centroidNear(5.0, 10.0, 15.0, tolerance = 0.01)
+        valid()
+    }
+}
+----
+
+The message names each failed check with the measured and the expected value and the script line, for example
+`1 of 5 expectation(s) failed: volume of 'bracket' (bracket.kstep.kts:12) is 6200, expected 5999 to 6001`. At most 256 checks
+per script; at most 32 failures and 5 message parts are reported. Arguments are validated: finite numbers, `min <= max`,
+`tolerance >= 0`. Without OpenCascade a script that uses `expectShape` fails (the checks cannot be made). The check is made
+on the shape as built; the written STEP file is not re-read.
 
 [[colours-layers]]
 == Colours and layers in the export

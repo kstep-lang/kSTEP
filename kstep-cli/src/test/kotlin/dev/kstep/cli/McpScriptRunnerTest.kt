@@ -67,10 +67,10 @@ class McpScriptRunnerTest :
             ).run(request.copy(validateModel = true))
             val plain = seen[0]
             plain shouldContain DesktopExportWorker.MAIN_CLASS
-            plain.takeLast(7) shouldBe
-                listOf(scriptArg, "--format", "step", "--out", request.out.toString(), "--output", "json")
+            plain.takeLast(8) shouldBe
+                listOf(scriptArg, "--format", "step", "--out", request.out.toString(), "--output", "json", "--measure")
             plain shouldNotContain "--validate"
-            seen[1].last() shouldBe "--validate"
+            seen[1].takeLast(2) shouldBe listOf("--measure", "--validate")
         }
 
         "the format of the request is passed on as the worker's --format (dxf, svg)" {

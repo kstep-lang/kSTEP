@@ -15,6 +15,7 @@ object KStepDslNames {
             "roots",
             "root",
             "shape",
+            "expectShape",
             "place",
             "style",
             "styleFaces",

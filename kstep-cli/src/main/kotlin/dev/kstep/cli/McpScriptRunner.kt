@@ -30,6 +30,8 @@ class McpScriptRunner(
                             addAll(
                                 listOf("--format", request.format, "--out", request.out.toString(), "--output", "json"),
                             )
+                            // ADR-0188: STEP output always reports the measured shapes; fixed order before --validate.
+                            if (request.format == "step") add("--measure")
                             if (request.validateModel) add("--validate")
                         },
                         timeoutMillis,

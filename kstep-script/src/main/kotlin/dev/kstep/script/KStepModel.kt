@@ -6,6 +6,7 @@ import dev.kstep.generated.ap242v1.NextAssemblyUsageOccurrence
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.OcctShape
+import dev.kstep.geometry.ShapeMeasurement
 import dev.kstep.geometry.select.EdgeSelector
 import dev.kstep.geometry.select.FaceSelector
 import dev.kstep.geometry.style.EdgeStyle
@@ -92,6 +93,8 @@ data class KStepModel(
      * from the model's shape. `null` when the script declares none. Pure declaration, like [exportTargets].
      */
     val drawing: DrawingSpec? = null,
+    /** Number of `expectShape { }` checks that were evaluated and passed (ADR-0188); a failing check never yields a model. */
+    val expectationsChecked: Int = 0,
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -135,6 +138,9 @@ class KStepModelBuilder internal constructor(
     private val registeredSketches = mutableListOf<SketchAssignment>()
     private val sketchLines = mutableListOf<Int?>()
     private val placementLines = mutableListOf<Int?>()
+    private val expectationFailures = mutableListOf<ExpectationFailure>()
+    private var expectationsEvaluated = 0
+    private var expectationFailuresTruncated = false
 
     // Read once at construction, inside the host's evaluation on the calling thread (ADR-0091); null elsewhere.
     private val scriptSourceName: String? = KStepScriptHost.currentSourceName()
@@ -168,6 +174,40 @@ class KStepModelBuilder internal constructor(
         registeredShapes += assignment.copy(style = ShapeStyle.NONE)
         shapeLines += ScriptCallSite.line(scriptSourceName)
         applyStyle(assignment.productDefinition, assignment.style)
+    }
+
+    /**
+     * Checks measured properties of [shape] (ADR-0188): volume, area, bounding box, centroid, validity. The shape is
+     * measured immediately (so it may be closed afterwards); failures are collected and the script fails at the end of
+     * the `stepFile` block with `KSTEP-S-020`, naming every failed check with the measured and the expected value.
+     * At most 256 checks per script.
+     */
+    fun expectShape(
+        shape: OcctShape,
+        label: String = "",
+        block: ShapeExpectationsBuilder.() -> Unit,
+    ) {
+        val checks = ShapeExpectationsBuilder().apply(block).checks.toList()
+        if (checks.isEmpty()) return
+        require(expectationsEvaluated + checks.size <= ExpectationLimits.MAX_CHECKS) {
+            "expectShape: at most ${ExpectationLimits.MAX_CHECKS} checks per script"
+        }
+        val line = ScriptCallSite.line(scriptSourceName)
+        var measurement: ShapeMeasurement? = null
+        var reason: String? = null
+        try {
+            measurement = shape.measurement
+        } catch (e: RuntimeException) {
+            reason = "shape could not be measured: ${e::class.simpleName}"
+        }
+        expectationsEvaluated += checks.size
+        for (failure in ShapeExpectationEvaluator.evaluate(label, line, measurement, reason, checks)) {
+            if (expectationFailures.size < ExpectationLimits.MAX_FAILURES) {
+                expectationFailures += failure
+            } else {
+                expectationFailuresTruncated = true
+            }
+        }
     }
 
     /**
@@ -511,6 +551,14 @@ class KStepModelBuilder internal constructor(
     }
 
     internal fun build(header: Part21Header): KStepModel {
+        if (expectationFailures.isNotEmpty()) {
+            throw ExpectationFailedException(
+                expectationFailures.toList(),
+                expectationsEvaluated,
+                expectationFailuresTruncated,
+                scriptSourceName,
+            )
+        }
         val part = declaredDrawing?.part
         if (part != null) {
             require(registeredShapes.any { it.productDefinition === part }) {
@@ -531,6 +579,7 @@ class KStepModelBuilder internal constructor(
             sketchSourceLines = sketchLines.toList(),
             pmi = registeredPmi.toList(),
             drawing = declaredDrawing,
+            expectationsChecked = expectationsEvaluated,
         )
     }
 }

@@ -31,6 +31,12 @@ object OcctBridge {
 
     external fun nativeShapeVolume(handle: Long): Double
 
+    /**
+     * Mass properties (ADR-0188), exactly 9 doubles: volume, area, centroid x/y/z (NaN when none),
+     * centroid kind (0 none, 1 volume, 2 surface), valid (1/0), solid count, reserved (0).
+     */
+    external fun nativeShapeMeasure(handle: Long): DoubleArray
+
     external fun nativeWriteStep(
         handle: Long,
         absolutePath: String,

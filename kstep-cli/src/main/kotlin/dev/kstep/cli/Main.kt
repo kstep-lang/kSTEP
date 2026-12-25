@@ -2,6 +2,7 @@ package dev.kstep.cli
 
 import dev.kstep.asciidoc.OnErrorPolicy
 import dev.kstep.core.io.AtomicFileWriter
+import dev.kstep.mcp.McpCapabilities
 import dev.kstep.mcp.runStdioServerWith
 import dev.kstep.preview.RenderFormat
 import dev.kstep.script.KStepScriptHost
@@ -34,16 +35,20 @@ const val USAGE_TEXT: String =
     """kSTEP CLI
 
 Usage:
-  kstep mcp [--allow-scripts] [--allow-pmi-read] [--allow-drawing]
+  kstep mcp [--allow-scripts] [--allow-pmi-read] [--allow-drawing] [--allow-measure] [--allow-render]
                                             Start the kSTEP MCP server over stdio; --allow-scripts adds the
                                             run_script tool (runs *.kstep.kts files from the working folder),
                                             --allow-pmi-read the read_pmi tool (reads the PMI of STEP files there),
-                                            --allow-drawing the drawing tool (runs scripts as local code)
+                                            --allow-drawing the drawing tool (runs scripts as local code),
+                                            --allow-measure the measure tool (reads a STEP file, runs no code),
+                                            --allow-render the render tool (runs scripts as local code)
   kstep export <script.kstep.kts> [opts]   Export a *.kstep.kts script to a STEP Part 21 file
       --out <file.step>                    Output path (default: derived from the script name)
       --output json                        Emit the result as a JSON document instead of text
       --validate                           Run model-level validation (USEDIN/INVERSE/UNIQUE, acyclic
                                             assemblies); exit 1 on violations, nothing is written
+      --measure                            Report volume, area, bounding box, centroid and validity of every
+                                            shape(...) (mm, mm2, mm3; needs OCCT; not with --target)
       --require-geometry                   Fail (exit 1), writing nothing, unless the script's geometry
                                             is merged into the file
                                             (sketches, one or several, optionally with shape(...)/root(...), are
@@ -168,6 +173,10 @@ sealed interface CliCommand {
         val allowPmiRead: Boolean = false,
         /** `kstep mcp --allow-drawing`: offer the `drawing` tool (ADR-0168), which runs scripts as local code. */
         val allowDrawing: Boolean = false,
+        /** `kstep mcp --allow-measure`: offer the `measure` tool, which reads a STEP file and runs no script (ADR-0188). */
+        val allowMeasure: Boolean = false,
+        /** `kstep mcp --allow-render`: offer the `render` tool, which runs scripts as local code (ADR-0188). */
+        val allowRender: Boolean = false,
     ) : CliCommand
 
     data class Export(
@@ -178,6 +187,8 @@ sealed interface CliCommand {
         val requireGeometry: Boolean = false,
         /** Added as a saved view to the written file (ADR-0156). Only the desktop export worker sets it. */
         val sectionView: SectionViewRequest? = null,
+        /** `kstep export --measure`: report volume, area, bounding box, centroid and validity of every shape (ADR-0188). */
+        val measure: Boolean = false,
     ) : CliCommand
 
     /**
@@ -373,12 +384,14 @@ fun resolveCommand(
 // `kstep mcp` flags (ADR-0186 D2): each tool family has its own opt-in, order is free; a duplicate
 // or unknown flag is a usage error (exit 1, the CLI convention).
 private fun resolveMcpCommand(rest: List<String>): CliCommand {
-    val known = setOf("--allow-scripts", "--allow-pmi-read", "--allow-drawing")
+    val known = setOf("--allow-scripts", "--allow-pmi-read", "--allow-drawing", "--allow-measure", "--allow-render")
     if (rest.any { it !in known } || rest.toSet().size != rest.size) return CliCommand.ShowUsage(exitCode = 1)
     return CliCommand.StartMcpServer(
         allowScripts = "--allow-scripts" in rest,
         allowPmiRead = "--allow-pmi-read" in rest,
         allowDrawing = "--allow-drawing" in rest,
+        allowMeasure = "--allow-measure" in rest,
+        allowRender = "--allow-render" in rest,
     )
 }
 
@@ -393,6 +406,7 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
     var jsonOutput = false
     var validate = false
     var requireGeometry = false
+    var measure = false
     val selectors = ArrayList<String>()
     var allTargets = false
     var outDir: String? = null
@@ -418,6 +432,10 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
             }
             "--validate" -> {
                 validate = true
+                i += 1
+            }
+            "--measure" -> {
+                measure = true
                 i += 1
             }
             // The value of --target/--out-dir is taken verbatim, also when it starts with "--".
@@ -462,8 +480,10 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
             jsonOutput = jsonOutput,
             validate = validate,
             requireGeometry = requireGeometry,
+            measure = measure,
         )
     }
+    if (measure) return CliCommand.ShowUsage(1)
     if (outPath != null || (allTargets && selectors.isNotEmpty())) return CliCommand.ShowUsage(1)
     if (selectors.size > MAX_EXPORT_TARGET_SELECTORS || selectors.toSet().size != selectors.size) {
         return CliCommand.ShowUsage(1)
@@ -989,13 +1009,17 @@ fun main(args: Array<String>) {
     when (command) {
         is CliCommand.StartMcpServer ->
             runBlocking {
-                if (command.allowScripts || command.allowDrawing) {
-                    errLine("run_script/drawing run scripts in a supervised subprocess without OS sandbox.")
+                if (command.allowScripts || command.allowDrawing || command.allowRender) {
+                    errLine("run_script/drawing/render run scripts in a supervised subprocess without OS sandbox.")
                 }
                 runStdioServerWith(
-                    if (command.allowScripts) McpScriptRunner() else null,
-                    if (command.allowPmiRead) McpPmiReader() else null,
-                    if (command.allowDrawing) McpDrawingRunner() else null,
+                    McpCapabilities(
+                        scriptRunner = if (command.allowScripts) McpScriptRunner() else null,
+                        pmiReader = if (command.allowPmiRead) McpPmiReader() else null,
+                        drawingRunner = if (command.allowDrawing) McpDrawingRunner() else null,
+                        measureReader = if (command.allowMeasure) McpMeasureReader() else null,
+                        renderRunner = if (command.allowRender) McpRenderRunner() else null,
+                    ),
                 )
             }
         is CliCommand.Export -> runExport(command)
@@ -1113,6 +1137,8 @@ private fun exportModel(
             }
         }
     val outPath = command.outPath ?: deriveOutputPath(command.scriptPath)
+    // ADR-0188: measured before any closeShapes (the caller closes in `finally`), after the text exists.
+    val measurements = if (command.measure) measureModel(model) else null
     // The complete text exists before the file is opened, so a failure above never leaves a
     // partial or truncated output file behind.
     AtomicFileWriter.writeString(Path.of(outPath), text, createParentDirectories = false)
@@ -1126,11 +1152,22 @@ private fun exportModel(
                 if (validation != null) put("validation", validationSummaryJson(validation))
                 if (geometry != null) put("geometry", geometryJson(geometry))
                 putSketchReport(geometry)
+                if (measurements != null) put("measurements", measurementJson(measurements))
+                if (model.expectationsChecked > 0) {
+                    put(
+                        "expectations",
+                        buildJsonObject {
+                            put("checked", model.expectationsChecked)
+                            put("failed", 0)
+                        },
+                    )
+                }
             }.toString(),
         )
     } else {
         outLine(stepSuccessText(model.roots.size, shapeCount, geometry, outPath))
         if (validation != null) outLine(validation.passedText())
+        if (measurements != null) measurementText(measurements).forEach { outLine(it) }
     }
 }
 
@@ -1251,6 +1288,8 @@ private fun errorJson(outcome: KStepScriptOutcome): JsonObject =
                 put("message", outcome.message)
                 put("exceptionClass", outcome.exceptionClass)
                 if (sketch != null) put("sketch", sketchFailureJson(sketch))
+                val expectations = outcome.expectations
+                if (expectations != null) put("expectations", expectationsJson(expectations))
             }
         is KStepScriptOutcome.Success ->
             error("errorJson must never be called with a Success outcome")

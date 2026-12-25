@@ -3,8 +3,11 @@ package dev.kstep.tests
 import dev.kstep.mcp.DrawingRunResponse
 import dev.kstep.mcp.DrawingRunner
 import dev.kstep.mcp.EntityStore
+import dev.kstep.mcp.McpCapabilities
+import dev.kstep.mcp.MeasureResponse
 import dev.kstep.mcp.PmiReadResponse
 import dev.kstep.mcp.PmiReader
+import dev.kstep.mcp.RenderRunResponse
 import dev.kstep.mcp.ScriptRunResponse
 import dev.kstep.mcp.ScriptRunner
 import dev.kstep.mcp.buildServer
@@ -62,5 +65,40 @@ class McpToolFamiliesTest :
             names shouldContain "drawing"
             names shouldNotContain "run_script"
             names shouldNotContain "read_pmi"
+        }
+
+        "only measure: just measure" {
+            val caps = McpCapabilities(measureReader = { MeasureResponse(null) })
+            val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
+            names shouldContain "measure"
+            names shouldNotContain "render"
+            names shouldNotContain "run_script"
+        }
+
+        "only render: just render" {
+            val caps = McpCapabilities(renderRunner = { RenderRunResponse(null, null) })
+            val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
+            names shouldContain "render"
+            names shouldNotContain "measure"
+            names shouldNotContain "run_script"
+        }
+
+        "scripts alone give neither measure nor render" {
+            val names = toolsOf(buildServer(EntityStore(), McpCapabilities(scriptRunner = scripts))).map { it.name }
+            names shouldNotContain "measure"
+            names shouldNotContain "render"
+        }
+
+        "all five capabilities give all five families" {
+            val caps =
+                McpCapabilities(
+                    scripts,
+                    pmi,
+                    drawing,
+                    { MeasureResponse(null) },
+                    { RenderRunResponse(null, null) },
+                )
+            val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
+            for (n in listOf("run_script", "read_pmi", "drawing", "measure", "render")) names shouldContain n
         }
     })

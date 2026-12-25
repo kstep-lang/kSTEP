@@ -578,4 +578,96 @@ class McpRunScriptTest :
             Files.exists(root.resolve("kept.step")) shouldBe true
             real(mapOf("path" to name, "out" to "kept.step")).isError shouldBe true
         }
+        val measured =
+            """{"status":"success","shapeCount":1,"sketchCount":0,"curveCount":0,"measurements":{"available":true,"unit":"mm",
+            "shapes":[{"name":"box","productDefinitionId":"P-D","line":4,"volume":6000.0,"area":2200.0,
+            "boundingBox":{"minX":0,"minY":0,"minZ":0,"maxX":10,"maxY":20,"maxZ":30},
+            "centroid":{"x":5,"y":10,"z":15},"centroidKind":"volume","valid":true,"solidCount":1}],
+            "shapesTruncated":false,"totals":{"volume":6000.0,"area":2200.0,"boundingBox":null,"allValid":true}},
+            "expectations":{"checked":2,"failed":0}}"""
+
+        "measurements of the worker are passed on, rebuilt, with the checked expectations" {
+            val result = call(FakeRunner(ScriptRunResponse(json(measured))), mapOf("path" to "a.kstep.kts"))
+            result.isError shouldBe null
+            val m = result.structuredContent!!["measurements"]!!.jsonObject
+            m["available"]!!.jsonPrimitive.content shouldBe "true"
+            m["shapes"]!!
+                .jsonArray[0]
+                .jsonObject["volume"]!!
+                .jsonPrimitive.content shouldBe "6000.0"
+            m["totals"]!!.jsonObject["allValid"]!!.jsonPrimitive.content shouldBe "true"
+            result.structuredContent!!["expectationsChecked"]!!.jsonPrimitive.int shouldBe 2
+            result.text() shouldContain "Measured 1 shape(s): total volume 6000.0 mm3, all valid"
+        }
+
+        "unavailable measurements keep the reason" {
+            val unavailable =
+                """{"status":"success","shapeCount":0,"sketchCount":0,"curveCount":0,
+                "measurements":{"available":false,"reason":"the script registers no shape(...)"}}"""
+            val result = call(FakeRunner(ScriptRunResponse(json(unavailable))), mapOf("path" to "a.kstep.kts"))
+            val m = result.structuredContent!!["measurements"]!!.jsonObject
+            m["available"]!!.jsonPrimitive.content shouldBe "false"
+            m["reason"]!!.jsonPrimitive.content shouldContain "no shape"
+            result.text() shouldContain "Measurements not available"
+        }
+
+        "hostile measurements are rebuilt: strings as numbers dropped, lists and names cut" {
+            val shapes =
+                (1..10_000).joinToString(",") {
+                    """{"name":"${"n".repeat(
+                        3,
+                    )}","volume":"NaN","area":"1","valid":"yes","boundingBox":{"minX":"0"},"evil":"x"}"""
+                }
+            val huge = "x".repeat(1_000_000)
+            val hostile =
+                """{"status":"success","shapeCount":1,"measurements":{"available":true,
+                "shapes":[{"name":"$huge","volume":1e999,"centroidKind":"bogus"},$shapes],
+                "totals":{"volume":"NaN","evil":1}}}"""
+            val result = call(FakeRunner(ScriptRunResponse(json(hostile))), mapOf("path" to "a.kstep.kts"))
+            result.isError shouldBe null
+            val m = result.structuredContent!!["measurements"]!!.jsonObject
+            val list = m["shapes"]!!.jsonArray
+            list.size shouldBe 64
+            m["shapesTruncated"]!!.jsonPrimitive.content shouldBe "true"
+            list[0]
+                .jsonObject["name"]!!
+                .jsonPrimitive.content.length shouldBe 200
+            list[1].jsonObject["volume"]!!.toString() shouldBe "null"
+            list[1].jsonObject["valid"]!!.toString() shouldBe "null"
+            list[1].jsonObject.containsKey("evil") shouldBe false
+            list[0].jsonObject["centroidKind"]!!.toString() shouldBe "null"
+            m["totals"]!!.jsonObject["volume"]!!.toString() shouldBe "null"
+            m["totals"]!!.jsonObject.containsKey("evil") shouldBe false
+            (
+                result.structuredContent
+                    .toString()
+                    .toByteArray()
+                    .size <= 64 * 1024
+            ) shouldBe true
+        }
+
+        "a failed expectation ends as expectation_failed with cleaned values" {
+            val failed =
+                """{"status":"error","errorKind":"runtime_error","code":"KSTEP-S-020",
+                "message":"[KSTEP-S-020] 1 of 3 expectation(s) failed: volume_between of 'box' is 6000.0, expected 1.0..2.0",
+                "expectations":[{"label":"box","line":10,"check":"volume_between","actual":{"value":6000.0},
+                "expected":{"min":1.0,"max":2.0},"x":1},
+                {"label":"x","check":"not_a_check","actual":{},"expected":{}},
+                {"label":"p","check":"centroid_near","actual":{"x":"NaN","y":2},"expected":{"x":0,"y":0,"z":0,"tolerance":1}}]}"""
+            val result = call(FakeRunner(ScriptRunResponse(json(failed), exitCode = 1)), mapOf("path" to "a.kstep.kts"))
+            result.isError shouldBe true
+            result.errorKind() shouldBe "expectation_failed"
+            val list = result.structuredContent!!["expectations"]!!.jsonArray
+            list.size shouldBe 2
+            list[0]
+                .jsonObject["actual"]!!
+                .jsonObject["value"]!!
+                .jsonPrimitive.content shouldBe "6000.0"
+            list[0]
+                .jsonObject["expected"]!!
+                .jsonObject["max"]!!
+                .jsonPrimitive.content shouldBe "2.0"
+            list[1].jsonObject["actual"]!!.jsonObject.containsKey("x") shouldBe false
+            result.text() shouldContain "expectation_failed"
+        }
     })

@@ -706,15 +706,6 @@ internal fun jsonPmi(p: ImportedPmi?): JsonObject =
         if (p.reason != null) put("reason", p.reason!!)
     }
 
-private fun jsonNum(value: Double?): JsonElement =
-    if (value == null ||
-        !value.isFinite()
-    ) {
-        JsonNull
-    } else {
-        JsonPrimitive(value)
-    }
-
 private fun jsonBox(b: BoundingBox?): JsonElement =
     if (b == null) {
         JsonNull

@@ -3054,6 +3054,73 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeVolume(JNIEnv* env, jobject /
     return 0.0;
 }
 
+/**
+ * Mass properties for the agent self-check (ADR-0188). Returns exactly 9 doubles:
+ * [0] volume, [1] surface area, [2..4] centroid x/y/z, [3 NaN when none], [5] centroid kind
+ * (0 none, 1 volume, 2 surface), [6] valid (BRepCheck_Analyzer) 1/0, [7] solid count, [8] reserved.
+ * Lookup and every dereference of the shape happen inside one g_mutex critical section.
+ */
+JNIEXPORT jdoubleArray JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeMeasure(JNIEnv* env, jobject /*self*/, jlong handle) {
+    try {
+        bool found = false;
+        double out[9] = {0.0, 0.0, std::numeric_limits<double>::quiet_NaN(),
+                         std::numeric_limits<double>::quiet_NaN(),
+                         std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0, 0.0, 0.0};
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            TopoDS_Shape* shape = findShapeLocked(handle);
+            if (shape != nullptr) {
+                found = true;
+                GProp_GProps vprops;
+                BRepGProp::VolumeProperties(*shape, vprops);
+                GProp_GProps sprops;
+                BRepGProp::SurfaceProperties(*shape, sprops);
+                const double volume = vprops.Mass();
+                const double area = sprops.Mass();
+                out[0] = volume;
+                out[1] = area;
+                if (std::fabs(volume) > 1e-12) {
+                    const gp_Pnt c = vprops.CentreOfMass();
+                    out[2] = c.X();
+                    out[3] = c.Y();
+                    out[4] = c.Z();
+                    out[5] = 1.0;
+                } else if (area > 1e-12) {
+                    const gp_Pnt c = sprops.CentreOfMass();
+                    out[2] = c.X();
+                    out[3] = c.Y();
+                    out[4] = c.Z();
+                    out[5] = 2.0;
+                }
+                BRepCheck_Analyzer analyzer(*shape);
+                out[6] = analyzer.IsValid() ? 1.0 : 0.0;
+                out[7] = static_cast<double>(countSolids(*shape));
+            }
+        }
+        if (!found) {
+            throwUnknownHandle(env, handle);
+            return nullptr;
+        }
+        jdoubleArray result = env->NewDoubleArray(9);
+        if (result == nullptr) {
+            return nullptr;
+        }
+        env->SetDoubleArrayRegion(result, 0, 9, out);
+        return result;
+    } catch (const Standard_Failure& e) {
+        throwJava(
+            env,
+            "java/lang/IllegalStateException",
+            std::string("OCCT error measuring shape: ") + e.GetMessageString());
+    } catch (const std::exception& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("Native error measuring shape: ") + e.what());
+    } catch (...) {
+        throwJava(env, "java/lang/IllegalStateException", "Unknown native error measuring shape");
+    }
+    return nullptr;
+}
+
 JNIEXPORT jint JNICALL
 Java_dev_kstep_geometry_occt_OcctBridge_nativeWriteStep(
     JNIEnv* env, jobject /*self*/, jlong handle, jstring absolutePath, jstring schema) {

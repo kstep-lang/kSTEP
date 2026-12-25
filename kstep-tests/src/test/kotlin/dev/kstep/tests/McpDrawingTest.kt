@@ -479,6 +479,8 @@ class McpDrawingTest :
                 kindOf(err("compilation_error", lines = ""","lines":["a","b","c","d","e","f","g"]"""))
             compile.errorKind() shouldBe "script_error"
             compile.structuredContent!!["details"]!!.jsonArray.size shouldBe 5
+            kindOf(err("runtime_error", lines = ""","code":"KSTEP-S-020"""")).errorKind() shouldBe "expectation_failed"
+            kindOf(err("runtime_error", lines = ""","code":"KSTEP-S-003"""")).errorKind() shouldBe "script_error"
             kindOf(err("not_step"), "a.step").errorKind() shouldBe "import_error"
             kindOf(err("external_reference"), "a.step").text() shouldContain "external_reference"
             kindOf(err("weird kind!"), "a.step").errorKind() shouldBe "invalid_result"

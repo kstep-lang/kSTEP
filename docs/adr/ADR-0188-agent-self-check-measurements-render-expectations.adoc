@@ -1,0 +1,96 @@
+= ADR-0188: Agent self-check: measurements, render and expectations (stabilisation S6)
+:toc:
+
+== Status
+
+Accepted, implemented (unreleased). Stabilisation series S6.
+
+== Context
+
+An agent that writes a `*.kstep.kts` script could run it (`run_script`) and read an answer that said "success" and counted
+shapes, but not whether the part had the intended size, nor see it, nor make the script fail when it did not. Checking was left
+to a human opening the file. S6 gives the agent three things: numbers (measure), a picture (see) and a verdict (assert).
+
+== Decisions
+
+=== D1 One measurement per shape, in the kernel
+
+`OcctShape.measurement` (`ShapeMeasurement`) holds volume, surface area, bounding box, centroid, validity and solid count. It
+comes from one JNI call, `nativeShapeMeasure`, run under the bridge's single lock: OCCT's volume properties give the volume and
+the centroid; for a shape without volume (a face, a shell, an edge) the centroid is that of the surface properties
+(`centroidKind` says which); validity is `BRepCheck_Analyzer`; the solid count is that of the existing `countSolids`. The
+result is 9 doubles and is rebuilt on the Kotlin side: a wrong length is an error, a non-finite centroid becomes `null`. Units
+are mm, mm2 and mm3.
+
+=== D2 Measurements are reported where the agent already looks
+
+* `run_script` adds `measurements` (and `expectationsChecked`) to a STEP run, also a dry run; at most 64 shapes, and the
+  answer is halved until it fits 64 KiB (`measurementsTruncated`).
+* `kstep export --measure` adds the same object to the text and the `--output json` report (STEP target only).
+* Worker output is hostile: every number is rebuilt from known keys (finite only, `NaN` and infinity become `null`), strings
+  are cut and stripped of control characters, lists are capped.
+
+=== D3 `measure` reads a STEP file and runs no code
+
+`measure` (flag `--allow-measure`) takes a STEP file of the working folder and measures it in `MeasureWorker`, a supervised
+child JVM with the limits of `kstep import` (heap 2g, 60 s, orphan bound, bounded output). It never evaluates a script, so
+it has its own flag and no sandbox warning. Values are per part definition in part coordinates (not placed); `totals` come from
+the placed import. At most 100 parts, 64 KiB.
+
+=== D4 `render` shows the geometry, never a text card
+
+`render` (flag `--allow-render`) runs `DesktopRenderWorker` with `--require-geometry` in a supervised child process and returns a
+PNG (inline up to 1 MiB, as an image content) or an SVG (inline up to 48 KiB), 64 to 2048 pixels per side and at most 4 million
+pixels; or, with `out`, a new file that is never replaced. A script without a shape renders a text summary and succeeds under
+`--require-geometry`; the runner therefore also requires the report's `content` to be `geometry`, and answers
+`geometry_unavailable` otherwise. The image is read back from a private temp folder (no link, regular file, at most 16 MiB,
+magic bytes checked) and the folder is deleted on every path. Because it runs scripts as local code, it has its own flag and
+its description starts with that warning.
+
+=== D5 Expectations fail the script
+
+`expectShape(shape, label) { volumeBetween, areaBetween, boundingBoxWithin, centroidNear, valid }` measures at once, collects
+failures and, at the end of the `stepFile` block, throws `ExpectationFailedException`, which the script host reports as error
+code `KSTEP-S-020` with a structured `expectations` list (label, line, check, measured value, expected value). Limits: 256
+checks, 32 reported failures, 5 parts in the message. The desktop keeps `errorKind` `runtime_error` (the message carries
+`<source>:<line>`, which its error parser reads); the MCP layer maps `KSTEP-S-020` to `expectation_failed` in `run_script`,
+`render` and `drawing`.
+
+=== D6 Separate permission per capability
+
+|===
+|Flag |Tool |What runs |Needs OCCT
+
+|`--allow-scripts` |`run_script` |script, as local code |for geometry
+|`--allow-pmi-read` |`read_pmi` |STEP reader, no script |no
+|`--allow-drawing` |`drawing` |script or STEP, as local code |yes
+|`--allow-measure` |`measure` |STEP reader, no script |yes
+|`--allow-render` |`render` |script, as local code |yes
+|===
+
+`McpCapabilities` carries the five optional capabilities into `buildServer` and `runStdioServerWith`; each family exists only
+when its capability is given. The old positional overloads delegate to it. The stderr warning about running without an OS
+sandbox now also covers `--allow-render`.
+
+== Defaults chosen for the open questions
+
+* F1: measure only on request (`--measure`), except `run_script`, which always measures a STEP run.
+* F2: separate flags `--allow-measure` and `--allow-render`, not one combined flag.
+* F3: `measure` reads STEP files, not scripts (a script is measured through `run_script`).
+* F4: `render` returns the PNG inline as an image; larger images need `out`.
+* F5: the desktop MCP server gets none of the new tools in S6.
+* F6: no S6a/S6b split was needed.
+
+== Open
+
+* Measurements are per shape in its own coordinates; the placements of an assembly are not applied to `measurements` of
+  `run_script`. `measure` totals come from the placed import.
+* The `valid = false` case has no reproducible failing shape in the tests; only the positive case is covered.
+* The desktop MCP server does not offer `measure` or `render`.
+* `drawing` does not carry the structured expectation list, only the message.
+
+== Verification
+
+See the S6 entry of `CHANGELOG.adoc`. New tests: `ShapeMeasurementDecodeTest`, `OcctShapeMeasurementTest`,
+`ShapeExpectationsTest`, `OcctScriptExpectationTest`, `MeasurementReportTest`, `DesktopExportWorkerMeasureTest`,
+`McpMeasureAndRenderRunnerTest`, `McpMeasureRenderToolTest`, `McpToolFamiliesTest`, `OcctMeasureRenderTest`.

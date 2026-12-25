@@ -20,7 +20,9 @@ import dev.kstep.mcp.tools.registerDrawingTool
 import dev.kstep.mcp.tools.registerExportPart21Tool
 import dev.kstep.mcp.tools.registerGetEntityTool
 import dev.kstep.mcp.tools.registerListEntitiesTool
+import dev.kstep.mcp.tools.registerMeasureTool
 import dev.kstep.mcp.tools.registerReadPmiTool
+import dev.kstep.mcp.tools.registerRenderTool
 import dev.kstep.mcp.tools.registerRunScriptTool
 import dev.kstep.mcp.tools.registerValidateModelTool
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -73,7 +75,34 @@ fun buildServer(
     scriptRunner: ScriptRunner?,
     pmiReader: PmiReader?,
     drawingRunner: DrawingRunner?,
+): Server = buildServer(store, McpCapabilities(scriptRunner, pmiReader, drawingRunner))
+
+/**
+ * The optional tool families of the server (ADR-0186 D2, ADR-0188); each one exists only when its capability is given,
+ * which the `kstep mcp --allow-*` flags decide. A parameter object, so that a new family does not need another
+ * positional overload of [buildServer].
+ */
+data class McpCapabilities(
+    /** `run_script` (`--allow-scripts`), ADR-0133. */
+    val scriptRunner: ScriptRunner? = null,
+    /** `read_pmi` and `run_script`'s `include_pmi` (`--allow-pmi-read`), ADR-0164 wave 6h. */
+    val pmiReader: PmiReader? = null,
+    /** `drawing` (`--allow-drawing`), ADR-0168. */
+    val drawingRunner: DrawingRunner? = null,
+    /** `measure` (`--allow-measure`), ADR-0188: reads a STEP file, runs no script. */
+    val measureReader: MeasureReader? = null,
+    /** `render` (`--allow-render`), ADR-0188: runs scripts as local code. */
+    val renderRunner: RenderRunner? = null,
+)
+
+/** The server with exactly the tool families of [capabilities] (ADR-0188). */
+fun buildServer(
+    store: EntityStore,
+    capabilities: McpCapabilities,
 ): Server {
+    val scriptRunner = capabilities.scriptRunner
+    val pmiReader = capabilities.pmiReader
+    val drawingRunner = capabilities.drawingRunner
     val server =
         Server(
             serverInfo = Implementation(name = "kstep-mcp", version = serverVersion()),
@@ -119,6 +148,20 @@ fun buildServer(
         toolCount++
     } else {
         logger.info { "drawing disabled; start with 'kstep mcp --allow-drawing' to enable" }
+    }
+    val measureReader = capabilities.measureReader
+    if (measureReader != null) {
+        registerMeasureTool(server, SerializingMeasureReader(measureReader))
+        toolCount++
+    } else {
+        logger.info { "measure disabled; start with 'kstep mcp --allow-measure' to enable" }
+    }
+    val renderRunner = capabilities.renderRunner
+    if (renderRunner != null) {
+        registerRenderTool(server, SerializingRenderRunner(renderRunner))
+        toolCount++
+    } else {
+        logger.info { "render disabled; start with 'kstep mcp --allow-render' to enable" }
     }
     logger.info { "kSTEP MCP server assembled: $toolCount tools registered" }
     return server
@@ -172,6 +215,9 @@ suspend fun runStdioServerWith(
     pmiReader: PmiReader?,
     drawingRunner: DrawingRunner?,
 ) = runStdioServer(buildServer(EntityStore(), scriptRunner, pmiReader, drawingRunner))
+
+/** As above, for every tool family of [capabilities] (ADR-0188). */
+suspend fun runStdioServerWith(capabilities: McpCapabilities) = runStdioServer(buildServer(EntityStore(), capabilities))
 
 // Manual dev-time entry point for running this module standalone (e.g. `./gradlew
 // :kstep-mcp:run`) without going through the `kstep mcp` subcommand kstep-cli wires up

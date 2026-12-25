@@ -218,6 +218,28 @@ class OcctShape internal constructor(
     }
 
     /**
+     * Mass properties of this shape in model units (ADR-0188): volume, surface area, bounding box,
+     * centroid, validity and solid count. Computed once, cached; [checkOpen] runs on every access.
+     *
+     * @throws IllegalStateException if this shape is already [close]d.
+     */
+    val measurement: ShapeMeasurement
+        get() {
+            checkOpen()
+            return measurementValue
+        }
+
+    private val measurementValue: ShapeMeasurement by lazy {
+        val raw =
+            try {
+                OcctBridge.nativeShapeMeasure(handle)
+            } finally {
+                Reference.reachabilityFence(this)
+            }
+        ShapeMeasurement.decode(raw, boundingBoxValue)
+    }
+
+    /**
      * Writes this shape to a real STEP (ISO 10303-21) file via OCCT's own `STEPControl_Writer`.
      *
      * Calling this from multiple threads concurrently (on this or any other [OcctShape]) is

@@ -45,6 +45,20 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Agents can measure, see and assert (S6, ADR-0188). Measurements: `OcctShape.measurement` (volume, surface area,
+  bounding box, centroid, validity, solid count; mm, mm2, mm3; one new JNI entry point `nativeShapeMeasure`),
+  `kstep export --measure` (also in the `--output json` report as `measurements`, STEP target only), and a `measurements`
+  block in the answer of `run_script` (also for a dry run) with at most 64 shapes. MCP tool `measure` (opt-in
+  `kstep mcp --allow-measure`): measures the parts of a STEP file in the working folder in a separate process, never runs a
+  script. MCP tool `render` (opt-in `kstep mcp --allow-render`, runs scripts as local code): renders a script to a PNG
+  (inline image up to 1 MiB) or SVG (inline up to 48 KiB) of 64 to 2048 pixels, or writes a new file with `out`; a script
+  without geometry is `geometry_unavailable`, never a text card. Script expectations: `expectShape(shape, label) { volumeBetween;
+  areaBetween; boundingBoxWithin; centroidNear; valid }` fails the run with error code `KSTEP-S-020` and names each failed check
+  with the measured and the expected value (`run_script` and `render` answer `expectation_failed` with a structured list;
+  `drawing` reports it in the message). `McpCapabilities` is the new parameter object of `buildServer` and
+  `runStdioServerWith`; the old overloads stay.
+* Verified: macOS arm64 locally with OCCT (see the S6 section of the ADR); Linux, Windows and CI not run.
+
 * Part 21 reader and writer, stabilisation S3 (ADR-0185): ISO 10303-21 string escapes (`\\`, `\X\hh`, `\X2\...\X0\`,
   `\X4\...\X0\`, `\S\c` with `\PA\`..`\PI\`) are decoded when reading and written canonically, so non-ASCII names such as
   "Gehäuse" now round-trip. `/* ... */` comments are skipped wherever whitespace is allowed. Additional HEADER statements

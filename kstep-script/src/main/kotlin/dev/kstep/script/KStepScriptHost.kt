@@ -291,6 +291,9 @@ object KStepScriptHost {
                             StyleErrorKind.CONFLICT -> KStepScriptOutcomeCodes.STYLE_CONFLICT
                             StyleErrorKind.TARGET -> KStepScriptOutcomeCodes.STYLE_TARGET_UNKNOWN
                         } to (current.message ?: "invalid style")
+                    // ADR-0188: expectations declared by the script failed.
+                    is ExpectationFailedException ->
+                        KStepScriptOutcomeCodes.EXPECTATION_FAILED to (current.message ?: "expectation failed")
                     // ADR-0164: semantic PMI of the export.
                     is PmiException -> KStepScriptOutcomeCodes.PMI_INVALID to (current.message ?: "invalid PMI")
                     // ADR-0080: input files read next to the script.
@@ -309,6 +312,7 @@ object KStepScriptHost {
                     exceptionClass = current::class.qualifiedName ?: "unknown",
                     code = code,
                     sketch = sketchFailureOf(current),
+                    expectations = (current as? ExpectationFailedException)?.failures,
                 )
             }
             current = current.cause

@@ -470,6 +470,7 @@ fun runScriptFailedError(
     message: String,
     sketch: kotlinx.serialization.json.JsonObject? = null,
     lines: List<String> = emptyList(),
+    expectations: kotlinx.serialization.json.JsonArray? = null,
 ): CallToolResult {
     val cleanMessage = runErrorText(message)
     val cleanLines = lines.take(RUN_ERROR_LINES_MAX).map { runErrorText(it) }
@@ -488,6 +489,7 @@ fun runScriptFailedError(
                 put("errorKind", errorKind)
                 put("message", cleanMessage)
                 if (sketch != null) put("sketch", sketch)
+                if (expectations != null) put("expectations", expectations)
                 if (cleanLines.isNotEmpty()) putJsonArray("details") { cleanLines.forEach { add(JsonPrimitive(it)) } }
             },
     )
@@ -537,6 +539,58 @@ fun drawingFailedError(
             buildJsonObject {
                 put("errorKind", errorKind)
                 put("message", cleanMessage)
+                if (cleanLines.isNotEmpty()) putJsonArray("details") { cleanLines.forEach { add(JsonPrimitive(it)) } }
+            },
+    )
+}
+
+/**
+ * A `measure` failure (ADR-0188). [errorKind] is one of `geometry_unavailable`, `not_step`, `read_failed`,
+ * `external_reference`, `invalid_path`, `file_not_found`, `symlink_rejected`, `not_a_regular_file`, `empty_file`,
+ * `no_content`, `unit_unresolved`, `io_error` or `invalid_result`; the message is cut and cleaned like a `run_script` one.
+ */
+fun measureFailedError(
+    errorKind: String,
+    message: String,
+): CallToolResult {
+    val cleanMessage = runErrorText(message)
+    return CallToolResult(
+        content = listOf(TextContent(text = "measure failed ($errorKind): $cleanMessage")),
+        isError = true,
+        structuredContent =
+            buildJsonObject {
+                put("errorKind", errorKind)
+                put("message", cleanMessage)
+            },
+    )
+}
+
+/**
+ * A `render` failure (ADR-0188). [errorKind] is one of `geometry_unavailable`, `script_failed`, `expectation_failed`,
+ * `timeout`, `too_large`, `too_large_inline`, `io_error` or `invalid_result`. The message and the few detail [lines] are cut
+ * and cleaned like a `run_script` failure; [expectations] (already rebuilt by the tool) only goes with `expectation_failed`.
+ */
+fun renderFailedError(
+    errorKind: String,
+    message: String,
+    lines: List<String> = emptyList(),
+    expectations: kotlinx.serialization.json.JsonArray? = null,
+): CallToolResult {
+    val cleanMessage = runErrorText(message)
+    val cleanLines = lines.take(RUN_ERROR_LINES_MAX).map { runErrorText(it) }
+    return CallToolResult(
+        content =
+            listOf(
+                TextContent(
+                    text = "render failed ($errorKind): $cleanMessage" + cleanLines.joinToString("") { "\n- $it" },
+                ),
+            ),
+        isError = true,
+        structuredContent =
+            buildJsonObject {
+                put("errorKind", errorKind)
+                put("message", cleanMessage)
+                if (expectations != null) put("expectations", expectations)
                 if (cleanLines.isNotEmpty()) putJsonArray("details") { cleanLines.forEach { add(JsonPrimitive(it)) } }
             },
     )

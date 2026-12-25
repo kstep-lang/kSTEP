@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -97,7 +98,9 @@ fun registerRunScriptTool(
                 "out a new .step/.stp file (or a .dxf/.svg drawing of the registered sketches, which needs at " +
                 "least one sketchShape(...)) is written inside the working folder and never replaces a file. " +
                 "validate_model=true checks the model first; findings stop the run. Only the first failing sketch " +
-                "is reported." +
+                "is reported. STEP output reports volume, surface area, bounding box, centroid and validity of every " +
+                "registered shape (needs OCCT; otherwise measurements.available=false with the reason); a failed " +
+                "expectShape { } check ends the run as expectation_failed with the measured and the expected values." +
                 (
                     if (pmiReader != null) {
                         " include_pmi=true reads the semantic PMI of the written STEP file back (also in a dry run); include_pmi requires --allow-pmi-read."
@@ -255,8 +258,12 @@ private fun successResult(
     val curveCount = json.int("curveCount") ?: 0
     val shapeCount = json.int("shapeCount") ?: 0
     val sketches = (json["sketches"] as? JsonArray)?.take(MAX_SKETCHES)?.mapNotNull { sketchLine(it) } ?: emptyList()
+    val expectationsChecked = (json["expectations"] as? JsonObject)?.int("checked")
 
-    fun build(withSketches: Boolean): JsonObject =
+    fun build(
+        withSketches: Boolean,
+        maxMeasured: Int = MAX_MEASURED_SHAPES_REPORTED,
+    ): JsonObject =
         buildJsonObject {
             put("status", "ok")
             put("sketchCount", sketchCount)
@@ -264,11 +271,28 @@ private fun successResult(
             put("shapeCount", shapeCount)
             put("validated", validate && json["validation"] != null)
             put("written", keptOut?.toString())
+            // ADR-0188: the measured values of the registered shapes (STEP output only)
+            val measurements = cleanMeasurements(json["measurements"], maxMeasured)
+            if (measurements != null) put("measurements", measurements)
+            if (expectationsChecked != null && expectationsChecked > 0) put("expectationsChecked", expectationsChecked)
             if (withSketches) put("sketches", JsonArray(sketches)) else put("truncated", true)
         }
+
+    fun tooBig(o: JsonObject) = o.toString().toByteArray(Charsets.UTF_8).size > MAX_RESPONSE_BYTES
     var structured = build(true)
-    // bound the answer: the worker's JSON is hostile input
-    if (structured.toString().toByteArray(Charsets.UTF_8).size > MAX_RESPONSE_BYTES) structured = build(false)
+    // bound the answer: the worker's JSON is hostile input. The measurements win over the sketches.
+    if (tooBig(structured)) structured = build(false)
+    var maxMeasured = MAX_MEASURED_SHAPES_REPORTED
+    while (tooBig(structured) && maxMeasured > 0) {
+        maxMeasured /= 2
+        structured = build(false, maxMeasured)
+    }
+    if (structured["measurements"] is JsonObject &&
+        structured["truncated"] != null &&
+        maxMeasured < MAX_MEASURED_SHAPES_REPORTED
+    ) {
+        structured = JsonObject(structured + ("measurementsTruncated" to JsonPrimitive(true)))
+    }
     // the PMI only gets what the rest leaves of the bound, so it can never push the sketches out
     val pmiBlock =
         pmi?.let {
@@ -281,8 +305,31 @@ private fun successResult(
         "Script ran: $sketchCount sketch(es), $curveCount curve(s), $shapeCount shape(s)" +
             (if (structured["validated"]?.toString() == "true") ", model checked" else "") +
             (if (keptOut != null) ", written to $keptOut" else ", nothing written (dry run)") + "." +
+            measurementSummary(structured["measurements"] as? JsonObject) +
             (if (pmiBlock != null) " " + pmiSummary(pmiBlock) + "." else "")
     return CallToolResult(content = listOf(TextContent(text = text)), structuredContent = structured)
+}
+
+private fun measurementSummary(m: JsonObject?): String {
+    if (m == null) return ""
+    if ((m["available"] as? JsonPrimitive)?.booleanOrNull != true) {
+        return " Measurements not available: ${m.str("reason") ?: "unknown reason"}."
+    }
+    val count = (m["shapes"] as? JsonArray)?.size ?: 0
+    val totals = m["totals"] as? JsonObject
+    val volume = (totals?.get("volume") as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull
+    val allValid = (totals?.get("allValid") as? JsonPrimitive)?.booleanOrNull
+    return " Measured $count shape(s)" +
+        (if (volume != null) ": total volume $volume mm3" else "") +
+        (
+            if (allValid == true) {
+                ", all valid"
+            } else if (allValid == false) {
+                ", not all valid"
+            } else {
+                ""
+            }
+        ) + "."
 }
 
 private fun sketchLine(element: JsonElement): JsonObject? {
@@ -298,6 +345,13 @@ private fun sketchLine(element: JsonElement): JsonObject? {
 private fun errorResult(json: JsonObject): CallToolResult {
     val kind = json.str("errorKind").orEmpty()
     val message = json.str("message") ?: json.str("reason") ?: kind.ifBlank { "the script failed" }
+    if (kind == "runtime_error" && json.str("code") == "KSTEP-S-020") {
+        return runScriptFailedError(
+            "expectation_failed",
+            message,
+            expectations = cleanExpectations(json["expectations"]),
+        )
+    }
     return when (kind) {
         "sketch_failed", "sketch_solver_unavailable" -> {
             val sketch = json["sketch"] as? JsonObject

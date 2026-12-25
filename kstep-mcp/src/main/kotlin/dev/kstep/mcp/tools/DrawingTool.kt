@@ -776,7 +776,13 @@ private fun mapError(
         "script_failed", "runtime_error", "no_model_produced", "validation_failed", "sketch_failed",
         "sketch_solver_unavailable",
         ->
-            if (stepInput) invalid() else DrawingOutcomeResult.Failed("script_error", message)
+            when {
+                stepInput -> invalid()
+                // ADR-0188: a failed expectShape { } check; the message already carries the measured and expected values
+                kind == "runtime_error" && json.str("code") == "KSTEP-S-020" ->
+                    DrawingOutcomeResult.Failed("expectation_failed", message)
+                else -> DrawingOutcomeResult.Failed("script_error", message)
+            }
         else ->
             if (stepInput && KIND_SHAPE.matches(kind)) {
                 DrawingOutcomeResult.Failed("import_error", "the STEP file could not be read ($kind): $message")
