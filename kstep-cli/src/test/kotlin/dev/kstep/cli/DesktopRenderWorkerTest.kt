@@ -95,6 +95,6 @@ class DesktopRenderWorkerTest :
         "kstep render itself does not know the unsaved options" {
             resolveCommand(
                 arrayOf("render", "x.kstep.kts", "--unsaved-script-dir", "/"),
-            ).shouldBeInstanceOf<CliCommand.ShowUsage>()
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
     })

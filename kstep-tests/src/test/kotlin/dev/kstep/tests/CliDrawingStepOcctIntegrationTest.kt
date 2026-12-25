@@ -278,7 +278,7 @@ class CliDrawingStepOcctIntegrationTest :
             r2.exitCode shouldBe 1
             json(r2.stdout)["kind"]?.jsonPrimitive?.content shouldBe "invalid_request"
             // The input can never be the output: --out must end in .svg, a STEP file does not.
-            runner.run("drawing", step.name, "--out", step.name).exitCode shouldBe 1
+            runner.run("drawing", step.name, "--out", step.name).exitCode shouldBe 2
         }
 
         "drawing of a STEP file fails predictably when the native bridge is unavailable".config(

@@ -197,8 +197,10 @@ class CliAsciidocIntegrationTest :
         }
 
         // F8
-        "--input without --output exits 1 with the usage text" {
+        "--input without --output is a usage error: exit 2, the reason on stderr, nothing on stdout" {
             val result = runner.run("asciidoc", "--input", "whatever.adoc")
-            result.exitCode shouldBe 1
+            result.exitCode shouldBe 2
+            result.stderr shouldContain "kstep asciidoc:"
+            result.stdout shouldBe ""
         }
     })

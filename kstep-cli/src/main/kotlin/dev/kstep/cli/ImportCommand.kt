@@ -69,7 +69,7 @@ private val PART_PALETTE =
         MeshColor(0.65, 0.60, 0.90),
     )
 
-/** Resolves `kstep import` arguments; any malformed combination is `ShowUsage(1)`. */
+/** Resolves `kstep import` arguments; any malformed combination is a `UsageError` (exit 2). */
 internal fun resolveImportCommand(rest: List<String>): CliCommand {
     var path: String? = null
     var jsonOutput = false
@@ -81,8 +81,8 @@ internal fun resolveImportCommand(rest: List<String>): CliCommand {
     while (i < rest.size) {
         when (rest[i]) {
             "--output" -> {
-                val value = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
-                if (value != "json") return CliCommand.ShowUsage(1)
+                val value = rest.getOrNull(i + 1) ?: return missingValue("import", "--output")
+                if (value != "json") return invalidValue("import", "--output", value)
                 jsonOutput = true
                 i += 2
             }
@@ -91,34 +91,45 @@ internal fun resolveImportCommand(rest: List<String>): CliCommand {
                 i += 1
             }
             "--render" -> {
-                val value = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                val value = rest.getOrNull(i + 1) ?: return missingValue("import", "--render")
                 val format = RenderFormat.fromExtension(value)
                 if (format != RenderFormat.SVG && format != RenderFormat.PNG && format != RenderFormat.GLB) {
-                    return CliCommand.ShowUsage(1)
+                    return invalidValue("import", "--render", value)
                 }
                 renderOut = value
                 i += 2
             }
             "-w", "--width" -> {
-                width = rest.getOrNull(i + 1)?.toIntOrNull() ?: return CliCommand.ShowUsage(1)
+                width =
+                    rest.getOrNull(i + 1)?.toIntOrNull() ?: return valueError("import", rest[i], rest.getOrNull(i + 1))
                 i += 2
             }
             "--height" -> {
-                height = rest.getOrNull(i + 1)?.toIntOrNull() ?: return CliCommand.ShowUsage(1)
+                height =
+                    rest.getOrNull(i + 1)?.toIntOrNull()
+                        ?: return valueError("import", "--height", rest.getOrNull(i + 1))
                 i += 2
             }
             else -> {
                 val arg = rest[i]
-                if (arg.startsWith("-") || path != null) return CliCommand.ShowUsage(1)
+                if (arg.startsWith("-")) return unknownOption("import", arg)
+                if (path != null) return unexpectedArgument("import", arg)
                 path = arg
                 i += 1
             }
         }
     }
-    val resolved = path ?: return CliCommand.ShowUsage(1)
+    val resolved = path ?: return missingArg("import", "<file.step>")
     // The image size only applies to SVG/PNG; an out-of-range value is a usage error, caught before any import work.
     val sized = renderOut != null && RenderFormat.fromExtension(renderOut) != RenderFormat.GLB
-    if (sized && !validImageSize(width, height)) return CliCommand.ShowUsage(1)
+    if (sized &&
+        !validImageSize(width, height)
+    ) {
+        return usageError(
+            "import",
+            "--width and --height must be ${RenderLimits.MIN_DIMENSION_PX} to ${RenderLimits.MAX_DIMENSION_PX}",
+        )
+    }
     return CliCommand.Import(resolved, jsonOutput, validate, renderOut, width, height)
 }
 

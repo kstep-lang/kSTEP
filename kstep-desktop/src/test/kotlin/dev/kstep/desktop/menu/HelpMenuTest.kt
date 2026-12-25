@@ -12,6 +12,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldMatch
 import io.kotest.matchers.string.shouldStartWith
 import java.nio.file.Files
@@ -97,6 +98,12 @@ class HelpMenuTest :
                 viewRow(os, ViewAction.HIDE.label) shouldContainExactly listOf(KeyHint('V', false).hintText(os))
                 viewRow(os, ViewAction.ISOLATE.label) shouldContainExactly listOf(KeyHint('I', false).hintText(os))
                 viewRow(os, ViewAction.SHOW_ALL.label) shouldContainExactly listOf(KeyHint('V', true).hintText(os))
+                // ADR-0189 D4: the standard views are listed with their single keys, and the footer says what they keep
+                viewRow(os, ViewAction.VIEW_ISO.label) shouldContainExactly listOf("0")
+                viewRow(os, ViewAction.VIEW_FRONT.label) shouldContainExactly listOf("1")
+                viewRow(os, ViewAction.VIEW_TOP.label) shouldContainExactly listOf("2")
+                viewRow(os, ViewAction.VIEW_RIGHT.label) shouldContainExactly listOf("3")
+                shortcutOverview(os).single { it.title == "View" }.footnote!! shouldContain "keys 0 to 3"
                 viewRow(os, ViewAction.AI_PANEL.label) shouldContainExactly
                     listOf(checkNotNull(shortcutOf(ViewAction.AI_PANEL, os)).display(os))
                 viewRow(os, ViewAction.FOCUS_BANNER.label) shouldContainExactly

@@ -512,4 +512,13 @@ class ImportWorkerSupervisorTest :
             val rebuilt = resolveImportCommand(importWorkerArgs(command as CliCommand.Import))
             rebuilt shouldBe command
         }
+
+        "a worker that was called wrongly (usage exit 2) is an abnormal termination, not a report" {
+            val failure =
+                failureOf(
+                    WorkerOutcome.Exited(1L, 2, ByteArray(0), "kstep import: missing <file.step>\n".toByteArray()),
+                )
+            failure.message shouldContain "exit code 2"
+            failure.message shouldNotContain "without a complete report"
+        }
     })

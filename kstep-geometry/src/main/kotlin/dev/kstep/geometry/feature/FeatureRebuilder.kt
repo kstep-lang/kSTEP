@@ -9,12 +9,6 @@ import dev.kstep.geometry.NamedShape
 import dev.kstep.geometry.OcctGeometryException
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.OcctShape
-import dev.kstep.geometry.OperandEdges
-import dev.kstep.geometry.OperandFaces
-import dev.kstep.geometry.ShellInnerEdges
-import dev.kstep.geometry.ShellInnerFaces
-import dev.kstep.geometry.ShellOffsetEdges
-import dev.kstep.geometry.ShellOffsetFaces
 import dev.kstep.geometry.TrackedShape
 import dev.kstep.geometry.describe
 import dev.kstep.geometry.resolveGeneratedFaceImages
@@ -235,60 +229,20 @@ object FeatureRebuilder {
     }
 
     private fun validateFaceTree(reference: FaceReference) {
-        when (reference) {
-            is SelectFaces -> SelectorTree.validate(reference.selector)
-            is GeneratedFaces -> {
-                reference.within?.let { SelectorTree.validate(it) }
-                reference.sources.forEach {
-                    when (it) {
-                        is OperandEdges -> SelectorTree.validate(it.selector)
-                        is OperandFaces -> SelectorTree.validate(it.selector)
-                        is ShellInnerEdges -> SelectorTree.validate(it.selector)
-                        is ShellInnerFaces -> SelectorTree.validate(it.selector)
-                        is ShellOffsetEdges -> SelectorTree.validate(it.selector)
-                        is ShellOffsetFaces -> SelectorTree.validate(it.selector)
-                        else -> Unit
-                    }
-                }
-            }
-            is FaceIndices -> Unit
-        }
+        reference.selectorRoots().forEach(SelectorTree::validate)
     }
 
-    /** Bounds every selector tree in [features] (all hierarchies, ADR-0037) before anything hashes or compares them. */
+    /**
+     * Bounds every selector tree in [features] (all hierarchies, ADR-0037) before anything hashes or compares them.
+     * Generic over [DerivedFeature.edgeReference] / [DerivedFeature.faceReference] and [GenerationSource.selectors] (ADR-0189):
+     * a new selector-carrying feature or source cannot be skipped. An [ExternalRootFeature] is no [DerivedFeature] and
+     * carries no selectors.
+     */
     private fun validateSelectorTrees(features: List<Feature>) {
-        fun edges(reference: EdgeReference) {
-            when (reference) {
-                is SelectEdges -> SelectorTree.validate(reference.selector)
-                is TrackedEdges -> SelectorTree.validate(reference.selector)
-                is GeneratedEdges -> {
-                    reference.within?.let { SelectorTree.validate(it) }
-                    reference.sources.forEach {
-                        when (it) {
-                            is OperandEdges -> SelectorTree.validate(it.selector)
-                            is OperandFaces -> SelectorTree.validate(it.selector)
-                            is ShellInnerEdges -> SelectorTree.validate(it.selector)
-                            is ShellInnerFaces -> SelectorTree.validate(it.selector)
-                            is ShellOffsetEdges -> SelectorTree.validate(it.selector)
-                            is ShellOffsetFaces -> SelectorTree.validate(it.selector)
-                            else -> Unit
-                        }
-                    }
-                }
-            }
-        }
-
-        val faces = ::validateFaceTree
         features.forEach { feature ->
-            when (feature) {
-                is SelectedFilletFeature -> edges(feature.edges)
-                is SelectedChamferFeature -> edges(feature.edges)
-                is ShellFeature -> faces(feature.openFaces)
-                is PocketFeature -> faces(feature.face)
-                is DraftFeature -> faces(feature.faces)
-                is ThickenFeature -> faces(feature.faces)
-                is RecessFeature -> faces(feature.faces)
-                else -> Unit
+            if (feature is DerivedFeature) {
+                feature.edgeReference?.selectorRoots()?.forEach(SelectorTree::validate)
+                feature.faceReference?.selectorRoots()?.forEach(SelectorTree::validate)
             }
         }
     }
@@ -525,7 +479,17 @@ object FeatureRebuilder {
             is SweepRegionFeature -> OcctKernel.sweepRegionNamed(feature.region, feature.path, list)
             is LoftFeature -> OcctKernel.loftNamed(feature.sections, feature.ruled, list)
             is ExternalRootFeature -> guardExternal(feature) { feature.buildNamedShape(list) }
-            else -> error("feature[$index] (${feature::class.simpleName}) cannot be built with a generation map")
+            // Explicit list instead of `else`: a new feature type does not compile until it is decided here (ADR-0189 D5).
+            is BoxFeature,
+            is CylinderFeature,
+            is ConeFeature,
+            is SphereFeature,
+            is TorusFeature,
+            is HelixFeature,
+            is BsplineSurfaceFeature,
+            is DerivedFeature,
+            ->
+                error("feature[$index] (${feature::class.simpleName}) cannot be built with a generation map")
         }
     }
 
@@ -624,7 +588,30 @@ object FeatureRebuilder {
                     feature.direction,
                     list,
                 )
-            else ->
+            // Explicit list instead of `else`: a new feature type does not compile until it is decided here (ADR-0189 D5).
+            is TranslateFeature,
+            is MirrorFeature,
+            is ScaleFeature,
+            is DraftFeature,
+            is ThickenFeature,
+            is RecessFeature,
+            is BoxFeature,
+            is ExtrudeFeature,
+            is CylinderFeature,
+            is ConeFeature,
+            is SphereFeature,
+            is TorusFeature,
+            is HelixFeature,
+            is BsplineSurfaceFeature,
+            is RevolveFeature,
+            is ExtrudeRegionFeature,
+            is RevolveRegionFeature,
+            is ExtrudeRegionsFeature,
+            is RevolveRegionsFeature,
+            is SweepRegionFeature,
+            is LoftFeature,
+            is ExternalRootFeature,
+            ->
                 error(
                     "feature[$index] (${feature::class.simpleName}) cannot be built with a derived generation map",
                 )

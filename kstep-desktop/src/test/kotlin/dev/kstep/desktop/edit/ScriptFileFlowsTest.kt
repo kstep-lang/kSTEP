@@ -21,6 +21,8 @@ class ScriptFileFlowsTest :
             var buffer = "old"
             var opened: Path? = null
             var onChoose: () -> Unit = {}
+            var geometry = false
+            var geometryAsked = 0
             var result: AtomicSaver.Result? = null
             val saver = AtomicSaver()
 
@@ -43,6 +45,10 @@ class ScriptFileFlowsTest :
                     write = { p, b, o -> result ?: saver.save(p, b, null, o) },
                     openWithoutAsking = { opened = it },
                     report = { log += "report:$it" },
+                    geometryAvailable = {
+                        geometryAsked++
+                        geometry
+                    },
                 )
         }
 
@@ -71,8 +77,25 @@ class ScriptFileFlowsTest :
                     .toAbsolutePath()
                     .normalize()
             h.opened shouldBe written
-            Files.readString(written) shouldBe NewScriptTemplate.TEXT
+            Files.readString(written) shouldBe NewScriptTemplate.text(false)
             h.log shouldBe listOf("discard?", "choose")
+        }
+
+        "the template follows the answer about the native bridge" {
+            for (available in listOf(true, false)) {
+                val h = NewHarness()
+                h.geometry = available
+                h.flow.run(h.dir) shouldBe true
+                Files.readString(h.dir.resolve("a.kstep.kts")) shouldBe NewScriptTemplate.text(available)
+                h.geometryAsked shouldBe 1
+            }
+        }
+
+        "the bridge is not asked about when the dialog is cancelled" {
+            val h = NewHarness()
+            h.target = null
+            h.flow.run(h.dir) shouldBe false
+            h.geometryAsked shouldBe 0
         }
 
         "a refused overwrite keeps the file".config(timeout = limit) {
@@ -90,7 +113,7 @@ class ScriptFileFlowsTest :
             val file = h.dir.resolve("a.kstep.kts")
             Files.writeString(file, "keep")
             h.flow.run(h.dir) shouldBe true
-            Files.readString(file) shouldBe NewScriptTemplate.TEXT
+            Files.readString(file) shouldBe NewScriptTemplate.text(false)
             h.log shouldBe listOf("discard?", "choose", "overwrite?")
         }
 

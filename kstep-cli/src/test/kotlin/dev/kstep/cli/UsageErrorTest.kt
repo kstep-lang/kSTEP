@@ -1,0 +1,134 @@
+package dev.kstep.cli
+
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
+
+/** Usage errors, per-command help and the golden usage text (ADR-0189 D1). */
+class UsageErrorTest :
+    StringSpec({
+        fun resolve(vararg args: String): CliCommand = resolveCommand(arrayOf(*args))
+
+        fun usageError(vararg args: String): CliCommand.UsageError =
+            resolve(*args).shouldBeInstanceOf<CliCommand.UsageError>()
+
+        "every command answers --help and -h with its own help block" {
+            COMMAND_HELP.keys.toList() shouldBe
+                listOf("mcp", "export", "render", "import", "asciidoc", "convert", "drawing", "desktop")
+            for (cmd in COMMAND_HELP.keys) {
+                for (flag in listOf("--help", "-h")) {
+                    resolve(cmd, flag) shouldBe CliCommand.ShowCommandHelp(cmd)
+                }
+                val block = COMMAND_HELP.getValue(cmd)
+                block shouldContain "kstep $cmd"
+                for (other in COMMAND_HELP.keys - cmd) {
+                    block.lines().first().contains("kstep $other ") shouldBe false
+                }
+            }
+        }
+
+        "help wins over every other error, in any position" {
+            resolve("export", "--help", "--bogus") shouldBe CliCommand.ShowCommandHelp("export")
+            resolve("export", "--bogus", "--help") shouldBe CliCommand.ShowCommandHelp("export")
+            resolve("drawing", "--out", "--out", "-h") shouldBe CliCommand.ShowCommandHelp("drawing")
+            // The documented consequence: help also wins over a value that would be taken verbatim.
+            resolve("convert", "x", "--to", "okf", "--title", "--help") shouldBe CliCommand.ShowCommandHelp("convert")
+        }
+
+        "a -- terminator ends the search for help (the parsers do not know it and reject it)" {
+            usageError("export", "a.kstep.kts", "--", "--help") shouldBe
+                CliCommand.UsageError("export", "unknown option '--'")
+        }
+
+        "the unknown command is reported without a command name" {
+            val e = usageError("bogus")
+            e.command shouldBe null
+            e.message shouldBe "unknown command 'bogus'"
+            usageError("--help", "export").command shouldBe null
+        }
+
+        "malformed commands name the reason" {
+            usageError("export", "s.kstep.kts", "--bogus") shouldBe
+                CliCommand.UsageError("export", "unknown option '--bogus'")
+            usageError(
+                "export",
+                "s.kstep.kts",
+                "--out",
+                "a",
+                "--out-dir",
+                "b",
+                "--out-dir",
+                "c",
+                "--all-targets",
+            ) shouldBe
+                CliCommand.UsageError("export", "--out-dir given twice")
+            usageError("export", "s", "--out") shouldBe CliCommand.UsageError("export", "--out needs a value")
+            usageError("drawing", "s", "--out", "x.svg", "--orientation", "landscape") shouldBe
+                CliCommand.UsageError("drawing", "--orientation needs --sheet")
+            usageError("export") shouldBe CliCommand.UsageError("export", "missing <script.kstep.kts>")
+            usageError("mcp", "--allow-scripts", "--allow-scripts") shouldBe
+                CliCommand.UsageError("mcp", "--allow-scripts given twice")
+            usageError("mcp", "--nope") shouldBe CliCommand.UsageError("mcp", "unknown option '--nope'")
+            usageError("render", "s", "--width", "abc") shouldBe
+                CliCommand.UsageError("render", "invalid value 'abc' for --width")
+            usageError("export", "a", "b") shouldBe CliCommand.UsageError("export", "unexpected argument 'b'")
+            usageError("convert", "x", "--to", "pdf") shouldBe
+                CliCommand.UsageError("convert", "invalid value 'pdf' for --to")
+            usageError("import", "f.step", "--render", "o.txt") shouldBe
+                CliCommand.UsageError("import", "invalid value 'o.txt' for --render")
+        }
+
+        "valid commands are not usage errors" {
+            resolve("export", "a.kstep.kts", "--out", "b.step").shouldBeInstanceOf<CliCommand.Export>()
+            resolve("render", "a.kstep.kts", "--format", "svg").shouldBeInstanceOf<CliCommand.Render>()
+            resolve("convert", "a.md", "--to", "kts").shouldBeInstanceOf<CliCommand.Convert>()
+            resolve("mcp", "--allow-scripts").shouldBeInstanceOf<CliCommand.StartMcpServer>()
+            resolve("import", "a.step").shouldBeInstanceOf<CliCommand.Import>()
+            resolve("desktop") shouldBe CliCommand.Desktop(null)
+        }
+
+        "shown cuts, replaces control characters and marks the cut" {
+            shown("x".repeat(100)) shouldBe "x".repeat(64) + "\u2026"
+            shown("\u001b[31m") shouldBe "?[31m"
+            shown("ok") shouldBe "ok"
+            shown("x".repeat(64)) shouldBe "x".repeat(64)
+            shown("\u00e4\u0000") shouldBe "??"
+        }
+
+        "echoed hostile input stays short and printable" {
+            val e = usageError("export", "s.kstep.kts", "\u001b]0;x\u0007".repeat(40), "--out", "a")
+            e.message.all { it.code in 0x20..0x7E || it == '\u2026' } shouldBe true
+            (e.message.length < 120) shouldBe true
+            val long = usageError("x".repeat(50_000))
+            (long.message.length < 120) shouldBe true
+        }
+
+        "usageErrorLines has two forms" {
+            usageErrorLines(CliCommand.UsageError("export", "--out needs a value")) shouldBe
+                "kstep export: --out needs a value\nTry 'kstep export --help'."
+            usageErrorLines(CliCommand.UsageError(null, "unknown command 'x'")) shouldBe
+                "kstep: unknown command 'x'\nTry 'kstep --help'."
+        }
+
+        "the usage text is the pre-S7 text plus exactly the new footer lines" {
+            val before =
+                UsageErrorTest::class.java
+                    .getResourceAsStream(
+                        "/usage-before-s7.txt",
+                    )!!
+                    .readBytes()
+                    .toString(Charsets.UTF_8)
+            val beforeLines = before.lines()
+            val nowLines = USAGE_TEXT.lines()
+            val common = beforeLines.size - 1
+            nowLines.take(common) shouldBe beforeLines.take(common)
+            nowLines.drop(common) shouldBe
+                listOf(
+                    "  kstep <command> --help                   Show the options of one command",
+                    "",
+                    "Exit codes: 0 success, 1 error while running, 2 usage error (message on stderr).",
+                    "",
+                )
+        }
+    })

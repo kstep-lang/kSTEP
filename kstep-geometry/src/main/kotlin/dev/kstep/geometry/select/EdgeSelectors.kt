@@ -16,14 +16,14 @@ import kotlin.math.abs
  * Seam edges of periodic surfaces and degenerated edges are never matched, except by
  * [Edges.seams] -- a seam is a B-Rep artefact, not a geometric edge a designer means.
  */
-sealed interface EdgeSelector
+sealed interface EdgeSelector : GeometrySelector
 
 /**
  * Selects faces: [Edges.ofFace] takes one to pick edges, `OcctKernel.shell` takes one to pick the faces to open.
  * Build with [Faces] and combine with [and], [or] and [minus]. Plain data with structural `equals`, like
  * [EdgeSelector]. Welle Q, ADR-0037.
  */
-sealed interface FaceSelector
+sealed interface FaceSelector : GeometrySelector
 
 internal data object AllEdgesSelector : EdgeSelector
 

@@ -316,13 +316,14 @@ class EditorSessionSaveAsTest :
                     write = { p, b, o -> h.atomic.save(p, b, null, o) },
                     openWithoutAsking = { h.session.open(it) },
                     report = { error(it) },
+                    geometryAvailable = { false },
                 ).run(h.work) shouldBe true
                 h.session.onDiskSignal(WatchSignal.CHANGED)
                 h.session.awaitIdle()
                 h.session.awaitIdle()
                 h.editing.conflict shouldBe null
                 h.editing.dirty shouldBe false
-                h.editing.text shouldBe NewScriptTemplate.TEXT
+                h.editing.text shouldBe NewScriptTemplate.text(false)
             }
         }
 

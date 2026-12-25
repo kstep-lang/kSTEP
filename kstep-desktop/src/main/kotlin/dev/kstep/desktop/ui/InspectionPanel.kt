@@ -34,7 +34,6 @@ internal const val TAG_INSPECT_PANEL = "inspect.panel"
 internal const val TAG_INSPECT_SHOW_IN_SCRIPT = "inspect.showInScript"
 internal const val TAG_INSPECT_MESSAGE = "inspect.message"
 
-private val LABEL = Color(0xFF8A8A8A)
 private const val HEX_PREFIX_LENGTH = 1
 
 /**
@@ -69,7 +68,7 @@ internal fun InspectionPanel(
             .width(ViewerOverlayLayout.PANEL_WIDTH_DP.dp)
             .tagged(TAG_INSPECT_PANEL, probe)
             .background(background.copy(alpha = 0.92f))
-            .border(1.dp, LABEL.copy(alpha = 0.5f))
+            .border(1.dp, DIM.copy(alpha = 0.5f))
             .padding(10.dp),
     ) {
         TooltipArea(
@@ -93,7 +92,7 @@ internal fun InspectionPanel(
         Line("Centroid", InspectionText.point(part.centroid))
         Line("Position", InspectionText.point(part.placement.origin))
         Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Color", color = LABEL, fontSize = 11.sp, modifier = Modifier.width(64.dp))
+            Text("Color", color = DIM, fontSize = 11.sp, modifier = Modifier.width(64.dp))
             Box(Modifier.size(12.dp).background(parseHex(part.colorHex)))
             Text(
                 part.colorHex,
@@ -122,7 +121,7 @@ internal fun GroupInspectionPanel(
             .width(ViewerOverlayLayout.PANEL_WIDTH_DP.dp)
             .tagged(TAG_INSPECT_PANEL, probe)
             .background(background.copy(alpha = 0.92f))
-            .border(1.dp, LABEL.copy(alpha = 0.5f))
+            .border(1.dp, DIM.copy(alpha = 0.5f))
             .padding(10.dp),
     ) {
         TooltipArea(
@@ -167,7 +166,7 @@ internal fun MultiInspectionPanel(
             .width(ViewerOverlayLayout.PANEL_WIDTH_DP.dp)
             .tagged(TAG_INSPECT_PANEL, probe)
             .background(background.copy(alpha = 0.92f))
-            .border(1.dp, LABEL.copy(alpha = 0.5f))
+            .border(1.dp, DIM.copy(alpha = 0.5f))
             .padding(10.dp),
     ) {
         Text(MultiInspection.title(info), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
@@ -215,7 +214,7 @@ private fun ShowInScriptMessageLine(
         Modifier.padding(top = 6.dp).tagged(TAG_INSPECT_MESSAGE, probe),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(message.text, color = LABEL, fontSize = 11.sp, maxLines = 3, modifier = Modifier.weight(1f))
+        Text(message.text, color = DIM, fontSize = 11.sp, maxLines = 3, modifier = Modifier.weight(1f))
         message.findQuery?.let { query ->
             TextButton(onClick = { action.onFind(query) }) { Text("Find", fontSize = 11.sp) }
         }
@@ -228,7 +227,7 @@ private fun Line(
     value: String,
 ) {
     Row(Modifier.padding(top = 4.dp)) {
-        Text(label, color = LABEL, fontSize = 11.sp, modifier = Modifier.width(64.dp))
+        Text(label, color = DIM, fontSize = 11.sp, modifier = Modifier.width(64.dp))
         Text(value, fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 2)
     }
 }

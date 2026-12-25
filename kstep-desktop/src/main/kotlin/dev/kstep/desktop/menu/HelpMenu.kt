@@ -155,7 +155,8 @@ data class ShortcutGroup(
 )
 
 private const val SINGLE_KEY_NOTE =
-    "Single keys work only when no text field (script editor, search, AI prompt, dialog fields) has focus."
+    "Single keys work only when no text field (script editor, search, AI prompt, dialog fields) has focus. " +
+        "The keys 0 to 3 turn the model only; zoom and pan stay."
 
 /**
  * The shortcut overview, built from the menu model so it can never drift from the real keys (ADR-0076). Entries without

@@ -18,8 +18,8 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 // end-to-end coverage; that isn't re-tested here.
 class CliMainTest :
     StringSpec({
-        "no arguments resolves to ShowUsage with exit code 0" {
-            resolveCommand(emptyArray()) shouldBe CliCommand.ShowUsage(0)
+        "no arguments resolves to ShowUsage" {
+            resolveCommand(emptyArray()) shouldBe CliCommand.ShowUsage
         }
 
         "the \"mcp\" argument resolves to StartMcpServer" {
@@ -40,47 +40,57 @@ class CliMainTest :
         }
 
         "duplicate, unknown and misplaced mcp flags are a usage error" {
-            resolveCommand(arrayOf("mcp", "--allow-script")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("mcp", "--allow-scripts", "--allow-scripts")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("mcp", "--allow-drawing", "--allow-drawing")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("mcp", "--allow-measure", "--allow-measure")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("mcp", "--allow-render", "--allow-render")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("--allow-render", "mcp")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("mcp", "--bogus")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("--allow-scripts", "mcp")) shouldBe CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("mcp", "--allow-script")).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(
+                arrayOf("mcp", "--allow-scripts", "--allow-scripts"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(
+                arrayOf("mcp", "--allow-drawing", "--allow-drawing"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(
+                arrayOf("mcp", "--allow-measure", "--allow-measure"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(
+                arrayOf("mcp", "--allow-render", "--allow-render"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(arrayOf("--allow-render", "mcp")).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(arrayOf("mcp", "--bogus")).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(arrayOf("--allow-scripts", "mcp")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "the \"help\" argument resolves to ShowUsage with exit code 0" {
-            resolveCommand(arrayOf("help")) shouldBe CliCommand.ShowUsage(0)
+        "the \"help\" argument resolves to ShowUsage" {
+            resolveCommand(arrayOf("help")) shouldBe CliCommand.ShowUsage
         }
 
-        "the \"--help\" argument resolves to ShowUsage with exit code 0" {
-            resolveCommand(arrayOf("--help")) shouldBe CliCommand.ShowUsage(0)
+        "the \"--help\" argument resolves to ShowUsage" {
+            resolveCommand(arrayOf("--help")) shouldBe CliCommand.ShowUsage
         }
 
-        "an unknown subcommand resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("bogus")) shouldBe CliCommand.ShowUsage(1)
+        "an unknown subcommand resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("bogus")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "\"mcp\" with a trailing extra argument is rejected, not silently accepted" {
-            resolveCommand(arrayOf("mcp", "extra")) shouldBe CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("mcp", "extra")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "two unrelated arguments resolve to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("foo", "bar")) shouldBe CliCommand.ShowUsage(1)
+        "two unrelated arguments resolve to UsageError (exit 2)" {
+            resolveCommand(arrayOf("foo", "bar")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "a very long garbage argument does not throw and resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("x".repeat(50_000))) shouldBe CliCommand.ShowUsage(1)
+        "a very long garbage argument does not throw and resolves to UsageError (exit 2)" {
+            val error = resolveCommand(arrayOf("x".repeat(50_000))).shouldBeInstanceOf<CliCommand.UsageError>()
+            (error.message.length < 200) shouldBe true
         }
 
-        "an argument with control/unusual characters does not throw and resolves to ShowUsage with exit code 1" {
+        "an argument with control/unusual characters does not throw and resolves to UsageError (exit 2)" {
             val weird = "\u0000\n\t\uFFFF"
-            resolveCommand(arrayOf(weird)) shouldBe CliCommand.ShowUsage(1)
+            val error = resolveCommand(arrayOf(weird)).shouldBeInstanceOf<CliCommand.UsageError>()
+            error.message.all { it.code in 0x20..0x7E } shouldBe true
         }
 
-        "a single empty-string argument does not throw and resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("")) shouldBe CliCommand.ShowUsage(1)
+        "a single empty-string argument does not throw and resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "USAGE_TEXT documents the mcp subcommand" {
@@ -143,8 +153,10 @@ class CliMainTest :
                 )
         }
 
-        "export --require-geometry=true (a valued form) resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("export", "a.kstep.kts", "--require-geometry=true")) shouldBe CliCommand.ShowUsage(1)
+        "export --require-geometry=true (a valued form) resolves to UsageError (exit 2)" {
+            resolveCommand(
+                arrayOf("export", "a.kstep.kts", "--require-geometry=true"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "USAGE_TEXT documents the export --require-geometry flag" {
@@ -163,44 +175,48 @@ class CliMainTest :
                 CliCommand.Export(scriptPath = "a.kstep.kts", outPath = "b.step", jsonOutput = true, validate = true)
         }
 
-        "\"export --validate\" without a script path resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("export", "--validate")) shouldBe CliCommand.ShowUsage(1)
+        "\"export --validate\" without a script path resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("export", "--validate")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"export --validate=true\" resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("export", "a.kstep.kts", "--validate=true")) shouldBe CliCommand.ShowUsage(1)
+        "\"export --validate=true\" resolves to UsageError (exit 2)" {
+            resolveCommand(
+                arrayOf("export", "a.kstep.kts", "--validate=true"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "USAGE_TEXT documents --validate" {
             USAGE_TEXT shouldContain "--validate"
         }
 
-        "\"export\" with no script path resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("export")) shouldBe CliCommand.ShowUsage(1)
+        "\"export\" with no script path resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("export")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"export\" with only flags and no script path resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("export", "--out", "b.step")) shouldBe CliCommand.ShowUsage(1)
+        "\"export\" with only flags and no script path resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("export", "--out", "b.step")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"export <path> --out\" with no value resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("export", "a.kstep.kts", "--out")) shouldBe CliCommand.ShowUsage(1)
+        "\"export <path> --out\" with no value resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("export", "a.kstep.kts", "--out")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"export <path> --output\" with no value resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("export", "a.kstep.kts", "--output")) shouldBe CliCommand.ShowUsage(1)
+        "\"export <path> --output\" with no value resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("export", "a.kstep.kts", "--output")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"export <path> --output xml\" (an unknown --output value) resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("export", "a.kstep.kts", "--output", "xml")) shouldBe CliCommand.ShowUsage(1)
+        "\"export <path> --output xml\" (an unknown --output value) resolves to UsageError (exit 2)" {
+            resolveCommand(
+                arrayOf("export", "a.kstep.kts", "--output", "xml"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"export <path> --bogus\" (an unknown flag) resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("export", "a.kstep.kts", "--bogus")) shouldBe CliCommand.ShowUsage(1)
+        "\"export <path> --bogus\" (an unknown flag) resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("export", "a.kstep.kts", "--bogus")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"export\" with two positional script paths resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("export", "a.kstep.kts", "b.kstep.kts")) shouldBe CliCommand.ShowUsage(1)
+        "\"export\" with two positional script paths resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("export", "a.kstep.kts", "b.kstep.kts")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "USAGE_TEXT documents the export subcommand" {
@@ -266,8 +282,8 @@ class CliMainTest :
                 )
         }
 
-        "\"render\" with no script path resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("render")) shouldBe CliCommand.ShowUsage(1)
+        "\"render\" with no script path resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("render")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "\"render <path> -f glb\" resolves to Render with format GLB" {
@@ -284,28 +300,34 @@ class CliMainTest :
                 )
         }
 
-        "\"render <path> --format bogus\" resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("render", "a.kstep.kts", "--format", "bogus")) shouldBe CliCommand.ShowUsage(1)
+        "\"render <path> --format bogus\" resolves to UsageError (exit 2)" {
+            resolveCommand(
+                arrayOf("render", "a.kstep.kts", "--format", "bogus"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"render <path> --format gltf2\" (not a recognized alias) resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("render", "a.kstep.kts", "--format", "gltf2")) shouldBe CliCommand.ShowUsage(1)
+        "\"render <path> --format gltf2\" (not a recognized alias) resolves to UsageError (exit 2)" {
+            resolveCommand(
+                arrayOf("render", "a.kstep.kts", "--format", "gltf2"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"render <path> --width notanumber\" resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("render", "a.kstep.kts", "--width", "notanumber")) shouldBe CliCommand.ShowUsage(1)
+        "\"render <path> --width notanumber\" resolves to UsageError (exit 2)" {
+            resolveCommand(
+                arrayOf("render", "a.kstep.kts", "--width", "notanumber"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"render <path> --out\" with no value resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("render", "a.kstep.kts", "--out")) shouldBe CliCommand.ShowUsage(1)
+        "\"render <path> --out\" with no value resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("render", "a.kstep.kts", "--out")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"render <path> --bogus\" (an unknown flag) resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("render", "a.kstep.kts", "--bogus")) shouldBe CliCommand.ShowUsage(1)
+        "\"render <path> --bogus\" (an unknown flag) resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("render", "a.kstep.kts", "--bogus")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"render\" with two positional script paths resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("render", "a.kstep.kts", "b.kstep.kts")) shouldBe CliCommand.ShowUsage(1)
+        "\"render\" with two positional script paths resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("render", "a.kstep.kts", "b.kstep.kts")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "USAGE_TEXT documents the render subcommand" {
@@ -365,45 +387,49 @@ class CliMainTest :
                 )
         }
 
-        "\"asciidoc\" with both --input and --input-dir resolves to ShowUsage with exit code 1" {
+        "\"asciidoc\" with both --input and --input-dir resolves to UsageError (exit 2)" {
             resolveCommand(
                 arrayOf("asciidoc", "--input", "a.adoc", "--input-dir", "in", "--output-dir", "out"),
-            ) shouldBe CliCommand.ShowUsage(1)
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"asciidoc\" with neither --input nor --input-dir resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("asciidoc")) shouldBe CliCommand.ShowUsage(1)
+        "\"asciidoc\" with neither --input nor --input-dir resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("asciidoc")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"asciidoc --input a.adoc\" without --output resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("asciidoc", "--input", "a.adoc")) shouldBe CliCommand.ShowUsage(1)
+        "\"asciidoc --input a.adoc\" without --output resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("asciidoc", "--input", "a.adoc")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"asciidoc --input-dir in\" without --output-dir resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("asciidoc", "--input-dir", "in")) shouldBe CliCommand.ShowUsage(1)
+        "\"asciidoc --input-dir in\" without --output-dir resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("asciidoc", "--input-dir", "in")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "\"asciidoc --input a.adoc --output b.adoc --output-dir out\" resolves ShowUsage, not discarding --output-dir" {
             resolveCommand(
                 arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--output-dir", "out"),
-            ) shouldBe CliCommand.ShowUsage(1)
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "\"asciidoc --input-dir in --output-dir out --output x.adoc\" resolves to ShowUsage, not discarding --output" {
             resolveCommand(
                 arrayOf("asciidoc", "--input-dir", "in", "--output-dir", "out", "--output", "x.adoc"),
-            ) shouldBe CliCommand.ShowUsage(1)
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"asciidoc\" with --format auto/text/glb/gltf all resolve to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--format", "auto")) shouldBe
-                CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--format", "text")) shouldBe
-                CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--format", "glb")) shouldBe
-                CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--format", "gltf")) shouldBe
-                CliCommand.ShowUsage(1)
+        "\"asciidoc\" with --format auto/text/glb/gltf all resolve to UsageError (exit 2)" {
+            resolveCommand(
+                arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--format", "auto"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(
+                arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--format", "text"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(
+                arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--format", "glb"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(
+                arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--format", "gltf"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "\"asciidoc\" with --format png is accepted" {
@@ -418,31 +444,32 @@ class CliMainTest :
                 )
         }
 
-        "\"asciidoc\" with an unknown --on-error value resolves to ShowUsage with exit code 1" {
+        "\"asciidoc\" with an unknown --on-error value resolves to UsageError (exit 2)" {
             resolveCommand(
                 arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--on-error", "bogus"),
-            ) shouldBe CliCommand.ShowUsage(1)
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"asciidoc\" with a non-numeric --width resolves to ShowUsage with exit code 1" {
+        "\"asciidoc\" with a non-numeric --width resolves to UsageError (exit 2)" {
             resolveCommand(
                 arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--width", "notanumber"),
-            ) shouldBe CliCommand.ShowUsage(1)
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"asciidoc\" with a stray positional argument resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "extra")) shouldBe
-                CliCommand.ShowUsage(1)
+        "\"asciidoc\" with a stray positional argument resolves to UsageError (exit 2)" {
+            resolveCommand(
+                arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "extra"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"asciidoc --input\" with no value resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("asciidoc", "--input")) shouldBe CliCommand.ShowUsage(1)
+        "\"asciidoc --input\" with no value resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("asciidoc", "--input")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "\"asciidoc\" with an unknown flag resolves to ShowUsage with exit code 1" {
+        "\"asciidoc\" with an unknown flag resolves to UsageError (exit 2)" {
             resolveCommand(
                 arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--bogus"),
-            ) shouldBe CliCommand.ShowUsage(1)
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "USAGE_TEXT documents the asciidoc subcommand" {
@@ -492,18 +519,22 @@ class CliMainTest :
                 (resolveCommand(arrayOf("import", "a.step", "--render", "o.$ext")) is CliCommand.Import) shouldBe true
             }
             for (bad in listOf("o.txt", "o.step", "o", "o.gltf")) {
-                resolveCommand(arrayOf("import", "a.step", "--render", bad)) shouldBe CliCommand.ShowUsage(1)
+                resolveCommand(arrayOf("import", "a.step", "--render", bad)).shouldBeInstanceOf<CliCommand.UsageError>()
             }
         }
 
         "\"import --render\" rejects an out-of-range image size for svg and png as a usage error" {
             for (ext in listOf("svg", "png")) {
                 val out = "o.$ext"
-                resolveCommand(arrayOf("import", "a.step", "--render", out, "-w", "5")) shouldBe CliCommand.ShowUsage(1)
-                resolveCommand(arrayOf("import", "a.step", "--render", out, "--height", "5000")) shouldBe
-                    CliCommand.ShowUsage(1)
-                resolveCommand(arrayOf("import", "a.step", "--render", out, "-w", "4096", "--height", "4096")) shouldBe
-                    CliCommand.ShowUsage(1)
+                resolveCommand(
+                    arrayOf("import", "a.step", "--render", out, "-w", "5"),
+                ).shouldBeInstanceOf<CliCommand.UsageError>()
+                resolveCommand(
+                    arrayOf("import", "a.step", "--render", out, "--height", "5000"),
+                ).shouldBeInstanceOf<CliCommand.UsageError>()
+                resolveCommand(
+                    arrayOf("import", "a.step", "--render", out, "-w", "4096", "--height", "4096"),
+                ).shouldBeInstanceOf<CliCommand.UsageError>()
                 (resolveCommand(arrayOf("import", "a.step", "--render", out, "-w", "16")) is CliCommand.Import) shouldBe
                     true
             }
@@ -524,14 +555,14 @@ class CliMainTest :
                 true
         }
 
-        "\"import\" without a path, with two paths, or with a bad flag resolves to ShowUsage with exit code 1" {
-            resolveCommand(arrayOf("import")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("import", "a.step", "b.step")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("import", "a.step", "--bogus")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("import", "a.step", "--output")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("import", "a.step", "--output", "xml")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("import", "a.step", "--render")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("import", "a.step", "--width", "wide")) shouldBe CliCommand.ShowUsage(1)
+        "\"import\" without a path, with two paths, or with a bad flag resolves to UsageError (exit 2)" {
+            resolveCommand(arrayOf("import")).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(arrayOf("import", "a.step", "b.step")).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(arrayOf("import", "a.step", "--bogus")).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(arrayOf("import", "a.step", "--output")).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(arrayOf("import", "a.step", "--output", "xml")).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(arrayOf("import", "a.step", "--render")).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(arrayOf("import", "a.step", "--width", "wide")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "USAGE_TEXT documents the import subcommand" {
@@ -567,7 +598,7 @@ class CliMainTest :
                 CliCommand.Convert("d", ConvertTarget.KTS, null, false, true, null, emptyList())
         }
 
-        "convert with malformed new flags resolves to ShowUsage(1)" {
+        "convert with malformed new flags resolves to UsageError (exit 2)" {
             val bad =
                 listOf(
                     arrayOf("convert", "a", "--to", "okf", "--output"),
@@ -580,10 +611,10 @@ class CliMainTest :
                     arrayOf("convert", "a", "--to", "kts", "--tag", "x"),
                     arrayOf("convert", "a", "--tag", "x", "--title", "y", "--to", "kts"),
                 )
-            for (args in bad) resolveCommand(args) shouldBe CliCommand.ShowUsage(1)
+            for (args in bad) resolveCommand(args).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "convert with malformed arguments resolves to ShowUsage(1)" {
+        "convert with malformed arguments resolves to UsageError (exit 2)" {
             val bad =
                 listOf(
                     arrayOf("convert", "a.kstep.kts"),
@@ -595,7 +626,7 @@ class CliMainTest :
                     arrayOf("convert", "a", "--to", "okf", "--to", "kts"),
                     arrayOf("convert", "a", "--to", "okf", "--out"),
                 )
-            for (args in bad) resolveCommand(args) shouldBe CliCommand.ShowUsage(1)
+            for (args in bad) resolveCommand(args).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "USAGE_TEXT documents convert" {
@@ -620,8 +651,10 @@ class CliMainTest :
         }
 
         "render --validate without a script and a valued --validate=true resolve to ShowUsage" {
-            resolveCommand(arrayOf("render", "--validate")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("render", "a.kstep.kts", "--validate=true")) shouldBe CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("render", "--validate")).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(
+                arrayOf("render", "a.kstep.kts", "--validate=true"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "asciidoc parses --validate in single-file and tree mode" {
@@ -634,8 +667,9 @@ class CliMainTest :
             resolveCommand(arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc"))
                 .shouldBeInstanceOf<CliCommand.Asciidoc>()
                 .validate shouldBe false
-            resolveCommand(arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--validate=true")) shouldBe
-                CliCommand.ShowUsage(1)
+            resolveCommand(
+                arrayOf("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "--validate=true"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "USAGE_TEXT documents --validate under render and asciidoc" {
@@ -696,7 +730,7 @@ class CliMainTest :
                     arrayOf("drawing", "a.kts", "--out", "a.svg", "--out", "b.svg"),
                     arrayOf("drawing", "a.kts", "--out", "a.svg", "--bogus"),
                 )
-            bad.forEach { resolveCommand(it) shouldBe CliCommand.ShowUsage(1) }
+            bad.forEach { resolveCommand(it).shouldBeInstanceOf<CliCommand.UsageError>() }
         }
         "export --measure is parsed and combines with --validate and --output json" {
             resolveCommand(arrayOf("export", "a.kstep.kts", "--measure")) shouldBe
@@ -712,10 +746,12 @@ class CliMainTest :
         }
 
         "export --measure with a target is a usage error" {
-            resolveCommand(arrayOf("export", "a.kstep.kts", "--measure", "--target", "step")) shouldBe
-                CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("export", "a.kstep.kts", "--measure", "--all-targets")) shouldBe
-                CliCommand.ShowUsage(1)
+            resolveCommand(
+                arrayOf("export", "a.kstep.kts", "--measure", "--target", "step"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(
+                arrayOf("export", "a.kstep.kts", "--measure", "--all-targets"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "the usage text documents --measure" {

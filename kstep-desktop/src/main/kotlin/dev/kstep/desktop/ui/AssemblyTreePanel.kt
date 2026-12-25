@@ -87,7 +87,6 @@ import androidx.compose.ui.input.pointer.isMetaPressed as isPointerMetaPressed
 import androidx.compose.ui.input.pointer.isShiftPressed as isPointerShiftPressed
 
 internal val TREE_WIDTH = 240.dp
-private val LABEL = Color(0xFF8A8A8A)
 private val ROW_HEIGHT = 24.dp
 private val HEADER_HEIGHT = 28.dp
 private val INDENT = 14.dp
@@ -299,7 +298,7 @@ internal fun AssemblyTreePanel(
             Modifier.fillMaxWidth().height(HEADER_HEIGHT).padding(horizontal = ROW_PADDING),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Assembly", color = LABEL, fontSize = 11.sp, modifier = Modifier.semantics { heading() })
+            Text("Assembly", color = DIM, fontSize = 11.sp, modifier = Modifier.semantics { heading() })
             val headerText = visibilityHeaderText(table.parts.size, counts)
             TooltipArea(
                 tooltip = {
@@ -311,7 +310,7 @@ internal fun AssemblyTreePanel(
             ) {
                 Text(
                     headerText,
-                    color = LABEL.copy(alpha = DIM_ALPHA),
+                    color = DIM,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -417,7 +416,7 @@ private fun TreeRow(
     val rowBackground =
         when {
             selected && panelFocused -> accent.copy(alpha = SELECT_FOCUS_ALPHA)
-            selected -> LABEL.copy(alpha = SELECT_BLUR_ALPHA)
+            selected -> DIM.copy(alpha = SELECT_BLUR_ALPHA)
             hovered -> textColor.copy(alpha = HOVER_ALPHA)
             else -> Color.Transparent
         }

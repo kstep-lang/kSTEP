@@ -134,8 +134,8 @@ class CliDrawingOcctIntegrationTest :
         ) {
             val script = fixture("drawing-blind-hole.kstep.kts")
             val same = runner.run("drawing", script.name, "--out", script.name)
-            // The extension check rejects a script as --out before anything else.
-            same.exitCode shouldBe 1
+            // The extension check rejects a script as --out before anything else: a usage error.
+            same.exitCode shouldBe 2
             val victim = File(workDir, "victim.svg").apply { writeText("keep") }
             val link = File(workDir, "link.svg")
             link.delete()

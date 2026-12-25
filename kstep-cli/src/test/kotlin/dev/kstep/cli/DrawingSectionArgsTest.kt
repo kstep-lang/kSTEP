@@ -12,7 +12,6 @@ import java.nio.file.Path
 /** ADR-0176: `--section NAME:PLANE=OFFSET` in the CLI, the STEP worker, the export worker and the MCP runner. */
 class DrawingSectionArgsTest :
     StringSpec({
-        val usage = CliCommand.ShowUsage(1)
 
         fun cli(vararg a: String) = resolveCommand(arrayOf("drawing", "a.kstep.kts", "--out", "o.svg", *a))
 
@@ -27,10 +26,10 @@ class DrawingSectionArgsTest :
         "--section may be repeated up to four times; a duplicate name, a duplicate plane and a fifth are usage errors" {
             cli("--section", "A:y=1", "--section", "B:x=2").shouldBeInstanceOf<CliCommand.Drawing>().sections shouldBe
                 listOf(DrawingSection("A", SectionAxis.Y, 1.0), DrawingSection("B", SectionAxis.X, 2.0))
-            cli("--section", "A:y=1", "--section", "A:x=2") shouldBe usage
-            cli("--section", "A:y=1", "--section", "B:front=1") shouldBe usage
+            cli("--section", "A:y=1", "--section", "A:x=2").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--section", "A:y=1", "--section", "B:front=1").shouldBeInstanceOf<CliCommand.UsageError>()
             val five = listOf("A", "B", "C", "D", "E").flatMapIndexed { i, n -> listOf("--section", "$n:x=$i") }
-            cli(*five.toTypedArray()) shouldBe usage
+            cli(*five.toTypedArray()).shouldBeInstanceOf<CliCommand.UsageError>()
             cli(*five.take(8).toTypedArray()).shouldBeInstanceOf<CliCommand.Drawing>().sections.size shouldBe 4
         }
 
@@ -68,7 +67,7 @@ class DrawingSectionArgsTest :
         }
 
         "hostile CLI combinations are usage errors" {
-            cli("--section") shouldBe usage
+            cli("--section").shouldBeInstanceOf<CliCommand.UsageError>()
             for (bad in listOf(
                 "a:y=1",
                 "AB:y=1",
@@ -82,7 +81,7 @@ class DrawingSectionArgsTest :
                 ":y=1",
                 "A:y=--1",
             )) {
-                cli("--section", bad) shouldBe usage
+                cli("--section", bad).shouldBeInstanceOf<CliCommand.UsageError>()
             }
         }
 

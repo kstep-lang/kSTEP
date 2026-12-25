@@ -15,7 +15,6 @@ import java.util.Base64
 /** ADR-0171: the title block flags, the codec and the worker/MCP transport. */
 class TitleBlockArgsTest :
     StringSpec({
-        val usage = CliCommand.ShowUsage(1)
 
         fun cli(vararg a: String) = resolveCommand(arrayOf("drawing", "a.kstep.kts", "--out", "o.svg", *a))
 
@@ -50,12 +49,12 @@ class TitleBlockArgsTest :
         }
 
         "duplicates, empty, missing, over-long and control values are usage errors" {
-            cli("--title", "a", "--title", "b") shouldBe usage
-            cli("--title", "") shouldBe usage
-            cli("--title") shouldBe usage
-            cli("--title", "x".repeat(121)) shouldBe usage
-            cli("--title", "a\u0000b") shouldBe usage
-            cli("--owner", "a\nb") shouldBe usage
+            cli("--title", "a", "--title", "b").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--title", "").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--title").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--title", "x".repeat(121)).shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--title", "a\u0000b").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--owner", "a\nb").shouldBeInstanceOf<CliCommand.UsageError>()
             cli("--title-block", "--title", "ok").shouldBeInstanceOf<CliCommand.Drawing>()
         }
 
@@ -139,8 +138,8 @@ class TitleBlockArgsTest :
                 TitleBlock(date = "Today ")
             dated("--date", "TODAY").shouldBeInstanceOf<CliCommand.Drawing>().titleBlock shouldBe
                 TitleBlock(date = "TODAY")
-            dated("--date", "today", "--date", "x") shouldBe usage
-            dated("--date", "x", "--date", "today") shouldBe usage
+            dated("--date", "today", "--date", "x").shouldBeInstanceOf<CliCommand.UsageError>()
+            dated("--date", "x", "--date", "today").shouldBeInstanceOf<CliCommand.UsageError>()
             dated("--title", "today").shouldBeInstanceOf<CliCommand.Drawing>().titleBlock shouldBe
                 TitleBlock(title = "today")
             val cmd = dated("--date", "today").shouldBeInstanceOf<CliCommand.Drawing>()

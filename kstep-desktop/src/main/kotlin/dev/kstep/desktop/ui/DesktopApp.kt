@@ -226,6 +226,8 @@ import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.TriangleMesh
 import dev.kstep.geometry.feature.FeatureSequence
 import dev.kstep.render.raster.RasterAlpha
+import dev.kstep.viewer.camera.CameraInteraction
+import dev.kstep.viewer.camera.ViewPreset
 import dev.kstep.viewer.camera.ViewerCameraState
 import dev.kstep.viewer.ui.CanvasHighlight
 import dev.kstep.viewer.ui.CanvasPicking
@@ -254,7 +256,6 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 
-internal val DIM = Color(0xFF8A8A8A)
 internal val WARN = Color(0xFFF9A825)
 private const val PROGRESS_DELAY_MS = 300L
 private const val NOTICE_MS = 6_000L
@@ -1279,6 +1280,8 @@ fun FrameWindowScope.DesktopApp(
         // fits what is shown: at step 0 that is the model itself
         fitReference = shownMesh?.mesh.takeIf { sectionCentre == null } ?: sectionCentre
     }
+    // standard views (ADR-0189 D4): the pose changes, zoom and pan stay; no refit
+    val showPreset: (ViewPreset) -> Unit = { camera.value = CameraInteraction.preset(it, camera.value) }
     // MCP fit (ADR-0157): refit like Home, but keep the pose
     val fitKeepingPose: () -> Unit = {
         val pose = camera.value.camera
@@ -1544,6 +1547,8 @@ fun FrameWindowScope.DesktopApp(
                 }
             }
             ViewAction.HOME -> home()
+            ViewAction.VIEW_ISO, ViewAction.VIEW_FRONT, ViewAction.VIEW_TOP, ViewAction.VIEW_RIGHT ->
+                it.preset()?.let(showPreset)
             ViewAction.PREVIOUS_BLOCK -> jumpBlock(false)
             ViewAction.NEXT_BLOCK -> jumpBlock(true)
             ViewAction.TRANSPARENT -> applyVisibility(target, VisibilityMachine::toggleTransparent)
@@ -1603,6 +1608,8 @@ fun FrameWindowScope.DesktopApp(
                 write = { path, bytes, overwrite -> saver.save(path, bytes, null, overwrite) },
                 openWithoutAsking = replaceWith,
                 report = reportFileProblem,
+                // the same check as for the feature list; the library loads here once, on the click, never at start-up
+                geometryAvailable = { OcctKernel.availability() is OcctAvailability.Available },
             ).run(startDir)
         if (created) actionError = null
     }
@@ -1695,6 +1702,8 @@ fun FrameWindowScope.DesktopApp(
                                 menuContext,
                             )
                         }
+                    val standardView =
+                        standardViewAction(event.key, event.isShiftPressed, command, event.isAltPressed, textFocus)
                     when {
                         menuRoute is ShortcutRouting.Route.PassToMenu -> false
                         menuRoute is ShortcutRouting.Route.ShowReason -> {
@@ -1705,6 +1714,16 @@ fun FrameWindowScope.DesktopApp(
                             val state = stateOf(ViewAction.HOME, menuContext)
                             if (state.enabled) {
                                 home()
+                            } else {
+                                transientNotice = state.reason
+                                noticeNonce++
+                            }
+                            true
+                        }
+                        standardView != null -> {
+                            val state = stateOf(standardView, menuContext)
+                            if (state.enabled) {
+                                standardView.preset()?.let(showPreset)
                             } else {
                                 transientNotice = state.reason
                                 noticeNonce++

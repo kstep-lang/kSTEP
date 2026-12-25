@@ -97,10 +97,12 @@ class CliImportErrorPathsIntegrationTest :
             workDir.list()!!.toSet() shouldBe before
         }
 
-        "a malformed command line prints the usage and exits 1" {
+        "a malformed command line is a usage error: exit 2, the reason and the help hint on stderr" {
             val result = runner.run("import")
-            result.exitCode shouldBe 1
-            result.stdout shouldContain "kstep import <file.step>"
+            result.exitCode shouldBe 2
+            result.stderr shouldContain "kstep import:"
+            result.stderr shouldContain "Try 'kstep import --help'."
+            result.stdout shouldBe ""
         }
 
         "import fails predictably when the native bridge is unavailable (geometry_unavailable)".config(

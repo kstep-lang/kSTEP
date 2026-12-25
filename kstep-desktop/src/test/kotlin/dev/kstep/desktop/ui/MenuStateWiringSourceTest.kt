@@ -52,6 +52,21 @@ class MenuStateWiringSourceTest :
             block shouldContain "transientNotice = state.reason"
         }
 
+        "the keys 0 to 3 and the menu set the preset pose and keep zoom and pan (ADR-0189 D4)".config(
+            timeout = 60.seconds,
+        ) {
+            app shouldContain "CameraInteraction.preset(it, camera.value)"
+            app shouldContain
+                "ViewAction.VIEW_ISO, ViewAction.VIEW_FRONT, ViewAction.VIEW_TOP, ViewAction.VIEW_RIGHT ->"
+            val start = app.indexOf("standardView != null -> {")
+            val block = app.substring(start, app.indexOf("else ->", start))
+            block shouldContain "stateOf(standardView, menuContext)"
+            block shouldContain "transientNotice = state.reason"
+            // the key is judged by the shared function, which also looks at the text focus
+            app shouldContain
+                "standardViewAction(event.key, event.isShiftPressed, command, event.isAltPressed, textFocus)"
+        }
+
         "openExport is guarded by the state of the Export entry".config(timeout = 60.seconds) {
             val start = app.indexOf("val openExport: () -> Unit")
             val block = app.substring(start, app.indexOf("val closeExport", start))

@@ -10,8 +10,13 @@ minor versions may contain breaking changes.
 === Changed (breaking)
 
 * `kstep mcp --allow-scripts` now enables only `run_script`. `read_pmi` and `drawing` have their own opt-ins
-  `--allow-pmi-read` and `--allow-drawing` (ADR-0186 D2); a duplicate or unknown flag is a usage error (exit 1).
+  `--allow-pmi-read` and `--allow-drawing` (ADR-0186 D2); a duplicate or unknown flag is a usage error (exit 2).
   The CLI warns on stderr that `run_script` and `drawing` run without an OS sandbox.
+
+* Usage errors of the CLI now exit 2 (was 1) and print a one-line reason and a hint on stderr instead of the whole usage text on
+  stdout (stabilisation S7, ADR-0189 D1). Exit 1 stays "the run failed", 0 "success". Callers that tested for exactly 1 after a
+  typo must accept 2. Echoed values are shortened to 64 characters and shown as printable ASCII. The `kstep import`
+  supervisor reports a worker that exits with 2 as a failure with its exit code, as before.
 
 === Changed (breaking, desktop)
 
@@ -45,6 +50,10 @@ minor versions may contain breaking changes.
 
 === Added
 
+* Onboarding and accessibility (S7, ADR-0189): `kstep <command> --help` (and `-h`) prints the options of one command and
+  exits 0; `kstep --help` ends with a line naming the exit codes. kSTEP Desktop: standard views in the View menu and on the keys 0
+  (isometric), 1 (front), 2 (top) and 3 (right); only the camera pose changes, zoom and pan stay, the digits are typed
+  normally while a text field has the focus. The keyboard help lists them.
 * Agents can measure, see and assert (S6, ADR-0188). Measurements: `OcctShape.measurement` (volume, surface area,
   bounding box, centroid, validity, solid count; mm, mm2, mm3; one new JNI entry point `nativeShapeMeasure`),
   `kstep export --measure` (also in the `--output json` report as `measurements`, STEP target only), and a `measurements`
@@ -83,6 +92,27 @@ minor versions may contain breaking changes.
   into a solid, unclamped or periodic knots, persistent face names, MCP, a desktop dialog to create a patch.
 * Verified: local tests on macOS arm64 with OCCT (area against analytic references, STEP round trip, feature history, hostile
   input to the native function); Linux, Windows and CI not run.
+
+=== Changed (desktop)
+
+* File > New writes a 40 x 30 x 20 mm box part that exports `part.step` with geometry when the native OCCT bridge is
+  available, otherwise the former script without geometry plus a comment that names the missing bridge. Both templates
+  start with a comment that all lengths are in millimetres (ADR-0189 D2). The bridge is asked once, when the file is
+  written, never at start-up.
+* Secondary text (grey labels, hints, comments and the line numbers of the editor) is darker in the light theme (#5E5E5E) and
+  lighter in the dark theme (#A3A3A3): at least 4.5:1 against every surface the app draws it on (the former grey #8A8A8A
+  reached 2.7:1 to 3.3:1 on light surfaces and 3.55:1 on the lightest dark one, WCAG 2.2 1.4.3). The contrast is
+  measured by a test. "Rebuild" and "×" in the header of the feature list are real buttons of at least 24 x 24 dp with a
+  description for screen readers (WCAG 2.2 2.5.8). "Not reached" rows of the feature list stay dimmed; that is a state
+  mark, not secondary text (ADR-0189 D3).
+
+=== Security (S7)
+
+* Hostile selector trees are refused before they are hashed or compared: a deep or large `EdgeSelector`, `FaceSelector` or
+  `VertexSelector` is now checked for every consumer of a selector (`SelectorTree.validate`) -- the sources of generated
+  edges and faces, `within`, the derived features and the final-face references -- found through the type hierarchy
+  (`GeometrySelector`, `DerivedFeature.edgeReference`/`faceReference`, `GenerationSource.selectors`), so a new feature kind
+  cannot skip the check silently; an architecture test guards this (ADR-0189 D5).
 
 === Changed
 

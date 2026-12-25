@@ -1,0 +1,131 @@
+kSTEP CLI
+
+Usage:
+  kstep mcp [--allow-scripts] [--allow-pmi-read] [--allow-drawing] [--allow-measure] [--allow-render]
+                                            Start the kSTEP MCP server over stdio; --allow-scripts adds the
+                                            run_script tool (runs *.kstep.kts files from the working folder),
+                                            --allow-pmi-read the read_pmi tool (reads the PMI of STEP files there),
+                                            --allow-drawing the drawing tool (runs scripts as local code),
+                                            --allow-measure the measure tool (reads a STEP file, runs no code),
+                                            --allow-render the render tool (runs scripts as local code)
+  kstep export <script.kstep.kts> [opts]   Export a *.kstep.kts script to a STEP Part 21 file
+      --out <file.step>                    Output path (default: derived from the script name)
+      --output json                        Emit the result as a JSON document instead of text
+      --validate                           Run model-level validation (USEDIN/INVERSE/UNIQUE, acyclic
+                                            assemblies); exit 1 on violations, nothing is written
+      --measure                            Report volume, area, bounding box, centroid and validity of every
+                                            shape(...) (mm, mm2, mm3; needs OCCT; not with --target)
+      --require-geometry                   Fail (exit 1), writing nothing, unless the script's geometry
+                                            is merged into the file
+                                            (sketches, one or several, optionally with shape(...)/root(...), are
+                                            written as wireframe products; sketch-only scripts need no OCCT)
+      --target <step|glb|stl|3mf|dxf|svg|name> Write a target declared in the script's export { } block (the
+                                            format or the exact declared file name; repeatable, at most 6;
+                                            dxf/svg draw the registered sketches, millimetres)
+      --all-targets                        Write every declared target (not with --target or --out)
+      --out-dir <dir>                      Folder for declared targets, must exist (default: the script's folder)
+      --force                              Replace existing target files (never a link or a non-regular file)
+      --tolerance <mm>                     Declared stl/3mf targets only: absolute chordal deviation
+                                            Declared targets are checked and produced first; then each file is
+                                            written atomically. Exit 1 on any error.
+  kstep render <script.kstep.kts> [opts]   Render a headless SVG/PNG/text/glTF preview, or export STL/3MF
+      -f, --format <auto|svg|png|text|glb|stl|3mf>
+                                            Container (default: auto); "gltf" is an alias for "glb"
+                                            (binary glTF 2.0); stl = binary STL, 3mf = 3MF, both in mm
+                                            and geometry-only (no geometry = exit 1, no file)
+      -o, --out <file>                     Output path (default: derived from the script name)
+      -w, --width <px>                     Image width, 16..4096 (default: 1024) -- ignored for glb/stl/3mf
+          --height <px>                    Image height, 16..4096 (default: 768) -- ignored for glb/stl/3mf
+          --with-step                      Include the Part-21 text in the preview (svg/png/text)
+          --require-geometry               Fail (exit 1) instead of silently falling back to text
+          --tolerance <mm>                 stl/3mf only: absolute chordal deviation (default: automatic;
+                                            never finer than bounding-box diagonal / 2000)
+          --require-watertight             stl/3mf only: fail (exit 1), writing nothing, if a part mesh is
+                                            not closed and consistently oriented
+          --validate                       Run model-level validation (USEDIN/INVERSE/UNIQUE, acyclic
+                                            assemblies); exit 1 on violations, nothing is written
+          --output json                    Emit the result as a JSON document instead of text
+  kstep import <file.step> [opts]          Read a STEP file (kSTEP, OCCT, FreeCAD, ...) and report
+                                            its product structure and per-part geometry
+      --output json                        Emit the result as a JSON document instead of text
+      --validate                           Also validate the AP242 V1 entities (exit 1 on findings
+                                            or when no verdict is available)
+      --render <out.svg|out.png|out.glb>   Additionally render the imported geometry (format from
+                                            the extension; nothing is ever written implicitly)
+      -w, --width <px> / --height <px>     Image size for --render (svg/png), 16..4096
+  kstep asciidoc [opts]                    Pre-render kstep blocks/macros in AsciiDoc files
+      --input <file.adoc>                  Single-file mode (requires --output)
+      --output <file.adoc>                 Output path for --input
+      --input-dir <dir>                    Directory mode (requires --output-dir); mirrors the
+                                            tree, copying non-.adoc files unchanged
+      --output-dir <dir>                   Output root for --input-dir
+      -f, --format <svg|png>               Default image format (default: svg), per-block
+                                            overridable via a block/macro attribute
+      -w, --width <px>                     Default image width, 16..4096 (default: 1024)
+          --height <px>                    Default image height, 16..4096 (default: 768)
+          --require-geometry               Fail instead of embedding a geometry-unavailable card
+          --on-error <fail|card>           Invalid script: abort (default) or embed an error card
+          --validate                       Run model-level validation (USEDIN/INVERSE/UNIQUE, acyclic
+                                            assemblies) on every kstep block before rendering; any
+                                            violation aborts the run (exit 1), nothing is written
+  kstep convert <file|dir> --to okf|kts [opts] Convert between a script and a Markdown note
+      --to okf                             Wrap a *.kstep.kts script as a note (front matter title/tags,
+                                            one ```kstep block)
+      --to kts                             Extract every ```kstep block of a *.md note as *.kstep.kts files
+      --out <dir>                          Target folder, must exist (default: the input file's folder)
+      --force                              Replace existing target files (never a link or a non-regular file)
+      --recursive                          Also convert sub-folders (depth 8, no links, hidden folders skipped)
+      --output json                        Print one JSON document instead of text
+      --title <text>                       Note title (--to okf only, not with a folder; a value starting
+                                            with -- is taken as the value)
+      --tag <tag>                          Extra note tag, repeatable (--to okf only; "kstep" is always set)
+                                            A folder converts every matching file in it (one level unless --recursive, no links).
+                                            Never runs a script. Exit 1 on any error; nothing is written then.
+  kstep drawing <script.kstep.kts|file.step> --out <file.svg|file.pdf|file.dxf|file.png> [opts]
+                                            Derive a 2D drawing (SVG, vector PDF, DXF R12 or greyscale PNG by the --out extension; millimetres,
+                                            scale 1:1 by default, PDF page = drawing size, no text) from the script's
+                                            shape or assembly, or from a STEP file (.step/.stp, read in a supervised
+                                            worker): orthographic views with hidden lines (dashed), not the sketch
+                                            drawing of export { svg(...) }; needs OpenCascade
+      --projection <first|third|1|3>       ISO 5456-2 method (default: the script's drawing { } block, else first)
+      --views <front,top,side,isometric>   Views, at most 4 (default: the script's block, else front,top,side)
+      --isometric                          Add the isometric view to the views
+      --sheet <A4|A3|A2|A1|A0>             Draw on an ISO sheet with a frame (default: the script's block, else no sheet);
+                                            the largest standard scale that fits is chosen unless --scale is given
+      --orientation <landscape|portrait>   Sheet orientation (default landscape; only with --sheet)
+      --scale <auto|1:2|2:1|...>           ISO 5455 scale: 50:1 20:1 10:1 5:1 2:1 1:1 1:2 1:5 1:10 1:20 1:50 1:100
+                                            1:200 1:500 1:1000 1:2000 1:5000 1:10000, or auto (default 1:1, auto with a
+                                            sheet); a drawing that does not fit the sheet is an error, never clipped
+      --title-block                        Draw a title block (lower right of the frame; needs --sheet, else ignored with
+                                            a warning); scale, sheet number, unit and projection symbol are automatic
+      --title <text>                       Title block fields (each at most once, 1 to 120 characters, implies
+      --drawing-number <text>               --title-block): title, drawing number, legal owner, creator, approver,
+      --owner <text> --creator <text>       date (free text; exactly "today" = the current date, YYYY-MM-DD), revision, document type. Non-ASCII text
+      --approver <text> --date <text>       on Windows depends on the console code page. A title block given here
+      --revision <text>                     replaces the script's titleBlock { } as a whole
+      --document-type <text>
+      --dimensions overall                 Add the overall width and height of every view as dimensions (extension
+                                            lines, arrows, true model size in mm; default off, then the output is
+                                            unchanged); the space is reserved, so the scale may shrink or the drawing
+                                            may not fit. Only "overall" is available
+      --png-width <px>                     Pixel width of a .png output, 800..8000 (default 3600); the height follows the
+                                            drawing's aspect ratio. Only with a .png --out
+      --centerlines                        Add centre lines (long-dash-dot, ADR-0180) along every hole, shaft, cone and
+                                            sphere axis where it lies in the view plane, and a centre mark where it is
+                                            seen end-on; default off, then the output is unchanged. Isometric views get
+                                            none; quarter-turn fillets never do
+      --section <A:y=12.5>                 One full section (ADR-0176); may be repeated, up to 4 sections (ADR-0178),
+                                            each with its own name and plane, side by side below the other views.
+                                            NAME:PLANE=OFFSET, NAME one capital letter,
+                                            PLANE one of x|y|z|front|top|side (front is y, top is z, side is x), OFFSET
+                                            in model mm. The material on the viewer's side is removed, the cut faces are
+                                            hatched and the view is drawn below the others, labelled A-A; the cutting
+                                            plane appears in a top/front/side view that must be among the views. Needs
+                                            the plane to cut the part; at most 64 placed instances
+      --output json                        Emit the result as a JSON document instead of text
+                                            Exit 1 on any error; --out must be a new or regular .svg, .pdf, .dxf or .png file.
+  kstep desktop [<script.kstep.kts|note.md|folder>]
+                                            Start the packaged kSTEP Desktop app (macOS) and open the path;
+                                            exit 1 if the app is not found
+  kstep --version                          Print the kSTEP version
+  kstep help                                Show this message

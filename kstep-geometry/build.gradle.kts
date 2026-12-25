@@ -25,6 +25,8 @@ dependencies {
     // default main/test associated compilation. See OcctNativeLibraryResolveLibraryPathTest.
     testImplementation(libs.kotest.runner.junit5)
     testImplementation(libs.kotest.assertions.core)
+    // SelectorGuardArchitectureTest walks the sealed Feature / GenerationSource hierarchies (ADR-0189). Test only.
+    testImplementation(libs.kotlin.reflect)
     // Without an SLF4J backend on the test runtime classpath, merely LOADING a class that
     // contains a top-level `KotlinLogging.logger {}` (e.g. OcctShape.kt, whose file-level
     // `decodeTriangles` this module's own MeshCompositionTest exercises directly, OCCT-free) hits

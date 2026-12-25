@@ -75,8 +75,9 @@ class CliRenderStlThreeMfIntegrationTest :
             runner.run("render", script.name, "-f", "stl", "--tolerance", "0.05", "--out", "tol.stl").exitCode shouldBe
                 0
             runner.run("render", script.name, "-f", "svg", "--tolerance", "0.05").exitCode shouldBe 1
-            runner.run("render", script.name, "-f", "stl", "--tolerance", "abc").exitCode shouldBe 1
+            runner.run("render", script.name, "-f", "stl", "--tolerance", "abc").exitCode shouldBe 2
             val bad = runner.run("render", script.name, "-f", "stl", "--tolerance", "NaN", "--out", "nan.stl")
+            // NaN parses as a number and is refused when the mesh is written: a run failure, not a usage error
             bad.exitCode shouldBe 1
             File(workDir, "nan.stl").exists() shouldBe false
             runner.run("render", script.name, "-f", "stl", "--tolerance", "-1", "--out", "neg.stl").exitCode shouldBe 1
@@ -143,8 +144,8 @@ class CliRenderStlThreeMfIntegrationTest :
 
         "import --render keeps rejecting stl and 3mf, and asciidoc format stays svg/png" {
             val stepFile = File(workDir, "x.step").apply { writeText("ISO-10303-21;\nEND-ISO-10303-21;\n") }
-            runner.run("import", stepFile.name, "--render", "x.stl").exitCode shouldBe 1
-            runner.run("import", stepFile.name, "--render", "x.3mf").exitCode shouldBe 1
-            runner.run("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "-f", "stl").exitCode shouldBe 1
+            runner.run("import", stepFile.name, "--render", "x.stl").exitCode shouldBe 2
+            runner.run("import", stepFile.name, "--render", "x.3mf").exitCode shouldBe 2
+            runner.run("asciidoc", "--input", "a.adoc", "--output", "b.adoc", "-f", "stl").exitCode shouldBe 2
         }
     })

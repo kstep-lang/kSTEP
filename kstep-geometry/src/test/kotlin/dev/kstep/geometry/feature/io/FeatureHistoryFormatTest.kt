@@ -437,6 +437,7 @@ internal data class FakeExternal(
 internal data class FakeSource(
     val name: String,
 ) : ExternalGenerationSource {
+    override val selectors: List<dev.kstep.geometry.select.GeometrySelector> get() = emptyList()
     override val description: String get() = "fake $name"
 }
 

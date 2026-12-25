@@ -128,6 +128,12 @@ enum class ViewAction(
     /** Previews the editor text that is not saved yet, once (ADR-0086). */
     RUN_UNSAVED("Run Unsaved", null),
     HOME("Home", KeyHint('H', false)),
+
+    /** The standard views (ADR-0189 D4): the pose changes, zoom and pan stay. Single keys 0 to 3, never registered. */
+    VIEW_ISO("Isometric View", KeyHint('0', false)),
+    VIEW_FRONT("Front View", KeyHint('1', false)),
+    VIEW_TOP("Top View", KeyHint('2', false)),
+    VIEW_RIGHT("Right View", KeyHint('3', false)),
     PREVIOUS_BLOCK("Previous Block", null),
     NEXT_BLOCK("Next Block", null),
     TRANSPARENT("Toggle Transparent", KeyHint('T', false)),
@@ -209,6 +215,10 @@ fun shortcutOf(
         ViewAction.NEXT_BLOCK -> Shortcut(ShortcutKey.Down, alt = true)
         ViewAction.MCP_SERVER,
         ViewAction.HOME,
+        ViewAction.VIEW_ISO,
+        ViewAction.VIEW_FRONT,
+        ViewAction.VIEW_TOP,
+        ViewAction.VIEW_RIGHT,
         ViewAction.TRANSPARENT,
         ViewAction.HIDE,
         ViewAction.ISOLATE,
@@ -465,7 +475,7 @@ fun stateOf(
                 !ctx.editorDirty -> disabled(MenuReasons.NO_UNSAVED_CHANGES)
                 else -> ENABLED
             }
-        ViewAction.HOME ->
+        ViewAction.HOME, ViewAction.VIEW_ISO, ViewAction.VIEW_FRONT, ViewAction.VIEW_TOP, ViewAction.VIEW_RIGHT ->
             when {
                 !ctx.fileOpen -> disabled(MenuReasons.OPEN_SCRIPT_FIRST)
                 !ctx.geometryShown -> disabled(MenuReasons.NO_GEOMETRY)
@@ -636,6 +646,11 @@ fun viewMenu(): List<MenuEntry> =
         MenuEntry.ViewItem(ViewAction.RUN_UNSAVED),
         MenuEntry.Separator,
         MenuEntry.ViewItem(ViewAction.HOME),
+        MenuEntry.ViewItem(ViewAction.VIEW_ISO),
+        MenuEntry.ViewItem(ViewAction.VIEW_FRONT),
+        MenuEntry.ViewItem(ViewAction.VIEW_TOP),
+        MenuEntry.ViewItem(ViewAction.VIEW_RIGHT),
+        MenuEntry.Separator,
         MenuEntry.ViewItem(ViewAction.PREVIOUS_BLOCK),
         MenuEntry.ViewItem(ViewAction.NEXT_BLOCK),
         MenuEntry.Separator,

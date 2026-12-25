@@ -15,7 +15,7 @@ class McpDotColorTest :
             for (dark in listOf(false, true)) {
                 val c = mcpDotColor(McpPhase.Ready, false, dark, accent, error)
                 (c.green > c.red && c.green > c.blue) shouldBe true
-                c shouldNotBe DIM
+                c shouldNotBe secondaryText(dark)
             }
         }
 

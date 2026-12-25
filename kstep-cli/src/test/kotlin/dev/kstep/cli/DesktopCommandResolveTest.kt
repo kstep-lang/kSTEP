@@ -2,6 +2,7 @@ package dev.kstep.cli
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeInstanceOf
 
 /** `kstep desktop [path]` command parsing (ADR-0083). */
 class DesktopCommandResolveTest :
@@ -19,9 +20,9 @@ class DesktopCommandResolveTest :
         }
 
         "options are not guessed" {
-            resolveCommand(arrayOf("desktop", "--x")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("desktop", "-")) shouldBe CliCommand.ShowUsage(1)
-            resolveCommand(arrayOf("desktop", "-x.md")) shouldBe CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("desktop", "--x")).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(arrayOf("desktop", "-")).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(arrayOf("desktop", "-x.md")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "a path starting with dash-slash is fine" {
@@ -29,7 +30,7 @@ class DesktopCommandResolveTest :
         }
 
         "more than one argument is rejected" {
-            resolveCommand(arrayOf("desktop", "a", "b")) shouldBe CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("desktop", "a", "b")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "USAGE_TEXT documents desktop" {

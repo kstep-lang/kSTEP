@@ -6,6 +6,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -34,6 +35,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -48,7 +50,6 @@ import dev.kstep.desktop.feature.FeatureText
 import dev.kstep.desktop.feature.FeatureTreeModel
 import dev.kstep.desktop.feature.FeatureTreeState
 
-private val LABEL = Color(0xFF8A8A8A)
 private val ROW_HEIGHT = 24.dp
 private val HEADER_HEIGHT = 28.dp
 private val ORDINAL_WIDTH = 28.dp
@@ -124,12 +125,12 @@ internal fun FeaturePanel(
             },
     ) {
         Row(
-            Modifier.fillMaxWidth().height(HEADER_HEIGHT).padding(horizontal = 8.dp),
+            Modifier.fillMaxWidth().heightIn(min = HEADER_HEIGHT).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 "Features — " + FeatureText.middle(name, HEADER_NAME_CHARS),
-                color = LABEL,
+                color = DIM,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -139,24 +140,23 @@ internal fun FeaturePanel(
             if (state is FeatureTreeState.Loaded) {
                 val label = if (rebuilding) "Rebuilding…" else "Rebuild"
                 ToolbarTooltipArea(rebuildDisabledReason ?: if (rebuilding) "Rebuilding…" else "Rebuild the geometry") {
-                    Text(
-                        label,
-                        color = if (rebuildEnabled) accent else LABEL.copy(alpha = 0.6f),
-                        fontSize = 11.sp,
-                        modifier =
-                            Modifier
-                                .padding(horizontal = 6.dp)
-                                .clickable(enabled = rebuildEnabled, onClick = onRebuild),
-                    )
+                    HeaderButton(
+                        description = "Rebuild the geometry",
+                        enabled = rebuildEnabled,
+                        onClick = onRebuild,
+                    ) {
+                        Text(
+                            label,
+                            color = if (rebuildEnabled) accent else DIM.copy(alpha = 0.6f),
+                            fontSize = 11.sp,
+                        )
+                    }
                 }
             }
             ToolbarTooltipArea("Close the feature list") {
-                Text(
-                    "×",
-                    color = LABEL,
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(horizontal = 6.dp).clickable(onClick = onClose),
-                )
+                HeaderButton(description = "Close the feature list", enabled = true, onClick = onClose) {
+                    Text("×", color = DIM, fontSize = 14.sp)
+                }
             }
         }
         when (state) {
@@ -164,7 +164,7 @@ internal fun FeaturePanel(
                 SelectionContainer(Modifier.weight(1f).fillMaxWidth().padding(8.dp)) {
                     Column {
                         Text(state.headline, color = MARK_ERROR, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        Text(state.detail, color = LABEL, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                        Text(state.detail, color = DIM, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
                     }
                 }
             is FeatureTreeState.Loaded -> {
@@ -186,7 +186,7 @@ internal fun FeaturePanel(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                             )
-                            Text(selected.detail, color = LABEL, fontSize = 11.sp)
+                            Text(selected.detail, color = DIM, fontSize = 11.sp)
                             selected.message?.let {
                                 Text(
                                     it,
@@ -201,7 +201,7 @@ internal fun FeaturePanel(
                 if (notice != null) {
                     Text(
                         notice,
-                        color = LABEL,
+                        color = DIM,
                         fontSize = 11.sp,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
@@ -214,12 +214,34 @@ internal fun FeaturePanel(
                     if (structure != null) {
                         Text(structure, color = WARN, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     } else {
-                        Text(FeatureTreeModel.footer(state), color = LABEL, fontSize = 11.sp)
+                        Text(FeatureTreeModel.footer(state), color = DIM, fontSize = 11.sp)
                     }
                 }
             }
             FeatureTreeState.Empty -> Unit
         }
+    }
+}
+
+/**
+ * A button of the panel header (ADR-0189 D3): at least [MIN_TARGET] in both directions, announced as a button with a
+ * fixed description (the visible text changes while rebuilding, the description names the action).
+ */
+@Composable
+private fun HeaderButton(
+    description: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        Modifier
+            .defaultMinSize(minWidth = MIN_TARGET, minHeight = MIN_TARGET)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.padding(horizontal = 6.dp)) { content() }
     }
 }
 
@@ -263,7 +285,7 @@ private fun FeatureRowView(
     ) {
         Text(
             row.ordinal,
-            color = LABEL,
+            color = DIM,
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
             modifier = Modifier.width(ORDINAL_WIDTH),
@@ -271,7 +293,7 @@ private fun FeatureRowView(
         Text(row.kind, color = textColor, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(end = 6.dp))
         Text(
             row.parameters,
-            color = LABEL,
+            color = DIM,
             fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

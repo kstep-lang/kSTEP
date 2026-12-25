@@ -5,7 +5,7 @@ package dev.kstep.geometry.select
  * re-resolved against the shape every time. No feature consumes a vertex directly yet; a vertex selection steers
  * edge operations through [Edges.atVertex], and `OcctKernel.selectVertices` resolves it to indices (ADR-0037, D2/D3).
  */
-sealed interface VertexSelector
+sealed interface VertexSelector : GeometrySelector
 
 internal data object AllVerticesSelector : VertexSelector
 

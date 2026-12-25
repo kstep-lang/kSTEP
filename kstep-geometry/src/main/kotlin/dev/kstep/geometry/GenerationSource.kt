@@ -1,5 +1,7 @@
 package dev.kstep.geometry
 
+import dev.kstep.geometry.select.GeometrySelector
+
 /**
  * What a generating (sweep) operation was built from -- the profile definition, not its geometry. A
  * [GenerationSource] stays the same when a parameter changes (width 40 to 60 moves the geometry but
@@ -7,17 +9,28 @@ package dev.kstep.geometry
  * rebuilds. Resolved natively by coordinate matching against the profile face the sweep started from
  * (ADR-0033), so the orientation normalisation of regions is harmless.
  */
-sealed interface GenerationSource
+sealed interface GenerationSource {
+    /**
+     * Every selector tree this source carries (empty for the index and coordinate sources). The tree bound
+     * (`SelectorTree.validate`) runs over this list before anything hashes a source, so a hostile deep tree from stored
+     * JSON is refused iteratively. No default: every source decides (ADR-0189 D5).
+     */
+    val selectors: List<GeometrySelector>
+}
 
 /** Point [index] of an extrude/revolve profile (`List<ProfilePoint>`); its image is a SIDE edge. */
 data class ProfileVertex(
     val index: Int,
-) : GenerationSource
+) : GenerationSource {
+    override val selectors: List<GeometrySelector> get() = emptyList()
+}
 
 /** Profile edge from point [index] to point `(index + 1) % n`; its images are the START and END copies. */
 data class ProfileEdge(
     val index: Int,
-) : GenerationSource
+) : GenerationSource {
+    override val selectors: List<GeometrySelector> get() = emptyList()
+}
 
 /**
  * Start point of segment [segment] of loop [loop] (0 = outer, 1.. = holes) of a [ProfileRegion], as GIVEN
@@ -26,13 +39,17 @@ data class ProfileEdge(
 data class RegionVertex(
     val loop: Int = 0,
     val segment: Int,
-) : GenerationSource
+) : GenerationSource {
+    override val selectors: List<GeometrySelector> get() = emptyList()
+}
 
 /** Segment [segment] of loop [loop] of a [ProfileRegion], as given. Images: the START and END copies. */
 data class RegionEdge(
     val loop: Int = 0,
     val segment: Int,
-) : GenerationSource
+) : GenerationSource {
+    override val selectors: List<GeometrySelector> get() = emptyList()
+}
 
 /**
  * Start point of segment [segment] of loop [loop] of region [region] -- the position in the list given to
@@ -43,14 +60,18 @@ data class MultiRegionVertex(
     val region: Int,
     val loop: Int = 0,
     val segment: Int,
-) : GenerationSource
+) : GenerationSource {
+    override val selectors: List<GeometrySelector> get() = emptyList()
+}
 
 /** Segment [segment] of loop [loop] of region [region], as given (ADR-0110). Images: the START and END copies. */
 data class MultiRegionEdge(
     val region: Int,
     val loop: Int = 0,
     val segment: Int,
-) : GenerationSource
+) : GenerationSource {
+    override val selectors: List<GeometrySelector> get() = emptyList()
+}
 
 /**
  * Start point of segment [segment] of section [section] of a loft (`List<LoftSection>`), as given (ADR-0129). A
@@ -60,7 +81,9 @@ data class MultiRegionEdge(
 data class LoftVertex(
     val section: Int,
     val segment: Int,
-) : GenerationSource
+) : GenerationSource {
+    override val selectors: List<GeometrySelector> get() = emptyList()
+}
 
 /**
  * Segment [segment] of section [section] of a loft, as given (ADR-0129). Only the first section (image: START) and
@@ -70,7 +93,9 @@ data class LoftVertex(
 data class LoftEdge(
     val section: Int,
     val segment: Int,
-) : GenerationSource
+) : GenerationSource {
+    override val selectors: List<GeometrySelector> get() = emptyList()
+}
 
 /**
  * The profile vertex at ([x], [y]), matched with a tolerance of 1e-6 (or the vertex tolerance). For
@@ -79,7 +104,9 @@ data class LoftEdge(
 data class PointAt(
     val x: Double,
     val y: Double,
-) : GenerationSource
+) : GenerationSource {
+    override val selectors: List<GeometrySelector> get() = emptyList()
+}
 
 /**
  * The profile edge whose end points are ([startX], [startY]) and ([endX], [endY]), in either direction.
@@ -90,7 +117,9 @@ data class SegmentAt(
     val startY: Double,
     val endX: Double,
     val endY: Double,
-) : GenerationSource
+) : GenerationSource {
+    override val selectors: List<GeometrySelector> get() = emptyList()
+}
 
 /**
  * Open extension point, like `ExternalRootFeature`: a generating feature outside this module (for example

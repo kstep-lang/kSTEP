@@ -102,10 +102,10 @@ class DrawingExportArgsTest :
             resolve("o.pdf").shouldBeInstanceOf<CliCommand.Drawing>().format shouldBe DrawingFormat.PDF
             resolve("o.PDF").shouldBeInstanceOf<CliCommand.Drawing>().format shouldBe DrawingFormat.PDF
             resolve("o.pdf.svg").shouldBeInstanceOf<CliCommand.Drawing>().format shouldBe DrawingFormat.SVG
-            resolve("o.txt").shouldBeInstanceOf<CliCommand.ShowUsage>()
-            resolve("o.pdf.exe").shouldBeInstanceOf<CliCommand.ShowUsage>()
-            resolve("pdf").shouldBeInstanceOf<CliCommand.ShowUsage>()
-            resolveCommand(arrayOf("drawing", "a.kstep.kts")).shouldBeInstanceOf<CliCommand.ShowUsage>()
+            resolve("o.txt").shouldBeInstanceOf<CliCommand.UsageError>()
+            resolve("o.pdf.exe").shouldBeInstanceOf<CliCommand.UsageError>()
+            resolve("pdf").shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(arrayOf("drawing", "a.kstep.kts")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "drawing-dxf is accepted and sets the DXF format, the sketch dxf stays a sketch export" {
@@ -120,6 +120,6 @@ class DrawingExportArgsTest :
             fun resolve(out: String) = resolveCommand(arrayOf("drawing", "a.kstep.kts", "--out", out))
             resolve("o.dxf").shouldBeInstanceOf<CliCommand.Drawing>().format shouldBe DrawingFormat.DXF
             resolve("o.DXF").shouldBeInstanceOf<CliCommand.Drawing>().format shouldBe DrawingFormat.DXF
-            resolve("o.dxfx").shouldBeInstanceOf<CliCommand.ShowUsage>()
+            resolve("o.dxfx").shouldBeInstanceOf<CliCommand.UsageError>()
         }
     })

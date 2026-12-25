@@ -7,6 +7,7 @@ import dev.kstep.desktop.edit.TokenKind
 
 /** Colours of the script editor (ADR-0052): readable in light and dark, comments dimmed and italic, nothing bold. */
 internal class EditorColors(
+    private val dark: Boolean,
     val text: Color,
     val gutter: Color,
     val keyword: Color,
@@ -23,7 +24,8 @@ internal class EditorColors(
     /** Background of a bracket and its partner next to the caret (ADR-0085). */
     val bracketMatchBackground: Color,
 ) {
-    private val comment = Color(0xFF8A8A8A)
+    /** Comments use the secondary text colour of the theme (ADR-0189 D3), not a fixed grey. */
+    private val comment = secondaryText(dark)
 
     fun style(kind: TokenKind): SpanStyle =
         when (kind) {
@@ -39,8 +41,9 @@ internal class EditorColors(
     companion object {
         val LIGHT =
             EditorColors(
+                dark = false,
                 text = Color(0xFF1F1F1F),
-                gutter = Color(0xFF8A8A8A).copy(alpha = 0.7f),
+                gutter = SECONDARY_TEXT_LIGHT,
                 keyword = Color(0xFF0033B3),
                 string = Color(0xFF067D17),
                 template = Color(0xFF9E5400),
@@ -55,8 +58,9 @@ internal class EditorColors(
             )
         val DARK =
             EditorColors(
+                dark = true,
                 text = Color(0xFFE0E0E0),
-                gutter = Color(0xFF8A8A8A).copy(alpha = 0.7f),
+                gutter = SECONDARY_TEXT_DARK,
                 keyword = Color(0xFFCF8E6D),
                 string = Color(0xFF6AAB73),
                 template = Color(0xFFCC7832),

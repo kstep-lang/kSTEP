@@ -3788,15 +3788,7 @@ object OcctKernel {
     }
 
     private fun validateSourceSelector(source: GenerationSource) {
-        when (source) {
-            is OperandEdges -> SelectorTree.validate(source.selector)
-            is OperandFaces -> SelectorTree.validate(source.selector)
-            is ShellInnerEdges -> SelectorTree.validate(source.selector)
-            is ShellInnerFaces -> SelectorTree.validate(source.selector)
-            is ShellOffsetEdges -> SelectorTree.validate(source.selector)
-            is ShellOffsetFaces -> SelectorTree.validate(source.selector)
-            else -> Unit
-        }
+        source.selectors.forEach(SelectorTree::validate)
     }
 
     private fun operationName(operation: DerivedOperation) =

@@ -3,6 +3,7 @@ package dev.kstep.cli
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
 
 class CliVersionTest :
     StringSpec({
@@ -12,7 +13,7 @@ class CliVersionTest :
         }
 
         "--version with extra arguments is rejected" {
-            resolveCommand(arrayOf("--version", "extra")) shouldBe CliCommand.ShowUsage(1)
+            resolveCommand(arrayOf("--version", "extra")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "USAGE_TEXT documents --version" {

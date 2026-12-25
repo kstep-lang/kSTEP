@@ -39,6 +39,11 @@ class EditViewMenuTest :
                     MenuEntry.ViewItem(ViewAction.RUN_UNSAVED),
                     MenuEntry.Separator,
                     MenuEntry.ViewItem(ViewAction.HOME),
+                    MenuEntry.ViewItem(ViewAction.VIEW_ISO),
+                    MenuEntry.ViewItem(ViewAction.VIEW_FRONT),
+                    MenuEntry.ViewItem(ViewAction.VIEW_TOP),
+                    MenuEntry.ViewItem(ViewAction.VIEW_RIGHT),
+                    MenuEntry.Separator,
                     MenuEntry.ViewItem(ViewAction.PREVIOUS_BLOCK),
                     MenuEntry.ViewItem(ViewAction.NEXT_BLOCK),
                     MenuEntry.Separator,
@@ -60,6 +65,21 @@ class EditViewMenuTest :
                     MenuEntry.Separator,
                     MenuEntry.ViewItem(ViewAction.FOCUS_BANNER),
                 )
+        }
+
+        "the standard views are single-key entries 0 to 3 without a registered shortcut (ADR-0189 D4)" {
+            val views = listOf(ViewAction.VIEW_ISO, ViewAction.VIEW_FRONT, ViewAction.VIEW_TOP, ViewAction.VIEW_RIGHT)
+            views.map { it.keyHint } shouldBe listOf('0', '1', '2', '3').map { KeyHint(it, false) }
+            for (os in MenuOs.entries) for (a in views) shortcutOf(a, os) shouldBe null
+        }
+
+        "the standard views are judged like Home: a script first, then geometry" {
+            for (a in listOf(ViewAction.VIEW_ISO, ViewAction.VIEW_FRONT, ViewAction.VIEW_TOP, ViewAction.VIEW_RIGHT)) {
+                stateOf(a, base) shouldBe stateOf(ViewAction.HOME, base)
+                val noGeometry = open.copy(geometryShown = false)
+                stateOf(a, noGeometry) shouldBe stateOf(ViewAction.HOME, noGeometry)
+                stateOf(a, open) shouldBe ActionState(true, null)
+            }
         }
 
         "every Edit entry needs an open editor" {

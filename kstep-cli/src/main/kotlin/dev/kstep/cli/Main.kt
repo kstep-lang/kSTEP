@@ -31,18 +31,26 @@ import kotlin.system.exitProcess
 // output, not a log line, and stay plain outLine for the same reason USAGE_TEXT does. See
 // kstep-mcp for this project's actual kotlin-logging usage, and kstep-script's KStepScriptHost
 // for the one place *this* wave does log diagnostically (an unexpected host-level failure).
-const val USAGE_TEXT: String =
-    """kSTEP CLI
 
-Usage:
-  kstep mcp [--allow-scripts] [--allow-pmi-read] [--allow-drawing] [--allow-measure] [--allow-render]
+/** Exit code of a malformed command line (ADR-0189); 1 is for model and run-time errors. */
+const val USAGE_EXIT_CODE: Int = 2
+
+const val USAGE_HEADER: String = "kSTEP CLI\n\nUsage:\n"
+
+/** Help block of each command, in usage order; `kstep <command> --help` prints one (ADR-0189). */
+val COMMAND_HELP: Map<String, String> =
+    linkedMapOf(
+        "mcp" to
+            """  kstep mcp [--allow-scripts] [--allow-pmi-read] [--allow-drawing] [--allow-measure] [--allow-render]
                                             Start the kSTEP MCP server over stdio; --allow-scripts adds the
                                             run_script tool (runs *.kstep.kts files from the working folder),
                                             --allow-pmi-read the read_pmi tool (reads the PMI of STEP files there),
                                             --allow-drawing the drawing tool (runs scripts as local code),
                                             --allow-measure the measure tool (reads a STEP file, runs no code),
                                             --allow-render the render tool (runs scripts as local code)
-  kstep export <script.kstep.kts> [opts]   Export a *.kstep.kts script to a STEP Part 21 file
+""",
+        "export" to
+            """  kstep export <script.kstep.kts> [opts]   Export a *.kstep.kts script to a STEP Part 21 file
       --out <file.step>                    Output path (default: derived from the script name)
       --output json                        Emit the result as a JSON document instead of text
       --validate                           Run model-level validation (USEDIN/INVERSE/UNIQUE, acyclic
@@ -62,7 +70,9 @@ Usage:
       --tolerance <mm>                     Declared stl/3mf targets only: absolute chordal deviation
                                             Declared targets are checked and produced first; then each file is
                                             written atomically. Exit 1 on any error.
-  kstep render <script.kstep.kts> [opts]   Render a headless SVG/PNG/text/glTF preview, or export STL/3MF
+""",
+        "render" to
+            """  kstep render <script.kstep.kts> [opts]   Render a headless SVG/PNG/text/glTF preview, or export STL/3MF
       -f, --format <auto|svg|png|text|glb|stl|3mf>
                                             Container (default: auto); "gltf" is an alias for "glb"
                                             (binary glTF 2.0); stl = binary STL, 3mf = 3MF, both in mm
@@ -79,7 +89,9 @@ Usage:
           --validate                       Run model-level validation (USEDIN/INVERSE/UNIQUE, acyclic
                                             assemblies); exit 1 on violations, nothing is written
           --output json                    Emit the result as a JSON document instead of text
-  kstep import <file.step> [opts]          Read a STEP file (kSTEP, OCCT, FreeCAD, ...) and report
+""",
+        "import" to
+            """  kstep import <file.step> [opts]          Read a STEP file (kSTEP, OCCT, FreeCAD, ...) and report
                                             its product structure and per-part geometry
       --output json                        Emit the result as a JSON document instead of text
       --validate                           Also validate the AP242 V1 entities (exit 1 on findings
@@ -87,7 +99,9 @@ Usage:
       --render <out.svg|out.png|out.glb>   Additionally render the imported geometry (format from
                                             the extension; nothing is ever written implicitly)
       -w, --width <px> / --height <px>     Image size for --render (svg/png), 16..4096
-  kstep asciidoc [opts]                    Pre-render kstep blocks/macros in AsciiDoc files
+""",
+        "asciidoc" to
+            """  kstep asciidoc [opts]                    Pre-render kstep blocks/macros in AsciiDoc files
       --input <file.adoc>                  Single-file mode (requires --output)
       --output <file.adoc>                 Output path for --input
       --input-dir <dir>                    Directory mode (requires --output-dir); mirrors the
@@ -102,7 +116,9 @@ Usage:
           --validate                       Run model-level validation (USEDIN/INVERSE/UNIQUE, acyclic
                                             assemblies) on every kstep block before rendering; any
                                             violation aborts the run (exit 1), nothing is written
-  kstep convert <file|dir> --to okf|kts [opts] Convert between a script and a Markdown note
+""",
+        "convert" to
+            """  kstep convert <file|dir> --to okf|kts [opts] Convert between a script and a Markdown note
       --to okf                             Wrap a *.kstep.kts script as a note (front matter title/tags,
                                             one ```kstep block)
       --to kts                             Extract every ```kstep block of a *.md note as *.kstep.kts files
@@ -115,7 +131,9 @@ Usage:
       --tag <tag>                          Extra note tag, repeatable (--to okf only; "kstep" is always set)
                                             A folder converts every matching file in it (one level unless --recursive, no links).
                                             Never runs a script. Exit 1 on any error; nothing is written then.
-  kstep drawing <script.kstep.kts|file.step> --out <file.svg|file.pdf|file.dxf|file.png> [opts]
+""",
+        "drawing" to
+            """  kstep drawing <script.kstep.kts|file.step> --out <file.svg|file.pdf|file.dxf|file.png> [opts]
                                             Derive a 2D drawing (SVG, vector PDF, DXF R12 or greyscale PNG by the --out extension; millimetres,
                                             scale 1:1 by default, PDF page = drawing size, no text) from the script's
                                             shape or assembly, or from a STEP file (.step/.stp, read in a supervised
@@ -158,12 +176,23 @@ Usage:
                                             the plane to cut the part; at most 64 placed instances
       --output json                        Emit the result as a JSON document instead of text
                                             Exit 1 on any error; --out must be a new or regular .svg, .pdf, .dxf or .png file.
-  kstep desktop [<script.kstep.kts|note.md|folder>]
+""",
+        "desktop" to
+            """  kstep desktop [<script.kstep.kts|note.md|folder>]
                                             Start the packaged kSTEP Desktop app (macOS) and open the path;
                                             exit 1 if the app is not found
-  kstep --version                          Print the kSTEP version
+""",
+    )
+
+const val USAGE_FOOTER: String =
+    """  kstep --version                          Print the kSTEP version
   kstep help                                Show this message
+  kstep <command> --help                   Show the options of one command
+
+Exit codes: 0 success, 1 error while running, 2 usage error (message on stderr).
 """
+
+val USAGE_TEXT: String = USAGE_HEADER + COMMAND_HELP.values.joinToString("") + USAGE_FOOTER
 
 sealed interface CliCommand {
     data class StartMcpServer(
@@ -324,8 +353,21 @@ sealed interface CliCommand {
         val path: String?,
     ) : CliCommand
 
-    data class ShowUsage(
-        val exitCode: Int,
+    /** The full usage text, exit 0 (`kstep`, `kstep help`, `kstep --help`). */
+    data object ShowUsage : CliCommand
+
+    /** `kstep <command> --help` / `-h`: the help block of one command on stdout, exit 0 (ADR-0189). */
+    data class ShowCommandHelp(
+        val command: String,
+    ) : CliCommand
+
+    /**
+     * A malformed command line (ADR-0189): [message] goes to stderr, exit 2. [command] is `null` when the command
+     * itself is unknown. Exit 1 stays reserved for model and run-time errors.
+     */
+    data class UsageError(
+        val command: String?,
+        val message: String,
     ) : CliCommand
 
     data object ShowVersion : CliCommand
@@ -365,27 +407,119 @@ sealed interface AsciidocMode {
 fun resolveCommand(
     args: Array<String>,
     clock: java.time.Clock = java.time.Clock.systemDefaultZone(),
-): CliCommand =
-    when {
-        args.isEmpty() -> CliCommand.ShowUsage(exitCode = 0)
-        args[0] == "mcp" -> resolveMcpCommand(args.drop(1))
-        args.size == 1 && (args[0] == "--version" || args[0] == "version") -> CliCommand.ShowVersion
-        args.size == 1 && (args[0] == "help" || args[0] == "--help") -> CliCommand.ShowUsage(exitCode = 0)
-        args[0] == "export" -> resolveExportCommand(args.drop(1))
-        args[0] == "render" -> resolveRenderCommand(args.drop(1))
-        args[0] == "drawing" -> resolveDrawingCommand(args.drop(1), clock)
-        args[0] == "asciidoc" -> resolveAsciidocCommand(args.drop(1))
-        args[0] == "import" -> resolveImportCommand(args.drop(1))
-        args[0] == "convert" -> resolveConvertCommand(args.drop(1))
-        args[0] == "desktop" -> resolveDesktopCommand(args.drop(1))
-        else -> CliCommand.ShowUsage(exitCode = 1)
+): CliCommand {
+    if (args.isEmpty()) return CliCommand.ShowUsage
+    if (args.size == 1) {
+        when (args[0]) {
+            "--version", "version" -> return CliCommand.ShowVersion
+            "help", "--help" -> return CliCommand.ShowUsage
+        }
+    }
+    val command = args[0]
+    val rest = args.drop(1)
+    // Help has priority over every other error, before any sub-parser runs (ADR-0189 D1).
+    if (command in COMMAND_HELP && wantsHelp(rest)) return CliCommand.ShowCommandHelp(command)
+    return when (command) {
+        "mcp" -> resolveMcpCommand(rest)
+        "export" -> resolveExportCommand(rest)
+        "render" -> resolveRenderCommand(rest)
+        "drawing" -> resolveDrawingCommand(rest, clock)
+        "asciidoc" -> resolveAsciidocCommand(rest)
+        "import" -> resolveImportCommand(rest)
+        "convert" -> resolveConvertCommand(rest)
+        "desktop" -> resolveDesktopCommand(rest)
+        else -> CliCommand.UsageError(null, "unknown command '${shown(command)}'")
+    }
+}
+
+/**
+ * `-h`/`--help` anywhere before a `--` terminator. By CLI convention help wins, also over a value taken verbatim
+ * (`convert x --to okf --title --help` prints the help, it does not set the title).
+ */
+private fun wantsHelp(rest: List<String>): Boolean = rest.takeWhile { it != "--" }.any { it == "-h" || it == "--help" }
+
+internal fun usageError(
+    cmd: String,
+    msg: String,
+): CliCommand = CliCommand.UsageError(cmd, msg)
+
+internal fun missingValue(
+    cmd: String,
+    flag: String,
+): CliCommand = usageError(cmd, "$flag needs a value")
+
+internal fun givenTwice(
+    cmd: String,
+    flag: String,
+): CliCommand = usageError(cmd, "$flag given twice")
+
+internal fun unknownOption(
+    cmd: String,
+    arg: String,
+): CliCommand = usageError(cmd, "unknown option '${shown(arg)}'")
+
+internal fun unexpectedArgument(
+    cmd: String,
+    arg: String,
+): CliCommand = usageError(cmd, "unexpected argument '${shown(arg)}'")
+
+internal fun invalidValue(
+    cmd: String,
+    flag: String,
+    v: String,
+): CliCommand = usageError(cmd, "invalid value '${shown(v)}' for $flag")
+
+/** A flag value that is missing ([v] is `null`) or invalid. */
+internal fun valueError(
+    cmd: String,
+    flag: String,
+    v: String?,
+): CliCommand = if (v == null) missingValue(cmd, flag) else invalidValue(cmd, flag, v)
+
+internal fun needs(
+    cmd: String,
+    a: String,
+    b: String,
+): CliCommand = usageError(cmd, "$a needs $b")
+
+internal fun notWith(
+    cmd: String,
+    a: String,
+    b: String,
+): CliCommand = usageError(cmd, "$a cannot be used with $b")
+
+internal fun missingArg(
+    cmd: String,
+    what: String,
+): CliCommand = usageError(cmd, "missing $what")
+
+private const val SHOWN_MAX_CHARS = 64
+
+/**
+ * Echo of user input in an error message (ADR-0189): at most 64 characters, every character outside printable ASCII
+ * becomes `?` (no terminal control or escape sequences reach stderr), a cut is marked with an ellipsis.
+ */
+internal fun shown(s: String): String {
+    val cut = s.length > SHOWN_MAX_CHARS
+    val text = if (cut) s.substring(0, SHOWN_MAX_CHARS) else s
+    val clean = text.map { if (it.code in 0x20..0x7E) it else '?' }.joinToString("")
+    return if (cut) "$clean\u2026" else clean
+}
+
+/** The two stderr lines of a usage error. */
+internal fun usageErrorLines(e: CliCommand.UsageError): String =
+    if (e.command != null) {
+        "kstep ${e.command}: ${e.message}\nTry 'kstep ${e.command} --help'."
+    } else {
+        "kstep: ${e.message}\nTry 'kstep --help'."
     }
 
 // `kstep mcp` flags (ADR-0186 D2): each tool family has its own opt-in, order is free; a duplicate
-// or unknown flag is a usage error (exit 1, the CLI convention).
+// or unknown flag is a usage error (exit 2, ADR-0189).
 private fun resolveMcpCommand(rest: List<String>): CliCommand {
     val known = setOf("--allow-scripts", "--allow-pmi-read", "--allow-drawing", "--allow-measure", "--allow-render")
-    if (rest.any { it !in known } || rest.toSet().size != rest.size) return CliCommand.ShowUsage(exitCode = 1)
+    rest.firstOrNull { it !in known }?.let { return unknownOption("mcp", it) }
+    rest.firstOrNull { flag -> rest.count { it == flag } > 1 }?.let { return givenTwice("mcp", it) }
     return CliCommand.StartMcpServer(
         allowScripts = "--allow-scripts" in rest,
         allowPmiRead = "--allow-pmi-read" in rest,
@@ -399,7 +533,7 @@ private fun resolveMcpCommand(rest: List<String>): CliCommand {
 // module's existing "a plain `when` is enough at this scope" stance (see resolveCommand
 // above). Any malformed flag combination (no script path, `--out`/`--output` with no value, an
 // unknown flag, an `--output` value other than "json", or more than one positional argument)
-// resolves to ShowUsage(1), never a partially-filled CliCommand.Export.
+// resolves to UsageError, never a partially-filled CliCommand.Export.
 private fun resolveExportCommand(rest: List<String>): CliCommand {
     var scriptPath: String? = null
     var outPath: String? = null
@@ -421,12 +555,12 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
                 i += 1
             }
             "--out" -> {
-                outPath = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                outPath = rest.getOrNull(i + 1) ?: return missingValue("export", "--out")
                 i += 2
             }
             "--output" -> {
-                val value = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
-                if (value != "json") return CliCommand.ShowUsage(1)
+                val value = rest.getOrNull(i + 1) ?: return missingValue("export", "--output")
+                if (value != "json") return invalidValue("export", "--output", value)
                 jsonOutput = true
                 i += 2
             }
@@ -440,7 +574,7 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
             }
             // The value of --target/--out-dir is taken verbatim, also when it starts with "--".
             "--target" -> {
-                selectors += rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                selectors += rest.getOrNull(i + 1) ?: return missingValue("export", "--target")
                 i += 2
             }
             "--all-targets" -> {
@@ -448,8 +582,8 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
                 i += 1
             }
             "--out-dir" -> {
-                if (outDir != null) return CliCommand.ShowUsage(1)
-                outDir = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                if (outDir != null) return givenTwice("export", "--out-dir")
+                outDir = rest.getOrNull(i + 1) ?: return missingValue("export", "--out-dir")
                 i += 2
             }
             "--force" -> {
@@ -457,23 +591,31 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
                 i += 1
             }
             "--tolerance" -> {
-                toleranceMm = rest.getOrNull(i + 1)?.toDoubleOrNull() ?: return CliCommand.ShowUsage(1)
+                val toleranceText = rest.getOrNull(i + 1)
+                toleranceMm =
+                    toleranceText?.toDoubleOrNull() ?: return valueError("export", "--tolerance", toleranceText)
                 toleranceSeen = true
                 i += 2
             }
             else -> {
                 val arg = rest[i]
-                if (arg.startsWith("--") || scriptPath != null) return CliCommand.ShowUsage(1)
+                if (arg.startsWith("--")) return unknownOption("export", arg)
+                if (scriptPath != null) return unexpectedArgument("export", arg)
                 scriptPath = arg
                 i += 1
             }
         }
     }
-    val resolvedScriptPath = scriptPath ?: return CliCommand.ShowUsage(1)
+    val resolvedScriptPath = scriptPath ?: return missingArg("export", "<script.kstep.kts>")
     val targetsChosen = selectors.isNotEmpty() || allTargets
     if (!targetsChosen) {
         // The new flags only exist together with a target choice; alone they stay what they always were: unknown.
-        if (outDir != null || force || toleranceSeen) return CliCommand.ShowUsage(1)
+        if (outDir != null ||
+            force ||
+            toleranceSeen
+        ) {
+            return usageError("export", "--out-dir, --force and --tolerance need --target or --all-targets")
+        }
         return CliCommand.Export(
             scriptPath = resolvedScriptPath,
             outPath = outPath,
@@ -483,10 +625,17 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
             measure = measure,
         )
     }
-    if (measure) return CliCommand.ShowUsage(1)
-    if (outPath != null || (allTargets && selectors.isNotEmpty())) return CliCommand.ShowUsage(1)
+    if (measure) return notWith("export", "--measure", "--target/--all-targets")
+    if (outPath != null ||
+        (allTargets && selectors.isNotEmpty())
+    ) {
+        return usageError(
+            "export",
+            "--out cannot be used with --target/--all-targets, and --all-targets not with --target",
+        )
+    }
     if (selectors.size > MAX_EXPORT_TARGET_SELECTORS || selectors.toSet().size != selectors.size) {
-        return CliCommand.ShowUsage(1)
+        return usageError("export", "--target takes at most $MAX_EXPORT_TARGET_SELECTORS different targets")
     }
     return CliCommand.ExportTargets(
         scriptPath = resolvedScriptPath,
@@ -502,7 +651,7 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
 
 private const val MAX_EXPORT_TARGET_SELECTORS = 6
 
-// `convert <file|dir> --to okf|kts [--out <dir>] [--force] [--recursive] [--output json] [--title <t>] [--tag <t>]...`; any malformed combination -> ShowUsage(1).
+// `convert <file|dir> --to okf|kts [--out <dir>] [--force] [--recursive] [--output json] [--title <t>] [--tag <t>]...`; any malformed combination -> UsageError.
 private fun resolveConvertCommand(rest: List<String>): CliCommand {
     var input: String? = null
     var target: ConvertTarget? = null
@@ -517,39 +666,41 @@ private fun resolveConvertCommand(rest: List<String>): CliCommand {
     while (i < rest.size) {
         when (rest[i]) {
             "--recursive" -> {
-                if (recursive) return CliCommand.ShowUsage(1)
+                if (recursive) return givenTwice("convert", "--recursive")
                 recursive = true
                 i += 1
             }
             "--output" -> {
-                if (outputSeen || rest.getOrNull(i + 1) != "json") return CliCommand.ShowUsage(1)
+                if (outputSeen) return givenTwice("convert", "--output")
+                val outputValue = rest.getOrNull(i + 1) ?: return missingValue("convert", "--output")
+                if (outputValue != "json") return invalidValue("convert", "--output", outputValue)
                 outputSeen = true
                 jsonOutput = true
                 i += 2
             }
             // The value of --title/--tag is taken verbatim, also when it starts with "--".
             "--title" -> {
-                if (title != null) return CliCommand.ShowUsage(1)
-                title = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                if (title != null) return givenTwice("convert", "--title")
+                title = rest.getOrNull(i + 1) ?: return missingValue("convert", "--title")
                 i += 2
             }
             "--tag" -> {
-                tags += rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                tags += rest.getOrNull(i + 1) ?: return missingValue("convert", "--tag")
                 i += 2
             }
             "--to" -> {
-                if (target != null) return CliCommand.ShowUsage(1)
+                if (target != null) return givenTwice("convert", "--to")
                 target =
                     when (rest.getOrNull(i + 1)) {
                         "okf" -> ConvertTarget.OKF
                         "kts" -> ConvertTarget.KTS
-                        else -> return CliCommand.ShowUsage(1)
+                        else -> return valueError("convert", "--to", rest.getOrNull(i + 1))
                     }
                 i += 2
             }
             "--out" -> {
-                if (outDir != null) return CliCommand.ShowUsage(1)
-                outDir = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                if (outDir != null) return givenTwice("convert", "--out")
+                outDir = rest.getOrNull(i + 1) ?: return missingValue("convert", "--out")
                 i += 2
             }
             "--force" -> {
@@ -558,17 +709,22 @@ private fun resolveConvertCommand(rest: List<String>): CliCommand {
             }
             else -> {
                 val arg = rest[i]
-                if (arg.startsWith("--") || input != null) return CliCommand.ShowUsage(1)
+                if (arg.startsWith("--")) return unknownOption("convert", arg)
+                if (input != null) return unexpectedArgument("convert", arg)
                 input = arg
                 i += 1
             }
         }
     }
-    val resolvedTarget = target ?: return CliCommand.ShowUsage(1)
+    val resolvedTarget = target ?: return usageError("convert", "missing --to okf|kts")
     // Checked after the loop so that the order of the flags does not matter.
-    if (resolvedTarget == ConvertTarget.KTS && (title != null || tags.isNotEmpty())) return CliCommand.ShowUsage(1)
+    if (resolvedTarget == ConvertTarget.KTS &&
+        (title != null || tags.isNotEmpty())
+    ) {
+        return notWith("convert", "--title/--tag", "--to kts")
+    }
     return CliCommand.Convert(
-        inputPath = input ?: return CliCommand.ShowUsage(1),
+        inputPath = input ?: return missingArg("convert", "<file|dir>"),
         target = resolvedTarget,
         outDir = outDir,
         force = force,
@@ -584,14 +740,15 @@ private fun resolveDesktopCommand(rest: List<String>): CliCommand =
     when {
         rest.isEmpty() -> CliCommand.Desktop(null)
         rest.size == 1 && !rest[0].startsWith("-") -> CliCommand.Desktop(rest[0])
-        else -> CliCommand.ShowUsage(1)
+        rest.size == 1 -> unknownOption("desktop", rest[0])
+        else -> usageError("desktop", "takes at most one path")
     }
 
 // `drawing <script> --out <file.svg|file.pdf|file.dxf|file.png> [--png-width 800..8000] [--projection first|third|1|3] [--views a,b,c] [--isometric]
 // [--sheet A4..A0 [--orientation landscape|portrait]] [--scale auto|1:2|...] [--title-block] [--title T]
 // [--drawing-number N] [--owner O] [--creator C] [--approver A] [--date D] [--revision R] [--document-type T]
 // [--output json]`;
-// each value flag at most once; any malformed combination -> ShowUsage(1).
+// each value flag at most once; any malformed combination -> UsageError.
 private fun resolveDrawingCommand(
     rest: List<String>,
     clock: java.time.Clock,
@@ -614,29 +771,33 @@ private fun resolveDrawingCommand(
     while (i < rest.size) {
         when (rest[i]) {
             "--png-width" -> {
-                if (pngWidth != null) return CliCommand.ShowUsage(1)
-                pngWidth = parsePngWidth(rest.getOrNull(i + 1)) ?: return CliCommand.ShowUsage(1)
+                if (pngWidth != null) return givenTwice("drawing", "--png-width")
+                pngWidth =
+                    parsePngWidth(rest.getOrNull(i + 1))
+                        ?: return valueError("drawing", "--png-width", rest.getOrNull(i + 1))
                 i += 2
             }
             "--centerlines" -> {
-                if (centerlines) return CliCommand.ShowUsage(1)
+                if (centerlines) return givenTwice("drawing", "--centerlines")
                 centerlines = true
                 i += 1
             }
             "--section" -> {
                 sections +=
                     dev.kstep.geometry.drawing.DrawingSection
-                        .parse(rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1))
-                        ?: return CliCommand.ShowUsage(1)
+                        .parse(rest.getOrNull(i + 1) ?: return missingValue("drawing", "--section"))
+                        ?: return invalidValue("drawing", "--section", rest[i + 1])
                 if (dev.kstep.geometry.drawing.DrawingSections
                         .validate(sections) != null
                 ) {
-                    return CliCommand.ShowUsage(1)
+                    return usageError("drawing", "--section is not valid together with the earlier sections")
                 }
                 i += 2
             }
             in TitleBlockAccumulator.FLAG_TO_FIELD.keys -> {
-                if (!titleBlock.accept(rest[i], rest.getOrNull(i + 1))) return CliCommand.ShowUsage(1)
+                if (!titleBlock.accept(rest[i], rest.getOrNull(i + 1))) {
+                    return valueError("drawing", rest[i], rest.getOrNull(i + 1))
+                }
                 i += 2
             }
             TitleBlockAccumulator.BARE_FLAG -> {
@@ -644,66 +805,66 @@ private fun resolveDrawingCommand(
                 i += 1
             }
             "--dimensions" -> {
-                if (dimensions != null) return CliCommand.ShowUsage(1)
+                if (dimensions != null) return givenTwice("drawing", "--dimensions")
                 dimensions =
                     dev.kstep.geometry.drawing.DrawingDimensions
-                        .parse(rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1))
-                        ?: return CliCommand.ShowUsage(1)
+                        .parse(rest.getOrNull(i + 1) ?: return missingValue("drawing", "--dimensions"))
+                        ?: return invalidValue("drawing", "--dimensions", rest[i + 1])
                 i += 2
             }
             "--sheet" -> {
-                if (sheetSize != null) return CliCommand.ShowUsage(1)
+                if (sheetSize != null) return givenTwice("drawing", "--sheet")
                 sheetSize =
                     dev.kstep.geometry.drawing.SheetSize
-                        .parse(rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1))
-                        ?: return CliCommand.ShowUsage(1)
+                        .parse(rest.getOrNull(i + 1) ?: return missingValue("drawing", "--sheet"))
+                        ?: return invalidValue("drawing", "--sheet", rest[i + 1])
                 i += 2
             }
             "--orientation" -> {
-                if (orientation != null) return CliCommand.ShowUsage(1)
+                if (orientation != null) return givenTwice("drawing", "--orientation")
                 orientation =
                     dev.kstep.geometry.drawing.SheetOrientation
-                        .parse(rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1))
-                        ?: return CliCommand.ShowUsage(1)
+                        .parse(rest.getOrNull(i + 1) ?: return missingValue("drawing", "--orientation"))
+                        ?: return invalidValue("drawing", "--orientation", rest[i + 1])
                 i += 2
             }
             "--scale" -> {
-                if (scale != null) return CliCommand.ShowUsage(1)
+                if (scale != null) return givenTwice("drawing", "--scale")
                 scale =
                     dev.kstep.geometry.drawing.ScaleChoice
-                        .parse(rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1))
-                        ?: return CliCommand.ShowUsage(1)
+                        .parse(rest.getOrNull(i + 1) ?: return missingValue("drawing", "--scale"))
+                        ?: return invalidValue("drawing", "--scale", rest[i + 1])
                 i += 2
             }
             "-o", "--out" -> {
-                if (outPath != null) return CliCommand.ShowUsage(1)
-                outPath = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                if (outPath != null) return givenTwice("drawing", "--out")
+                outPath = rest.getOrNull(i + 1) ?: return missingValue("drawing", "--out")
                 i += 2
             }
             "--projection" -> {
-                if (projection != null) return CliCommand.ShowUsage(1)
+                if (projection != null) return givenTwice("drawing", "--projection")
                 projection =
                     when (rest.getOrNull(i + 1)?.lowercase()) {
                         "first", "1" -> dev.kstep.geometry.drawing.ProjectionMethod.FIRST_ANGLE
                         "third", "3" -> dev.kstep.geometry.drawing.ProjectionMethod.THIRD_ANGLE
-                        else -> return CliCommand.ShowUsage(1)
+                        else -> return valueError("drawing", "--projection", rest.getOrNull(i + 1))
                     }
                 i += 2
             }
             "--views" -> {
-                if (views != null) return CliCommand.ShowUsage(1)
-                val value = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                if (views != null) return givenTwice("drawing", "--views")
+                val value = rest.getOrNull(i + 1) ?: return missingValue("drawing", "--views")
                 val parsed =
                     value.split(',').map {
                         dev.kstep.geometry.drawing.DrawingView
                             .parse(it)
-                            ?: return CliCommand.ShowUsage(1)
+                            ?: return invalidValue("drawing", "--views", it)
                     }
                 if (parsed.isEmpty() ||
                     parsed.toSet().size != parsed.size ||
                     parsed.size > 4
                 ) {
-                    return CliCommand.ShowUsage(1)
+                    return usageError("drawing", "--views takes one to four different views")
                 }
                 views = parsed
                 i += 2
@@ -713,26 +874,31 @@ private fun resolveDrawingCommand(
                 i += 1
             }
             "--output" -> {
-                if (rest.getOrNull(i + 1) != "json") return CliCommand.ShowUsage(1)
+                if (rest.getOrNull(i + 1) != "json") return valueError("drawing", "--output", rest.getOrNull(i + 1))
                 jsonOutput = true
                 i += 2
             }
             else -> {
                 val arg = rest[i]
-                if (arg.startsWith("-") || scriptPath != null) return CliCommand.ShowUsage(1)
+                if (arg.startsWith("-")) return unknownOption("drawing", arg)
+                if (scriptPath != null) return unexpectedArgument("drawing", arg)
                 scriptPath = arg
                 i += 1
             }
         }
     }
-    val script = scriptPath ?: return CliCommand.ShowUsage(1)
-    val out = outPath ?: return CliCommand.ShowUsage(1)
+    val script = scriptPath ?: return missingArg("drawing", "<script.kstep.kts|file.step>")
+    val out = outPath ?: return usageError("drawing", "missing --out <file.svg|file.pdf|file.dxf|file.png>")
     val format =
         dev.kstep.render.drawing.DrawingFormat
-            .fromFileName(out) ?: return CliCommand.ShowUsage(1)
-    if (pngWidth != null && format != dev.kstep.render.drawing.DrawingFormat.PNG) return CliCommand.ShowUsage(1)
+            .fromFileName(out) ?: return usageError("drawing", "--out must end in .svg, .pdf, .dxf or .png")
+    if (pngWidth != null &&
+        format != dev.kstep.render.drawing.DrawingFormat.PNG
+    ) {
+        return notWith("drawing", "--png-width", "a --out that is not .png")
+    }
     val stepInput = script.endsWith(".step", ignoreCase = true) || script.endsWith(".stp", ignoreCase = true)
-    if (orientation != null && sheetSize == null) return CliCommand.ShowUsage(1)
+    if (orientation != null && sheetSize == null) return needs("drawing", "--orientation", "--sheet")
     val sheet =
         sheetSize?.let {
             dev.kstep.geometry.drawing.DrawingSheet(
@@ -744,7 +910,7 @@ private fun resolveDrawingCommand(
         try {
             titleBlock.build()
         } catch (_: IllegalArgumentException) {
-            return CliCommand.ShowUsage(1)
+            return usageError("drawing", "invalid title block value")
         }
     return CliCommand.Drawing(
         script,
@@ -780,9 +946,9 @@ private val PNG_WIDTH_PATTERN = Regex("[0-9]{1,5}")
 private const val DEFAULT_RENDER_WIDTH = 1024
 private const val DEFAULT_RENDER_HEIGHT = 768
 
-// Same "any malformed combination -> ShowUsage(1), never a partially-filled command" discipline
+// Same "any malformed combination -> UsageError, never a partially-filled command" discipline
 // as resolveExportCommand above -- deliberately no argument-parsing library (see that function's
-// KDoc). Numeric --width/--height values that fail to parse as Int also resolve to ShowUsage(1)
+// KDoc). Numeric --width/--height values that fail to parse as Int also resolve to UsageError
 // here (range validation against RenderLimits happens later, in RenderCommand.kt, once a
 // concrete Int is in hand) rather than throwing a NumberFormatException out of command
 // resolution.
@@ -806,7 +972,9 @@ private fun resolveRenderCommand(rest: List<String>): CliCommand {
                 i += 1
             }
             "--tolerance" -> {
-                toleranceMm = rest.getOrNull(i + 1)?.toDoubleOrNull() ?: return CliCommand.ShowUsage(1)
+                toleranceMm =
+                    rest.getOrNull(i + 1)?.toDoubleOrNull()
+                        ?: return valueError("render", "--tolerance", rest.getOrNull(i + 1))
                 i += 2
             }
             "--require-watertight" -> {
@@ -814,20 +982,23 @@ private fun resolveRenderCommand(rest: List<String>): CliCommand {
                 i += 1
             }
             "-f", "--format" -> {
-                val value = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
-                format = RenderFormat.parse(value) ?: return CliCommand.ShowUsage(1)
+                val value = rest.getOrNull(i + 1) ?: return missingValue("render", rest[i])
+                format = RenderFormat.parse(value) ?: return invalidValue("render", rest[i], value)
                 i += 2
             }
             "-o", "--out" -> {
-                outPath = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                outPath = rest.getOrNull(i + 1) ?: return missingValue("render", rest[i])
                 i += 2
             }
             "-w", "--width" -> {
-                width = rest.getOrNull(i + 1)?.toIntOrNull() ?: return CliCommand.ShowUsage(1)
+                width =
+                    rest.getOrNull(i + 1)?.toIntOrNull() ?: return valueError("render", rest[i], rest.getOrNull(i + 1))
                 i += 2
             }
             "--height" -> {
-                height = rest.getOrNull(i + 1)?.toIntOrNull() ?: return CliCommand.ShowUsage(1)
+                height =
+                    rest.getOrNull(i + 1)?.toIntOrNull()
+                        ?: return valueError("render", "--height", rest.getOrNull(i + 1))
                 i += 2
             }
             "--with-step" -> {
@@ -839,20 +1010,21 @@ private fun resolveRenderCommand(rest: List<String>): CliCommand {
                 i += 1
             }
             "--output" -> {
-                val value = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
-                if (value != "json") return CliCommand.ShowUsage(1)
+                val value = rest.getOrNull(i + 1) ?: return missingValue("render", "--output")
+                if (value != "json") return invalidValue("render", "--output", value)
                 jsonOutput = true
                 i += 2
             }
             else -> {
                 val arg = rest[i]
-                if (arg.startsWith("--") || scriptPath != null) return CliCommand.ShowUsage(1)
+                if (arg.startsWith("--")) return unknownOption("render", arg)
+                if (scriptPath != null) return unexpectedArgument("render", arg)
                 scriptPath = arg
                 i += 1
             }
         }
     }
-    val resolvedScriptPath = scriptPath ?: return CliCommand.ShowUsage(1)
+    val resolvedScriptPath = scriptPath ?: return missingArg("render", "<script.kstep.kts>")
     return CliCommand.Render(
         scriptPath = resolvedScriptPath,
         format = format,
@@ -868,10 +1040,10 @@ private fun resolveRenderCommand(rest: List<String>): CliCommand {
     )
 }
 
-// Same "any malformed combination -> ShowUsage(1), never a partially-filled command" discipline
+// Same "any malformed combination -> UsageError, never a partially-filled command" discipline
 // as resolveExportCommand/resolveRenderCommand above. Two mutually exclusive modes (single-file
 // via --input/--output, or a whole tree via --input-dir/--output-dir) -- mixing them, giving
-// neither, or giving one half of a pair without the other, all resolve to ShowUsage(1). This
+// neither, or giving one half of a pair without the other, all resolve to UsageError. This
 // subcommand takes no positional argument at all (unlike export/render, whose script path IS
 // positional) -- ANY bare argument is rejected, not silently accepted as a script path.
 // --format is deliberately restricted to svg/png here (auto/text/glb/gltf are rejected, even
@@ -897,37 +1069,41 @@ private fun resolveAsciidocCommand(rest: List<String>): CliCommand {
                 i += 1
             }
             "--input" -> {
-                inputPath = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                inputPath = rest.getOrNull(i + 1) ?: return missingValue("asciidoc", "--input")
                 i += 2
             }
             "--output" -> {
-                outputPath = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                outputPath = rest.getOrNull(i + 1) ?: return missingValue("asciidoc", "--output")
                 i += 2
             }
             "--input-dir" -> {
-                inputDir = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                inputDir = rest.getOrNull(i + 1) ?: return missingValue("asciidoc", "--input-dir")
                 i += 2
             }
             "--output-dir" -> {
-                outputDir = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                outputDir = rest.getOrNull(i + 1) ?: return missingValue("asciidoc", "--output-dir")
                 i += 2
             }
             "-f", "--format" -> {
-                val value = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                val value = rest.getOrNull(i + 1) ?: return missingValue("asciidoc", rest[i])
                 format =
                     when (value.lowercase()) {
                         "svg" -> RenderFormat.SVG
                         "png" -> RenderFormat.PNG
-                        else -> return CliCommand.ShowUsage(1)
+                        else -> return invalidValue("asciidoc", rest[i], value)
                     }
                 i += 2
             }
             "-w", "--width" -> {
-                width = rest.getOrNull(i + 1)?.toIntOrNull() ?: return CliCommand.ShowUsage(1)
+                width =
+                    rest.getOrNull(i + 1)?.toIntOrNull()
+                        ?: return valueError("asciidoc", rest[i], rest.getOrNull(i + 1))
                 i += 2
             }
             "--height" -> {
-                height = rest.getOrNull(i + 1)?.toIntOrNull() ?: return CliCommand.ShowUsage(1)
+                height =
+                    rest.getOrNull(i + 1)?.toIntOrNull()
+                        ?: return valueError("asciidoc", "--height", rest.getOrNull(i + 1))
                 i += 2
             }
             "--require-geometry" -> {
@@ -935,39 +1111,46 @@ private fun resolveAsciidocCommand(rest: List<String>): CliCommand {
                 i += 1
             }
             "--on-error" -> {
-                val value = rest.getOrNull(i + 1) ?: return CliCommand.ShowUsage(1)
+                val value = rest.getOrNull(i + 1) ?: return missingValue("asciidoc", "--on-error")
                 onError =
                     when (value.lowercase()) {
                         "fail" -> OnErrorPolicy.FAIL
                         "card" -> OnErrorPolicy.CARD
-                        else -> return CliCommand.ShowUsage(1)
+                        else -> return invalidValue("asciidoc", "--on-error", value)
                     }
                 i += 2
             }
-            else -> return CliCommand.ShowUsage(1)
+            else -> return if (rest[i].startsWith(
+                    "-",
+                )
+            ) {
+                unknownOption("asciidoc", rest[i])
+            } else {
+                unexpectedArgument("asciidoc", rest[i])
+            }
         }
     }
 
     val mode =
         when {
-            inputPath != null && inputDir != null -> return CliCommand.ShowUsage(1)
+            inputPath != null && inputDir != null -> return notWith("asciidoc", "--input", "--input-dir")
             inputPath != null -> {
                 // --input pairs only with --output -- a stray --output-dir alongside it must be
                 // rejected, not silently discarded (see this function's own KDoc: "mixing them,
                 // giving neither, or giving one half of a pair without the other, all resolve to
-                // ShowUsage(1)" already promised this for the FULL half-mix case, not just the
+                // UsageError" already promised this for the FULL half-mix case, not just the
                 // pure inputPath/inputDir mix checked above).
-                if (outputDir != null) return CliCommand.ShowUsage(1)
-                val resolvedOutput = outputPath ?: return CliCommand.ShowUsage(1)
+                if (outputDir != null) return notWith("asciidoc", "--output-dir", "--input")
+                val resolvedOutput = outputPath ?: return needs("asciidoc", "--input", "--output")
                 AsciidocMode.SingleFile(inputPath, resolvedOutput)
             }
             inputDir != null -> {
                 // Symmetric guard: --input-dir pairs only with --output-dir.
-                if (outputPath != null) return CliCommand.ShowUsage(1)
-                val resolvedOutputDir = outputDir ?: return CliCommand.ShowUsage(1)
+                if (outputPath != null) return notWith("asciidoc", "--output", "--input-dir")
+                val resolvedOutputDir = outputDir ?: return needs("asciidoc", "--input-dir", "--output-dir")
                 AsciidocMode.Tree(inputDir, resolvedOutputDir)
             }
-            else -> return CliCommand.ShowUsage(1)
+            else -> return usageError("asciidoc", "give --input and --output, or --input-dir and --output-dir")
         }
 
     return CliCommand.Asciidoc(
@@ -1039,9 +1222,11 @@ fun main(args: Array<String>) {
             if (code != 0) exitProcess(code)
         }
         CliCommand.ShowVersion -> printVersion()
-        is CliCommand.ShowUsage -> {
-            outLine(USAGE_TEXT)
-            if (command.exitCode != 0) exitProcess(command.exitCode)
+        CliCommand.ShowUsage -> outLine(USAGE_TEXT)
+        is CliCommand.ShowCommandHelp -> outLine(COMMAND_HELP.getValue(command.command))
+        is CliCommand.UsageError -> {
+            errLine(usageErrorLines(command))
+            exitProcess(USAGE_EXIT_CODE)
         }
     }
 }

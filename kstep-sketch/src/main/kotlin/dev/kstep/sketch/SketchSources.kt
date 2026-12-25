@@ -2,6 +2,7 @@ package dev.kstep.sketch
 
 import dev.kstep.geometry.ExternalGenerationSource
 import dev.kstep.geometry.GenerationSource
+import dev.kstep.geometry.select.GeometrySelector
 
 /**
  * The corner of a sketch profile at the point called [pointName] (the `name` given to `point(...)` or
@@ -11,6 +12,7 @@ import dev.kstep.geometry.GenerationSource
 data class SketchCorner(
     val pointName: String,
 ) : ExternalGenerationSource {
+    override val selectors: List<GeometrySelector> get() = emptyList()
     override val description: String get() = "corner '$pointName'"
 }
 
@@ -22,6 +24,7 @@ data class SketchEdgeOf(
     val fromName: String,
     val toName: String,
 ) : ExternalGenerationSource {
+    override val selectors: List<GeometrySelector> get() = emptyList()
     override val description: String get() = "edge '$fromName'-'$toName'"
 }
 

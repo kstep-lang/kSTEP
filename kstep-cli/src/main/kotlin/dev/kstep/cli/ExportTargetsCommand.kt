@@ -75,7 +75,7 @@ internal sealed interface TargetSelectionResult {
 
 private val FORMAT_IDS: Map<String, ScriptExportFormat> = ScriptExportFormat.entries.associateBy { it.id }
 
-private fun shown(name: String): String = DisplayName.escaped(name)
+private fun shownName(name: String): String = DisplayName.escaped(name)
 
 /**
  * Pure. Re-validates ALL declared targets (the public constructor of [ScriptExportTarget] checks nothing, so a model may
@@ -115,13 +115,13 @@ internal fun selectExportTargets(
                 if (match == null) {
                     return TargetSelectionResult.Failed(
                         ExportTargetsErrorKind.TARGET_NOT_DECLARED,
-                        "the script does not declare an export target \"${shown(selector)}\"",
+                        "the script does not declare an export target \"${shownName(selector)}\"",
                     )
                 }
                 if (match in chosen) {
                     return TargetSelectionResult.Failed(
                         ExportTargetsErrorKind.INVALID_REQUEST,
-                        "\"${shown(selector)}\" selects a target that is already selected",
+                        "\"${shownName(selector)}\" selects a target that is already selected",
                     )
                 }
                 chosen += match
@@ -139,7 +139,7 @@ private fun invalidReason(declared: List<ScriptExportTarget>): String? {
         try {
             ScriptExportNames.validate(t.format, t.fileName)
         } catch (e: IllegalArgumentException) {
-            return "\"${shown(t.fileName)}\": ${e.message}"
+            return "\"${shownName(t.fileName)}\": ${e.message}"
         }
     }
     return null
@@ -361,7 +361,7 @@ internal fun produceSketchTarget(
     if (model.sketches.isEmpty()) {
         return SketchProduction.Failed(
             ExportTargetsErrorKind.SKETCH_REQUIRED,
-            "${shown(target.fileName)} needs at least one sketchShape(...) registration; nothing was written",
+            "${shownName(target.fileName)} needs at least one sketchShape(...) registration; nothing was written",
         )
     }
     val text =
@@ -374,7 +374,7 @@ internal fun produceSketchTarget(
         } catch (e: SketchExportException) {
             return SketchProduction.Failed(
                 ExportTargetsErrorKind.SKETCH_EXPORT_FAILED,
-                "${shown(target.fileName)}: ${e.message}",
+                "${shownName(target.fileName)}: ${e.message}",
             )
         }
     return SketchProduction.Ok(ProducedTarget(target, text.toByteArray(Charsets.UTF_8), null))
@@ -425,7 +425,7 @@ internal fun produceMeshTarget(
             if (unavailable) {
                 MeshProduction.Failed(
                     ExportTargetsErrorKind.GEOMETRY_UNAVAILABLE,
-                    "no geometry for ${shown(
+                    "no geometry for ${shownName(
                         target.fileName,
                     )} (${outcome.fallbackReason ?: "no_printable_geometry"}); " +
                         "nothing was written",
@@ -647,7 +647,7 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
     for (target in targets) {
         when (val check = ConvertFiles.checkTarget(outReal, target.fileName, scriptReal)) {
             is ConvertFiles.TargetCheck.Invalid ->
-                fail(ExportTargetsErrorKind.TARGET_INVALID, "${shown(target.fileName)}: ${check.message}")
+                fail(ExportTargetsErrorKind.TARGET_INVALID, "${shownName(target.fileName)}: ${check.message}")
             is ConvertFiles.TargetCheck.Exists -> exists += target.fileName
             is ConvertFiles.TargetCheck.Free -> Unit
         }
@@ -657,7 +657,7 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
             ExportTargetsErrorKind.TARGET_EXISTS,
             "${exists.joinToString(
                 ", ",
-            ) { shown(it) }} already exists; use --force to replace it. Nothing was written.",
+            ) { shownName(it) }} already exists; use --force to replace it. Nothing was written.",
         )
     }
 
@@ -715,15 +715,15 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
                 report(
                     json,
                     ExportTargetsErrorKind.TARGET_EXISTS,
-                    "${shown(name)} appeared meanwhile; use --force to replace it",
-                    written.map { shown(it.produced.target.fileName) },
+                    "${shownName(name)} appeared meanwhile; use --force to replace it",
+                    written.map { shownName(it.produced.target.fileName) },
                 )
             is ConvertFiles.WriteResult.Failed ->
                 report(
                     json,
                     ExportTargetsErrorKind.WRITE_FAILED,
-                    "${shown(name)}: ${r.message}",
-                    written.map { shown(it.produced.target.fileName) },
+                    "${shownName(name)}: ${r.message}",
+                    written.map { shownName(it.produced.target.fileName) },
                 )
         }
     }

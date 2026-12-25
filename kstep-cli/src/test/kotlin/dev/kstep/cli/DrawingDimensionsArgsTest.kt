@@ -10,7 +10,6 @@ import java.nio.file.Path
 /** ADR-0172: `--dimensions overall` in the CLI, the STEP worker, the export worker and the MCP runner. */
 class DrawingDimensionsArgsTest :
     StringSpec({
-        val usage = CliCommand.ShowUsage(1)
 
         fun cli(vararg a: String) = resolveCommand(arrayOf("drawing", "a.kstep.kts", "--out", "o.svg", *a))
 
@@ -22,11 +21,11 @@ class DrawingDimensionsArgsTest :
         }
 
         "hostile CLI combinations are usage errors" {
-            cli("--dimensions") shouldBe usage
-            cli("--dimensions", "foo") shouldBe usage
-            cli("--dimensions", "Overall") shouldBe usage
-            cli("--dimensions", "none") shouldBe usage
-            cli("--dimensions", "overall", "--dimensions", "overall") shouldBe usage
+            cli("--dimensions").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--dimensions", "foo").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--dimensions", "Overall").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--dimensions", "none").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--dimensions", "overall", "--dimensions", "overall").shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "the worker parser is strict and round-trips the validated command" {

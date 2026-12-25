@@ -13,7 +13,6 @@ import java.nio.file.Path
 /** ADR-0170: `--sheet`, `--orientation` and `--scale` in the CLI, the worker, the export worker and the MCP runner. */
 class DrawingSheetScaleArgsTest :
     StringSpec({
-        val usage = CliCommand.ShowUsage(1)
 
         fun cli(vararg a: String) = resolveCommand(arrayOf("drawing", "a.kstep.kts", "--out", "o.svg", *a))
 
@@ -39,17 +38,24 @@ class DrawingSheetScaleArgsTest :
         }
 
         "hostile CLI combinations are usage errors" {
-            cli("--sheet", "A5") shouldBe usage
-            cli("--sheet", "a3x") shouldBe usage
-            cli("--sheet") shouldBe usage
-            cli("--sheet", "A4", "--sheet", "A3") shouldBe usage
-            cli("--orientation", "portrait") shouldBe usage
-            cli("--sheet", "A4", "--orientation", "sideways") shouldBe usage
-            cli("--sheet", "A4", "--orientation", "portrait", "--orientation", "landscape") shouldBe usage
-            cli("--scale", "1:3") shouldBe usage
-            cli("--scale") shouldBe usage
-            cli("--scale", "1:2", "--scale", "1:5") shouldBe usage
-            cli("--scale", " 1:2") shouldBe usage
+            cli("--sheet", "A5").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--sheet", "a3x").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--sheet").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--sheet", "A4", "--sheet", "A3").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--orientation", "portrait").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--sheet", "A4", "--orientation", "sideways").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli(
+                "--sheet",
+                "A4",
+                "--orientation",
+                "portrait",
+                "--orientation",
+                "landscape",
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--scale", "1:3").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--scale").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--scale", "1:2", "--scale", "1:5").shouldBeInstanceOf<CliCommand.UsageError>()
+            cli("--scale", " 1:2").shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "the worker parser is strict, order independent and round-trips the validated command" {

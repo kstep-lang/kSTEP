@@ -62,14 +62,14 @@ class DrawingPngCliTest :
 
         "--png-width with another format or a bad value is a usage error" {
             for (ext in listOf("svg", "pdf", "dxf")) {
-                resolve("--out", "o.$ext", "--png-width", "1200").shouldBeInstanceOf<CliCommand.ShowUsage>()
+                resolve("--out", "o.$ext", "--png-width", "1200").shouldBeInstanceOf<CliCommand.UsageError>()
             }
             for (bad in listOf("799", "8001", "abc", "-5", "12.5", "", "0", "000000", "99999")) {
-                resolve("--out", "o.png", "--png-width", bad).shouldBeInstanceOf<CliCommand.ShowUsage>()
+                resolve("--out", "o.png", "--png-width", bad).shouldBeInstanceOf<CliCommand.UsageError>()
             }
-            resolve("--out", "o.png", "--png-width").shouldBeInstanceOf<CliCommand.ShowUsage>()
+            resolve("--out", "o.png", "--png-width").shouldBeInstanceOf<CliCommand.UsageError>()
             resolve("--out", "o.png", "--png-width", "900", "--png-width", "900")
-                .shouldBeInstanceOf<CliCommand.ShowUsage>()
+                .shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "the worker line round-trips for PNG with and without width" {

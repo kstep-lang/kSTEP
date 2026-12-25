@@ -63,15 +63,7 @@ internal object TrackingPlanner {
         val needsHistory = HashSet<Int>()
         val naming = HashMap<Int, MutableSet<GenerationSource>>()
         features.forEachIndexed { index, feature ->
-            val faceReference =
-                when (feature) {
-                    is ShellFeature -> feature.openFaces
-                    is PocketFeature -> feature.face
-                    is DraftFeature -> feature.faces
-                    is ThickenFeature -> feature.faces
-                    is RecessFeature -> feature.faces
-                    else -> null
-                }
+            val faceReference = (feature as? DerivedFeature)?.faceReference
             if (faceReference is GeneratedFaces) {
                 planGeneratedFaces(
                     features,
@@ -84,12 +76,9 @@ internal object TrackingPlanner {
                 )
                 return@forEachIndexed
             }
-            val (reference, base) =
-                when (feature) {
-                    is SelectedFilletFeature -> feature.edges to feature.baseIndex
-                    is SelectedChamferFeature -> feature.edges to feature.baseIndex
-                    else -> return@forEachIndexed
-                }
+            val derived = feature as? DerivedFeature ?: return@forEachIndexed
+            val reference = derived.edgeReference ?: return@forEachIndexed
+            val base = derived.baseIndices[0]
             if (reference is TrackedEdges) {
                 val path = findPath(features, index, reference.sourceIndex, base, "TrackedEdges.sourceIndex")
                 steps[index] = path
@@ -141,17 +130,7 @@ internal object TrackingPlanner {
                 "got ${reference.sources.size}"
         }
         // Selector trees first and iteratively: hashing, comparing or describing a hostile deep tree recurses.
-        reference.sources.forEach {
-            when (it) {
-                is OperandEdges -> SelectorTree.validate(it.selector)
-                is OperandFaces -> SelectorTree.validate(it.selector)
-                is ShellInnerEdges -> SelectorTree.validate(it.selector)
-                is ShellInnerFaces -> SelectorTree.validate(it.selector)
-                is ShellOffsetEdges -> SelectorTree.validate(it.selector)
-                is ShellOffsetFaces -> SelectorTree.validate(it.selector)
-                else -> Unit
-            }
-        }
+        reference.selectorRoots().forEach(SelectorTree::validate)
         require(reference.sources.toSet().size == reference.sources.size) {
             "feature[$consumer] GeneratedEdges contains duplicate sources"
         }
@@ -212,7 +191,7 @@ internal object TrackingPlanner {
                 "got ${reference.sources.size}"
         }
         // Selector trees first and iteratively: hashing, comparing or describing a hostile deep tree recurses.
-        reference.within?.let { SelectorTree.validate(it) }
+        reference.selectorRoots().forEach(SelectorTree::validate)
         require(reference.sources.toSet().size == reference.sources.size) {
             "feature[$consumer] GeneratedFaces contains duplicate sources"
         }

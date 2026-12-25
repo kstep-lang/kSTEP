@@ -38,15 +38,63 @@ object ScriptFileNames {
     }
 }
 
-/** The text of a new script: the smallest model that evaluates without OCCT (a single comment would be an error). */
+/**
+ * The text of a new script (File > New, ADR-0153, ADR-0189 D2). With the native OCCT bridge it is a small box part that
+ * exports a STEP file with geometry, so the first run already shows something; without the bridge it is the smallest
+ * model that evaluates without OCCT (a single comment would be an error) and names the missing bridge.
+ */
 object NewScriptTemplate {
-    const val TEXT: String =
-        "// New kSTEP script\n" +
-            "val appCtx = applicationContext { application = \"configuration control\" }.getOrThrow()\n" +
+    const val MM_HINT: String = "// New kSTEP script. All lengths are in millimetres."
+    const val NO_BRIDGE_HINT: String =
+        "// Geometry needs the native OCCT bridge, which is not available here; see Help > Documentation."
+
+    private const val CONTEXTS: String =
+        "val appCtx = applicationContext { application = \"configuration control\" }.getOrThrow()\n" +
             "val prodCtx = productContext { name = \"engineering\"; frameOfReference = appCtx; " +
-            "disciplineType = \"mechanical\" }.getOrThrow()\n" +
+            "disciplineType = \"mechanical\" }.getOrThrow()\n"
+
+    private val WITH_BRIDGE: String =
+        listOf(
+            MM_HINT,
+            "val appCtx = applicationContext { application = \"configuration control\" }.getOrThrow()",
+            "val prodCtx =",
+            "    productContext {",
+            "        name = \"engineering\"",
+            "        frameOfReference = appCtx",
+            "        disciplineType = \"mechanical\"",
+            "    }.getOrThrow()",
+            "val defCtx =",
+            "    productDefinitionContext {",
+            "        name = \"engineering\"",
+            "        frameOfReference = appCtx",
+            "        lifeCycleStage = \"design\"",
+            "    }.getOrThrow()",
+            "val part =",
+            "    product(\"PRT-001\") {",
+            "        name = \"Part\"",
+            "        frameOfReference = setOf(prodCtx)",
+            "    }.getOrThrow()",
+            "val prodFormation = productDefinitionFormation(\"PRT-001-F\") { ofProduct = part }.getOrThrow()",
+            "val definition =",
+            "    productDefinition(\"PRT-001-D\") {",
+            "        formation = prodFormation",
+            "        frameOfReference = defCtx",
+            "    }.getOrThrow()",
+            "val box = OcctKernel.makeBox(40.0, 30.0, 20.0)",
+            "",
+            "stepFile(fileName = \"part.step\") {",
+            "    root(definition)",
+            "    shape(definition, box)",
+            "}",
+        ).joinToString("\n", postfix = "\n")
+
+    private val WITHOUT_BRIDGE: String =
+        "$MM_HINT\n$NO_BRIDGE_HINT\n" + CONTEXTS +
             "val part = product(\"PRT-001\") { name = \"Part\"; frameOfReference = setOf(prodCtx) }.getOrThrow()\n" +
             "stepFile(fileName = \"part.step\") { root(part) }\n"
+
+    /** The template for a machine with ([geometryAvailable]) or without the native bridge. */
+    fun text(geometryAvailable: Boolean): String = if (geometryAvailable) WITH_BRIDGE else WITHOUT_BRIDGE
 }
 
 private fun fileExists(path: Path): Boolean = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
@@ -64,6 +112,8 @@ class NewScriptFlow(
     private val write: (Path, ByteArray, overwrite: Boolean) -> AtomicSaver.Result,
     private val openWithoutAsking: (Path) -> Unit,
     private val report: (String) -> Unit,
+    /** Whether the native OCCT bridge is available; asked once, after the target is chosen (never at start-up). */
+    private val geometryAvailable: () -> Boolean,
 ) {
     /** `true` if the new script was written and opened. */
     fun run(startDir: Path): Boolean {
@@ -77,7 +127,8 @@ class NewScriptFlow(
             if (!confirmDiscard()) return false
             confirmedText = bufferText()
         }
-        return when (val result = write(target, NewScriptTemplate.TEXT.toByteArray(Charsets.UTF_8), exists)) {
+        val template = NewScriptTemplate.text(geometryAvailable())
+        return when (val result = write(target, template.toByteArray(Charsets.UTF_8), exists)) {
             is AtomicSaver.Result.Saved -> {
                 openWithoutAsking(target)
                 true

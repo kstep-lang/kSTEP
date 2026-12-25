@@ -27,6 +27,10 @@ enum class MenuIconId {
     RUN_UNSAVED,
     PREVIEW_UNSAVED,
     HOME,
+    VIEW_ISO,
+    VIEW_FRONT,
+    VIEW_TOP,
+    VIEW_RIGHT,
     PREVIOUS_BLOCK,
     NEXT_BLOCK,
     TRANSPARENT,
@@ -101,6 +105,10 @@ fun iconOf(action: ViewAction): MenuIconId =
         ViewAction.RUN -> MenuIconId.RUN
         ViewAction.RUN_UNSAVED -> MenuIconId.RUN_UNSAVED
         ViewAction.HOME -> MenuIconId.HOME
+        ViewAction.VIEW_ISO -> MenuIconId.VIEW_ISO
+        ViewAction.VIEW_FRONT -> MenuIconId.VIEW_FRONT
+        ViewAction.VIEW_TOP -> MenuIconId.VIEW_TOP
+        ViewAction.VIEW_RIGHT -> MenuIconId.VIEW_RIGHT
         ViewAction.PREVIOUS_BLOCK -> MenuIconId.PREVIOUS_BLOCK
         ViewAction.NEXT_BLOCK -> MenuIconId.NEXT_BLOCK
         ViewAction.TRANSPARENT -> MenuIconId.TRANSPARENT

@@ -9,14 +9,13 @@ import java.nio.file.Path
 /** ADR-0180: `--centerlines` in the CLI, the STEP worker, the export worker and the MCP runner. */
 class DrawingCenterlinesArgsTest :
     StringSpec({
-        val usage = CliCommand.ShowUsage(1)
 
         fun cli(vararg a: String) = resolveCommand(arrayOf("drawing", "a.kstep.kts", "--out", "o.svg", *a))
 
         "the CLI parses --centerlines once; the default is false" {
             cli("--centerlines").shouldBeInstanceOf<CliCommand.Drawing>().centerlines shouldBe true
             cli().shouldBeInstanceOf<CliCommand.Drawing>().centerlines shouldBe false
-            cli("--centerlines", "--centerlines") shouldBe usage
+            cli("--centerlines", "--centerlines").shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "the worker parser is strict and round-trips the validated command" {

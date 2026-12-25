@@ -206,6 +206,49 @@ internal object KstepEditViewIcons {
                         verticalLineTo(13.5f)
                     },
                 )
+            MenuIconId.VIEW_ISO ->
+                listOf(
+                    {
+                        moveTo(8.5f, 1.5f)
+                        lineTo(13.5f, 4.5f)
+                        lineTo(13.5f, 11.5f)
+                        lineTo(8.5f, 14.5f)
+                        lineTo(3.5f, 11.5f)
+                        lineTo(3.5f, 4.5f)
+                        close()
+                    },
+                    {
+                        moveTo(3.5f, 4.5f)
+                        lineTo(8.5f, 7.5f)
+                        lineTo(13.5f, 4.5f)
+                        moveTo(8.5f, 7.5f)
+                        verticalLineTo(14.5f)
+                    },
+                )
+            MenuIconId.VIEW_FRONT ->
+                listOf(
+                    faceSquare(),
+                    {
+                        moveTo(3.5f, 14.5f)
+                        horizontalLineTo(12.5f)
+                    },
+                )
+            MenuIconId.VIEW_TOP ->
+                listOf(
+                    faceSquare(),
+                    {
+                        moveTo(3.5f, 1.5f)
+                        horizontalLineTo(12.5f)
+                    },
+                )
+            MenuIconId.VIEW_RIGHT ->
+                listOf(
+                    faceSquare(),
+                    {
+                        moveTo(14.5f, 3.5f)
+                        verticalLineTo(12.5f)
+                    },
+                )
             MenuIconId.PREVIOUS_BLOCK ->
                 listOf(
                     {
@@ -455,6 +498,16 @@ internal object KstepEditViewIcons {
         lineTo(8.5f, 13.5f)
         close()
     }
+
+    // The face of the standard-view icons: a square, the marked edge says which side is seen.
+    private fun faceSquare(): PathBuilder.() -> Unit =
+        {
+            moveTo(3.5f, 3.5f)
+            horizontalLineTo(12.5f)
+            verticalLineTo(12.5f)
+            horizontalLineTo(3.5f)
+            close()
+        }
 
     // A curved arrow: Undo points left, Redo is its mirror image.
     private fun undoRedo(mirror: Boolean): List<PathBuilder.() -> Unit> {

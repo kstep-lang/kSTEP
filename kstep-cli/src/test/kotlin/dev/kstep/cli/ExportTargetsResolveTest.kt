@@ -2,13 +2,12 @@ package dev.kstep.cli
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeInstanceOf
 
 /** `resolveCommand` for `kstep export --target/--all-targets` (ADR-0065): pure, no process. */
 class ExportTargetsResolveTest :
     StringSpec({
         fun resolve(vararg args: String): CliCommand = resolveCommand(arrayOf("export", *args))
-
-        val usage = CliCommand.ShowUsage(1)
 
         "--target step parses to a named selection" {
             resolve("a.kstep.kts", "--target", "step") shouldBe
@@ -75,27 +74,34 @@ class ExportTargetsResolveTest :
                     "svg",
                 )
             (resolve("a.kstep.kts", *six) is CliCommand.ExportTargets) shouldBe true
-            resolve("a.kstep.kts", *six, "--target", "x.step") shouldBe usage
+            resolve("a.kstep.kts", *six, "--target", "x.step").shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
-        "forbidden combinations resolve to ShowUsage(1)" {
-            resolve("a.kstep.kts", "--out", "x.step", "--target", "step") shouldBe usage
-            resolve("a.kstep.kts", "--out", "x.step", "--all-targets") shouldBe usage
-            resolve("a.kstep.kts", "--target", "step", "--all-targets") shouldBe usage
-            resolve("a.kstep.kts", "--all-targets", "--out-dir", "a", "--out-dir", "b") shouldBe usage
-            resolve("a.kstep.kts", "--target", "step", "--target", "step") shouldBe usage
-            resolve("a.kstep.kts", "--all-targets", "--tolerance", "abc") shouldBe usage
-            resolve("a.kstep.kts", "--target") shouldBe usage
-            resolve("a.kstep.kts", "--all-targets", "--out-dir") shouldBe usage
-            resolve("a.kstep.kts", "--all-targets", "--tolerance") shouldBe usage
-            resolve("--all-targets") shouldBe usage
-            resolve("a.kstep.kts", "b.kstep.kts", "--all-targets") shouldBe usage
+        "forbidden combinations resolve to UsageError (exit 2)" {
+            resolve("a.kstep.kts", "--out", "x.step", "--target", "step").shouldBeInstanceOf<CliCommand.UsageError>()
+            resolve("a.kstep.kts", "--out", "x.step", "--all-targets").shouldBeInstanceOf<CliCommand.UsageError>()
+            resolve("a.kstep.kts", "--target", "step", "--all-targets").shouldBeInstanceOf<CliCommand.UsageError>()
+            resolve(
+                "a.kstep.kts",
+                "--all-targets",
+                "--out-dir",
+                "a",
+                "--out-dir",
+                "b",
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolve("a.kstep.kts", "--target", "step", "--target", "step").shouldBeInstanceOf<CliCommand.UsageError>()
+            resolve("a.kstep.kts", "--all-targets", "--tolerance", "abc").shouldBeInstanceOf<CliCommand.UsageError>()
+            resolve("a.kstep.kts", "--target").shouldBeInstanceOf<CliCommand.UsageError>()
+            resolve("a.kstep.kts", "--all-targets", "--out-dir").shouldBeInstanceOf<CliCommand.UsageError>()
+            resolve("a.kstep.kts", "--all-targets", "--tolerance").shouldBeInstanceOf<CliCommand.UsageError>()
+            resolve("--all-targets").shouldBeInstanceOf<CliCommand.UsageError>()
+            resolve("a.kstep.kts", "b.kstep.kts", "--all-targets").shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "--out-dir, --force and --tolerance without a target choice stay unknown flags" {
-            resolve("a.kstep.kts", "--out-dir", "d") shouldBe usage
-            resolve("a.kstep.kts", "--force") shouldBe usage
-            resolve("a.kstep.kts", "--tolerance", "0.1") shouldBe usage
+            resolve("a.kstep.kts", "--out-dir", "d").shouldBeInstanceOf<CliCommand.UsageError>()
+            resolve("a.kstep.kts", "--force").shouldBeInstanceOf<CliCommand.UsageError>()
+            resolve("a.kstep.kts", "--tolerance", "0.1").shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
         "every old form resolves to the very same Export as before" {

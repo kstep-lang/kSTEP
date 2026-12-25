@@ -17,6 +17,7 @@ import dev.kstep.geometry.ShellDirection
 import dev.kstep.geometry.SweepPath
 import dev.kstep.geometry.select.EdgeSelector
 import dev.kstep.geometry.select.FaceSelector
+import dev.kstep.geometry.select.GeometrySelector
 import dev.kstep.geometry.select.Point3
 import dev.kstep.geometry.select.SelectionTolerance
 
@@ -77,6 +78,8 @@ data class FilletFeature(
     val radius: Double,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
+    override val edgeReference: EdgeReference? get() = null
+    override val faceReference: FaceReference? get() = null
 }
 
 /**
@@ -102,6 +105,16 @@ sealed interface DerivedFeature : Feature {
     /** Positions (0-based) of the EARLIER features this one reads; each must be strictly less than
      *  this feature's own position -- enforced centrally in [FeatureRebuilder.rebuild]. */
     val baseIndices: List<Int>
+
+    /**
+     * The edge selection this feature consumes, or `null`. Deliberately without a default: every [DerivedFeature] decides,
+     * so a new selector-carrying feature cannot silently skip the selector-tree bound (ADR-0189 D5). A getter, not a
+     * stored property: equality and the feature codec do not change.
+     */
+    val edgeReference: EdgeReference?
+
+    /** The face selection this feature consumes, or `null`. See [edgeReference]. */
+    val faceReference: FaceReference?
 }
 
 /** Replays [dev.kstep.geometry.OcctKernel.makeCone] (ADR-0107). A root feature without persistent names. */
@@ -200,6 +213,8 @@ data class TranslateFeature(
     val dz: Double,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
+    override val edgeReference: EdgeReference? get() = null
+    override val faceReference: FaceReference? get() = null
 }
 
 /**
@@ -217,6 +232,8 @@ data class MirrorFeature(
     val normalZ: Double = 0.0,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
+    override val edgeReference: EdgeReference? get() = null
+    override val faceReference: FaceReference? get() = null
 }
 
 /**
@@ -231,6 +248,8 @@ data class ScaleFeature(
     val aboutZ: Double = 0.0,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
+    override val edgeReference: EdgeReference? get() = null
+    override val faceReference: FaceReference? get() = null
 }
 
 /** Replays [dev.kstep.geometry.OcctKernel.boolean] on the shapes of features [leftIndex] and [rightIndex]. */
@@ -240,6 +259,8 @@ data class BooleanFeature(
     val rightIndex: Int,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(leftIndex, rightIndex)
+    override val edgeReference: EdgeReference? get() = null
+    override val faceReference: FaceReference? get() = null
 }
 
 /** Replays [dev.kstep.geometry.OcctKernel.hole] on the shape of feature [baseIndex]. */
@@ -255,6 +276,8 @@ data class HoleFeature(
     val dirZ: Double = -1.0,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
+    override val edgeReference: EdgeReference? get() = null
+    override val faceReference: FaceReference? get() = null
 }
 
 /** Replays [dev.kstep.geometry.OcctKernel.chamfer]; [edgeIndices] share [FilletFeature]'s opaque addressing. */
@@ -264,6 +287,8 @@ data class ChamferFeature(
     val distance: Double,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
+    override val edgeReference: EdgeReference? get() = null
+    override val faceReference: FaceReference? get() = null
 }
 
 /** Replays [dev.kstep.geometry.OcctKernel.extrudeRegion] (Welle L, ADR-0031): a planar region with holes, extruded along +Z. */
@@ -362,6 +387,8 @@ data class SelectedFilletFeature(
     val radius: Double,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
+    override val edgeReference: EdgeReference? get() = edges
+    override val faceReference: FaceReference? get() = null
 }
 
 /** Like [ChamferFeature], but the edges are chosen by an [EdgeReference] instead of by index. */
@@ -371,6 +398,8 @@ data class SelectedChamferFeature(
     val distance: Double,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
+    override val edgeReference: EdgeReference? get() = edges
+    override val faceReference: FaceReference? get() = null
 }
 
 /**
@@ -440,6 +469,8 @@ data class ShellFeature(
     val direction: ShellDirection = ShellDirection.INWARD,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
+    override val edgeReference: EdgeReference? get() = null
+    override val faceReference: FaceReference? get() = openFaces
 }
 
 /**
@@ -457,6 +488,8 @@ data class PocketFeature(
     val boundary: PocketBoundary = PocketBoundary.INSIDE,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
+    override val edgeReference: EdgeReference? get() = null
+    override val faceReference: FaceReference? get() = face
 }
 
 /**
@@ -471,6 +504,8 @@ data class DraftFeature(
     val neutralPlane: NeutralPlane,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
+    override val edgeReference: EdgeReference? get() = null
+    override val faceReference: FaceReference? get() = faces
 }
 
 /**
@@ -483,6 +518,8 @@ data class ThickenFeature(
     val distance: Double,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
+    override val edgeReference: EdgeReference? get() = null
+    override val faceReference: FaceReference? get() = faces
 }
 
 /**
@@ -496,4 +533,25 @@ data class RecessFeature(
     val depth: Double,
 ) : DerivedFeature {
     override val baseIndices: List<Int> get() = listOf(baseIndex)
+    override val edgeReference: EdgeReference? get() = null
+    override val faceReference: FaceReference? get() = faces
 }
+
+/**
+ * The selector trees an [EdgeReference] carries, in no particular order and WITHOUT hashing or comparing them (a hostile
+ * deep tree recurses there): `SelectorTree.validate` runs over these roots first (ADR-0189 D5).
+ */
+internal fun EdgeReference.selectorRoots(): List<GeometrySelector> =
+    when (this) {
+        is SelectEdges -> listOf(selector)
+        is TrackedEdges -> listOf(selector)
+        is GeneratedEdges -> listOfNotNull(within) + sources.flatMap { it.selectors }
+    }
+
+/** The selector trees a [FaceReference] carries; see [EdgeReference.selectorRoots]. */
+internal fun FaceReference.selectorRoots(): List<GeometrySelector> =
+    when (this) {
+        is SelectFaces -> listOf(selector)
+        is FaceIndices -> emptyList()
+        is GeneratedFaces -> listOfNotNull(within) + sources.flatMap { it.selectors }
+    }
