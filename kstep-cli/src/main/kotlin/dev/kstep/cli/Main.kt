@@ -1367,6 +1367,8 @@ private fun exportModel(
     // partial or truncated output file behind.
     AtomicFileWriter.writeString(Path.of(outPath), text, createParentDirectories = false)
     if (command.jsonOutput) {
+        // ADR-0194: with a partReport the masses are already in it; twice would strain the worker's output limit.
+        val masses = if (command.partReport) null else partMassesJson(model.parts)
         val document =
             buildJsonObject {
                 put("status", "success")
@@ -1387,11 +1389,16 @@ private fun exportModel(
                     )
                 }
                 if (command.partReport) put("partReport", partReportJson(model.parts, model.parameters))
+                if (masses != null) {
+                    put("parts", masses.first)
+                    put("partsOmitted", masses.second)
+                }
             }.toString()
         // ADR-0193: part ids may be non-ASCII and the console charset of the reader is not ours to choose.
-        outLine(if (command.partReport) asciiJson(document) else document)
+        outLine(if (command.partReport || masses != null) asciiJson(document) else document)
     } else {
         outLine(stepSuccessText(model.roots.size, shapeCount, geometry, outPath))
+        partMassLines(model.parts).forEach { outLine(it) }
         if (validation != null) outLine(validation.passedText())
         if (measurements != null) measurementText(measurements).forEach { outLine(it) }
     }

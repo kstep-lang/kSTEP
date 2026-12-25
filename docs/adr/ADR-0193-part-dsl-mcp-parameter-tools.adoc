@@ -24,7 +24,8 @@ ADR-0192 gave parts parameters that a host can override. An MCP client had no wa
   ranges are checked by the host in the worker.
 * **E5 Character set.** Part ids may be non-ASCII, but the worker's stdout has the console charset. `parameters.json` and
   the success line with a part report are written ASCII-escaped, so a reported `key` can be used again unchanged.
-* **E6 `run_script` is unchanged** (answer, error texts, arguments). `kstep export --output json` has no new public field.
+* **E6 `run_script` is unchanged** (answer, error texts, arguments). `kstep export --output json` has no new public field
+  (_Amended by ADR-0194_: `parts` and `partsOmitted` when a part has a material).
 * **The worker's document is hostile.** The answer is rebuilt from known keys; numbers must be finite; lists are capped.
   `set_parameters` reports success only if every requested key comes back as `overridden`.
 * **Size.** The answer (structured content plus encoded text) is at most 64 KiB; changed values come first, then

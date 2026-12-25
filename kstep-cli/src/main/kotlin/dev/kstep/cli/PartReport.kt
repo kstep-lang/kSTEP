@@ -2,15 +2,20 @@ package dev.kstep.cli
 
 import dev.kstep.script.FeatureOutcome
 import dev.kstep.script.FeatureRecord
+import dev.kstep.script.MassReason
 import dev.kstep.script.ParamInfo
 import dev.kstep.script.ParamType
+import dev.kstep.script.PartMass
 import dev.kstep.script.PartSummary
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.math.BigDecimal
+import java.math.MathContext
 
 internal const val MAX_REPORTED_PARTS = 64
 
@@ -24,6 +29,11 @@ internal const val MAX_REPORTED_FEATURES = 512
 internal const val MAX_REPORTED_FEATURE_BYTES = 256 * 1024
 
 private const val MAX_FEATURE_MESSAGE_CHARS = 200
+
+/** The encoded size the `parts` list of a plain `export --output json` may take (ADR-0194). */
+internal const val MAX_REPORTED_MASS_BYTES = 64 * 1024
+
+private const val TEXT_DIGITS = 6
 
 /**
  * The `partReport` object of a worker result (ADR-0193): the parts of the run with their parameters and feature
@@ -68,6 +78,7 @@ internal fun partReportJson(
                 put("name", part.name)
                 put("parameters", JsonArray(own.orEmpty().map(::parameterJson)))
                 put("features", JsonArray(features))
+                putMass(part)
             }
     }
     return buildJsonObject {
@@ -76,6 +87,112 @@ internal fun partReportJson(
         put("featuresOmitted", featuresOmitted)
     }
 }
+
+/** Material and mass of one part (ADR-0194). The material is never part of the STEP file, hence `inStep`. */
+internal fun JsonObjectBuilder.putMass(part: PartSummary) {
+    val material = part.material
+    put(
+        "material",
+        if (material == null) {
+            JsonNull
+        } else {
+            buildJsonObject {
+                put("name", material.name)
+                put("densityKgPerM3", material.densityKgPerM3)
+                put("inStep", false)
+            }
+        },
+    )
+    when (val mass = part.mass) {
+        is PartMass.Computed -> {
+            put("massKg", mass.kg)
+            put("massUnavailable", JsonNull)
+        }
+        is PartMass.NotSpecified -> {
+            put("massKg", JsonNull)
+            put("massUnavailable", mass.reason.id)
+        }
+    }
+}
+
+/**
+ * The `parts` of a plain `export --output json` and the number of parts left out: at most [MAX_REPORTED_PARTS] and
+ * [MAX_REPORTED_MASS_BYTES] after [asciiJson]. `null` when no part has a material, so that the output of scripts
+ * without one does not change.
+ */
+internal fun partMassesJson(parts: List<PartSummary>): Pair<JsonArray, Int>? {
+    if (parts.none { it.material != null }) return null
+    val listed = ArrayList<JsonObject>()
+    var bytes = 0
+    for (part in parts.take(MAX_REPORTED_PARTS)) {
+        val entry =
+            buildJsonObject {
+                put("id", part.id)
+                put("name", part.name)
+                putMass(part)
+            }
+        bytes += asciiJson(entry.toString()).length + 1
+        if (bytes > MAX_REPORTED_MASS_BYTES) break
+        listed += entry
+    }
+    return JsonArray(listed) to parts.size - listed.size
+}
+
+/** The mass lines of the text output of `export`; empty when no part has a material. */
+internal fun partMassLines(parts: List<PartSummary>): List<String> {
+    if (parts.none { it.material != null }) return emptyList()
+    val lines = parts.take(MAX_REPORTED_PARTS).mapTo(ArrayList()) { massLine(it) }
+    if (parts.size > MAX_REPORTED_PARTS) lines += "... and ${parts.size - MAX_REPORTED_PARTS} more part(s)"
+    return lines
+}
+
+private fun massLine(part: PartSummary): String {
+    val material = part.material
+    val mass = part.mass
+    val result =
+        when (mass) {
+            is PartMass.Computed -> "mass ${decimal(mass.kg)} kg"
+            is PartMass.NotSpecified -> "mass not specified (${reasonText(mass.reason)})"
+        }
+    val made =
+        material?.let { "material '${printable(it.name)}' (${decimal(it.densityKgPerM3)} kg/m3), " }.orEmpty()
+    return "Part ${printable(part.id)}: $made$result"
+}
+
+private fun reasonText(reason: MassReason): String =
+    when (reason) {
+        MassReason.NO_MATERIAL -> "no material"
+        MassReason.MEASUREMENT_FAILED -> "the shape could not be measured"
+        MassReason.INVALID_SHAPE -> "invalid shape"
+        MassReason.NO_SOLID -> "no solid"
+        MassReason.MULTIPLE_SOLIDS -> "more than one solid"
+        MassReason.NO_VOLUME -> "no volume"
+        MassReason.OUT_OF_RANGE -> "mass out of range"
+    }
+
+// Independent of the locale, six significant digits, never in exponent form.
+private fun decimal(value: Double): String =
+    BigDecimal
+        .valueOf(value)
+        .round(MathContext(TEXT_DIGITS))
+        .stripTrailingZeros()
+        .toPlainString()
+
+// A part id may hold format characters such as bidi overrides: none of them reaches the terminal.
+private fun printable(text: String): String {
+    val out = StringBuilder()
+    text.codePoints().forEach { if (Character.getType(it) !in UNPRINTABLE) out.appendCodePoint(it) }
+    return out.toString()
+}
+
+private val UNPRINTABLE =
+    setOf(
+        Character.CONTROL.toInt(),
+        Character.FORMAT.toInt(),
+        Character.LINE_SEPARATOR.toInt(),
+        Character.PARAGRAPH_SEPARATOR.toInt(),
+        Character.SURROGATE.toInt(),
+    )
 
 private fun parameterJson(info: ParamInfo): JsonObject =
     buildJsonObject {

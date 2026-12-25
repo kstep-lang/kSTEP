@@ -33,5 +33,5 @@ twenty lines before the first line of geometry, and the two registrations are ea
 == Consequences
 
 * The written STEP file of a part block equals the file of the raw chain with the same identifiers and values.
-* Not included: parameters (_added by ADR-0192_), MCP access, material, caching of features, a limit on the number of parts.
+* Not included: parameters (_added by ADR-0192_), MCP access, material (_added by ADR-0194_), caching of features, a limit on the number of parts.
 * Existing example scripts are not converted.

@@ -7,6 +7,14 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0194)
+
+* `material(name, densityKgPerM3)` in a `part` block and the mass in kg of a part with one valid solid
+  (`PartHandle.massKg`, `KStepModel.parts`). Nothing is written to STEP. New codes `KSTEP-P-019` and `KSTEP-P-020`.
+* `list_parameters` and `set_parameters` report `material`, `massKg` and `massUnavailable` per part.
+* `kstep export` prints a line per part, and `--output json` adds `parts` and `partsOmitted`, only when at least one part
+  has a material.
+
 === Added (experimental, ADR-0193)
 
 * MCP tools `list_parameters` and `set_parameters`, only with `kstep mcp --allow-scripts`: list the parts of a script

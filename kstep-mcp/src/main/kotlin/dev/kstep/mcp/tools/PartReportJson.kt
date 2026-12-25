@@ -27,6 +27,22 @@ private const val MAX_FEATURE_MESSAGE_CHARS = 200
 private const val MAX_UNIT_CHARS = 16
 private const val MAX_OMITTED = 1_000_000
 
+private const val MAX_MATERIAL_NAME_CHARS = 128
+private const val MIN_DENSITY = 1.0
+private const val MAX_DENSITY = 25_000.0
+private const val MAX_REASON_CHARS = 32
+
+private val MASS_REASONS =
+    setOf(
+        "no_material",
+        "measurement_failed",
+        "invalid_shape",
+        "no_solid",
+        "multiple_solids",
+        "no_volume",
+        "out_of_range",
+    )
+
 private val PARAMETER_NAME = Regex("[A-Za-z][A-Za-z0-9_]{0,63}")
 
 internal class CleanParameter(
@@ -43,6 +59,9 @@ internal class CleanPart(
     val name: String,
     val parameters: List<CleanParameter>,
     val features: List<JsonObject>,
+    val material: JsonObject?,
+    val massKg: Double?,
+    val massUnavailable: String?,
 )
 
 internal class CleanPartReport(
@@ -84,7 +103,18 @@ internal fun cleanPartReport(element: JsonElement?): CleanPartReport? {
                 .toList()
         featuresLeft -= clean.size
         featuresOmitted += (features?.size ?: 0) - clean.size
-        parts += CleanPart(id, cleanText(part["name"], MAX_PART_NAME_CHARS) ?: "", parameters, clean)
+        val material = cleanMaterial(part["material"])
+        val massKg = material?.let { cleanMassKg(part["massKg"]) }
+        parts +=
+            CleanPart(
+                id,
+                cleanText(part["name"], MAX_PART_NAME_CHARS) ?: "",
+                parameters,
+                clean,
+                material,
+                massKg,
+                if (massKg == null) cleanMassReason(part) else null,
+            )
     }
     return CleanPartReport(parts, partsOmitted, featuresOmitted)
 }
@@ -93,6 +123,34 @@ private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
 
 private fun omitted(element: JsonElement?): Int =
     ((element as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull ?: 0).coerceIn(0, MAX_OMITTED)
+
+// Rebuilt from name and density; `inStep` is set here, not taken from the worker (ADR-0194).
+private fun cleanMaterial(element: JsonElement?): JsonObject? {
+    val o = element as? JsonObject ?: return null
+    val name = cleanText(o["name"], MAX_MATERIAL_NAME_CHARS)?.takeIf { it.isNotBlank() } ?: return null
+    val density =
+        finiteNumber(o["densityKgPerM3"])?.doubleOrNull?.takeIf { it in MIN_DENSITY..MAX_DENSITY } ?: return null
+    return buildJsonObject {
+        put("name", name)
+        put("densityKgPerM3", density)
+        put("inStep", false)
+    }
+}
+
+private fun cleanMassKg(element: JsonElement?): Double? = finiteNumber(element)?.doubleOrNull?.takeIf { it > 0.0 }
+
+// Why there is no mass. Only known ids; "no_material" only when the worker sent neither a material nor a reason.
+private fun cleanMassReason(part: JsonObject): String {
+    val reason = cleanText(part["massUnavailable"], MAX_REASON_CHARS)
+    val nothingSent = isAbsent(part["material"]) && isAbsent(part["massUnavailable"])
+    return when {
+        reason != null && reason in MASS_REASONS -> reason
+        nothingSent -> "no_material"
+        else -> "unknown"
+    }
+}
+
+private fun isAbsent(element: JsonElement?): Boolean = element == null || element is JsonNull
 
 private fun cleanParameter(
     partId: String,

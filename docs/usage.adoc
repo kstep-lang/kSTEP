@@ -909,6 +909,37 @@ A failure names the parameter in `parameter` of `RuntimeError` and of the JSON o
 | `KSTEP-P-007` | A bad declaration: name, default or bound not finite, empty range, default outside it, unit over 16 characters.
 |===
 
+=== Material and mass (ADR-0194)
+
+Experimental. A part can say what it is made of. The material is *not written to STEP*; there is no catalogue of
+materials and no norm value.
+
+[source,kotlin]
+----
+stepFile(fileName = "block.step") {
+    part("BLOCK-001", "Steel block") {
+        material("Steel S235", 7850.0)
+        result(OcctKernel.makeBox(100.0, 50.0, 10.0))
+    }
+}
+----
+
+The density is in kg/m³ (1 to 25000), the model is in mm, so the mass is `density * volume * 1e-9` kg: here
+7850 x 50000 x 1e-9 = 0.3925 kg. A mass is given only for one valid solid with a positive volume; otherwise it is not
+specified, with a reason: `no_material`, `measurement_failed`, `invalid_shape`, `no_solid`, `multiple_solids`,
+`no_volume` or `out_of_range`.
+
+`kstep export` prints a line per part when at least one part has a material:
+
+[source,text]
+----
+Part BLOCK-001: material 'Steel S235' (7850 kg/m3), mass 0.3925 kg
+----
+
+With `--output json` the same is in `parts` (`id`, `name`, `material`, `massKg`, `massUnavailable`; `material` is
+`null` or `{name, densityKgPerM3, inStep: false}`) with `partsOmitted`, at most 64 parts. In a host, use
+`handle.massKg`. `render`, `export --target` and `run_script` report no mass.
+
 [#mcp-parameters]
 === Parameters over MCP (experimental, ADR-0193)
 
@@ -917,6 +948,8 @@ code with your user rights*: use only scripts you trust.
 
 * `list_parameters` takes `script` (a `*.kstep.kts` file in the working folder) and returns the parts, their parameters
   and their feature protocol.
+* Both report `material`, `massKg` and `massUnavailable` for each part (see "Material and mass"); the text part lists
+  at most 20 parts with a material.
 * `set_parameters` takes `script` and `values`, an object from the key `<partId>.<name>` to a number. It runs the script
   with these values, measures the shapes and reports the values used.
 
@@ -937,7 +970,7 @@ Answer (`structuredContent`, shortened):
  "parts": [{"id": "PLATE-001", "name": "Plate with hole",
    "parameters": [{"name": "width", "key": "PLATE-001.width", "type": "double", "value": 120.0, "default": 80.0,
      "min": 40.0, "max": 200.0, "unit": "mm", "overridden": true}],
-   "features": []}],
+   "features": [], "material": null, "massKg": null, "massUnavailable": "no_material"}],
  "truncated": false}
 ----
 
@@ -951,7 +984,7 @@ A failure has `errorKind`, `code`, `message` and `parameter` (`null` when no sin
 | `errorKind` | Code | Meaning
 
 | `parameter_error` | `KSTEP-P-001` to `007` | An override or a declaration is not accepted, see the table above.
-| `part_error` | `KSTEP-P-010` to `018` | A `part` block failed, see "Codes of the block".
+| `part_error` | `KSTEP-P-010` to `020` | A `part` block failed, see "Codes of the block".
 | `invalid_result` | none | The run did not report a value that was asked for. It is never reported as success.
 | `timeout`, `script_failed`, `expectation_failed`, ... | none | As for `run_script`.
 | `malformed_input` | none | Wrong argument, `values` missing, not an object or empty, or a path that is not allowed.
@@ -986,6 +1019,9 @@ Limits and behaviour:
 | `KSTEP-P-016` | The part scope was used after its block had ended.
 | `KSTEP-P-017` | A feature name is used twice in one part.
 | `KSTEP-P-018` | More than 256 features in one part.
+| `KSTEP-P-019` | A material name that is blank, over 128 characters or has control or format characters, or a density
+outside 1 to 25000 kg/m³.
+| `KSTEP-P-020` | `material(...)` called twice.
 |===
 
 == Measurements and expectations in scripts (ADR-0188)

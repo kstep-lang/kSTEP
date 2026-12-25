@@ -15,7 +15,7 @@ import dev.kstep.geometry.OcctShape
 annotation class KStepDsl
 
 /**
- * Error codes of the `part { }` blocks (ADR-0191) and of their parameters (ADR-0192). `KSTEP-P-008` and `KSTEP-P-009`
+ * Error codes of the `part { }` blocks (ADR-0191), their parameters (ADR-0192) and their material (ADR-0194). `KSTEP-P-008` and `KSTEP-P-009`
  * are reserved.
  */
 object KStepPartCodes {
@@ -66,6 +66,12 @@ object KStepPartCodes {
 
     /** More than 256 features in one part. */
     const val TOO_MANY_FEATURES = "KSTEP-P-018"
+
+    /** A material name or density that is not acceptable (ADR-0194). */
+    const val INVALID_MATERIAL = "KSTEP-P-019"
+
+    /** `material(...)` called twice. */
+    const val SECOND_MATERIAL = "KSTEP-P-020"
 }
 
 /**
@@ -94,6 +100,8 @@ data class PartSummary(
     val id: String,
     val name: String,
     val features: List<FeatureRecord>,
+    val material: Material? = null,
+    val mass: PartMass = PartMass.NotSpecified(MassReason.NO_MATERIAL),
 )
 
 /** How a `feature(...)` block ended. Experimental until 1.0. */
@@ -107,20 +115,25 @@ sealed interface FeatureOutcome {
 }
 
 /**
- * What `part(...)` returns: the generated [productDefinition], its [shape], the feature [history] and the declared
- * [parameters]. Deliberately not a `data class`, so fields can be added later. Experimental until 1.0.
+ * What `part(...)` returns: the generated [productDefinition], its [shape], the feature [history], the declared
+ * [parameters], the [material] and the [mass] (ADR-0194). Deliberately not a `data class`, so fields can be added later. Experimental until 1.0.
  */
 class PartHandle internal constructor(
     val productDefinition: ProductDefinition,
     val shape: OcctShape,
     val history: List<FeatureRecord>,
     val parameters: List<ParamInfo>,
-)
+    val material: Material?,
+    val mass: PartMass,
+) {
+    /** The mass in kg, or `null` when it is not specified (see [mass]). */
+    val massKg: Double? get() = (mass as? PartMass.Computed)?.kg
+}
 
 /**
  * Receiver of a `part(...)` block. [feature] only labels and records a step (it is neither a geometry `Feature` nor
- * cached); [result] names the one shape of the part; [param] declares a value the host may override. Experimental until
- * 1.0.
+ * cached); [result] names the one shape of the part; [param] declares a value the host may override; [material] sets
+ * what the part is made of. Experimental until 1.0.
  */
 @KStepDsl
 class PartScope internal constructor(
@@ -137,6 +150,8 @@ class PartScope internal constructor(
     internal var shape: OcctShape? = null
         private set
     internal var shapeName = ""
+        private set
+    internal var material: Material? = null
         private set
 
     /**
@@ -192,6 +207,26 @@ class PartScope internal constructor(
         }
         this.shape = shape
         shapeName = name
+    }
+
+    /**
+     * Sets the material of the part, once. The density is in kg/m³ (steel is about 7850). Not written to STEP
+     * (ADR-0194).
+     */
+    fun material(
+        name: String,
+        densityKgPerM3: Double,
+    ) {
+        requireOpen()
+        if (material != null) {
+            throw PartException(
+                KStepPartCodes.SECOND_MATERIAL,
+                "part '${PartRules.shown(partId)}': material(...) may be called only once",
+            )
+        }
+        PartRules.requireMaterialName(name)
+        PartRules.requireDensity(densityKgPerM3)
+        material = Material(name, densityKgPerM3)
     }
 
     /**
@@ -383,6 +418,19 @@ internal object PartRules {
     const val MAX_FEATURES = 256
     const val MAX_FAILURE_MESSAGE = 512
     const val NANOS_PER_MILLI = 1_000_000L
+    const val MAX_MATERIAL_NAME = 128
+    const val MIN_DENSITY = 1.0
+    const val MAX_DENSITY = 25_000.0
+
+    // Control, format (including bidi overrides), line and paragraph separators and lone surrogates.
+    private val FORBIDDEN_IN_NAME =
+        setOf(
+            Character.CONTROL.toInt(),
+            Character.FORMAT.toInt(),
+            Character.LINE_SEPARATOR.toInt(),
+            Character.PARAGRAPH_SEPARATOR.toInt(),
+            Character.SURROGATE.toInt(),
+        )
     private const val MAX_SHOWN = 64
 
     /** A script- or host-given value as it may appear in a message: at most [max] characters, printable ASCII only. */
@@ -390,6 +438,26 @@ internal object PartRules {
         value: String,
         max: Int = MAX_SHOWN,
     ): String = value.take(max).map { if (it in ' '..'~') it else '?' }.joinToString("")
+
+    fun requireMaterialName(name: String) {
+        val problem =
+            when {
+                name.isBlank() -> "must not be blank"
+                name.length > MAX_MATERIAL_NAME -> "must be at most $MAX_MATERIAL_NAME characters"
+                name.codePoints().anyMatch { Character.getType(it) in FORBIDDEN_IN_NAME } ->
+                    "must not contain control or format characters, line separators or lone surrogates"
+                else -> return
+            }
+        throw PartException(KStepPartCodes.INVALID_MATERIAL, "invalid material name '${shown(name)}': $problem")
+    }
+
+    fun requireDensity(densityKgPerM3: Double) {
+        if (densityKgPerM3.isFinite() && densityKgPerM3 >= MIN_DENSITY && densityKgPerM3 <= MAX_DENSITY) return
+        throw PartException(
+            KStepPartCodes.INVALID_MATERIAL,
+            "invalid material density $densityKgPerM3 kg/m3: must be between $MIN_DENSITY and $MAX_DENSITY kg/m3",
+        )
+    }
 
     fun requireText(
         what: String,

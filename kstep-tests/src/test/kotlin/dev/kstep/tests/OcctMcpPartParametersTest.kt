@@ -66,6 +66,24 @@ private val umlautScript =
     }
     """.trimIndent()
 
+private val steelScript =
+    """
+    stepFile(fileName = "s.step") {
+        part("S", "block") {
+            val width by param(100.0, range = 10.0..500.0)
+            material("Steel S235", 7850.0)
+            result(OcctKernel.makeBox(width, 50.0, 10.0))
+        }
+    }
+    """.trimIndent()
+
+private fun CallToolResult.massKg(): Double =
+    structuredContent!!["parts"]!!
+        .jsonArray
+        .single()
+        .jsonObject["massKg"]!!
+        .jsonPrimitive.double
+
 private fun volumeOfPlate(
     width: Double,
     holes: Int,
@@ -101,6 +119,7 @@ class OcctMcpPartParametersTest :
         val root = Files.createTempDirectory("kstep-mcp-occt-params").toRealPath()
         Files.writeString(root.resolve("plate.kstep.kts"), plateScript)
         Files.writeString(root.resolve("u.kstep.kts"), umlautScript)
+        Files.writeString(root.resolve("s.kstep.kts"), steelScript)
 
         suspend fun call(
             tool: String,
@@ -140,6 +159,12 @@ class OcctMcpPartParametersTest :
             again.parameters().getValue("PLT-001.width")["value"] shouldBe JsonPrimitive(80.0)
             again.parameters().getValue("PLT-001.width")["overridden"] shouldBe JsonPrimitive(false)
             Files.readString(root.resolve("plate.kstep.kts")) shouldBe plateScript
+        }
+
+        "list_parameters and set_parameters report the mass".config(enabled = available, timeout = limit) {
+            // list_parameters runs without measurement; the mass does not depend on it (ADR-0194).
+            call("list_parameters", "s.kstep.kts").massKg() shouldBe (0.3925 plusOrMinus 1e-9)
+            call("set_parameters", "s.kstep.kts", """{"S.width":200}""").massKg() shouldBe (0.785 plusOrMinus 1e-9)
         }
 
         "the host codes of real overrides".config(enabled = available, timeout = limit) {

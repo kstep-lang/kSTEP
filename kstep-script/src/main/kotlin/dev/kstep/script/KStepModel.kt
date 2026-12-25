@@ -209,7 +209,8 @@ class KStepModelBuilder internal constructor(
      * parameters or reserved part number. Calls the block made on the outer builder (`root`, `shape`, `style`, ...)
      * stay if the script catches the error. Parts cannot be nested, and a part number can be used by only one product
      * anywhere in the registered product structure (`KSTEP-P-011`). Parameters declared with [PartScope.param] take the
-     * host overrides for this part id (ADR-0192).
+     * host overrides for this part id (ADR-0192). A [PartScope.material] gives the part a mass, computed from the
+     * volume of the shape (ADR-0194).
      */
     fun part(
         id: String,
@@ -245,6 +246,8 @@ class KStepModelBuilder internal constructor(
                 )
         // Again: the block itself may have registered raw roots or shapes.
         requireFreePartId(id)
+        // Measured only when there is a material, independently of any measurement option of the caller (ADR-0194).
+        val mass = PartMass.of(scope.material) { shape.measurement }
         val definition = newPartDefinition(id, name)
         validRoots += definition
         registeredShapes += ShapeAssignment(definition, shape, scope.shapeName)
@@ -256,8 +259,8 @@ class KStepModelBuilder internal constructor(
         if (parameters.isNotEmpty()) partsWithParameters++
         declaredParameters += parameters
         val history = scope.history()
-        finishedParts += PartSummary(id, name, history)
-        return PartHandle(definition, shape, history, parameters)
+        finishedParts += PartSummary(id, name, history, scope.material, mass)
+        return PartHandle(definition, shape, history, parameters, scope.material, mass)
     }
 
     // ADR-0192: the early checks see only product definitions. Walk everything registered and refuse any second product

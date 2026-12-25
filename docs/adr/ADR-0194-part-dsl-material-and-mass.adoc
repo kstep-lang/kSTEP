@@ -1,0 +1,51 @@
+= ADR-0194: Part DSL, material, density and mass (P4)
+
+== Status
+
+Accepted. Experimental until 1.0. Amends ADR-0191 and ADR-0193.
+
+== Context
+
+A part had a shape but nothing that says what it is made of, so no host could report a weight.
+
+== Decision
+
+* `material(name, densityKgPerM3)` inside a `part` block, at most once. The density is in kg/m³; the model unit is mm, so
+  the mass in kg is `density * volume * 1e-9`. A box of 100 x 50 x 10 mm with 7850 kg/m³ weighs 0.3925 kg.
+* The name is not blank, at most 128 characters and free of control and format characters (including bidi overrides),
+  line and paragraph separators and lone surrogates. The density is finite and between 1 and 25000 kg/m³. A value in
+  g/cm³ (7.85) is inside these limits and is not detected. Materials lighter than air-filled foams (below 1 kg/m³) are
+  excluded.
+* Codes: `KSTEP-P-019` (bad name or density), `KSTEP-P-020` (second material). 008 and 009 stay reserved.
+* A mass is computed only for one valid solid with a positive volume. Otherwise it is not specified, never zero:
++
+[cols="1,3"]
+|===
+| Reason | Meaning
+
+| `no_material` | The part has no material. Nothing is measured.
+| `measurement_failed` | The shape could not be measured, for example because it was closed in the block.
+| `invalid_shape` | The OpenCascade check (`BRepCheck`) rejects the shape.
+| `no_solid` | The shape has no solid (surface, curve).
+| `multiple_solids` | The shape has more than one solid.
+| `no_volume` | The volume is not finite or not positive.
+| `out_of_range` | The product is not finite or not positive.
+|===
+* The mass is computed in `part(...)`, independently of `--measure`. It is available as `PartHandle.massKg`, `mass`,
+  `material` and in `KStepModel.parts`.
+* Nothing is written to STEP. There is no material catalogue, no norm value, no design rule and no `expectShape { mass }`.
+* Output: `list_parameters` and `set_parameters` report `material`, `massKg` and `massUnavailable` for each part, and
+  lines in the text for at most 20 parts with a material. The answer stays within 64 KiB; the worker's values are rebuilt
+  and checked, and an unknown reason is `unknown`. `kstep export` prints one line per part when at least one part has a
+  material, and `--output json` adds `parts` and `partsOmitted` (at most 64 parts and 64 KiB). This changes ADR-0193 E6
+  for scripts with a material only; without one the output is unchanged.
+
+== Consequences
+
+* `solidCount == 1` does not look for loose extra faces or edges next to the solid in a compound, for example from an
+  import. Whether a solid is closed is judged by `BRepCheck` alone.
+* `run_script`, `kstep export --target` / `--all-targets` and `kstep render` report no mass.
+* A function of a script named `material(String, Double)` is hidden by the member inside a `part` block.
+* An invalid shape has no known way to be built through the public API (the kernel rejects such results); that reason is
+  covered by the unit test of the calculation only.
+* Verified on macOS arm64; Linux and Windows count as verified only after CI.

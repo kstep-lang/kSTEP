@@ -1193,6 +1193,9 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
 * Wave 8c (ADR-0183, unreleased): helix as one edge in a wire (`OcctKernel.makeHelix`, `helix(...)`, `HelixFeature` / JSON `helix`). Right- or left-handed, at most 1000 turns, STEP as `GEOMETRIC_CURVE_SET`; no face, no solid, empty preview. Local tests on macOS arm64 with OCCT; CI not run.
 * Part DSL P3 (ADR-0193, experimental): MCP tools `list_parameters` and `set_parameters` behind `--allow-scripts`, run
   by the same worker as `run_script`. Checked on macOS arm64 only so far; Linux and Windows are covered once CI has run.
+* Part DSL P4 (ADR-0194, experimental): `material(name, density)` in a `part` block, mass in kg for one valid solid, in
+  the model, the two parameter tools and `kstep export`. Not written to STEP. Checked locally on macOS arm64 only; CI not
+  run.
 
 [#open-decisions]
 == Open decisions

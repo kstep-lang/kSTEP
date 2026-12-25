@@ -396,7 +396,9 @@ class McpPartParametersTest :
         }
 
         "each KSTEP-P code of the worker is reported with code, message and parameter".config(timeout = limit) {
-            val codes = (1..7).map { "KSTEP-P-00$it" } + listOf("KSTEP-P-010", "KSTEP-P-013", "KSTEP-P-018")
+            val codes =
+                (1..7).map { "KSTEP-P-00$it" } +
+                    listOf("KSTEP-P-010", "KSTEP-P-013", "KSTEP-P-018", "KSTEP-P-019", "KSTEP-P-020")
             for (code in codes) {
                 withClue(code) {
                     val dirty = "[$code] bad \u2028\u202e value\n\tat dev.kstep.X(X.kt:12)"
@@ -547,6 +549,95 @@ class McpPartParametersTest :
             val many = list(ParamRunner(success(*Array(10_000) { part("p$it", emptyList()) })))
             many.number("partCount") shouldBe 10_000
             (many.encodedSize() <= 64 * 1024) shouldBe true
+        }
+
+        "material and mass of a worker are rebuilt and never zero".config(timeout = limit) {
+            fun withMass(extra: String) =
+                part("P", emptyList()).replace("\"name\":\"plate\"", "\"name\":\"plate\",$extra")
+
+            suspend fun shown(extra: String): JsonObject {
+                val result = list(ParamRunner(success(withMass(extra))))
+                result.isError shouldBe null
+                return result.structuredContent!!["parts"]!!
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            }
+            val steel = """"material":{"name":"Steel","densityKgPerM3":7850,"inStep":true,"secret":"x"}"""
+
+            val good = shown("""$steel,"massKg":0.3925,"massUnavailable":null""")
+            good["material"]!!.jsonObject.keys shouldBe setOf("name", "densityKgPerM3", "inStep")
+            good["material"]!!.jsonObject["inStep"]!!.jsonPrimitive.content shouldBe "false"
+            good["massKg"]!!.jsonPrimitive.content shouldBe "0.3925"
+            good["massUnavailable"] shouldBe JsonNull
+
+            for (mass in listOf("0", "-1", "\"1\"", "1e999", "null", "[1]")) {
+                withClue(mass) {
+                    val bad = shown("""$steel,"massKg":$mass""")
+                    bad["massKg"] shouldBe JsonNull
+                    bad["massUnavailable"]!!.jsonPrimitive.content shouldBe "unknown"
+                }
+            }
+            for (material in listOf(
+                "1",
+                "{}",
+                """{"name":"  ","densityKgPerM3":7850}""",
+                """{"name":"a","densityKgPerM3":0.5}""",
+                """{"name":"a","densityKgPerM3":25001}""",
+                """{"name":"a","densityKgPerM3":"7850"}""",
+                """{"name":5,"densityKgPerM3":7850}""",
+            )) {
+                withClue(material) {
+                    val bad = shown(""""material":$material,"massKg":5""")
+                    bad["material"] shouldBe JsonNull
+                    bad["massKg"] shouldBe JsonNull
+                    bad["massUnavailable"]!!.jsonPrimitive.content shouldBe "unknown"
+                }
+            }
+            shown(""""massKg":5""")["massKg"] shouldBe JsonNull
+            shown(""""massKg":5""")["massUnavailable"]!!.jsonPrimitive.content shouldBe "no_material"
+            shown("""$steel,"massUnavailable":"no_solid"""")["massUnavailable"]!!
+                .jsonPrimitive.content shouldBe "no_solid"
+            shown("""$steel,"massUnavailable":"rm -rf /"""")["massUnavailable"]!!
+                .jsonPrimitive.content shouldBe "unknown"
+
+            val dirty = "\\u0001\\u202e" + "n".repeat(500)
+            val result =
+                list(ParamRunner(success(withMass(""""material":{"name":"$dirty","densityKgPerM3":1},"massKg":2"""))))
+            val name =
+                result.structuredContent!!["parts"]!!
+                    .jsonArray
+                    .single()
+                    .jsonObject["material"]!!
+                    .jsonObject["name"]!!
+                    .jsonPrimitive.content
+            name.length shouldBe 128
+            name.none { it.isISOControl() } shouldBe true
+            result.text().all { it == '\n' || it in ' '..'~' } shouldBe true
+            result.text() shouldContain "mass 2.0 kg"
+        }
+
+        "64 parts with long non-ASCII materials stay within 64 KiB".config(timeout = limit) {
+            val wide = "\u00e4"
+            val parts =
+                (1..64).map { p ->
+                    part("$p" + wide.repeat(197), emptyList()).replace(
+                        "\"name\":\"plate\"",
+                        "\"name\":\"${wide.repeat(256)}\",\"material\":" +
+                            "{\"name\":\"${wide.repeat(128)}\",\"densityKgPerM3\":7850},\"massKg\":1.5",
+                    )
+                }
+            val result = list(ParamRunner(success(*parts.toTypedArray())))
+            result.isError shouldBe null
+            (result.encodedSize() <= 64 * 1024) shouldBe true
+            result.field("truncated") shouldBe "true"
+            val shown = result.structuredContent!!["parts"]!!.jsonArray.size
+            val omitted =
+                result.structuredContent!!["truncation"]!!
+                    .jsonObject["partsOmitted"]!!
+                    .jsonPrimitive.int
+            shown + omitted shouldBe 64
+            result.text() shouldContain "... and 44 more with a material"
         }
 
         "a value the worker does not confirm is never a success".config(timeout = limit) {

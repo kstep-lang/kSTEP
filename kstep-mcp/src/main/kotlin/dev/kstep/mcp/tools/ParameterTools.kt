@@ -14,6 +14,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -37,15 +38,19 @@ private const val ENVELOPE_BYTES = 512
 private const val TRUNCATION_RESERVE_BYTES = 1024
 
 private const val MAX_TEXT_PARAMETERS = 20
+private const val MAX_TEXT_MASSES = 20
+private const val MAX_TEXT_ID_CHARS = 64
+private const val MAX_TEXT_MATERIAL_CHARS = 40
 private const val MAX_RUN_SKETCHES = 64
 private const val MAX_RUN_TEXT_CHARS = 2000
 private val PARAMETER_ERROR_CODE = Regex("KSTEP-P-[0-9]{3}")
-private val PARAMETER_ERROR_NUMBERS = (1..7) + (10..18)
+private val PARAMETER_ERROR_NUMBERS = (1..7) + (10..20)
 
 private const val COMMON_DESCRIPTION =
     "Experimental until 1.0. Runs the whole *.kstep.kts script from the working folder in a separate, " +
         "time-limited process (up to 120 s). The list holds only what the run reached. Nothing is written " +
-        "and nothing is set permanently. Use only scripts you trust."
+        "and nothing is set permanently. Parts with a material report their mass in kg, computed from the " +
+        "model in mm; material and mass are not written to STEP. Use only scripts you trust."
 
 private fun schema(withValues: Boolean) =
     ToolSchema(
@@ -185,7 +190,7 @@ private fun listResult(json: JsonObject): CallToolResult {
             "${report.parts.size + report.partsOmitted} part(s), ${parameters.size} parameter(s):" +
                 parameterLines(parameters)
         }
-    return boundedResult(baseFields(report), emptyList(), null, report, head, emptyList())
+    return boundedResult(baseFields(report), emptyList(), null, report, head + massLines(report.parts), emptyList())
 }
 
 private fun setResult(
@@ -211,7 +216,8 @@ private fun setResult(
     val base = baseFields(report) + runFields.filterKeys { it != "status" && it != "truncated" }
     val head =
         plainText((run.content.single() as TextContent).text.orEmpty(), MAX_RUN_TEXT_CHARS) +
-            "\n${changed.size} value(s) applied. Parameters:" + parameterLines(parameters)
+            "\n${changed.size} value(s) applied. Parameters:" + parameterLines(parameters) +
+            massLines(report.parts)
     return boundedResult(base, changed, "changed", report, head, shortened)
 }
 
@@ -245,6 +251,21 @@ private fun parameterLines(parameters: List<CleanParameter>): String =
         val range = if (min == "null" || max == "null") "" else " (range $min..$max)"
         "\n- ${plainText(p.key, MAX_PARAMETER_KEY_CHARS)} = ${p.json.getValue("value")}$range"
     } + if (parameters.size > MAX_TEXT_PARAMETERS) "\n... and ${parameters.size - MAX_TEXT_PARAMETERS} more" else ""
+
+/** One line per part with a material, at most [MAX_TEXT_MASSES] (ADR-0194). Printable ASCII only. */
+private fun massLines(parts: List<CleanPart>): String {
+    val withMaterial = parts.filter { it.material != null }
+    val lines =
+        withMaterial.take(MAX_TEXT_MASSES).joinToString("") { part ->
+            val material = part.material!!
+            val name = (material.getValue("name") as JsonPrimitive).content
+            val mass = part.massKg?.let { "mass $it kg" } ?: "mass not specified (${part.massUnavailable})"
+            "\n- ${plainText(part.id, MAX_TEXT_ID_CHARS)}: material ${plainText(name, MAX_TEXT_MATERIAL_CHARS)} " +
+                "(${material.getValue("densityKgPerM3")} kg/m3), $mass"
+        }
+    val more = withMaterial.size - MAX_TEXT_MASSES
+    return lines + if (more > 0) "\n... and $more more with a material" else ""
+}
 
 private fun utf8(text: String): Int = text.toByteArray(Charsets.UTF_8).size
 
@@ -280,6 +301,9 @@ private class PartSlot(
         buildJsonObject {
             put("id", part.id)
             put("name", part.name)
+            put("material", part.material ?: JsonNull)
+            put("massKg", part.massKg?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("massUnavailable", part.massUnavailable?.let { JsonPrimitive(it) } ?: JsonNull)
             put("parameters", JsonArray(parameters))
             put("features", JsonArray(features))
         }
