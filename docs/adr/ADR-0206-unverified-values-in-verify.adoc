@@ -71,7 +71,7 @@ integration tests of the CLI and of the MCP tool, and one case with OpenCascade 
 
 == Open decisions
 
-Proposed and built, to be confirmed:
+All four were decided by the owner on 2026-12-26: confirmed as built.
 
 . Exit code when the script ends outside a check block: 4 with a partial report. The alternative is exit 1 with an
   explaining message and no report.
