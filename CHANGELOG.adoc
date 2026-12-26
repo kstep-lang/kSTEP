@@ -7,6 +7,14 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0211)
+
+* `kstep mcp --allow-standards-list` adds the tool `standards_list`: it lists the rule packages and skeletons of the
+  working folder with `id`, `edition` and the shape of their tables, without any value. It reads only.
+* Every MCP tool that reads a file refuses a values file, by its name (`.kstep-values.`) or, for a renamed JSON file, by
+  its content. A CSV values file under another name is not recognised.
+* API: `McpCapabilities.standardsList` and `registerStandardsListTool`.
+
 === Added (experimental, ADR-0210)
 
 * A number of a values file has its own type `WithheldValue`, which shows `(withheld)`; the only way to the number needs

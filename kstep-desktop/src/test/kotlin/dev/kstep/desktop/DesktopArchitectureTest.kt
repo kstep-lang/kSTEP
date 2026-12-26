@@ -111,6 +111,14 @@ class DesktopArchitectureTest :
                 }.shouldBeEmpty()
         }
 
+        "the mcp package loads no rule file and no values file (ADR-0211)" {
+            val forbidden = listOf("RulePackageLoader", "StandardValueFiles", "loadValues", "kstep-values")
+            mcpSources()
+                .flatMap { (path, text) ->
+                    forbidden.filter { text.contains(it) }.map { "${root.relativize(path)} uses $it" }
+                }.shouldBeEmpty()
+        }
+
         "the action port has no way to save, export, open, close or touch the clipboard (ADR-0097)" {
             val forbidden = listOf("save", "export", "open", "close", "clipboard")
             dev.kstep.desktop.mcp.McpActionPort::class.java.methods

@@ -1,14 +1,22 @@
 package dev.kstep.mcp.tools
 
 import dev.kstep.mcp.ToolInputException
+import dev.kstep.rules.pack.RulePackageLoader
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import java.io.IOException
+import java.nio.channels.Channels
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.OpenOption
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 
 internal const val MAX_PATH_CHARS = 4096
+
+private const val VALUES_NAME_MARK = ".kstep-values."
+private const val HEAD_BYTES = 4096
 
 internal fun strictString(
     value: JsonElement?,
@@ -56,8 +64,8 @@ internal fun checkText(
 
 /**
  * An existing file for the tools that read one: inside [root], ending in one of [suffixes], a regular file, and no link
- * anywhere on its way (the real path must equal the normalized one; [root] is already a real path). A check before the
- * start, not a lock.
+ * anywhere on its way (the real path must equal the normalized one; [root] is already a real path). A values file is
+ * refused, also a renamed JSON one (ADR-0211). A check before the start, not a lock.
  */
 internal fun resolveExistingFile(
     root: Path,
@@ -75,7 +83,40 @@ internal fun resolveExistingFile(
         throw ToolInputException("$field is not a regular file")
     }
     if (candidate.toRealPath() != candidate) throw ToolInputException("$field must not contain a link")
+    refuseValuesFile(candidate, field)
     return candidate
+}
+
+/**
+ * The one place that keeps values files out of every tool that reads a file (ADR-0211): by the name, and by the content
+ * of a file that starts like a JSON object (so that a script that only mentions `rule-values/0` is not refused). A CSV
+ * values file under another name is not recognised.
+ */
+private fun refuseValuesFile(
+    file: Path,
+    field: String,
+) {
+    val named = file.fileName.toString().contains(VALUES_NAME_MARK, ignoreCase = true)
+    if (named || (startsLikeJson(file) && RulePackageLoader.isValuesDocument(file))) {
+        throw ToolInputException("$field is a values file; values files are never read over MCP")
+    }
+}
+
+// The first byte after a byte order mark and white space is `{`. White space only, as far as it is read, counts too, so
+// that padding does not hide a document. A file that cannot be read is not a values file here; the tool itself fails.
+private fun startsLikeJson(file: Path): Boolean {
+    val head =
+        try {
+            val options = setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+            Files.newByteChannel(file, options).use { Channels.newInputStream(it).readNBytes(HEAD_BYTES) }
+        } catch (_: IOException) {
+            return false
+        } catch (_: SecurityException) {
+            return false
+        }
+    val bom = head.size >= 3 && head[0] == 0xEF.toByte() && head[1] == 0xBB.toByte() && head[2] == 0xBF.toByte()
+    val first = head.drop(if (bom) 3 else 0).firstOrNull { it.toInt().toChar() !in " \t\r\n" }
+    return if (first == null) head.size == HEAD_BYTES else first == '{'.code.toByte()
 }
 
 internal fun inside(

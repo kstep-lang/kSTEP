@@ -39,6 +39,17 @@ class CliMainTest :
                 CliCommand.StartMcpServer(allowMeasure = true, allowRender = true)
         }
 
+        "--allow-standards-list is a flag of its own, also with the others (ADR-0211)" {
+            resolveCommand(arrayOf("mcp", "--allow-standards-list")) shouldBe
+                CliCommand.StartMcpServer(allowStandardsList = true)
+            resolveCommand(arrayOf("mcp", "--allow-standards-list", "--allow-scripts", "--allow-render")) shouldBe
+                CliCommand.StartMcpServer(allowScripts = true, allowRender = true, allowStandardsList = true)
+            resolveCommand(
+                arrayOf("mcp", "--allow-standards-list", "--allow-standards-list"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(arrayOf("--allow-standards-list", "mcp")).shouldBeInstanceOf<CliCommand.UsageError>()
+        }
+
         "duplicate, unknown and misplaced mcp flags are a usage error" {
             resolveCommand(arrayOf("mcp", "--allow-script")).shouldBeInstanceOf<CliCommand.UsageError>()
             resolveCommand(

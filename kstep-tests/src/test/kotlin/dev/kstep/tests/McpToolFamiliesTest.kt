@@ -129,6 +129,35 @@ class McpToolFamiliesTest :
             names shouldNotContain "verify"
         }
 
+        "only standards_list: just standards_list" {
+            val names = toolsOf(buildServer(EntityStore(), McpCapabilities(standardsList = true))).map { it.name }
+            names shouldContain "standards_list"
+            names shouldNotContain "run_script"
+            names shouldNotContain "verify"
+            names.size shouldBe 21
+        }
+
+        "scripts alone give no standards_list" {
+            val names = toolsOf(buildServer(EntityStore(), McpCapabilities(scriptRunner = scripts))).map { it.name }
+            names shouldNotContain "standards_list"
+        }
+
+        "all seven capabilities give all seven families" {
+            val caps =
+                McpCapabilities(
+                    scripts,
+                    pmi,
+                    drawing,
+                    { MeasureResponse(null) },
+                    { RenderRunResponse(null, null) },
+                    verify,
+                    true,
+                )
+            val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
+            names shouldContain "standards_list"
+            names.size shouldBe 29
+        }
+
         "all six capabilities give all six families" {
             val caps =
                 McpCapabilities(

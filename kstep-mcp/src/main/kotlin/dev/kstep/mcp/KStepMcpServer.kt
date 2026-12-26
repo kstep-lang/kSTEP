@@ -25,6 +25,7 @@ import dev.kstep.mcp.tools.registerParameterTools
 import dev.kstep.mcp.tools.registerReadPmiTool
 import dev.kstep.mcp.tools.registerRenderTool
 import dev.kstep.mcp.tools.registerRunScriptTool
+import dev.kstep.mcp.tools.registerStandardsListTool
 import dev.kstep.mcp.tools.registerValidateModelTool
 import dev.kstep.mcp.tools.registerVerifyTool
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -62,6 +63,7 @@ private const val BASE_TOOL_COUNT = 20
  * `read_pmi` plus the `include_pmi` argument of `run_script` when a [PmiReader] is given, ADR-0164 wave 6h) —
  * `drawing` when a [DrawingRunner] is given, ADR-0168) —
  * and `verify` when a [VerifyRunner] is given (ADR-0199) —
+ * and `standards_list` when [McpCapabilities.standardsList] is set (ADR-0211) —
  * all sharing one [EntityStore], scoped to
  * this [Server] instance for its process lifetime (one store per server, reset only on restart;
  * see [EntityStore]'s own KDoc for why that's the right session boundary given what the
@@ -99,6 +101,8 @@ data class McpCapabilities(
     val renderRunner: RenderRunner? = null,
     /** `verify` (ADR-0199), with `--allow-scripts`: runs scripts as local code. */
     val verifyRunner: VerifyRunner? = null,
+    /** `standards_list` (`--allow-standards-list`), ADR-0211: lists rule files, runs no script, shows no value. */
+    val standardsList: Boolean = false,
 )
 
 /** The server with exactly the tool families of [capabilities] (ADR-0188). */
@@ -179,6 +183,12 @@ fun buildServer(
         toolCount++
     } else {
         logger.info { "verify disabled; start with 'kstep mcp --allow-scripts' to enable" }
+    }
+    if (capabilities.standardsList) {
+        registerStandardsListTool(server)
+        toolCount++
+    } else {
+        logger.info { "standards_list disabled; start with 'kstep mcp --allow-standards-list' to enable" }
     }
     logger.info { "kSTEP MCP server assembled: $toolCount tools registered" }
     return server

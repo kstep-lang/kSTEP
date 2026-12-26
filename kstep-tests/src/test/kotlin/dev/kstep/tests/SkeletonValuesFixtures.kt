@@ -75,6 +75,19 @@ internal fun valuesJson(edition: String = "2026-03"): String {
         """{"id":"demo-holes","keys":["size","fit"],"columns":$SKELETON_COLUMNS,"cells":[$cells]}]}""" + "\n"
 }
 
+/** The same invented numbers as CSV of the table `demo-holes`; the separator follows the decimal sign. */
+internal fun valuesCsv(decimal: Char): String {
+    val separator = if (decimal == ',') ';' else ','
+
+    fun number(text: String) = text.replace('.', decimal)
+    return listOf(
+        listOf("size", "fit", "diameter", "angle"),
+        listOf("A1", "loose", number(SECRET_DIAMETER), number(SECRET_DRAFT)),
+        listOf("A1", "tight", number(SECRET_SAME_PERSON), ""),
+        listOf("B2", "loose", number(SECRET_ENTERED), ""),
+    ).joinToString("") { it.joinToString(separator.toString()) + "\r\n" }
+}
+
 /** A values file in its own temp folder, outside every project. */
 internal fun tempValuesFile(content: String = valuesJson()): File =
     File(Files.createTempDirectory("kstep-secret-values").toFile(), "secret-values.kstep-values.json")

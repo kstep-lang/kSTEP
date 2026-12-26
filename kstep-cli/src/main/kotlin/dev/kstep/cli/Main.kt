@@ -45,6 +45,7 @@ val COMMAND_HELP: Map<String, String> =
     linkedMapOf(
         "mcp" to
             """  kstep mcp [--allow-scripts] [--allow-pmi-read] [--allow-drawing] [--allow-measure] [--allow-render]
+            [--allow-standards-list]
                                             Start the kSTEP MCP server over stdio; --allow-scripts adds the
                                             run_script tool (runs *.kstep.kts files from the working folder),
                                             --allow-pmi-read the read_pmi tool (reads the PMI of STEP files there),
@@ -52,6 +53,8 @@ val COMMAND_HELP: Map<String, String> =
                                             --allow-measure the measure tool (reads a STEP file, runs no code),
                                             --allow-render the render tool (runs scripts as local code)
                                             (experimental: --allow-scripts also adds list_parameters, set_parameters, verify)
+                                            (experimental: --allow-standards-list adds standards_list, which lists rule
+                                            packages and skeletons of the folder, without any value)
 """,
         "export" to
             """  kstep export <script.kstep.kts> [opts]   Export a *.kstep.kts script to a STEP Part 21 file
@@ -257,6 +260,8 @@ sealed interface CliCommand {
         val allowMeasure: Boolean = false,
         /** `kstep mcp --allow-render`: offer the `render` tool, which runs scripts as local code (ADR-0188). */
         val allowRender: Boolean = false,
+        /** `kstep mcp --allow-standards-list`: offer the `standards_list` tool, which runs no script (ADR-0211). */
+        val allowStandardsList: Boolean = false,
     ) : CliCommand
 
     data class Export(
@@ -650,7 +655,15 @@ internal fun usageErrorLines(e: CliCommand.UsageError): String =
 // `kstep mcp` flags (ADR-0186 D2): each tool family has its own opt-in, order is free; a duplicate
 // or unknown flag is a usage error (exit 2, ADR-0189).
 private fun resolveMcpCommand(rest: List<String>): CliCommand {
-    val known = setOf("--allow-scripts", "--allow-pmi-read", "--allow-drawing", "--allow-measure", "--allow-render")
+    val known =
+        setOf(
+            "--allow-scripts",
+            "--allow-pmi-read",
+            "--allow-drawing",
+            "--allow-measure",
+            "--allow-render",
+            "--allow-standards-list",
+        )
     if (rest.any { it == STANDARD_VALUES || it.startsWith("$STANDARD_VALUES=") }) {
         return usageError("mcp", "$STANDARD_VALUES is not available: values files are never loaded over MCP")
     }
@@ -662,6 +675,7 @@ private fun resolveMcpCommand(rest: List<String>): CliCommand {
         allowDrawing = "--allow-drawing" in rest,
         allowMeasure = "--allow-measure" in rest,
         allowRender = "--allow-render" in rest,
+        allowStandardsList = "--allow-standards-list" in rest,
     )
 }
 
@@ -1381,6 +1395,7 @@ fun main(args: Array<String>) {
                         measureReader = if (command.allowMeasure) McpMeasureReader() else null,
                         renderRunner = if (command.allowRender) McpRenderRunner() else null,
                         verifyRunner = if (command.allowScripts) McpVerifyRunner() else null,
+                        standardsList = command.allowStandardsList,
                     ),
                 )
             }

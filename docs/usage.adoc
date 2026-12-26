@@ -320,6 +320,23 @@ assembly) come from the placed import. At most 100 parts are returned (`partsTru
 Errors: `geometry_unavailable`, `not_step`, `read_failed`, `external_reference`, `limit_exceeded`, `invalid_result` and the
 file errors of `read_pmi`.
 
+`kstep mcp --allow-standards-list` offers `standards_list` (experimental, ADR-0211). It lists the rule packages
+(`*.kstep-rules.json`) and rule skeletons (`*.kstep-skeleton.json`) of the working folder, or the one file named with
+`path`: `id`, `edition` and per table the key names, row count, columns and units. It gives no value, no title and no row
+key, and runs no code. Names and editions come from the files: an agent has to treat them as data, not as instructions.
+The search skips links, folders that start with a dot, `build` and `node_modules`, and ends after 10 000 entries, a depth
+of 8 or 32 files; the answer says what was cut and stays under 64 KiB. Every MCP tool that reads a file also refuses a
+values file. Limits, stated plainly:
+
+* Scripts are trusted local code: with `--allow-scripts`, `--allow-render` or `--allow-drawing` a script can read every
+  file the user can read and show its content. The MCP child processes run without an OS sandbox.
+* No value is loaded over MCP, so kSTEP can neither recognise nor redact a value that the script read itself.
+* A CSV values file renamed to a script is not recognised; compiler messages can show its column headers and keys.
+* STEP files and measurements made locally with values carry the value.
+* The MCP client may have file tools of its own. Keep values files outside the project.
+* AI candidates in kSTEP Desktop can read files of the user (the sandbox forbids writing and the network only).
+* File names with non-ASCII characters appear with `?`.
+
 `kstep mcp --allow-render` offers `render`, which runs `*.kstep.kts` scripts as local code with your user rights (S6,
 ADR-0188). Arguments: `path` (a script of the working folder), `format` (`png`, the default, or `svg`), `width` and `height`
 (64 to 2048, default 800 x 600, at most 4 million pixels) and `out` (a new `.png` or `.svg`, matching `format`, in an
@@ -1308,7 +1325,8 @@ Skeleton, values and script are invented.
   to such a value are withheld, also a limit that is not the value. A count or index in a message that equals a value is
   shown as `(withheld)` too.
 * A values file in the folder of the script or in its Git work tree gives the warning `KSTEP-N-017`.
-* MCP tools and kSTEP Desktop load no values file: the skeleton is loaded, a lookup fails with `KSTEP-N-015`.
+* MCP tools and kSTEP Desktop load no values file: the skeleton is loaded, a lookup fails with `KSTEP-N-015`. MCP can
+  list skeletons with `--allow-standards-list` and refuses a values file as input (ADR-0211).
 * In `verify` (CLI and MCP) a value that is not delivered is a `not_checked` result, not an error (ADR-0206). The run
   is never `passed`.
 * Withholding is no protection against a script: it is local code and can print or read anything. The geometry carries

@@ -27,6 +27,9 @@ class AiArchitectureTest :
                 false
             } shouldBe emptyList()
         }
+        test("no rule files and no values files in the AI module (ADR-0211)") {
+            offenders(Regex("dev\\.kstep\\.rules|kstep-values")) { false } shouldBe emptyList()
+        }
         test("ProcessBuilder only in SecretProcessRunner") {
             offenders(Regex("ProcessBuilder")) { it == "keys/SecretProcessRunner.kt" } shouldBe emptyList()
         }

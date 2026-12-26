@@ -1,0 +1,90 @@
+= ADR-0211: Rule packages and skeletons over MCP, read only
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. Extends ADR-0205 (D6) for MCP. Verified by local tests on macOS arm64 only; CI
+not run.
+
+== Context
+
+A rule skeleton can be shared, the values of a bought standard stay with the customer (ADR-0204, ADR-0205). An MCP
+client could run a script that uses a skeleton, but no tool told it which packages and skeletons a project has, or what
+their tables look like. At the same time the tools that read a file accept any file with the right ending inside the
+working folder, so a values file renamed to `*.kstep.kts` or `*.step` was handed to the Kotlin compiler or the STEP
+reader.
+
+== Decisions
+
+D1. A new tool `standards_list`, with its own flag `kstep mcp --allow-standards-list` (as `read_pmi` and `measure`,
+ADR-0186 D2, ADR-0188 D3). It reads files of the working folder and runs no code. It runs in the server process: the
+loader and its JSON guard are bounded. Calls are serialised.
+
+D2. The only argument is the optional `path` of one `*.kstep-skeleton.json` or `*.kstep-rules.json` file, with the path
+rules of the other tools. Without it the folder is searched breadth first, names sorted: links and other special files
+are not followed, folders that start with a dot, `build` and `node_modules` are skipped, at most 10 000 entries, a depth
+of 8 and 32 files. `filesTruncated` and `scanTruncated` say that something was left out.
+
+D3. Files are read with `RulePackageLoader.loadForScript`, never with `loadValues`.
+
+D4. The answer holds per file: the relative name, the kind, `id`, `edition`, `valuesStatus` (`not_loaded` for a
+skeleton, `in_package_not_shown` for a package) and per table `id`, key names, row count and the columns with their units.
+A file that cannot be read has only the code of the refusal. It holds no title, `coverage`, clause, rule, row key, check,
+number of a package, hash, absolute path or exception message, and nothing about whether a values file exists. A file
+with `.kstep-values.` in its name is not listed. Structure and text together are at most 64 KiB (`tablesTruncated`,
+`filesTruncated`). Names are cut to printable ASCII, and the answer says that names and editions are data, not
+instructions.
+
+D5. One gate for all tools that read a file (`resolveExistingFile`): a file is refused as a values file if its name
+contains `.kstep-values.` (any letter case), or if it starts like a JSON object (byte order mark and white space aside,
+4 KiB are looked at) and `RulePackageLoader.isValuesDocument` says so. A script that only mentions `rule-values/0` is
+not refused. White space over the whole 4 KiB also leads to the content check.
+
+D6. No MCP resources and no prompts.
+
+API: `McpCapabilities.standardsList` (last parameter, default `false`) and `registerStandardsListTool`.
+
+== Alternatives
+
+* Always on: without a flag the server reads no file today.
+* Bound to `--allow-scripts`: listing files needs no code execution.
+* MCP resources: a second surface with its own rules, not needed for one list.
+
+== Known limits
+
+* Scripts are trusted local code: with `--allow-scripts`, `--allow-render` or `--allow-drawing` a script can read every
+  file the user can read and show its content. The MCP child processes run without an OS sandbox.
+* No value is loaded over MCP, so kSTEP can neither recognise nor redact a value that the script read itself.
+* A CSV values file renamed to a script is not recognised; compiler messages can show its column headers and keys. The
+  same holds for a values file of more than 4 MiB or in another encoding than UTF-8.
+* STEP files and measurements made locally with values carry the value (ADR-0205).
+* The MCP client may have file tools of its own. Keep values files outside the project.
+* AI candidates in kSTEP Desktop: the worker sandbox forbids writing and the network, not reading (ADR-0186 D1). A
+  generated script can read a values file by an absolute path and put its content into an error message, which goes into
+  the next repair prompt. This wave does not change that.
+* File names with non-ASCII characters appear with `?`, and such a name cannot be taken back into `path` from the answer.
+* The gate is a check before the start, not a lock.
+
+== Verification
+
+`McpStandardsListTest` (in process: content, bounds, paths, foreign text, the gate), `McpValueLeakTest` (a real
+`kstep mcp` process with all six `--allow-*` flags and debug logging; every tool with the values file in every string
+field, renamed values files as script and STEP file, lookups; one in-process control shows that the detector finds a value
+a script reads itself), `McpToolFamiliesTest`, `CliMainTest`, `AiValueLeakTest` (desktop AI flow with a fake model and
+the real render worker, without the OS sandbox), `AiArchitectureTest` and `DesktopArchitectureTest`.
+
+== Not tested
+
+Linux, Windows and CI. A Windows junction. A real model and a real MCP host. `render`, `drawing` and `measure` were
+checked for leaks only, not for a successful result with a values file in the project.
+
+== Open decisions
+
+For the owner; until then the proposal stands:
+
+. Its own flag `--allow-standards-list`, or the tool always on.
+. Row keys are left out, only the row count is given. With them a model could write `standard(...)` completely, but they
+  are the freest foreign text and can hold nominal sizes.
+. Title and `coverage` are left out (less foreign text, less licence risk).
+. AI candidates in the desktop can read values files (ADR-0186 D1). Only documented here; restricting the reading is a
+  wave of its own, and the most important remaining way out for a value.

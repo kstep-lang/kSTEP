@@ -4,7 +4,8 @@
 == Status
 
 Implemented (unreleased), experimental. Amends ADR-0202, ADR-0203 and ADR-0204. Verified by local tests on macOS arm64
-only; CI not run. Amended by ADR-0210 (wrapper type, further outputs cleaned).
+only; CI not run. Amended by ADR-0210 (wrapper type, further outputs cleaned). Extended by ADR-0211 (MCP: rule files are listed,
+values files are refused as input).
 
 == Context
 
@@ -48,7 +49,8 @@ file named in `use` ends the run with `KSTEP-N-005`; only if the script catches 
 `KSTEP-R-001`. For `verify`, a values file is recognized by the suffix `.kstep-values.json`, by being one of the loaded files or by its content. _Amended by ADR-0207: also by the suffix `.kstep-values.csv`._
 
 D6. _Amended by ADR-0206: over MCP `verify` the lookup no longer is a tool error._ MCP, the desktop, `drawing`, `asciidoc` and `run_script` load no values file. A skeleton is loaded; a lookup ends
-with `KSTEP-N-015`, which says so. `kstep mcp --standard-values` is a usage error (exit 2).
+with `KSTEP-N-015`, which says so. `kstep mcp --standard-values` is a usage error (exit 2). Since ADR-0211 the tools that read a file also refuse a values
+file as input.
 
 D7. A values file in the project of the script (its folder, or the nearest parent with `.git`, a folder or a file) gives
 the warning `KSTEP-N-017` on stderr, without the path. The exit code does not change. Real paths are compared.

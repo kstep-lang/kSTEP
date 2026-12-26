@@ -141,6 +141,14 @@ class UsageErrorTest :
             val mcpLine =
                 "                                            (experimental: --allow-scripts also adds list_parameters, set_parameters, verify)"
             USAGE_TEXT.lines().count { it == mcpLine } shouldBe 1
+            // ADR-0211 adds the flag of standards_list to the mcp block.
+            val standardsListLines =
+                listOf(
+                    "            [--allow-standards-list]",
+                    "                                            (experimental: --allow-standards-list adds standards_list, which lists rule",
+                    "                                            packages and skeletons of the folder, without any value)",
+                )
+            standardsListLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
             // ADR-0198 adds the verify block, between the last old command and the footer.
             val verifyBlock = COMMAND_HELP.getValue("verify")
             USAGE_TEXT.split(verifyBlock).size shouldBe 2
@@ -155,7 +163,7 @@ class UsageErrorTest :
                     "                                            at most 16; read once, never searched for (experimental)",
                 )
             valueLines.forEach { line -> old.lines().count { it == line } shouldBe 2 }
-            val allLines = old.lines().filterNot { it == mcpLine || it in valueLines }
+            val allLines = old.lines().filterNot { it == mcpLine || it in standardsListLines || it in valueLines }
             val at = allLines.indexOf(setLines.first())
             allLines.subList(at, at + setLines.size) shouldBe setLines
             val nowLines = allLines.take(at) + allLines.drop(at + setLines.size)
