@@ -1,6 +1,7 @@
 package dev.kstep.script
 
 import dev.kstep.core.DslViolation
+import dev.kstep.rules.report.RuleResult
 
 /**
  * Structured code family for the script layer, parallel to `dev.kstep.core.DslViolationCodes`'s
@@ -141,5 +142,7 @@ sealed interface KStepScriptOutcome {
         val expectations: List<ExpectationFailure>? = null,
         /** The sanitised parameter key `<partId>.<name>` behind a `KSTEP-P-001` to `007` error, or `null` (ADR-0192). */
         val parameter: String? = null,
+        /** The rule results collected until a `KSTEP-S-020` error, or `null` (ADR-0197). */
+        val ruleResults: List<RuleResult>? = null,
     ) : KStepScriptOutcome
 }

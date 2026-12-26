@@ -2,6 +2,7 @@ package dev.kstep.script
 
 import dev.kstep.geometry.BoundingBox
 import dev.kstep.geometry.ShapeMeasurement
+import dev.kstep.rules.report.RuleResult
 import kotlin.math.sqrt
 
 /** What was measured or asked for in one expectation (ADR-0188). Values are never estimated: absent means `null` or [Unavailable]. */
@@ -54,6 +55,8 @@ class ExpectationFailedException(
     val checked: Int,
     val truncated: Boolean = false,
     sourceName: String? = null,
+    /** All rule results collected until the script failed (ADR-0197). */
+    val ruleResults: List<RuleResult> = emptyList(),
 ) : RuntimeException(describe(failures, checked, truncated, sourceName))
 
 /** One declared check of an `expectShape { }` block (ADR-0188). */

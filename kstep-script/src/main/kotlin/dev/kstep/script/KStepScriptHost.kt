@@ -349,6 +349,8 @@ object KStepScriptHost {
                         KStepScriptOutcomeCodes.EXPECTATION_FAILED to (current.message ?: "expectation failed")
                     // ADR-0191: part { } blocks.
                     is PartException -> current.code to (current.message ?: "invalid part")
+                    // ADR-0197: requirement(...) declarations.
+                    is RequirementException -> current.code to (current.message ?: "invalid requirement")
                     // ADR-0164: semantic PMI of the export.
                     is PmiException -> KStepScriptOutcomeCodes.PMI_INVALID to (current.message ?: "invalid PMI")
                     // ADR-0080: input files read next to the script.
@@ -369,6 +371,7 @@ object KStepScriptHost {
                     sketch = sketchFailureOf(current),
                     expectations = (current as? ExpectationFailedException)?.failures,
                     parameter = (current as? PartException)?.parameter,
+                    ruleResults = (current as? ExpectationFailedException)?.ruleResults,
                 )
             }
             current = current.cause

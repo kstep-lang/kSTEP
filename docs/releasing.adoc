@@ -67,7 +67,7 @@ The workflow has several jobs with separated rights:
   and dispatches `kstep-release` to `kstep-lang/apt`. Can never fail the release.
 | `maven-central`
 | `contents: read`
-| Runs after `publish`, only when the four Maven Central secrets exist. Publishes the twelve library
+| Runs after `publish`, only when the four Maven Central secrets exist. Publishes the thirteen library
   modules, signed, and skips versions that are already on Maven Central. See below.
 |===
 
@@ -93,9 +93,9 @@ below is missing.
 
 === What is published
 
-The twelve library modules as `dev.kstep:<module>`: `kstep-core`, `kstep-express`, `kstep-step21`,
+The thirteen library modules as `dev.kstep:<module>`: `kstep-core`, `kstep-express`, `kstep-step21`,
 `kstep-script`, `kstep-shape`, `kstep-geometry`, `kstep-constraints`, `kstep-sketch`, `kstep-render`,
-`kstep-preview`, `kstep-mcp` and `kstep-asciidoc` (the Gradle project `:kstep-docs:kstep-asciidoc`).
+`kstep-preview`, `kstep-mcp`, `kstep-rules` and `kstep-asciidoc` (the Gradle project `:kstep-docs:kstep-asciidoc`).
 Not published: `kstep-cli`, `kstep-viewer`, `kstep-tests` and the `kstep-docs` parent. The list is the
 `publishedModules` map in `build.gradle.kts`; `scripts/release/published-artifacts.txt` mirrors it and
 `./gradlew check` (task `verifyPublicationCoverage`) fails when they differ or a new module is in neither list.
@@ -130,7 +130,7 @@ gh secret list --repo kstep-lang/kSTEP
 `build` stages all artifacts into `build/maven-staging` and runs `verify-maven-artifacts.sh` (file set, checksums,
 POM content, no native libraries, LICENSE/NOTICE in every jar) on every release run, dry runs included. After `publish`
 has created the GitHub release, `maven-central` checks the four secrets (missing secrets skip the job with a notice, not
-an error), confirms the tag still points at the built commit, probes Maven Central for all twelve POMs
+an error), confirms the tag still points at the built commit, probes Maven Central for all thirteen POMs
 (`check-maven-central.sh`: all present means skip, none present means upload, a mixed or unknown state fails), and runs
 `./gradlew clean publishToMavenCentral -Pkstep.native.exclude=true`, which signs in memory and releases automatically.
 Artifacts can take up to about 30 minutes to show up on repo1.maven.org; progress is visible at
@@ -143,7 +143,7 @@ Maven Central is immutable. A published version is never re-tagged or overwritte
 * Probe step fails with a partial state: look at the Deployments page in the Central Portal, drop a FAILED deployment,
   publish a VALIDATED one by hand, then re-run.
 * Upload step fails: read the log (it never contains credentials) and fix the cause. Before any re-run, look at the
-  Deployments page: if a deployment of this version is PUBLISHING or PUBLISHED, wait until all twelve POMs are on
+  Deployments page: if a deployment of this version is PUBLISHING or PUBLISHED, wait until all thirteen POMs are on
   repo1.maven.org (up to about 30 minutes); the probe only sees repo1, so a re-run in that window would try a second
   upload, which Central refuses.
 * Re-run, preferred: "Re-run failed jobs" on the same Actions run (within 30 days). It repeats only `maven-central` with

@@ -73,6 +73,22 @@ data class RequirementRef(
         requireSha256("textHash", textHash)
         source?.let { requireNoLocalPath("source", it) }
     }
+
+    companion object {
+        /**
+         * Normalizes [text] (see [RequirementText]), checks id, text and source and computes [textHash]. The message of
+         * a rejection names the field, never its value.
+         */
+        fun of(
+            id: String,
+            text: String,
+            source: String? = null,
+        ): RequirementRef {
+            val normalized = RequirementText.normalize(text)
+            requireText("text", normalized)
+            return RequirementRef(id, RequirementText.hash(normalized), source)
+        }
+    }
 }
 
 /** A measured value, or the statement that it is withheld. */

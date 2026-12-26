@@ -12,8 +12,8 @@ image:https://github.com/kstep-lang/kSTEP/actions/workflows/ci.yml/badge.svg?bra
 WARNING: kSTEP is in early, pre-release development (M2). The API is
 unstable. Tagged releases (https://github.com/kstep-lang/kSTEP/releases[GitHub releases], see
 link:CHANGELOG.adoc[CHANGELOG]) are pre-releases: v0.1.0 is source-only, from
-v0.1.1 on a JVM-only CLI zip without native bridges is attached. The twelve library
-modules are published to Maven Central (group `dev.kstep`) from v0.4.0 on, without
+v0.1.1 on a JVM-only CLI zip without native bridges is attached. Twelve library
+modules (thirteen from the next release on, ADR-0197) are published to Maven Central (group `dev.kstep`) from v0.4.0 on, without
 native libraries (see link:docs/releasing.adoc[releasing]). v0.6.0 is the first release that also carries native archives
 (linux-x86-64, macos-aarch64), a `.deb` for Ubuntu 26.04 and container images. The Homebrew tap, the APT repository (`https://apt.kstep.dev`) and the Scoop bucket
 are public since 2026-11-29 (see <<Installation>> for what was verified on which platform). See link:docs/status.adoc[Status] for what actually works today.
@@ -298,7 +298,7 @@ link:docs/usage.adoc[Usage].
   behind a hardened transport. Pure JVM, never on the worker class path or in the CLI zip.
 
 | `kstep-rules`
-| Status model and report format `verify-report/1` (experimental, unpublished, ADR-0196). No rule is executed yet.
+| Status model and report format `verify-report/1` (experimental, ADR-0196). Scripts produce results with `requirement` (ADR-0197); no command shows them yet.
 
 | `kstep-tests`
 | Cross-module integration tests (Kotest).

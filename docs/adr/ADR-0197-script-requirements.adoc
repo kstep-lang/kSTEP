@@ -1,0 +1,55 @@
+= ADR-0197: `requirement` in scripts
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. Verified by local tests on macOS arm64 only; CI not run.
+
+== Context
+
+ADR-0196 defines rule results and the report format. This wave lets a script declare requirements and turns the checks
+of `expectShape` (ADR-0188) into rule results. There is still no command that shows or writes them.
+
+== Decisions
+
+D1. `requirement(id, text, source) { }` exists on the builder (with an optional `shape =`, evaluated at once) and in
+`part` blocks (evaluated after the block, so `result` and `material` may follow). A failed part drops its requirements
+and frees their ids.
+
+D2. One requirement gives exactly one `RuleResult`. Order of the status: `violated`, then `not_checked`, then
+`satisfied`. `satisfied` needs at least one condition and all of them fulfilled. The domain is `geometry`, or
+`requirement` for an empty block or only `notMeasurable`.
+
+D3. `not_checked`, never `satisfied`, in these cases: no condition or `notMeasurable`; no shape, or it cannot be measured
+(closed); an invalid shape (except for `valid()`, which is then `violated`); volume of a shape without a solid; a value
+that is not finite, no or no finite bounding box, no centroid; `mass()` outside a part or without a specified mass (the
+reason names the `MassReason`).
+
+D4. `measurement` is set only when the requirement has exactly one limit condition that could be evaluated: the value,
+the bound (for `between` the nearer one) and the margin.
+
+D5. Rule ids, experimental: `local#<id>` for a requirement and `local#expectShape/<n>/<check>` for a check, where `<n>`
+counts the `expectShape` calls of the script from 1. Two checks of the same kind in one block share a rule id.
+
+D6. `expectShape` behaves as before (`KSTEP-S-020`, messages, limits). In addition every check gives a result: a failure
+without a usable value is `not_checked`, any other failure `violated`; a passing check on something that cannot be judged
+(invalid shape, volume without a solid) is `not_checked` although the script continues; else `satisfied`. Label, part id
+and part name are free text and are cleaned for the report. `file` and `line` are given only for a plain file name.
+On `KSTEP-S-020` the results collected so far are in `RuntimeError.ruleResults`.
+
+D7. *A violated requirement does not end the script.* It is only recorded. `expectShape` remains the way to make a
+script fail.
+
+D8. Limits: 256 requirements per script (open part entries count), 16 conditions, id 200, text 4096, source 1024, reason
+4096 characters. `source` must not be a local path. Codes: `KSTEP-Q-001` duplicate id, `KSTEP-Q-002` invalid value or a
+requirement inside a requirement block, `KSTEP-Q-003` limit. Messages quote neither text nor source.
+
+D9. `textHash` is the SHA-256 of the UTF-8 text after CRLF and CR became LF, without trim or Unicode normalization.
+Unpaired surrogates are refused.
+
+D10. `kstep-script` depends on `kstep-rules` with `api`, so `kstep-rules` is now published.
+
+== Open
+
+No command (`kstep verify`), no MCP access, no output in `kstep export`, no `waive` or `attest`. Whether rule ids and the
+non-aborting behaviour stay is to be decided before the first release that ships `kstep verify`.

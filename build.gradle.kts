@@ -66,11 +66,11 @@ val publishedModules: Map<String, String> =
         ":kstep-preview" to "Shared headless preview pipeline behind kstep render and kstep asciidoc.",
         ":kstep-mcp" to "MCP server exposing the kSTEP entity builders and Part 21 export as LLM tools.",
         ":kstep-docs:kstep-asciidoc" to "Asciidoctor pre-processing integration for kSTEP diagrams and previews.",
+        ":kstep-rules" to "kSTEP verification rule results, requirement references and the verify-report/1 format.",
     )
 
 // Application, Compose Desktop apps (kstep-viewer demo, kstep-desktop live preview, ADR-0051; kstep-desktop-ai, ADR-0056), integration tests,
-// namespace parent. kstep-rules has no user yet (ADR-0196 D9); once the published kstep-script depends on it, it
-// must move to publishedModules and into scripts/release/published-artifacts.txt.
+// namespace parent.
 val nonPublishedModules: Set<String> =
     setOf(
         ":kstep-cli",
@@ -79,7 +79,6 @@ val nonPublishedModules: Set<String> =
         ":kstep-desktop-ai",
         ":kstep-tests",
         ":kstep-docs",
-        ":kstep-rules",
     )
 
 val kstepPublishingConfiguredMarker = "kstep.publishingConfigured"

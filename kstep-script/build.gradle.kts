@@ -26,6 +26,8 @@ dependencies {
     // whole classpath of the host JVM -- hence `api`. kstep-constraints (PlaneGCS) comes along only as
     // a runtime dependency of kstep-sketch and is deliberately NOT in the scripts' default imports.
     api(project(":kstep-sketch"))
+    // ADR-0197: RuleResult and RequirementRef are part of this module's public API.
+    api(project(":kstep-rules"))
 
     implementation(libs.kotlin.scripting.common)
     implementation(libs.kotlin.scripting.jvm)

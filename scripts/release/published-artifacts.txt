@@ -13,3 +13,4 @@ kstep-render
 kstep-preview
 kstep-mcp
 kstep-asciidoc
+kstep-rules

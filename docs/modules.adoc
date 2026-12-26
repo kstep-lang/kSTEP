@@ -17,7 +17,7 @@ signatures; `implementation` means it is not. Only project dependencies are list
 | `kstep-core` | `api` kstep-express
 | `kstep-express` | none
 | `kstep-step21` | `implementation` kstep-core
-| `kstep-script` | `api` kstep-core, kstep-step21, kstep-shape, kstep-sketch
+| `kstep-script` | `api` kstep-core, kstep-step21, kstep-shape, kstep-sketch, kstep-rules
 | `kstep-mcp` | `implementation` kstep-core, kstep-step21, kstep-geometry
 | `kstep-geometry` | none
 | `kstep-constraints` | none
@@ -30,7 +30,7 @@ signatures; `implementation` means it is not. Only project dependencies are list
 | `kstep-viewer` | `implementation` kstep-geometry, kstep-render
 | `kstep-desktop` | `implementation` kstep-viewer, kstep-cli, kstep-desktop-ai, kstep-geometry, kstep-constraints, kstep-render
 | `kstep-desktop-ai` | none (unpublished, ADR-0056)
-| `kstep-rules` | none (unpublished, ADR-0196)
+| `kstep-rules` | none (published since ADR-0197)
 | `kstep-tests` | `implementation` kstep-express, kstep-core, kstep-step21, kstep-script, kstep-mcp, kstep-cli, kstep-geometry, kstep-constraints, kstep-sketch, kstep-shape, kstep-render (test module)
 |===
 
@@ -634,8 +634,9 @@ and `validate_model`. Seven more are registered only when the matching runner is
 | Packages `extract`, `keys`, `llm`, `prompt`, `provider`, `repair`, `settings`; no project dependencies. Not described wave by wave here; see ADR-0056, ADR-0195 (the Anthropic client) and the later desktop ADRs.
 
 | `kstep-rules`
-| Status model and report format `verify-report/1` (experimental, unpublished, ADR-0196)
-| Data classes, computed verdict, strict JSON codec and JSON Schema. No rule is executed, no command uses it yet.
+| Status model and report format `verify-report/1` (experimental, ADR-0196)
+| Data classes, computed verdict, strict JSON codec and JSON Schema. `kstep-script` creates results (`requirement`,
+  `expectShape`, ADR-0197); no command writes a report yet.
 |===
 
 == Native runtime archive

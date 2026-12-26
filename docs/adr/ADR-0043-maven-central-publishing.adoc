@@ -24,7 +24,7 @@ itself; `kstep-geometry` and `kstep-constraints` copy their JNI libraries into t
 D1:: *Allow-list.* The `publishedModules` map in the root `build.gradle.kts` selects modules by Gradle path. The task
 `verifyPublicationCoverage` (part of `check`) fails when a subproject is in neither `publishedModules` nor
 `nonPublishedModules`, when the lists overlap, when leaf names collide, or when `scripts/release/published-artifacts.txt`
-differs from the list. Twelve modules are published; `kstep-cli`, `kstep-viewer`, `kstep-tests` and the `kstep-docs` parent
+differs from the list. Twelve modules are published (thirteen since ADR-0197, which adds `kstep-rules`); `kstep-cli`, `kstep-viewer`, `kstep-tests` and the `kstep-docs` parent
 are not.
 
 D2:: *artifactId is the leaf project name.* `:kstep-docs:kstep-asciidoc` becomes `dev.kstep:kstep-asciidoc`, not

@@ -29,6 +29,8 @@ import dev.kstep.geometry.style.ShapeStyle
 import dev.kstep.geometry.style.StepColour
 import dev.kstep.geometry.style.StyleErrorKind
 import dev.kstep.geometry.style.StyleException
+import dev.kstep.rules.report.RuleResult
+import dev.kstep.rules.report.Subject
 import dev.kstep.shape.RigidPlacement
 import dev.kstep.shape.Rotation
 import dev.kstep.shape.ShapeAssignment
@@ -118,6 +120,11 @@ data class KStepModel(
      * Experimental until 1.0.
      */
     val parts: List<PartSummary> = emptyList(),
+    /**
+     * One result per `requirement(...)` and per check of `expectShape { }`, in the order they were evaluated (ADR-0197).
+     * Experimental until 1.0.
+     */
+    val ruleResults: List<RuleResult> = emptyList(),
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -164,6 +171,9 @@ class KStepModelBuilder internal constructor(
     private val expectationFailures = mutableListOf<ExpectationFailure>()
     private var expectationsEvaluated = 0
     private var expectationFailuresTruncated = false
+    private var expectationBlocks = 0
+    private val ruleResults = mutableListOf<RuleResult>()
+    private val requirements = RequirementRegistry()
 
     // Read once at construction, inside the host's evaluation on the calling thread (ADR-0091); null elsewhere.
     private val scriptSourceName: String? = KStepScriptHost.currentSourceName()
@@ -230,7 +240,24 @@ class KStepModelBuilder internal constructor(
                 id,
                 overrides[id].orEmpty(),
                 partsWithParameters < ParamRules.MAX_PARTS_WITH_PARAMS,
+                requirements,
             )
+        var finished = false
+        try {
+            return runPart(id, name, line, scope, block).also { finished = true }
+        } finally {
+            // A failed part leaves no requirement behind and frees its requirement ids (ADR-0197).
+            if (!finished) requirements.release(scope.pendingRequirements)
+        }
+    }
+
+    private fun runPart(
+        id: String,
+        name: String,
+        line: Int?,
+        scope: PartScope,
+        block: PartScope.() -> Unit,
+    ): PartHandle {
         partRunning = true
         try {
             scope.block()
@@ -248,7 +275,10 @@ class KStepModelBuilder internal constructor(
         requireFreePartId(id)
         // Measured only when there is a material, independently of any measurement option of the caller (ADR-0194).
         val mass = PartMass.of(scope.material) { shape.measurement }
+        val subject = partSubject(id, name)
+        val results = scope.pendingRequirements.map { evaluateRequirement(it, subject, shape, mass) }
         val definition = newPartDefinition(id, name)
+        ruleResults += results
         validRoots += definition
         registeredShapes += ShapeAssignment(definition, shape, scope.shapeName)
         shapeLines += line
@@ -402,6 +432,8 @@ class KStepModelBuilder internal constructor(
         block: ShapeExpectationsBuilder.() -> Unit,
     ) {
         val checks = ShapeExpectationsBuilder().apply(block).checks.toList()
+        // Numbered per call, also for an empty block, so that the rule ids follow the source (ADR-0197).
+        val blockNumber = ++expectationBlocks
         if (checks.isEmpty()) return
         require(expectationsEvaluated + checks.size <= ExpectationLimits.MAX_CHECKS) {
             "expectShape: at most ${ExpectationLimits.MAX_CHECKS} checks per script"
@@ -415,13 +447,52 @@ class KStepModelBuilder internal constructor(
             reason = "shape could not be measured: ${e::class.simpleName}"
         }
         expectationsEvaluated += checks.size
-        for (failure in ShapeExpectationEvaluator.evaluate(label, line, measurement, reason, checks)) {
+        val subject = expectationSubject(blockNumber, label, scriptSourceName, line)
+        for (check in checks) {
+            val failure =
+                ShapeExpectationEvaluator.evaluate(label, line, measurement, reason, listOf(check)).singleOrNull()
+            ruleResults += expectationRuleResult(blockNumber, subject, check, failure, measurement, reason)
+            if (failure == null) continue
             if (expectationFailures.size < ExpectationLimits.MAX_FAILURES) {
                 expectationFailures += failure
             } else {
                 expectationFailuresTruncated = true
             }
         }
+    }
+
+    /**
+     * Declares a requirement and evaluates it at once against [shape] (ADR-0197). A violated or not measurable
+     * requirement does not end the script; it is recorded in [KStepModel.ruleResults]. Inside a `part` block without
+     * `shape =` the requirement of the part applies instead. Experimental until 1.0.
+     */
+    fun requirement(
+        id: String,
+        text: String,
+        source: String? = null,
+        shape: OcctShape? = null,
+        block: RequirementScope.() -> Unit,
+    ) {
+        val pending = requirements.declare(id, text, source, block)
+        ruleResults += evaluateRequirement(pending, shapeSubject(pending.ref.id, shape != null), shape, null)
+    }
+
+    private fun evaluateRequirement(
+        pending: PendingRequirement,
+        subject: Subject,
+        shape: OcctShape?,
+        mass: PartMass?,
+    ): RuleResult {
+        var measurement: ShapeMeasurement? = null
+        var problem: String? = null
+        if (shape != null && pending.conditions.any { it.needsMeasurement() }) {
+            try {
+                measurement = shape.measurement
+            } catch (e: RuntimeException) {
+                problem = "shape could not be measured: ${e::class.simpleName}"
+            }
+        }
+        return RequirementEvaluator.evaluate(pending.ref, subject, pending.conditions, measurement, problem, mass)
     }
 
     /**
@@ -774,6 +845,7 @@ class KStepModelBuilder internal constructor(
                 expectationsEvaluated,
                 expectationFailuresTruncated,
                 scriptSourceName,
+                ruleResults.toList(),
             )
         }
         if (partIds.isNotEmpty()) requireUniquePartNumbers()
@@ -798,6 +870,7 @@ class KStepModelBuilder internal constructor(
             pmi = registeredPmi.toList(),
             drawing = declaredDrawing,
             expectationsChecked = expectationsEvaluated,
+            ruleResults = ruleResults.toList(),
             parameters = declaredParameters.toList(),
             parts = finishedParts.toList(),
         )

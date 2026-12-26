@@ -140,7 +140,10 @@ class PartScope internal constructor(
     private val partId: String,
     private val overrides: Map<String, Double>,
     private val parametersAllowed: Boolean,
+    private val requirements: RequirementRegistry,
 ) {
+    /** The requirements of this block; evaluated by the builder after the block, when result and material are known. */
+    internal val pendingRequirements = mutableListOf<PendingRequirement>()
     private val parameterNames = HashSet<String>()
     private val declared = mutableListOf<ParamInfo>()
     private var closed = false
@@ -227,6 +230,21 @@ class PartScope internal constructor(
         PartRules.requireMaterialName(name)
         PartRules.requireDensity(densityKgPerM3)
         material = Material(name, densityKgPerM3)
+    }
+
+    /**
+     * Declares a requirement on this part (ADR-0197). The block only declares conditions; they are evaluated after the
+     * part block, so `result(...)` and `material(...)` may follow. A violated requirement does not end the script.
+     * Experimental until 1.0.
+     */
+    fun requirement(
+        id: String,
+        text: String,
+        source: String? = null,
+        block: RequirementScope.() -> Unit,
+    ) {
+        requireOpen()
+        pendingRequirements += requirements.declare(id, text, source, block)
     }
 
     /**

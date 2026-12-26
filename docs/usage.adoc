@@ -1057,6 +1057,41 @@ per script; at most 32 failures and 5 message parts are reported. Arguments are 
 `tolerance >= 0`. Without OpenCascade a script that uses `expectShape` fails (the checks cannot be made). The check is made
 on the shape as built; the written STEP file is not re-read.
 
+== Requirements (experimental, ADR-0197)
+
+A `requirement` states what a design has to meet, with its text, and which conditions can be measured.
+
+[source,kotlin]
+----
+val box = OcctKernel.makeBox(10.0, 20.0, 30.0)
+
+stepFile(fileName = "bracket.step") {
+    part("BR-1", "Bracket") {
+        requirement("R-1", "The bracket weighs at most 2 kg.", source = "spec.adoc") {
+            mass() lessOrEqual 2.0
+        }
+        result(box)
+        material("steel", 7850.0)
+    }
+    requirement("R-2", "The paint does not peel.") {
+        notMeasurable("checked by a climate test")
+    }
+}
+----
+
+* Conditions: `volume()` (mm3), `area()` (mm2) and `mass()` (kg) with `lessOrEqual`, `greaterOrEqual` and `between`;
+  `boundingBoxWithin`, `centroidNear`, `valid()` and `notMeasurable(reason)`. Limits are `Double` values: write `2.0`,
+  `2` does not compile.
+* Outside a `part` block pass the shape as `requirement(..., shape = box) { }`. `mass()` is only known inside a part with
+  a material.
+* The result is `satisfied`, `violated` or `not_checked`. A block without a condition is `not_checked`.
+* *A violated requirement does not end the script.* `kstep export` runs through without a word. No command shows the
+  results yet; they are in `KStepModel.ruleResults` of the library. Use `expectShape` when a script has to fail.
+* A requirement id is unique per script. Codes: `KSTEP-Q-001` (duplicate id), `KSTEP-Q-002` (invalid value),
+  `KSTEP-Q-003` (limit).
+
+A result is a statement about the listed conditions only, not a declaration of conformity.
+
 [[colours-layers]]
 == Colours and layers in the export
 
