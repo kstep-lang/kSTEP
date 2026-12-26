@@ -122,7 +122,7 @@ cases with geometry in `OcctStandardParamTest`. Full run
 
 == Open decisions
 
-For the owner; the proposal is built and applies until answered.
+All six were decided by the owner on 2026-12-26: confirmed as built.
 
 . A deviation from an applicable package is `violated` and cannot be waived, because `waive` accepts only `local#`
   rules. Alternative: `not_checked`.
