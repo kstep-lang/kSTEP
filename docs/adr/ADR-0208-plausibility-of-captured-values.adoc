@@ -113,7 +113,7 @@ chain of real CLI processes, the release scripts' self-test.
 
 == Open decisions
 
-Proposed and built, to be confirmed:
+All five were decided by the owner on 2026-12-26: confirmed as built.
 
 . Sample calculations: the fixed sum is enough for now; a customer file with worked examples would be a later wave of
   its own, after N6.
