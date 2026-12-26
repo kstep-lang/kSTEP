@@ -1,0 +1,47 @@
+{
+  "valid": [
+    {
+      "file": "valid/minimal.json"
+    },
+    {
+      "file": "valid/full.json"
+    }
+  ],
+  "invalid": [
+    {
+      "file": "invalid/value-field.json",
+      "error": "UNKNOWN_FIELD",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/number-as-row-key.json",
+      "error": "WRONG_TYPE",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/rule-with-limit.json",
+      "error": "UNKNOWN_FIELD",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/unknown-unit.json",
+      "error": "INVALID_VALUE",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/rule-unknown-table.json",
+      "error": "INVALID_VALUE",
+      "schemaRejects": false
+    },
+    {
+      "file": "invalid/duplicate-row.json",
+      "error": "DUPLICATE",
+      "schemaRejects": false
+    },
+    {
+      "file": "invalid/wrong-schema.json",
+      "error": "UNSUPPORTED_SCHEMA",
+      "schemaRejects": true
+    }
+  ]
+}

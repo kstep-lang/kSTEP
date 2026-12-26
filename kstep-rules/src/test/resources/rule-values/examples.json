@@ -1,0 +1,52 @@
+{
+  "valid": [
+    {
+      "file": "valid/minimal.json"
+    },
+    {
+      "file": "valid/full.json"
+    }
+  ],
+  "invalid": [
+    {
+      "file": "invalid/empty-with-value.json",
+      "error": "INVALID_VALUE",
+      "schemaRejects": false
+    },
+    {
+      "file": "invalid/verified-without-verification.json",
+      "error": "MISSING_FIELD",
+      "schemaRejects": false
+    },
+    {
+      "file": "invalid/same-person.json",
+      "error": "INVALID_VALUE",
+      "schemaRejects": false
+    },
+    {
+      "file": "invalid/verified-before-origin.json",
+      "error": "INVALID_VALUE",
+      "schemaRejects": false
+    },
+    {
+      "file": "invalid/number-as-string.json",
+      "error": "WRONG_TYPE",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/unknown-status.json",
+      "error": "INVALID_VALUE",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/extraction-method.json",
+      "error": "INVALID_VALUE",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/duplicate-cell.json",
+      "error": "DUPLICATE",
+      "schemaRejects": false
+    }
+  ]
+}

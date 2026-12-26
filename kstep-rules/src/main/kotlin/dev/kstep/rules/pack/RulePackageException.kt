@@ -24,19 +24,24 @@ enum class RulePackageErrorKind(
     NON_FINITE_NUMBER("KSTEP-N-006"),
     INVALID_VALUE("KSTEP-N-006"),
     DUPLICATE("KSTEP-N-006"),
+
+    /** A values file that does not belong to the skeleton (`rule-values/0`, ADR-0204). */
+    SKELETON_MISMATCH("KSTEP-N-014"),
 }
 
 /**
- * A rejected rule package. [path] is a JSON pointer into the document (empty for the whole document or a file
- * problem). The message never quotes field contents or file paths, and there is deliberately no `cause`: parser and
- * I/O messages quote them. Only unknown field names, unknown units and duplicate keys are quoted, masked and short.
+ * A rejected rule package, skeleton or values file. [path] is a JSON pointer into the document (empty for the whole
+ * document or a file problem). The message never quotes field contents or file paths, and there is deliberately no
+ * `cause`: parser and I/O messages quote them. For `rule-package/0` only, unknown field names, unknown units and
+ * duplicate keys are quoted, masked and short; for skeletons and values nothing from the input is quoted (ADR-0204).
  */
 class RulePackageException internal constructor(
     val kind: RulePackageErrorKind,
     path: String,
     message: String,
+    document: PackageDocument = PackageDocument.PACKAGE,
 ) : RuntimeException(
-        "${kind.code} rule package ${kind.name} at '${maskInput(path, MAX_PATH)}': ${message.take(MAX_DETAIL)}",
+        "${kind.code} ${document.label} ${kind.name} at '${maskInput(path, MAX_PATH)}': ${message.take(MAX_DETAIL)}",
     ) {
     /** Same as [kind]`.code`. */
     val code: String get() = kind.code

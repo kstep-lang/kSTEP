@@ -1,0 +1,60 @@
+{
+  "schema": "rule-skeleton/0",
+  "id": "demo-works",
+  "edition": "2026-03",
+  "title": "Invented demo skeleton",
+  "coverage": "Only the invented hole table.",
+  "validFrom": "2026-03-01",
+  "validUntil": "2027-02-28",
+  "jurisdictions": [
+    "DE"
+  ],
+  "sectors": [
+    "machinery"
+  ],
+  "tables": [
+    {
+      "id": "demo-holes",
+      "title": "Invented holes",
+      "clause": "Sheet 7, section 2",
+      "keys": [
+        "size",
+        "fit"
+      ],
+      "columns": [
+        {
+          "id": "diameter",
+          "unit": "mm"
+        }
+      ],
+      "rows": [
+        [
+          12,
+          "loose"
+        ],
+        [
+          "A2",
+          "loose"
+        ],
+        [
+          "A3",
+          "loose"
+        ],
+        [
+          "A4",
+          "loose"
+        ]
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "id": "hole-size",
+      "clause": "Sheet 7, section 3",
+      "title": "Hole matches the table",
+      "tables": [
+        "demo-holes"
+      ]
+    }
+  ]
+}

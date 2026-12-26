@@ -141,6 +141,47 @@ class RulePackageLoaderTest :
             refused(TOO_LARGE, "big.json")
         }
 
+        test("skeletons and values are loaded with the same path rules") {
+            Files.writeString(folder.resolve("demo.kstep-skeleton.json"), skeletonDocument())
+            Files.writeString(folder.resolve("sub/demo.kstep-values.json"), valuesDocument())
+            Files.writeString(root.resolve("outside-values.json"), valuesDocument())
+
+            RulePackageLoader.loadSkeleton(folder, "demo.kstep-skeleton.json").id shouldBe "demo-works"
+            RulePackageLoader.loadValues(folder, "sub/demo.kstep-values.json").skeletonId shouldBe "demo-works"
+
+            val loads =
+                listOf<Pair<String, (String) -> Any>>(
+                    "rule skeleton" to { path -> RulePackageLoader.loadSkeleton(folder, path) },
+                    "rule values" to { path -> RulePackageLoader.loadValues(folder, path) },
+                )
+            Files.write(folder.resolve("huge.json"), ByteArray(RulePackageLimits.MAX_DOCUMENT_BYTES + 1) { 32 })
+            for ((document, load) in loads) {
+                for ((kind, path) in listOf(
+                    PATH_REFUSED to "../outside-values.json",
+                    PATH_REFUSED to "NUL.json",
+                    FILE_NOT_USABLE to "missing-$SECRET.json",
+                    FILE_NOT_USABLE to "sub",
+                    TOO_LARGE to "huge.json",
+                )) {
+                    withClue("$document $path") {
+                        val error = shouldThrow<RulePackageException> { load(path) }
+                        checkRejection(error, kind, document)
+                        error.message!! shouldNotContain "kstep-rule-package"
+                        error.message!! shouldNotContain "outside"
+                        error.message!! shouldNotContain "huge"
+                    }
+                }
+            }
+            // Creating links needs a right that not every Windows account has: then nothing is checked here.
+            val link = folder.resolve("values-link.json")
+            if (runCatching { Files.createSymbolicLink(link, root.resolve("outside-values.json")) }.isSuccess) {
+                for ((document, load) in loads) {
+                    val error = shouldThrow<RulePackageException> { load("values-link.json") }
+                    checkRejection(error, PATH_REFUSED, document)
+                }
+            }
+        }
+
         test("links, junctions and devices are told apart by their attributes") {
             refusalOf(Attributes(regular = true), last = true).shouldBeNull()
             refusalOf(Attributes(directory = true), last = false).shouldBeNull()

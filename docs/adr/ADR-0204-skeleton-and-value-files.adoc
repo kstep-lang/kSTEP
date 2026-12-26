@@ -1,0 +1,209 @@
+= ADR-0204: Skeleton and values files (`rule-skeleton/0`, `rule-values/0`)
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. `/0` may break until 1.0. Amends ADR-0201. Verified by local tests on macOS
+arm64 only; CI not run.
+
+== Context
+
+Many tables of rules may not be passed on: the right to read them does not include the right to publish their numbers.
+A check still needs them. So the shape of a table and its numbers are separated: a skeleton can be shared, the values
+stay with the customer. Both files come from outside, so reading them is a trust boundary. A second boundary is new: a
+message of the reader must not carry values or anything else of these files into a log or a report.
+
+This wave builds only the formats, the readers and the match between the two files. No command, script, MCP tool or
+desktop function uses them.
+
+== Decisions
+
+D1. Two JSON files. `rule-skeleton/0` can be shared and has no values (name convention `*.kstep-skeleton.json`).
+`rule-values/0` stays with the customer (`*.kstep-values.json`, listed in `.gitignore` of this repository). The names
+are not enforced. `rule-package/0` stays: there every cell is mandatory (ADR-0201 D6).
+
+D2. The skeleton has no field for numbers. A number at any place is refused (wrong type or unknown field). Checksums of
+the right values are not allowed either: the set of numbers is small, and a hash could be reversed by trying. A machine
+cannot check whether free texts or row keys hold values or text of a standard.
+
+D3. A rule of a skeleton is only a reference (`id`, `clause`, `title`, `tables`). There is no expression, no limit, and
+nothing is evaluated.
+
+D4. The values file has only fixed field names. Row keys stand in arrays, never as object keys, so a JSON pointer holds
+only fixed names and indexes.
+
+D5. The values file repeats `keys` and `columns` with the units. A later change of a unit or a column in the skeleton is
+then reported instead of silently changing the meaning of the numbers.
+
+D6. The status of a cell:
+
+[cols="2,1,1,1"]
+|===
+| Status | `value` | `origin` | `verification`
+
+| `empty` | forbidden | forbidden | forbidden
+| `draft`, `entered` | required | required | forbidden
+| `verified` | required | required | required
+|===
+
+A missing table or cell counts as `empty`. Only `verified` counts as verified. The status is a statement, not a
+signature: whoever can edit the file can write `verified` into it.
+
+D7. Origin per value: `place`, `by`, `on`, `method` (`typed`, `imported`). There is deliberately no method for
+extraction from a PDF or by a model.
+
+D8. Verification: `by`, `on`, `method` (`double-entry`, `double-entry-same-person`). `on` must not be before
+`origin.on`. With `double-entry`, `by` must differ from `origin.by`; the two texts are compared exactly, so the rule
+catches a slip and not a forger. Whether the same person is enough is decided by a later check.
+
+D9. Messages of both formats quote nothing from the input: no field names, units, ids or duplicate keys, and there is no
+`cause`. The model classes are not data classes, so `toString()` shows no values.
+
+D10. No SHA-256 of a values file is offered (see D2). A salted hash may follow later.
+
+D11. Unknown fields are refused, and `schema` is checked first (as ADR-0201).
+
+== Formats
+
+All names and numbers are invented.
+
+[source,json]
+----
+{ "schema": "rule-skeleton/0", "id": "demo-works", "edition": "2026-03",
+  "title": "Invented demo skeleton", "coverage": "Only the invented hole table.",
+  "validFrom": "2026-03-01", "validUntil": "2027-02-28",
+  "jurisdictions": ["DE"], "sectors": ["machinery"],
+  "tables": [ { "id": "demo-holes", "title": "Invented holes", "clause": "Sheet 7, section 2",
+      "keys": ["size", "fit"], "columns": [ { "id": "diameter", "unit": "mm" } ],
+      "rows": [ ["A1", "loose"], ["A2", "loose"] ] } ],
+  "rules": [ { "id": "hole-size", "clause": "Sheet 7, section 3", "title": "Hole matches the table",
+      "tables": ["demo-holes"] } ] }
+----
+
+[source,json]
+----
+{ "schema": "rule-values/0", "skeleton": { "id": "demo-works", "edition": "2026-03" },
+  "source": { "document": "Invented works sheet 7", "licensee": "Demo Ltd", "acquired": "2026-01-05" },
+  "tables": [ { "id": "demo-holes", "keys": ["size", "fit"], "columns": [ { "id": "diameter", "unit": "mm" } ],
+      "cells": [
+        { "row": ["A1", "loose"], "column": "diameter", "status": "verified", "value": 12.5,
+          "origin": { "place": "Sheet 7, row 1", "by": "A", "on": "2026-03-02", "method": "typed" },
+          "verification": { "by": "B", "on": "2026-03-03", "method": "double-entry" } },
+        { "row": ["A2", "loose"], "column": "diameter", "status": "empty" } ] } ] }
+----
+
+=== Fields of a skeleton
+
+[cols="2,1,4"]
+|===
+| Field | Required | Content
+
+| `schema` | yes | `rule-skeleton/0`
+| `id`, `edition`, `title`, `coverage`, `validFrom`, `validUntil`, `jurisdictions`, `sectors` | `validUntil` no | as
+  in `rule-package/0`
+| `tables[].id` | yes | unique in the file
+| `tables[].title`, `tables[].clause` | no | one line
+| `tables[].keys`, `tables[].columns` | yes | as in `rule-package/0`, one name space
+| `tables[].rows` | yes | arrays of key cells, one per key; no row twice; equal cells within a row are allowed
+| `rules` | no | if present not empty
+| `rules[].id`, `clause`, `title`, `tables` | yes | `tables` names tables of this file, none twice
+|===
+
+=== Fields of a values file
+
+[cols="2,1,4"]
+|===
+| Field | Required | Content
+
+| `schema` | yes | `rule-values/0`
+| `skeleton.id`, `skeleton.edition` | yes | the skeleton the values belong to
+| `source.document` | yes | one line
+| `source.licensee`, `source.acquired` | no | one line, day
+| `tables[].id`, `keys`, `columns` | yes | equal to the skeleton, including order and units
+| `tables[].cells[]` | yes, not empty | `row`, `column`, `status` and the fields of D6
+| `origin.place`, `by`, `on`, `method` | yes | see D7
+| `verification.by`, `on`, `method` | yes | see D8
+|===
+
+== Match of the two files
+
+`RuleSkeleton.fill(values)` refuses another id or edition, an unknown table or row, and other keys, columns or units
+(order included) with `KSTEP-N-014`. The path points into the values file. The number of all cells is computed by
+multiplication; empty cells are never listed.
+
+== Codes
+
+The codes of ADR-0201 (`KSTEP-N-001` to `006`) apply to both formats. New: `KSTEP-N-014`, the values file does not belong
+to the skeleton. The message names the format (`rule skeleton`, `rule values`).
+
+== Alternatives
+
+* One file with optional values: the shareable form would be one mistake away from carrying the numbers.
+* Values as nested objects with row keys as field names: keys would show up in JSON pointers.
+* Hashes of the right values in the skeleton, to check an entry: reversible by trying (D2).
+* Extraction of values from a PDF: not offered (D7).
+
+== API
+
+Package `dev.kstep.rules.pack`: `RuleSkeleton`, `SkeletonTable`, `SkeletonRule`, `RuleSkeletonFormat` (`read`,
+`SCHEMA_RESOURCE`), `RuleValues`, `ValueTable`, `ValueCell`, `CellOrigin`, `CellVerification`, `ValueSource`,
+`CellStatus`, `EntryMethod`, `VerificationMethod`, `RuleValuesFormat` (`read`, `SCHEMA_RESOURCE`), `FilledSkeleton`
+(`status`, `count`), `RuleSkeleton.fill`, `RulePackageLoader.loadSkeleton` and `loadValues` (the path rules of
+ADR-0201; no default place). There is no writer.
+
+== Limits
+
+The limits of ADR-0201 apply to both formats. New: 256 rules in a skeleton, 20 000 cells per table of a values file.
+`clause`, `place`, `document` and `licensee` have at most 256 characters, `by` at most 64. A filled cell uses about 11
+to 18 of the 250 000 counted values, so a values file holds roughly 14 000 to 22 000 filled cells at most; the 4 MiB
+limit can be reached in the same range.
+
+== Consequences
+
+* The schemas `rule-skeleton-0.schema.json` and `rule-values-0.schema.json` are looser than the readers: they do not
+  describe the fields a status allows, duplicates, the order of dates, the two persons of a double entry, the width of a
+  row, references between rules and tables, number ranges or the size in bytes. The skeleton schema has no number type.
+* `rule-package/0` is read as before; its messages still quote unknown field names, units and duplicate keys.
+* The module still depends on no other kSTEP module.
+
+=== Known limits
+
+* No signature and no encryption. The values file is plain text on the disk of the customer.
+* `by` and `licensee` can be personal data; initials or a role are recommended.
+* Row keys and the shape of a table of a standard can be protected themselves.
+* `ValueCell.value` is readable by host code. A type that keeps values from scripts and reports is a later wave.
+* A damaged values file that is loaded as `rule-package/0` by mistake is judged by that reader, whose messages can quote
+  a field name or a duplicate key.
+* The loader limits of ADR-0201 (hard links, time window between check and opening) apply.
+* This is no legal advice.
+
+== Verification
+
+Local tests of the module (`./gradlew :kstep-rules:check`) on macOS arm64: both readers, the matrix of status and
+fields, the match of the two files, a number at every place of a skeleton, limits at and above the boundary, hostile
+input, a seeded mutation test (20 000 runs per format), tests that no value or name appears in a message, `toString()`
+or stack trace, the loader, the examples and the schemas.
+
+== Not tested
+
+* Linux and Windows (CI not run).
+* The schemas with an independent validator; the tests use their own small evaluator.
+* Memory use with documents at the size limit.
+* No real table from a standard or a company was used.
+
+== Owner decisions (2026-12-25)
+
+* The waves on standards (N1 to N8) follow after the waves V6 to V8.
+* A value that was entered once is not verified.
+* No extraction of values from a PDF or by a model.
+* Skeletons of standards are published only after the legal question is clarified; at first there are only company
+  skeletons.
+
+== Open decisions
+
+Proposed and built, to be confirmed:
+
+. Does a second entry by the same person count as verified? The format only records the method; decided later.
+. Which status does a CSV import set, `draft` or `entered`? The format allows both; decided with the import.
+. Rules of a skeleton stay references without content that a machine reads. A rule language needs its own ADR.
+. The values file repeats the units (D5): a little more to write, but a changed unit is noticed.

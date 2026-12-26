@@ -1,0 +1,82 @@
+{
+  "schema": "rule-values/0",
+  "skeleton": {
+    "id": "demo-works",
+    "edition": "2026-03"
+  },
+  "source": {
+    "document": "Invented works sheet 7",
+    "licensee": "Demo Ltd",
+    "acquired": "2026-01-05"
+  },
+  "tables": [
+    {
+      "id": "demo-holes",
+      "keys": [
+        "size",
+        "fit"
+      ],
+      "columns": [
+        {
+          "id": "diameter",
+          "unit": "mm"
+        }
+      ],
+      "cells": [
+        {
+          "row": [
+            "A1",
+            "loose"
+          ],
+          "column": "diameter",
+          "status": "verified",
+          "value": 12.5,
+          "origin": {
+            "place": "Sheet 7, row 1",
+            "by": "A",
+            "on": "2026-03-02",
+            "method": "typed"
+          }
+        },
+        {
+          "row": [
+            "A2",
+            "loose"
+          ],
+          "column": "diameter",
+          "status": "empty"
+        },
+        {
+          "row": [
+            "A3",
+            "loose"
+          ],
+          "column": "diameter",
+          "status": "entered",
+          "value": 14,
+          "origin": {
+            "place": "Sheet 7, row 1",
+            "by": "A",
+            "on": "2026-03-02",
+            "method": "imported"
+          }
+        },
+        {
+          "row": [
+            "A4",
+            "loose"
+          ],
+          "column": "diameter",
+          "status": "draft",
+          "value": 16,
+          "origin": {
+            "place": "Sheet 7, row 1",
+            "by": "A",
+            "on": "2026-03-02",
+            "method": "typed"
+          }
+        }
+      ]
+    }
+  ]
+}

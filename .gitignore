@@ -14,3 +14,6 @@ scripts/node_modules/
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Values files of rule skeletons (ADR-0204) hold a customer's numbers from a licensed source and stay local.
+*.kstep-values.json

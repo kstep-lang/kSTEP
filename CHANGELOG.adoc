@@ -7,6 +7,16 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0204)
+
+* Two formats in `kstep-rules`: `rule-skeleton/0` (tables without any number, can be shared) and `rule-values/0` (the
+  numbers with status and origin per cell, stays with the customer). JSON Schemas and examples; `*.kstep-values.json` is
+  ignored by Git in this repository. *No command, script or MCP tool uses the formats yet.*
+* Messages of both readers quote nothing from the input. New code `KSTEP-N-014` for values that do not belong to a
+  skeleton.
+* API: `RuleSkeletonFormat`, `RuleValuesFormat`, `RuleSkeleton`, `RuleValues`, `ValueCell`, `CellStatus`,
+  `RuleSkeleton.fill`, `FilledSkeleton`, `RulePackageLoader.loadSkeleton` and `loadValues`.
+
 === Added (experimental, ADR-0203)
 
 * `standard(packageId, table, "key" to "cell", ..., column = ..., unit = ...)` in scripts reads one cell of a loaded rule

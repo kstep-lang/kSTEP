@@ -32,6 +32,16 @@ class ModuleBoundaryTest :
             restricted.filter { forbidden.containsMatchIn(it.readText()) }.map { it.name }.shouldBeEmpty()
         }
 
+        test("the readers write no log and no file, and the models of ADR-0204 are no data classes") {
+            val readers = sources.filter { it.parentFile.name == "pack" || it.parentFile.name == "json" }
+            val output = Regex("println|KotlinLogging|Files\\.(write|newOutputStream|newBufferedWriter)")
+            readers.filter { output.containsMatchIn(it.readText()) }.map { it.name }.shouldBeEmpty()
+            val models = readers.filter { it.name in setOf("RuleValues.kt", "RuleSkeleton.kt", "FilledSkeleton.kt") }
+            models.size shouldBe 3
+            val dataClass = Regex("(?m)^\\s*(\\w+\\s+)*data\\s+class\\b")
+            models.filter { dataClass.containsMatchIn(it.readText()) }.map { it.name }.shouldBeEmpty()
+        }
+
         test("the module depends on no other kSTEP module") {
             val build = File(checkNotNull(System.getProperty("kstep.rules.build"))).readText()
             Regex("project\\(")

@@ -48,6 +48,7 @@ internal fun decode(text: String): RulePackage = RulePackageFormat.decode(text.t
 internal fun checkRejection(
     error: RulePackageException,
     kind: RulePackageErrorKind,
+    document: String = "rule package",
 ): RulePackageException {
     error.kind shouldBe kind
     error.code shouldBe kind.code
@@ -55,7 +56,7 @@ internal fun checkRejection(
     error.message!!.length shouldBeLessThan 400
     error.path.length shouldBeLessThan 201
     error.message!!.all { it.code in 0x20..0x7E } shouldBe true
-    error.message!! shouldStartWith "${kind.code} rule package ${kind.name} at '"
+    error.message!! shouldStartWith "${kind.code} $document ${kind.name} at '"
     error.message!! shouldNotContain SECRET
     return error
 }

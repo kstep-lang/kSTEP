@@ -18,6 +18,9 @@ codes `KSTEP-N-007` to `KSTEP-N-010`. Still no rule is executed.
 
 _Amended by ADR-0203_: scripts can read single cells of loaded tables with `standard(...)`. Still no rule is executed.
 
+_Amended by ADR-0204_: the reader front is shared with `rule-skeleton/0` and `rule-values/0`, and there is a new code
+`KSTEP-N-014`; `rule-package/0` is unchanged.
+
 == Decisions
 
 D1. One JSON file per package. The strict pre-parse scan and the pattern of ADR-0196 exist already, so no dependency

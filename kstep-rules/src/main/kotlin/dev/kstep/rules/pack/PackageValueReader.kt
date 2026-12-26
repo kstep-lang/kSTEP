@@ -18,18 +18,20 @@ import java.time.LocalDate
 import kotlin.math.abs
 
 /**
- * Strict, path-tracking access to one decoded JSON object of a rule package. An optional field may be absent but
- * never `null`; quoted numbers are refused; [only] refuses unknown fields.
+ * Strict, path-tracking access to one decoded JSON object of a rule package, skeleton or values file. An optional
+ * field may be absent but never `null`; quoted numbers are refused; [only] refuses unknown fields. Every key passed to
+ * this class comes from the code, except in the rows of `rule-package/0`.
  */
 internal class PackageValueReader(
     private val json: JsonObject,
     val path: String,
+    val document: PackageDocument,
 ) {
     fun fail(
         kind: RulePackageErrorKind,
         message: String,
         key: String? = null,
-    ): Nothing = throw RulePackageException(kind, if (key == null) path else "$path/$key", message)
+    ): Nothing = throw RulePackageException(kind, if (key == null) path else "$path/$key", message, document)
 
     /** Runs [block]; a rejected value becomes [INVALID_VALUE] at its field. */
     fun <T> guard(block: () -> T): T =
@@ -39,11 +41,25 @@ internal class PackageValueReader(
             fail(INVALID_VALUE, e.message.orEmpty(), e.field)
         }
 
-    /** Refuses every field outside [allowed]. The path points at this object, the message quotes the name. */
+    /** Refuses every field outside [allowed]. The path points at this object; only a package quotes the name. */
     fun only(allowed: Set<String>) {
         val unknown = json.keys.firstOrNull { it !in allowed } ?: return
-        fail(UNKNOWN_FIELD, "unknown field '${quoted(unknown)}'")
+        fail(UNKNOWN_FIELD, if (document.quotes) "unknown field '${quoted(unknown)}'" else "unknown field")
     }
+
+    fun has(key: String): Boolean = key in json
+
+    /** The required object [key]. */
+    fun child(key: String): PackageValueReader {
+        val o = element(key) as? JsonObject ?: fail(WRONG_TYPE, "must be an object", key)
+        return PackageValueReader(o, "$path/$key", document)
+    }
+
+    /** A string of [options]; the message does not quote what was found. */
+    fun <T : Any> choice(
+        key: String,
+        options: Map<String, T>,
+    ): T = options[string(key)] ?: fail(INVALID_VALUE, "unknown $key", key)
 
     private fun element(key: String): JsonElement = json[key] ?: fail(MISSING_FIELD, "missing field '$key'", key)
 
@@ -116,6 +132,29 @@ internal class PackageValueReader(
         return seen.toList()
     }
 
+    /** Exactly [count] strings; repeats are allowed (key cells). */
+    fun keyCells(
+        key: String,
+        count: Int,
+    ): List<String> = cellsOf(element(key), key, count)
+
+    /** At least one and at most [max] arrays of exactly [count] strings. */
+    fun keyRows(
+        key: String,
+        max: Int,
+        count: Int,
+    ): List<List<String>> = array(key, max).mapIndexed { i, e -> cellsOf(e, "$key/$i", count) }
+
+    private fun cellsOf(
+        e: JsonElement,
+        at: String,
+        count: Int,
+    ): List<String> {
+        val a = e as? JsonArray ?: fail(WRONG_TYPE, "must be an array", at)
+        if (a.size != count) fail(INVALID_VALUE, "must have exactly $count elements", at)
+        return a.mapIndexed { i, cell -> stringOf(cell, "$at/$i") }
+    }
+
     /** Decodes the objects of the array [key], at least one and at most [max]. The count is checked first. */
     fun <T> objects(
         key: String,
@@ -124,7 +163,7 @@ internal class PackageValueReader(
     ): List<T> =
         array(key, max).mapIndexed { i, e ->
             val o = e as? JsonObject ?: fail(WRONG_TYPE, "element must be an object", "$key/$i")
-            decode(PackageValueReader(o, "$path/$key/$i"))
+            decode(PackageValueReader(o, "$path/$key/$i", document))
         }
 
     private companion object {

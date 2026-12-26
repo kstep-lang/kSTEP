@@ -18,6 +18,8 @@ internal class JsonGuardLimits(
     val totalValues: Int,
     val rawStringChars: Int,
     val numberChars: Int,
+    /** Whether the message for a duplicate object key quotes the key. */
+    val quoteKeys: Boolean = true,
 )
 
 /**
@@ -33,7 +35,10 @@ internal object JsonGuard {
     private const val STRUCTURE = "{}[]:,\""
     private const val WHITESPACE = " \t\r\n"
 
-    /** Calls [refuse] (which throws) at the first problem. The message quotes nothing but a duplicate key. */
+    /**
+     * Calls [refuse] (which throws) at the first problem. The message quotes nothing but a duplicate key, and that
+     * only if [JsonGuardLimits.quoteKeys] is set.
+     */
     fun check(
         text: String,
         limits: JsonGuardLimits,
@@ -107,12 +112,17 @@ internal object JsonGuard {
             if (keys != null && expectKey[top]) {
                 if (escaped) refuse(JsonProblem.MALFORMED, "an object key contains an escape")
                 val key = text.substring(start, j)
-                if (!keys.add(key)) refuse(JsonProblem.MALFORMED, "duplicate object key '${maskInput(key)}'")
+                if (!keys.add(key)) duplicate(key)
                 expectKey[top] = false
             } else {
                 count()
             }
             i = j + 1
+        }
+
+        private fun duplicate(key: String): Nothing {
+            val quote = if (limits.quoteKeys) " '${maskInput(key)}'" else ""
+            refuse(JsonProblem.MALFORMED, "duplicate object key$quote")
         }
 
         private fun token() {

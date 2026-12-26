@@ -1,6 +1,9 @@
 package dev.kstep.rules.pack
 
-/** Size limits of `rule-package/0` (ADR-0201). String lengths count UTF-16 code units. */
+/**
+ * Size limits of `rule-package/0` (ADR-0201), `rule-skeleton/0` and `rule-values/0` (ADR-0204). String lengths count
+ * UTF-16 code units.
+ */
 object RulePackageLimits {
     const val MAX_DOCUMENT_BYTES: Int = 4 * 1024 * 1024
 
@@ -14,7 +17,13 @@ object RulePackageLimits {
     /** Rows of one table. */
     const val MAX_ROWS: Int = 10_000
 
-    /** Identifiers, `edition` and key cells. */
+    /** Rules of a skeleton. */
+    const val MAX_RULES: Int = 256
+
+    /** Cells of one table of a values file. For a whole file, [MAX_TOTAL_VALUES] or the size can be reached first. */
+    const val MAX_CELLS: Int = 20_000
+
+    /** Identifiers, `edition`, key cells and `by`. */
     const val MAX_ID_CHARS: Int = 64
     const val MAX_TITLE_CHARS: Int = 256
 

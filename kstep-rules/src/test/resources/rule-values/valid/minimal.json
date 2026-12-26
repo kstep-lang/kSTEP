@@ -1,0 +1,40 @@
+{
+  "schema": "rule-values/0",
+  "skeleton": {
+    "id": "demo-works",
+    "edition": "2026-03"
+  },
+  "source": {
+    "document": "Invented works sheet 7"
+  },
+  "tables": [
+    {
+      "id": "demo-holes",
+      "keys": [
+        "size"
+      ],
+      "columns": [
+        {
+          "id": "diameter",
+          "unit": "mm"
+        }
+      ],
+      "cells": [
+        {
+          "row": [
+            "A1"
+          ],
+          "column": "diameter",
+          "status": "entered",
+          "value": 12.5,
+          "origin": {
+            "place": "Sheet 7, row 1",
+            "by": "A",
+            "on": "2026-03-02",
+            "method": "typed"
+          }
+        }
+      ]
+    }
+  ]
+}

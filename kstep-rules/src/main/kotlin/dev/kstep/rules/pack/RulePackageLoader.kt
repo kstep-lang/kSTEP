@@ -29,7 +29,7 @@ class LoadedRulePackage internal constructor(
     fun ref(): RulePackageRef = RulePackageRef(rulePackage.id, rulePackage.edition, sha256, rulePackage.coverage)
 }
 
-/** Loads one rule package file from a folder that the caller names. */
+/** Loads one rule package, skeleton or values file from a folder that the caller names. */
 object RulePackageLoader {
     /**
      * Reads exactly one file: [relativePath] (`/` as the separator) below [folder]. There is no default place and no
@@ -49,57 +49,85 @@ object RulePackageLoader {
         folder: Path,
         relativePath: String,
     ): LoadedRulePackage {
-        requireSafeName(relativePath)
-        val bytes =
-            try {
-                readBelow(folder, relativePath.split('/'))
-            } catch (_: InvalidPathException) {
-                refuse(PATH_REFUSED, "the path is not valid on this system")
-            } catch (_: IOException) {
-                // No cause: the message of an I/O error holds the path.
-                refuse(FILE_NOT_USABLE, "the file cannot be read")
-            } catch (_: SecurityException) {
-                refuse(FILE_NOT_USABLE, "the file may not be read")
-            }
+        val bytes = readFile(folder, relativePath, PackageDocument.PACKAGE)
         // Decoding first: it refuses a document that is too large before anything is hashed.
         val rulePackage = RulePackageFormat.decode(bytes)
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         return LoadedRulePackage(rulePackage, HexFormat.of().formatHex(digest))
     }
 
+    /**
+     * Like [load] for one `rule-skeleton/0` file (ADR-0204): the same path rules, and the message quotes nothing.
+     */
+    fun loadSkeleton(
+        folder: Path,
+        relativePath: String,
+    ): RuleSkeleton = RuleSkeletonFormat.decode(readFile(folder, relativePath, PackageDocument.SKELETON))
+
+    /**
+     * Like [load] for one `rule-values/0` file (ADR-0204). No hash of the file is returned: values come from a small
+     * set of numbers and could be guessed from it.
+     */
+    fun loadValues(
+        folder: Path,
+        relativePath: String,
+    ): RuleValues = RuleValuesFormat.decode(readFile(folder, relativePath, PackageDocument.VALUES))
+
+    private fun readFile(
+        folder: Path,
+        relativePath: String,
+        document: PackageDocument,
+    ): ByteArray {
+        requireSafeName(relativePath, document)
+        return try {
+            readBelow(folder, relativePath.split('/'), document)
+        } catch (_: InvalidPathException) {
+            refuse(document, PATH_REFUSED, "the path is not valid on this system")
+        } catch (_: IOException) {
+            // No cause: the message of an I/O error holds the path.
+            refuse(document, FILE_NOT_USABLE, "the file cannot be read")
+        } catch (_: SecurityException) {
+            refuse(document, FILE_NOT_USABLE, "the file may not be read")
+        }
+    }
+
     /** String checks only, so that every operating system judges alike. */
-    private fun requireSafeName(relativePath: String) {
+    private fun requireSafeName(
+        relativePath: String,
+        document: PackageDocument,
+    ) {
         try {
             requireRelativeFile("path", relativePath)
         } catch (_: InvalidFieldException) {
-            refuse(PATH_REFUSED, "the path must be relative, with '/' and without '.', '..' or ':'")
+            refuse(document, PATH_REFUSED, "the path must be relative, with '/' and without '.', '..' or ':'")
         }
         for (segment in relativePath.split('/')) {
             if (segment.endsWith('.') || segment.endsWith(' ')) {
-                refuse(PATH_REFUSED, "a name must not end with a dot or a space")
+                refuse(document, PATH_REFUSED, "a name must not end with a dot or a space")
             }
             val stem = segment.substringBefore('.').trimEnd(' ').uppercase()
-            if (DEVICE.matches(stem)) refuse(PATH_REFUSED, "a device name is not allowed")
+            if (DEVICE.matches(stem)) refuse(document, PATH_REFUSED, "a device name is not allowed")
         }
     }
 
     private fun readBelow(
         folder: Path,
         segments: List<String>,
+        document: PackageDocument,
     ): ByteArray {
         val base = folder.toRealPath()
-        if (!Files.isDirectory(base)) refuse(FILE_NOT_USABLE, "the folder is not a folder")
+        if (!Files.isDirectory(base)) refuse(document, FILE_NOT_USABLE, "the folder is not a folder")
         var target = base
         segments.forEachIndexed { i, segment ->
             target = target.resolve(segment)
             val attributes = Files.readAttributes(target, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
             when (refusalOf(attributes, last = i == segments.lastIndex)) {
                 null -> Unit
-                PATH_REFUSED -> refuse(PATH_REFUSED, "the path goes through a link or a special file")
-                else -> refuse(FILE_NOT_USABLE, "not a regular file below folders")
+                PATH_REFUSED -> refuse(document, PATH_REFUSED, "the path goes through a link or a special file")
+                else -> refuse(document, FILE_NOT_USABLE, "not a regular file below folders")
             }
         }
-        if (!target.toRealPath().startsWith(base)) refuse(PATH_REFUSED, "the path leaves the folder")
+        if (!target.toRealPath().startsWith(base)) refuse(document, PATH_REFUSED, "the path leaves the folder")
         val options = setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
         return Files.newByteChannel(target, options).use {
             Channels.newInputStream(it).readNBytes(RulePackageLimits.MAX_DOCUMENT_BYTES + 1)
@@ -107,9 +135,10 @@ object RulePackageLoader {
     }
 
     private fun refuse(
+        document: PackageDocument,
         kind: RulePackageErrorKind,
         message: String,
-    ): Nothing = throw RulePackageException(kind, "", message)
+    ): Nothing = throw RulePackageException(kind, "", message, document)
 }
 
 /**

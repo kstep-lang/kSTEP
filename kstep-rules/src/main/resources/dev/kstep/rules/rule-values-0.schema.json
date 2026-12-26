@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "kSTEP rule values (rule-values/0, experimental)",
+  "description": "Looser than the reader of ADR-0204: the fields a status allows, duplicates, the order of dates, the two persons of a double entry and number ranges are not described.",
+  "type": "object",
+  "required": ["schema", "skeleton", "source", "tables"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "rule-values/0" },
+    "skeleton": {
+      "type": "object",
+      "required": ["id", "edition"],
+      "additionalProperties": false,
+      "properties": { "id": { "$ref": "#/$defs/id" }, "edition": { "$ref": "#/$defs/edition" } }
+    },
+    "source": {
+      "type": "object",
+      "required": ["document"],
+      "additionalProperties": false,
+      "properties": {
+        "document": { "$ref": "#/$defs/title" },
+        "licensee": { "$ref": "#/$defs/title" },
+        "acquired": { "$ref": "#/$defs/day" }
+      }
+    },
+    "tables": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/table" } }
+  },
+  "$defs": {
+    "id": { "type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" },
+    "edition": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9]([A-Za-z0-9 .:_+/()-]*[A-Za-z0-9.:_+/()-])?$",
+      "not": { "pattern": "  " }
+    },
+    "title": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "keyCell": { "type": "string", "maxLength": 64, "pattern": "^[!-~]([ -~]*[!-~])?$" },
+    "keys": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/id" } },
+    "columns": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/column" } },
+    "column": {
+      "type": "object",
+      "required": ["id", "unit"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "unit": { "enum": ["mm", "mm2", "mm3", "deg", "kg", "kg/m3", "1"] }
+      }
+    },
+    "person": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "table": {
+      "type": "object",
+      "required": ["id", "keys", "columns", "cells"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "keys": { "$ref": "#/$defs/keys" },
+        "columns": { "$ref": "#/$defs/columns" },
+        "cells": { "type": "array", "minItems": 1, "maxItems": 20000, "items": { "$ref": "#/$defs/cell" } }
+      }
+    },
+    "cell": {
+      "type": "object",
+      "required": ["row", "column", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "row": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/keyCell" } },
+        "column": { "$ref": "#/$defs/id" },
+        "status": { "enum": ["empty", "draft", "entered", "verified"] },
+        "value": { "type": "number" },
+        "origin": { "$ref": "#/$defs/origin" },
+        "verification": { "$ref": "#/$defs/verification" }
+      }
+    },
+    "origin": {
+      "type": "object",
+      "required": ["place", "by", "on", "method"],
+      "additionalProperties": false,
+      "properties": {
+        "place": { "$ref": "#/$defs/title" },
+        "by": { "$ref": "#/$defs/person" },
+        "on": { "$ref": "#/$defs/day" },
+        "method": { "enum": ["typed", "imported"] }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "required": ["by", "on", "method"],
+      "additionalProperties": false,
+      "properties": {
+        "by": { "$ref": "#/$defs/person" },
+        "on": { "$ref": "#/$defs/day" },
+        "method": { "enum": ["double-entry", "double-entry-same-person"] }
+      }
+    }
+  }
+}

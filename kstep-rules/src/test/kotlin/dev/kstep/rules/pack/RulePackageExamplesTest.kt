@@ -12,15 +12,18 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Files
 import java.nio.file.Path
 
-internal fun packageExamples(group: String): List<JsonObject> =
+internal fun packageExamples(
+    group: String,
+    folder: String = "rule-package",
+): List<JsonObject> =
     Json
-        .parseToJsonElement(String(resourceBytes("/rule-package/examples.json"), Charsets.UTF_8))
+        .parseToJsonElement(String(resourceBytes("/$folder/examples.json"), Charsets.UTF_8))
         .jsonObject
         .getValue(group)
         .jsonArray
         .map { it.jsonObject }
 
-internal fun JsonObject.file(): ByteArray = resourceBytes("/rule-package/" + name())
+internal fun JsonObject.file(folder: String = "rule-package"): ByteArray = resourceBytes("/$folder/" + name())
 
 internal fun JsonObject.name(): String = getValue("file").jsonPrimitive.content
 

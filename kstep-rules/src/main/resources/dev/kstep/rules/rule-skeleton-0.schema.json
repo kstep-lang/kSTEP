@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "kSTEP rule skeleton (rule-skeleton/0, experimental)",
+  "description": "Looser than the reader of ADR-0204: duplicates, row width, the order of dates and references between rules and tables are not described.",
+  "type": "object",
+  "required": ["schema", "id", "edition", "title", "coverage", "validFrom", "jurisdictions", "sectors", "tables"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "rule-skeleton/0" },
+    "id": { "$ref": "#/$defs/id" },
+    "edition": { "$ref": "#/$defs/edition" },
+    "title": { "$ref": "#/$defs/title" },
+    "coverage": { "type": "string", "minLength": 1, "maxLength": 4096 },
+    "validFrom": { "$ref": "#/$defs/day" },
+    "validUntil": { "$ref": "#/$defs/day" },
+    "jurisdictions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "anyOf": [
+        { "const": ["*"] },
+        { "items": { "type": "string", "maxLength": 2, "pattern": "^[A-Z]{2}$" } }
+      ]
+    },
+    "sectors": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "anyOf": [
+        { "const": ["*"] },
+        { "items": { "$ref": "#/$defs/id" } }
+      ]
+    },
+    "tables": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/table" } },
+    "rules": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/rule" } }
+  },
+  "$defs": {
+    "id": { "type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" },
+    "edition": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9]([A-Za-z0-9 .:_+/()-]*[A-Za-z0-9.:_+/()-])?$",
+      "not": { "pattern": "  " }
+    },
+    "title": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "keyCell": { "type": "string", "maxLength": 64, "pattern": "^[!-~]([ -~]*[!-~])?$" },
+    "keys": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/id" } },
+    "columns": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/column" } },
+    "column": {
+      "type": "object",
+      "required": ["id", "unit"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "unit": { "enum": ["mm", "mm2", "mm3", "deg", "kg", "kg/m3", "1"] }
+      }
+    },
+    "table": {
+      "type": "object",
+      "required": ["id", "keys", "columns", "rows"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/title" },
+        "clause": { "$ref": "#/$defs/title" },
+        "keys": { "$ref": "#/$defs/keys" },
+        "columns": { "$ref": "#/$defs/columns" },
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10000,
+          "items": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/keyCell" } }
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "required": ["id", "clause", "title", "tables"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "clause": { "$ref": "#/$defs/title" },
+        "title": { "$ref": "#/$defs/title" },
+        "tables": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/id" } }
+      }
+    }
+  }
+}
