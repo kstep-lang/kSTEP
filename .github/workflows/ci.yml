@@ -38,8 +38,8 @@ jobs:
   build:
     name: check (ubuntu-latest, OCCT absent)
     runs-on: ubuntu-latest
-    # Job timeout > sum of the step timeouts (apt 40 + check 30 + staging 5), ADR-0184.
-    timeout-minutes: 80
+    # Job timeout > sum of the step timeouts (apt 40 + check 60 + staging 5), ADR-0184.
+    timeout-minutes: 110
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,7 +134,8 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/master' }}
 
       - name: ./gradlew clean check
-        timeout-minutes: 30
+        # Real step durations on master (2026-12-26): 21-27 min; the old limit of 30 was hit.
+        timeout-minutes: 60
         run: ./gradlew clean check --no-build-cache -Pkstep.planegcs.require=true --stacktrace
         # -Pkstep.planegcs.require=true: PlaneGcsBridgeSmokeTest must NOT silently skip here --
         # Eigen/Boost are installed above, so an Unavailable solver means a real regression.
