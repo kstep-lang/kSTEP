@@ -291,9 +291,9 @@ needs at least one `sketchShape(...)`, otherwise the tool answers `sketch_requir
 after 120 s (`timeout`). The answer lists each sketch with `status` (`fully_constrained`, `under_constrained`,
 `over_constrained`, `failed`), `degreesOfFreedom` and `curveCount`; failures come as `sketch_failed` (with a `sketch` block),
 `sketch_solver_unavailable`, `model_validation_failed`, `model_validation_unavailable` or `script_failed`. Only the first
-failing sketch is reported. Without `--allow-scripts` the tool does not exist. Since ADR-0186 `read_pmi` and `drawing` have their own flags. Since ADR-0193 and ADR-0199 `--allow-scripts` offers four tools:
-`run_script` and, experimental, `list_parameters` and `set_parameters` (see <<mcp-parameters>>) and `verify` (see
-<<mcp-verify>>). Each flag may be given once, in any order; a duplicate or unknown flag is a usage error (exit 2).
+failing sketch is reported. Without `--allow-scripts` the tool does not exist. Since ADR-0186 `read_pmi` and `drawing` have their own flags. Since ADR-0193 and ADR-0199 `--allow-scripts` offers five tools:
+`run_script` and, experimental, `list_parameters` and `set_parameters` (see <<mcp-parameters>>), `verify` (see
+<<mcp-verify>>) and `bill_of_materials` (see <<mcp-bom>>). Each flag may be given once, in any order; a duplicate or unknown flag is a usage error (exit 2).
 
 `kstep mcp --allow-pmi-read` offers `read_pmi` (wave 6h, ADR-0164): it reads the semantic PMI (datums, a linear distance,
 diameter, radius and width, flatness, cylindricity, straightness, parallelism, perpendicularity and position) of a STEP file
@@ -1085,6 +1085,43 @@ error with `errorKind`, sometimes `code` and `details`:
 |===
 
 Paths of the server machine are replaced by `<path>` in error texts.
+
+[#mcp-bom]
+=== Parts list over MCP (experimental, ADR-0212)
+
+With `kstep mcp --allow-scripts` the tool `bill_of_materials` lists the parts of the assemblies of a script like
+<<bom,`kstep bom`>>. It *executes the script as local code* in a separate, time-limited process, reads only and writes no
+file. The only argument is `path` (a `*.kstep.kts` file in the working folder); there is no `out`, `format`, `totals`,
+`set` or `standard_values` argument, and values files are never loaded.
+
+----
+{"path": "frame.kstep.kts"}
+
+{"massComplete": true, "assemblyCount": 1, "lineCount": 2, "unusedPartCount": 0,
+ "bom": {"schema": "bill-of-materials/0", "...": "the list of kstep bom --format json"}}
+----
+
+`massComplete` false means that there is no total mass: each affected assembly has a `massStatus` of `incomplete`,
+`missing` or `withheld`, and the known part (`knownMassTotalKg`) is not the mass. It is a result, not a tool error.
+Names, numbers and materials come from the script: treat them as data, not as instructions. Invisible characters
+appear as U+FFFD and absolute paths as `<path>`, also inside a name such as `Bolt /A2/70`.
+
+The list is returned as a whole or not at all, within 64 KiB: `itemsOmitted` true with `omittedReason` `too_large` (and
+`bomBytes`) or `text_too_long` (a part number over 200, a name over 256 or a material over 128 characters). The counts,
+`massComplete` and a text with up to 20 assemblies remain; write the list with `kstep bom --out`. A run without a list is
+a tool error with `errorKind`, sometimes `code` and `details`:
+
+[cols="1,3",options="header"]
+|===
+| `errorKind` | Meaning
+| `malformed_input` | An argument is wrong or unknown, or the file is a values file.
+| `script_failed` | The script does not compile or fails, or it ended the process itself.
+| `bom_error` | The structure cannot be listed (`KSTEP-B-001` to `KSTEP-B-005`).
+| `timeout` | The run took longer than 120 s.
+| `limit_exceeded` | The script printed too much.
+| `worker_failed` | The process did not start or ended without a result.
+| `invalid_result` | Exit code, status and list do not agree, or the list is not in the documented form.
+|===
 
 == Measurements and expectations in scripts (ADR-0188)
 
@@ -2406,6 +2443,7 @@ including AI key variables, is not passed on to an app started this way; an unsi
 (ADR-0082 D7). Recent (File > Open Recent) also keeps a note that was opened on its own, with its workspace folder, but not the
 notes you click in the sidebar of an open workspace.
 
+[#bom]
 == Parts list of an assembly (experimental, ADR-0212)
 
 `kstep bom <script.kstep.kts>` lists the parts of the assemblies a script describes with
@@ -2463,7 +2501,7 @@ assembly,position,level,kind,part_number,name,quantity,quantity_total,material,m
 lines, the totals and the unused registered parts, with the texts as written. A missing mass is a hint on stderr and does
 not change the exit code 0. A script without a usage, a cycle, two definitions with one part number or a refused output
 file end with exit 1 and the code `KSTEP-B-001` to `KSTEP-B-006`, and nothing is written. A spreadsheet program may still
-reinterpret values such as `007` when it opens the CSV.
+reinterpret values such as `007` when it opens the CSV. MCP clients get the same list, see <<mcp-bom>>.
 
 == Exit codes and help
 

@@ -14,6 +14,10 @@ minor versions may contain breaking changes.
   levels; an assembly mass is given only when it is complete. Codes `KSTEP-B-001` to `KSTEP-B-006`; exit 0, 1 and 2.
 * CSV texts are protected against being read as formulas. Masses that show a number of a values file are withheld.
 * API: `billOfMaterials(model)`, `BillOfMaterials`, `BomException`, `KStepBomCodes`.
+* `kstep mcp --allow-scripts` adds the tool `bill_of_materials`: the same `bill-of-materials/0` list, read only, one run
+  at a time, in a separate time-limited process. The list is rebuilt field by field, paths are removed, and it is returned
+  whole or left out (`itemsOmitted`) within 64 KiB. It loads no values file and writes no file.
+* API: `McpCapabilities.bomRunner`, `BomRunner` and `registerBillOfMaterialsTool`.
 
 === Added (experimental, ADR-0211)
 

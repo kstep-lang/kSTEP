@@ -234,7 +234,7 @@ private fun resultLine(result: RuleResult): String {
     return cutWhole(oneLine(line), MAX_RESULT_LINE_CHARS)
 }
 
-private fun oneLine(text: String): String =
+internal fun oneLine(text: String): String =
     text
         .map {
             when {
@@ -245,7 +245,7 @@ private fun oneLine(text: String): String =
         }.joinToString("")
 
 /** The first [max] characters, without splitting a surrogate pair. */
-private fun cutWhole(
+internal fun cutWhole(
     text: String,
     max: Int,
 ): String =

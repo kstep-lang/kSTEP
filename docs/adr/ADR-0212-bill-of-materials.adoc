@@ -1,9 +1,9 @@
-= ADR-0212: Bill of materials (parts list) from the command line
+= ADR-0212: Bill of materials (parts list) from the command line and over MCP
 :toc:
 
 == Status
 
-Implemented (unreleased), experimental. Verified by local tests on macOS arm64 only; CI not run.
+Implemented (unreleased), experimental: command line and MCP. Verified by local tests on macOS arm64 only; CI not run.
 
 == Context
 
@@ -48,6 +48,30 @@ D10. The output never replaces a link, a non-regular file, the script, a values 
 (`KSTEP-B-006`), is checked before the script runs and again before writing, and is written atomically. A script that ends
 the process itself does not report success. The checks are shared with `verify` (`OutputFile`).
 
+== MCP tool (F1b)
+
+`kstep mcp --allow-scripts` offers `bill_of_materials` with the single argument `path`.
+
+D11. The tool runs the script in a supervised child JVM, like `verify` (ADR-0199). The worker writes the list into a
+private file, not to stdout: stdout is limited to 1 MiB, so a large valid list would fail there as `limit_exceeded`
+instead of being reported as left out. The file is bounded by the 8 MiB of `kstep bom`. A list is accepted only when the
+exit code, the status line and the file agree.
+
+D12. The answer of the worker is hostile. `kstep-mcp` rebuilds it from known keys in the order of the command line
+output. One bad entry (a number as a string, a quantity that is not the product, a jump in the level, a position out of
+sequence, a complete assembly or subassembly with a missing mass, ...) rejects the whole document as `invalid_result`; nothing is dropped silently. `massComplete` and
+`missing` are derived here.
+
+D13. Texts are checked for length as written and never cut: two cut part numbers could look alike. Control, format (also
+bidi), line separator characters and lone surrogates become U+FFFD, which keeps two different numbers apart (the part
+report only removes control characters). Absolute paths are replaced by `<path>` after that, so that an inserted control
+character cannot hide a path.
+
+D14. The list is returned whole or left out (`itemsOmitted`, `omittedReason` `too_large` or `text_too_long`) within the
+64 KiB of an answer. Counts, `massComplete` and up to 20 assemblies stay in the text.
+
+D15. No values file and no output file: the tool cannot name them. A values file as the script is refused (ADR-0211).
+
 == Command line
 
 ----
@@ -79,11 +103,15 @@ Exit 0: written, also when a mass is incomplete (a hint goes to stderr). Exit 1:
   from quantity times the rounded mass per piece.
 * Only the model of the returned `stepFile` is listed.
 * The script runs as local code, without a sandbox.
+* Over MCP, the path removal is coarse: a name such as `Bolt /A2/70` becomes `Bolt <path>`; `position` stays unique.
+* The status line and the file of the worker can be forged by the script, which is trusted code anyway; it can also write
+  any text into names. The rebuild limits what reaches the client, it cannot make the content true.
 
 == Verification
 
 `BillOfMaterialsTest`, `BomWithheldValuesTest`, `BomReportTest`, `BomCommandTest`, `CliBomIntegrationTest` (real
-processes), `CliValueLeakTest` (debug logging) and `OcctBomTest` (real geometry).
+processes), `CliValueLeakTest` (debug logging) and `OcctBomTest` (real geometry). MCP: `McpBomToolTest`, `McpBomRunnerTest`, `McpBomWorkerTest`,
+`McpBomIntegrationTest`, `McpToolFamiliesTest` and `McpValueLeakTest`.
 
 == Not tested
 
@@ -91,9 +119,6 @@ Linux, Windows and CI. A CSV opened in a real spreadsheet program. A Windows jun
 
 == Follow-up steps
 
-* An MCP tool `bill_of_materials` (F1b): only with `--allow-scripts`, read only, one run at a time, no values files. The
-  answer of the worker is hostile and has to be rebuilt completely (`bomJson` is a pure function for that), paths removed,
-  a list whole or not at all (`itemsOmitted`) within the 64 KiB limit, never silently cut.
 * A `bom` target in `export { }` (touches `ScriptExportFormat`, the desktop export and the DSL names).
 * `--set` parameters, a choice of separator and decimal sign.
 
@@ -101,7 +126,6 @@ Linux, Windows and CI. A CSV opened in a real spreadsheet program. A Windows jun
 
 For the owner; until then the proposal stands:
 
-. MCP in the next wave (F1b).
 . Exit 0 with a hint for an incomplete mass, or an own code like the 4 of `verify`.
 . CSV with comma and decimal point; `--separator` and `--decimal` for German spreadsheets later.
 . One part number on two definitions is an error, not two lines.
@@ -109,3 +133,8 @@ For the owner; until then the proposal stands:
 . An assembly with its own body counts it and marks it.
 . A mass that happens to equal a value of a values file is withheld, quantities are not. `kstep export` still shows
   masses unchecked; aligning it is not part of this wave.
+. MCP: a text that is too long leaves the whole list out (`text_too_long`) instead of showing a visibly cut text.
+. MCP: a part number that looks like a path becomes `<path>` instead of the answer being refused, as `verify` does.
+. MCP: a list that is left out gives counts, the mass status and up to 20 assemblies; an argument that narrows the list
+  (totals only, one assembly) can follow.
+. MCP: an incomplete mass is a normal result with `massComplete` false, not a tool error.

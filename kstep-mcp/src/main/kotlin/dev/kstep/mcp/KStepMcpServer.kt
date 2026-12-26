@@ -1,6 +1,7 @@
 package dev.kstep.mcp
 
 import dev.kstep.mcp.tools.registerApprovalTool
+import dev.kstep.mcp.tools.registerBillOfMaterialsTool
 import dev.kstep.mcp.tools.registerBuildApplicationContextTool
 import dev.kstep.mcp.tools.registerBuildApprovalStatusTool
 import dev.kstep.mcp.tools.registerBuildDescriptionAttributeTool
@@ -64,6 +65,7 @@ private const val BASE_TOOL_COUNT = 20
  * `drawing` when a [DrawingRunner] is given, ADR-0168) —
  * and `verify` when a [VerifyRunner] is given (ADR-0199) —
  * and `standards_list` when [McpCapabilities.standardsList] is set (ADR-0211) —
+ * and `bill_of_materials` when a [BomRunner] is given (ADR-0212) —
  * all sharing one [EntityStore], scoped to
  * this [Server] instance for its process lifetime (one store per server, reset only on restart;
  * see [EntityStore]'s own KDoc for why that's the right session boundary given what the
@@ -103,6 +105,8 @@ data class McpCapabilities(
     val verifyRunner: VerifyRunner? = null,
     /** `standards_list` (`--allow-standards-list`), ADR-0211: lists rule files, runs no script, shows no value. */
     val standardsList: Boolean = false,
+    /** `bill_of_materials` (ADR-0212), with `--allow-scripts`: runs scripts as local code. */
+    val bomRunner: BomRunner? = null,
 )
 
 /** The server with exactly the tool families of [capabilities] (ADR-0188). */
@@ -189,6 +193,13 @@ fun buildServer(
         toolCount++
     } else {
         logger.info { "standards_list disabled; start with 'kstep mcp --allow-standards-list' to enable" }
+    }
+    val bomRunner = capabilities.bomRunner
+    if (bomRunner != null) {
+        registerBillOfMaterialsTool(server, SerializingBomRunner(bomRunner))
+        toolCount++
+    } else {
+        logger.info { "bill_of_materials disabled; start with 'kstep mcp --allow-scripts' to enable" }
     }
     logger.info { "kSTEP MCP server assembled: $toolCount tools registered" }
     return server

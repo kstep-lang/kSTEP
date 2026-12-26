@@ -643,6 +643,24 @@ fun verifyFailedError(
     code: String? = null,
     details: List<String> = emptyList(),
     roots: List<Path> = emptyList(),
+): CallToolResult = scriptRunFailedError("verify", errorKind, message, code, details, roots)
+
+/** A `bill_of_materials` run without a list (ADR-0212), cleaned like [verifyFailedError]. */
+fun billOfMaterialsFailedError(
+    errorKind: String,
+    message: String,
+    code: String? = null,
+    details: List<String> = emptyList(),
+    roots: List<Path> = emptyList(),
+): CallToolResult = scriptRunFailedError("bill_of_materials", errorKind, message, code, details, roots)
+
+private fun scriptRunFailedError(
+    toolName: String,
+    errorKind: String,
+    message: String,
+    code: String?,
+    details: List<String>,
+    roots: List<Path>,
 ): CallToolResult {
     fun clean(text: String) = runErrorText(HostPaths.redact(text, roots))
     val cleanMessage = clean(message)
@@ -652,7 +670,7 @@ fun verifyFailedError(
         content =
             listOf(
                 TextContent(
-                    text = "verify failed ($errorKind): $cleanMessage" + cleanLines.joinToString("") { "\n- $it" },
+                    text = "$toolName failed ($errorKind): $cleanMessage" + cleanLines.joinToString("") { "\n- $it" },
                 ),
             ),
         isError = true,

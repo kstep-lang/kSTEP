@@ -52,7 +52,7 @@ val COMMAND_HELP: Map<String, String> =
                                             --allow-drawing the drawing tool (runs scripts as local code),
                                             --allow-measure the measure tool (reads a STEP file, runs no code),
                                             --allow-render the render tool (runs scripts as local code)
-                                            (experimental: --allow-scripts also adds list_parameters, set_parameters, verify)
+                                            (experimental: --allow-scripts also adds list_parameters, set_parameters, verify, bill_of_materials)
                                             (experimental: --allow-standards-list adds standards_list, which lists rule
                                             packages and skeletons of the folder, without any value)
 """,
@@ -1405,8 +1405,8 @@ fun main(args: Array<String>) {
             runBlocking {
                 if (command.allowScripts || command.allowDrawing || command.allowRender) {
                     errLine(
-                        "run_script/list_parameters/set_parameters/verify/drawing/render run scripts in a supervised " +
-                            "subprocess without OS sandbox.",
+                        "run_script/list_parameters/set_parameters/verify/bill_of_materials/drawing/render run " +
+                            "scripts in a supervised subprocess without OS sandbox.",
                     )
                 }
                 runStdioServerWith(
@@ -1418,6 +1418,7 @@ fun main(args: Array<String>) {
                         renderRunner = if (command.allowRender) McpRenderRunner() else null,
                         verifyRunner = if (command.allowScripts) McpVerifyRunner() else null,
                         standardsList = command.allowStandardsList,
+                        bomRunner = if (command.allowScripts) McpBomRunner() else null,
                     ),
                 )
             }

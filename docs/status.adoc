@@ -1200,7 +1200,8 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   tools. Tested with fakes and local loopback servers, never against the real API; checked locally on macOS arm64 only;
   CI not run.
 * Parts list (ADR-0212, experimental): `kstep bom` writes the bill of materials of a script's assemblies as CSV or JSON,
-  with quantities and masses from the `part { }` blocks; incomplete masses are never shown as totals. Local tests on
+  with quantities and masses from the `part { }` blocks; incomplete masses are never shown as totals. `kstep mcp
+  --allow-scripts` offers the same list as the tool `bill_of_materials`, rebuilt and whole or left out. Local tests on
   macOS arm64 only; CI not run.
 * Rule files over MCP (ADR-0211, experimental): `kstep mcp --allow-standards-list` lists packages and skeletons without
   values, and the MCP tools refuse values files as input. Checked by local tests on macOS arm64 only; CI not run.

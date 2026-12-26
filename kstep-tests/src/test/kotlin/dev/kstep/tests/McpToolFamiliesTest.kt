@@ -1,5 +1,8 @@
 package dev.kstep.tests
 
+import dev.kstep.mcp.BomFailureKind
+import dev.kstep.mcp.BomRunResponse
+import dev.kstep.mcp.BomRunner
 import dev.kstep.mcp.DrawingRunResponse
 import dev.kstep.mcp.DrawingRunner
 import dev.kstep.mcp.EntityStore
@@ -33,6 +36,8 @@ class McpToolFamiliesTest :
         val pmi = PmiReader { PmiReadResponse(null) }
         val drawing = DrawingRunner { DrawingRunResponse(null, null) }
         val verify = VerifyRunner { VerifyRunResponse.Failed(VerifyFailureKind.WORKER_FAILED, "unused") }
+
+        val bom = BomRunner { BomRunResponse.Failed(BomFailureKind.WORKER_FAILED, "unused") }
 
         suspend fun toolsOf(server: Server) =
             run {
@@ -140,6 +145,36 @@ class McpToolFamiliesTest :
         "scripts alone give no standards_list" {
             val names = toolsOf(buildServer(EntityStore(), McpCapabilities(scriptRunner = scripts))).map { it.name }
             names shouldNotContain "standards_list"
+        }
+
+        "only the bom runner: just bill_of_materials" {
+            val names = toolsOf(buildServer(EntityStore(), McpCapabilities(bomRunner = bom))).map { it.name }
+            names shouldContain "bill_of_materials"
+            names shouldNotContain "run_script"
+            names shouldNotContain "verify"
+            names.size shouldBe 21
+        }
+
+        "scripts alone give no bill_of_materials" {
+            val names = toolsOf(buildServer(EntityStore(), McpCapabilities(scriptRunner = scripts))).map { it.name }
+            names shouldNotContain "bill_of_materials"
+        }
+
+        "all eight capabilities give all eight families" {
+            val caps =
+                McpCapabilities(
+                    scripts,
+                    pmi,
+                    drawing,
+                    { MeasureResponse(null) },
+                    { RenderRunResponse(null, null) },
+                    verify,
+                    true,
+                    bom,
+                )
+            val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
+            names shouldContain "bill_of_materials"
+            names.size shouldBe 30
         }
 
         "all seven capabilities give all seven families" {

@@ -21,19 +21,19 @@ import kotlinx.serialization.json.put
 private const val MAX_PARTS = 64
 private const val MAX_PARAMETERS_PER_PART = 64
 private const val MAX_FEATURES = 512
-private const val MAX_PART_ID_CHARS = 200
-private const val MAX_PART_NAME_CHARS = 256
+internal const val MAX_PART_ID_CHARS = 200
+internal const val MAX_PART_NAME_CHARS = 256
 private const val MAX_FEATURE_NAME_CHARS = 128
 private const val MAX_FEATURE_MESSAGE_CHARS = 200
 private const val MAX_UNIT_CHARS = 16
 private const val MAX_OMITTED = 1_000_000
 
-private const val MAX_MATERIAL_NAME_CHARS = 128
+internal const val MAX_MATERIAL_NAME_CHARS = 128
 private const val MIN_DENSITY = 1.0
 private const val MAX_DENSITY = 25_000.0
 private const val MAX_REASON_CHARS = 32
 
-private val MASS_REASONS =
+internal val MASS_REASONS =
     setOf(
         "no_material",
         "measurement_failed",

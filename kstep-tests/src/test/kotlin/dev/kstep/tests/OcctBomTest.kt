@@ -1,7 +1,9 @@
 package dev.kstep.tests
 
+import dev.kstep.cli.McpBomRunner
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
+import dev.kstep.mcp.tools.registerBillOfMaterialsTool
 import dev.kstep.script.BomMass
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
@@ -9,6 +11,18 @@ import dev.kstep.script.billOfMaterials
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.modelcontextprotocol.kotlin.sdk.ExperimentalMcpApi
+import io.modelcontextprotocol.kotlin.sdk.client.Client
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
+import io.modelcontextprotocol.kotlin.sdk.shared.RequestOptions
+import io.modelcontextprotocol.kotlin.sdk.testing.ChannelTransport
+import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonPrimitive
+import java.nio.file.Files
 import kotlin.time.Duration.Companion.seconds
 
 private val assemblyScript =
@@ -40,6 +54,7 @@ private val assemblyScript =
     """.trimIndent()
 
 /** The bill of materials (ADR-0212) with real geometry. */
+@OptIn(ExperimentalMcpApi::class)
 class OcctBomTest :
     StringSpec({
         val available = OcctKernel.availability() is OcctAvailability.Available
@@ -60,6 +75,36 @@ class OcctBomTest :
             item.quantity shouldBe 2
             item.mass shouldBe BomMass.Known(0.3925, 0.785)
             assembly.root.mass shouldBe BomMass.Known(0.785, 0.785)
+        }
+
+        "the MCP tool reports the complete mass".config(enabled = available, timeout = limit) {
+            val workDir = Files.createTempDirectory("kstep-bom-occt").toRealPath()
+            try {
+                Files.writeString(
+                    workDir.resolve("b.kstep.kts"),
+                    "import dev.kstep.geometry.OcctKernel\n$assemblyScript",
+                )
+                val server =
+                    Server(
+                        serverInfo = Implementation(name = "kstep-mcp", version = "test"),
+                        options = ServerOptions(capabilities = ServerCapabilities(tools = ServerCapabilities.Tools())),
+                    )
+                registerBillOfMaterialsTool(server, McpBomRunner(), workDir)
+                val (clientTransport, serverTransport) = ChannelTransport.createLinkedPair()
+                server.createSession(serverTransport)
+                val client = Client(clientInfo = Implementation(name = "bom-occt", version = "test"))
+                client.connect(clientTransport)
+                val answer =
+                    client.callTool(
+                        "bill_of_materials",
+                        mapOf("path" to "b.kstep.kts"),
+                        options = RequestOptions(timeout = 160.seconds),
+                    )!!
+                answer.structuredContent!!["massComplete"]!!.jsonPrimitive.boolean shouldBe true
+                (answer.content.single() as TextContent).text!!.lines()[1] shouldBe "1. T: 0.785 kg"
+            } finally {
+                workDir.toFile().deleteRecursively()
+            }
         }
 
         "a raw assembly with its own shape and no part block is incomplete"
