@@ -122,7 +122,7 @@ against a locally built JVM zip.
 
 == Open decisions
 
-Proposed and built, to be confirmed:
+All six were decided by the owner on 2026-12-26: confirmed as built.
 
 . `new` creates no sample skeleton; that would be a small wave of its own.
 . `--replace` overwrites `draft` and `entered`, never `verified`; verified cells are changed by hand in the file only.
