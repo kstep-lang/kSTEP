@@ -143,6 +143,7 @@ bytes, real calendar days, whether a waiver has expired, format characters, the 
 * The module depends on no other kSTEP module; its only library is `kotlinx-serialization-json`, already used elsewhere.
 * A report is not a declaration of conformity; the default `notice` says so.
 * Amended by ADR-0200: scripts write `waiver` and `attestation`; format and schema are unchanged.
+* Amended by ADR-0201: the guard code is shared; behaviour unchanged.
 
 == Verification
 

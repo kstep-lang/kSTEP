@@ -66,7 +66,9 @@ val publishedModules: Map<String, String> =
         ":kstep-preview" to "Shared headless preview pipeline behind kstep render and kstep asciidoc.",
         ":kstep-mcp" to "MCP server exposing the kSTEP entity builders and Part 21 export as LLM tools.",
         ":kstep-docs:kstep-asciidoc" to "Asciidoctor pre-processing integration for kSTEP diagrams and previews.",
-        ":kstep-rules" to "kSTEP verification rule results, requirement references and the verify-report/1 format.",
+        ":kstep-rules" to
+            "kSTEP verification rule results, requirement references, the verify-report/1 format " +
+            "and the experimental rule package format.",
     )
 
 // Application, Compose Desktop apps (kstep-viewer demo, kstep-desktop live preview, ADR-0051; kstep-desktop-ai, ADR-0056), integration tests,

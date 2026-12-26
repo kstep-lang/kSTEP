@@ -1,0 +1,92 @@
+{
+  "valid": [
+    {
+      "file": "valid/minimal.json"
+    },
+    {
+      "file": "valid/full.json"
+    }
+  ],
+  "invalid": [
+    {
+      "file": "invalid/unknown-field.json",
+      "error": "UNKNOWN_FIELD",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/rules-field.json",
+      "error": "UNKNOWN_FIELD",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/missing-unit.json",
+      "error": "MISSING_FIELD",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/unknown-unit.json",
+      "error": "INVALID_VALUE",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/missing-edition.json",
+      "error": "MISSING_FIELD",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/wrong-schema.json",
+      "error": "UNSUPPORTED_SCHEMA",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/valid-until-before-from.json",
+      "error": "INVALID_VALUE",
+      "schemaRejects": false
+    },
+    {
+      "file": "invalid/impossible-date.json",
+      "error": "INVALID_VALUE",
+      "schemaRejects": false
+    },
+    {
+      "file": "invalid/jurisdiction-lowercase.json",
+      "error": "INVALID_VALUE",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/any-with-other.json",
+      "error": "INVALID_VALUE",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/duplicate-table.json",
+      "error": "DUPLICATE",
+      "schemaRejects": false
+    },
+    {
+      "file": "invalid/duplicate-row-key.json",
+      "error": "DUPLICATE",
+      "schemaRejects": false
+    },
+    {
+      "file": "invalid/row-missing-column.json",
+      "error": "MISSING_FIELD",
+      "schemaRejects": false
+    },
+    {
+      "file": "invalid/row-extra-column.json",
+      "error": "UNKNOWN_FIELD",
+      "schemaRejects": false
+    },
+    {
+      "file": "invalid/number-as-string.json",
+      "error": "WRONG_TYPE",
+      "schemaRejects": false
+    },
+    {
+      "file": "invalid/duplicate-key.json",
+      "error": "MALFORMED_JSON",
+      "schemaRejects": null
+    }
+  ]
+}

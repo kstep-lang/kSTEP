@@ -3,6 +3,7 @@ package dev.kstep.rules.report
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.shouldBe
 import java.io.File
 
 class ModuleBoundaryTest :
@@ -17,6 +18,18 @@ class ModuleBoundaryTest :
             sources.shouldNotBeEmpty()
             val clock = Regex("\\.now\\(|\\bClock\\b|\\bInstant\\b|currentTimeMillis|nanoTime|java\\.util\\.Date")
             sources.filter { clock.containsMatchIn(it.readText()) }.map { it.name }.shouldBeEmpty()
+        }
+
+        test("the rule package reader runs no code, opens no connection and does not search folders") {
+            val restricted =
+                sources.filter { it.parentFile.name == "pack" || it.parentFile.name == "json" }
+            restricted.map { it.parentFile.name }.toSet() shouldBe setOf("pack", "json")
+            val forbidden =
+                Regex(
+                    "ProcessBuilder|Class\\.forName|ServiceLoader|ClassLoader|ScriptEngine|java\\.net|" +
+                        "Files\\.(walk|list|newDirectoryStream)|System\\.(getenv|getProperty)",
+                )
+            restricted.filter { forbidden.containsMatchIn(it.readText()) }.map { it.name }.shouldBeEmpty()
         }
 
         test("the module depends on no other kSTEP module") {

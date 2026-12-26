@@ -1,0 +1,196 @@
+= ADR-0201: Rule package format `rule-package/0`
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. `/0` may break until 1.0. Verified by local tests on macOS arm64 only; CI not
+run.
+
+== Context
+
+Later rule packages will carry the values of rules (tables from company or other sources) that a check needs. The
+format decides what such a file may contain and how it is read. A package comes from outside, so reading it is a trust
+boundary. This wave builds only the format and the loader. No command, script or MCP tool uses them, no rule is
+executed, and nothing is selected by day, country or sector.
+
+== Decisions
+
+D1. One JSON file per package. The strict pre-parse scan and the pattern of ADR-0196 exist already, so no dependency
+is added. The file name convention `*.kstep-rules.json` is not enforced. All values in the examples below are invented.
+
+[source,json]
+----
+{
+  "schema": "rule-package/0",
+  "id": "demo-works",
+  "edition": "2026-03",
+  "title": "Invented demo package",
+  "coverage": "Only the invented hole table; nothing else.",
+  "validFrom": "2026-03-01",
+  "validUntil": "2027-02-28",
+  "jurisdictions": ["DE", "AT"],
+  "sectors": ["machinery"],
+  "tables": [
+    { "id": "demo-holes", "title": "Invented holes",
+      "keys": ["size", "fit"],
+      "columns": [ { "id": "diameter", "unit": "mm" } ],
+      "rows": [ { "size": "A1", "fit": "loose", "diameter": 12.5 } ] }
+  ]
+}
+----
+
+D2. Data only. Nothing in a package is executed or interpreted as a path, a URL or an expression.
+
+D3. Unknown fields are refused on every level (unlike `verify-report/1`). Otherwise an older kSTEP would use a later
+package with rules silently without them. `schema` is checked before all other fields, so a later format is reported as
+unsupported.
+
+D4. `jurisdictions` and `sectors` are lists, or exactly `["*"]`. Jurisdictions are checked for syntax only
+(`[A-Z]{2}`): the country lists of the JDK differ between versions.
+
+D5. Every column has a unit from a closed list: `mm`, `mm2`, `mm3`, `deg`, `kg`, `kg/m3`, `1`. One unit per quantity,
+no conversion.
+
+D6. A row names all keys and all columns, nothing else. A gap in a table is a missing row; there is no `null` and no
+empty cell. Keys and columns share one name space, and a key combination occurs once per table.
+
+D7. Numbers are unquoted and finite: zero, or a magnitude from 1e-100 to 1e100, with at most 15 significant digits,
+so nothing is rounded silently. `-0` becomes `0`. `BigDecimal` is not used (huge exponents throw).
+
+D8. `edition` is restricted ASCII without `@` and `#`, so that `package@edition#rule` with a longest id and edition
+leaves 126 characters for the rule within the 256 of `verify-report/1`. `coverage` is mandatory, as `RulePackageRef`
+requires it.
+
+D9. `validUntil` is inclusive (as `until` in ADR-0196 D5), optional and not before `validFrom`.
+
+D10. The loader reads exactly one file below a folder that the caller gives, by a relative path. No default place, no
+listing. The path is checked as a string on every system alike (also Windows device names and names ending in a dot or
+space). Below the folder, links, junctions and special files are refused; the folder itself may be reached through
+links.
+
+D11. The pre-parse scan of ADR-0196 moved to `dev.kstep.rules.json.JsonGuard` and is shared. Behaviour and messages of
+`verify-report/1` are unchanged.
+
+D12. No writer (nobody needs one) and no content hash (raw bytes or canonical form is open, see below).
+
+=== Fields
+
+[cols="1,3"]
+|===
+| Field | Rule
+
+| `schema` | exactly `rule-package/0`
+| `id`, table, key and column ids | `[a-z][a-z0-9]*(-[a-z0-9]+)*`, at most 64
+| `edition` | at most 64: `[A-Za-z0-9][A-Za-z0-9 .:_+/()-]*`, no trailing or double space
+| `title` | one line, at most 256; mandatory for the package, optional for a table
+| `coverage` | mandatory, at most 4096
+| `validFrom`, `validUntil` | `YYYY-MM-DD`; `validUntil` optional
+| `jurisdictions` | 1 to 64 of `[A-Z]{2}`, or `["*"]`
+| `sectors` | 1 to 32 ids, or `["*"]`
+| `tables` | 1 to 256, unique ids
+| `keys` | 1 to 4 ids; cells are printable ASCII, at most 64, no outer space, case matters
+| `columns` | 1 to 32, `id` and `unit`
+| `rows` | 1 to 10 000 per table
+|===
+
+== Error codes
+
+[cols="1,3"]
+|===
+| Code | Meaning
+
+| `KSTEP-N-001` | the path is refused (absolute, `..`, `\`, `:`, device name, link, leaves the folder)
+| `KSTEP-N-002` | the file cannot be used (missing, folder, not regular, I/O error)
+| `KSTEP-N-003` | too large, too deep or over a count limit
+| `KSTEP-N-004` | not JSON, not UTF-8, duplicate or escaped key
+| `KSTEP-N-005` | unsupported `schema`
+| `KSTEP-N-006` | missing, unknown, wrongly typed, non-finite, invalid or duplicate value
+|===
+
+== Version rule
+
+`/0` is experimental and may break until 1.0. An existing field never changes its meaning under the same identifier. An
+older reader refuses new fields loudly.
+
+== Alternatives
+
+* Packages written in Kotlin: they would execute foreign code.
+* TOML, YAML or CSV: a new dependency or weaker typing; no comments in JSON is the price.
+* Nested maps (`{"A1": {"loose": 12.5}}`): no place for units.
+* Positional rows: swapped columns would stay unnoticed.
+* Ignoring unknown fields: see D3.
+* One unit for the whole package, or unit conversion: more ways to be wrong.
+* `BigDecimal` for numbers.
+* A ZIP archive or a folder instead of a single file.
+
+== Open decisions
+
+The first five are for the owner; the proposal applies until answered.
+
+. JSON or TOML? Proposed and built: JSON. Drawback: no comments, more typing.
+. Refuse unknown fields? Proposed and built: yes.
+. Lists for `jurisdictions` and `sectors`? Proposed and built: yes, a later change from one value to a list would break.
+. No micrometre unit: tolerances are often given in µm, the author converts to mm. Proposed and built: keep it so.
+. Ranges as keys ("over 3 up to 6 mm"): not in `/0`, needed before evaluation of real tables.
+
+Further open points: interpolation; text values in cells; `supersedes`; references to a source or clause; name spaces
+for ids of third parties; whether `DE` also includes `EU`; a hash over the raw bytes or a canonical form (Git on
+Windows changes line endings); the rights to tables taken from standards; the step from `/0` to `/1`.
+
+== API
+
+Package `dev.kstep.rules.pack`: `RulePackage`, `RuleTable`, `RuleColumn`, `RuleRow`, `RuleValue`, `RuleUnit`,
+`RulePackageFormat` (`read`, `SCHEMA_RESOURCE`), `RulePackageLoader` (`load`), `RulePackageException` (`kind`, `code`,
+`path` as a JSON pointer), `RulePackageErrorKind`, `RulePackageLimits`. The model classes have no public constructor
+and copy their lists.
+
+== Limits
+
+[cols="3,2"]
+|===
+| Limit | Value
+
+| document | 4 MiB
+| nesting (the format needs 5) | 8
+| values in total (object keys are not counted) | 250 000
+| tables / keys / columns / rows per table | 256 / 4 / 32 / 10 000
+| jurisdictions / sectors | 64 / 32
+| ids, edition, key cells / title / coverage | 64 / 256 / 4 096
+| number literal / significant digits | 64 / 15
+|===
+
+Size, depth and value counts are checked before the JSON parser runs; the counts of tables, rows and columns before
+their elements are decoded. Messages carry no field contents, no file paths and no `cause`; only unknown field names,
+unknown units and duplicate keys are quoted, masked and short. For an unknown field the pointer names the object that
+holds it.
+
+== Consequences
+
+* The schema `dev/kstep/rules/rule-package-0.schema.json` (JSON Schema 2020-12, no `$id`) is looser than the reader: it
+  describes rows only as objects of strings and numbers, and it cannot see duplicate keys, the size in bytes, real
+  calendar days, the order of dates, duplicate ids or number ranges.
+* Examples: `kstep-rules/src/test/resources/rule-package/`, with `examples.json` as the index.
+* The module still depends on no other kSTEP module.
+
+=== Known limits of the loader
+
+* Hard links cannot be detected.
+* Between the check and the opening there is a time window for the intermediate folders (only the last element is
+  opened with `NOFOLLOW_LINKS`); an attacker who can write below the folder can use it.
+* On Windows, cloud placeholder files (reparse points) are refused.
+* Whether a package contains protected text of a standard cannot be checked by a machine.
+
+== Verification
+
+Local tests of the module (`./gradlew :kstep-rules:check`) on macOS arm64: the reader, every limit at and above the
+boundary, hostile input, a seeded mutation test (20 000 runs), the loader on temporary folders, the examples, the
+schema against the examples and the code limits, and a source check that the package starts no process, loads no class,
+opens no connection and lists no folder.
+
+== Not tested
+
+* Linux and Windows (CI not run). Junctions and Windows device names were judged with built attributes and string
+  checks only.
+* The schema with an independent validator; the tests use their own small evaluator.
+* The time window between check and opening, and memory use with documents at the size limit.
+* No real table from a standard or a company was used.

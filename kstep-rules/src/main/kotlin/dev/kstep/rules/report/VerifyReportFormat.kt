@@ -1,5 +1,6 @@
 package dev.kstep.rules.report
 
+import dev.kstep.rules.json.decodeStrictUtf8
 import dev.kstep.rules.report.VerifyReportErrorKind.INVALID_VALUE
 import dev.kstep.rules.report.VerifyReportErrorKind.MALFORMED_JSON
 import dev.kstep.rules.report.VerifyReportErrorKind.TOO_LARGE
@@ -18,9 +19,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.io.InputStream
-import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
 
 /**
  * Hand-written codec of `verify-report/1` (ADR-0196). Reading ignores unknown fields (they are lost when the report
@@ -64,17 +62,9 @@ object VerifyReportFormat {
     fun read(input: InputStream): VerifyReport {
         val bytes = input.readNBytes(ReportLimits.MAX_DOCUMENT_BYTES + 1)
         if (bytes.size > ReportLimits.MAX_DOCUMENT_BYTES) throw tooLarge()
-        val decoder =
-            Charsets.UTF_8
-                .newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
         val text =
-            try {
-                decoder.decode(ByteBuffer.wrap(bytes)).toString()
-            } catch (_: CharacterCodingException) {
-                throw VerifyReportFormatException(MALFORMED_JSON, "", "not valid UTF-8")
-            }
+            decodeStrictUtf8(bytes)
+                ?: throw VerifyReportFormatException(MALFORMED_JSON, "", "not valid UTF-8")
         return decode(text)
     }
 

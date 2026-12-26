@@ -7,6 +7,16 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0201)
+
+* Rule package format `rule-package/0` in `kstep-rules`: JSON data with tables, units and a validity range, with a JSON
+  Schema and examples. Unknown fields are refused. It may change until 1.0.
+* Loader for one package file below a given folder; links and paths that leave the folder are refused. Codes
+  `KSTEP-N-001` to `KSTEP-N-006`.
+* API: package `dev.kstep.rules.pack` (`RulePackageFormat`, `RulePackageLoader`, `RulePackage`,
+  `RulePackageException`, `RulePackageLimits`).
+* No command, script or MCP tool uses it yet.
+
 === Added (experimental, ADR-0200)
 
 * `waive(rule, reason, by, on, until)` and `attest(rule, by, on, evidence, sha256)` in scripts, for rules of

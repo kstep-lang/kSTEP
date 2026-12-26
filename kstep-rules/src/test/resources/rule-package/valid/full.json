@@ -1,0 +1,92 @@
+{
+  "schema": "rule-package/0",
+  "id": "demo-works",
+  "edition": "Rev. 2:2026 (draft+1)/a_b",
+  "title": "Invented demo package",
+  "coverage": "Two invented tables.\nNothing else.",
+  "validFrom": "2026-03-01",
+  "validUntil": "2026-03-01",
+  "jurisdictions": [
+    "*"
+  ],
+  "sectors": [
+    "*"
+  ],
+  "tables": [
+    {
+      "id": "demo-holes",
+      "title": "Invented holes",
+      "keys": [
+        "size",
+        "fit"
+      ],
+      "columns": [
+        {
+          "id": "diameter",
+          "unit": "mm"
+        }
+      ],
+      "rows": [
+        {
+          "size": "A1",
+          "fit": "loose",
+          "diameter": 12.5
+        }
+      ]
+    },
+    {
+      "id": "demo-units",
+      "keys": [
+        "k1",
+        "k2",
+        "k3",
+        "k4"
+      ],
+      "columns": [
+        {
+          "id": "c-0",
+          "unit": "mm"
+        },
+        {
+          "id": "c-1",
+          "unit": "mm2"
+        },
+        {
+          "id": "c-2",
+          "unit": "mm3"
+        },
+        {
+          "id": "c-3",
+          "unit": "deg"
+        },
+        {
+          "id": "c-4",
+          "unit": "kg"
+        },
+        {
+          "id": "c-5",
+          "unit": "kg/m3"
+        },
+        {
+          "id": "c-6",
+          "unit": "1"
+        }
+      ],
+      "rows": [
+        {
+          "k1": "a",
+          "k2": "b c",
+          "k3": "3-6",
+          "k4": "X",
+          "c-0": 0,
+          "c-1": -0.0,
+          "c-2": 1.23456789012345,
+          "c-3": -45,
+          "c-4": 1e-100,
+          "c-5": 1e+100,
+          "c-6": 100000000000000000000
+        }
+      ]
+    }
+  ]
+}

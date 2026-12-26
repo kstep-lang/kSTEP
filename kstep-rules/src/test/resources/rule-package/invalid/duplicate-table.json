@@ -1,0 +1,60 @@
+{
+  "schema": "rule-package/0",
+  "id": "demo-works",
+  "edition": "2026-03",
+  "title": "Invented demo package",
+  "coverage": "Only the invented hole table; nothing else.",
+  "validFrom": "2026-03-01",
+  "validUntil": "2027-02-28",
+  "jurisdictions": [
+    "DE",
+    "AT"
+  ],
+  "sectors": [
+    "machinery"
+  ],
+  "tables": [
+    {
+      "id": "demo-holes",
+      "title": "Invented holes",
+      "keys": [
+        "size",
+        "fit"
+      ],
+      "columns": [
+        {
+          "id": "diameter",
+          "unit": "mm"
+        }
+      ],
+      "rows": [
+        {
+          "size": "A1",
+          "fit": "loose",
+          "diameter": 12.5
+        }
+      ]
+    },
+    {
+      "id": "demo-holes",
+      "title": "Invented holes",
+      "keys": [
+        "size",
+        "fit"
+      ],
+      "columns": [
+        {
+          "id": "diameter",
+          "unit": "mm"
+        }
+      ],
+      "rows": [
+        {
+          "size": "A1",
+          "fit": "loose",
+          "diameter": 12.5
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "kSTEP rule package (rule-package/0, experimental)",
+  "description": "Looser than the reader of ADR-0201: rows are only described as objects of strings and numbers.",
+  "type": "object",
+  "required": ["schema", "id", "edition", "title", "coverage", "validFrom", "jurisdictions", "sectors", "tables"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "rule-package/0" },
+    "id": { "$ref": "#/$defs/id" },
+    "edition": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9]([A-Za-z0-9 .:_+/()-]*[A-Za-z0-9.:_+/()-])?$",
+      "not": { "pattern": "  " }
+    },
+    "title": { "$ref": "#/$defs/title" },
+    "coverage": { "type": "string", "minLength": 1, "maxLength": 4096 },
+    "validFrom": { "$ref": "#/$defs/day" },
+    "validUntil": { "$ref": "#/$defs/day" },
+    "jurisdictions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "anyOf": [
+        { "const": ["*"] },
+        { "items": { "type": "string", "maxLength": 2, "pattern": "^[A-Z]{2}$" } }
+      ]
+    },
+    "sectors": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "anyOf": [
+        { "const": ["*"] },
+        { "items": { "$ref": "#/$defs/id" } }
+      ]
+    },
+    "tables": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": { "$ref": "#/$defs/table" }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "column": {
+      "type": "object",
+      "required": ["id", "unit"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "unit": { "enum": ["mm", "mm2", "mm3", "deg", "kg", "kg/m3", "1"] }
+      }
+    },
+    "cell": {
+      "anyOf": [
+        { "type": "string", "maxLength": 64, "pattern": "^[!-~]([ -~]*[!-~])?$" },
+        { "type": "number" }
+      ]
+    },
+    "table": {
+      "type": "object",
+      "required": ["id", "keys", "columns", "rows"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/title" },
+        "keys": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/id" } },
+        "columns": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/column" } },
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10000,
+          "items": { "type": "object", "additionalProperties": { "$ref": "#/$defs/cell" } }
+        }
+      }
+    }
+  }
+}

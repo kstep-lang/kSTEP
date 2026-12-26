@@ -635,9 +635,11 @@ and `validate_model`. Eight more are registered only when the matching runner is
 | Packages `extract`, `keys`, `llm`, `prompt`, `provider`, `repair`, `settings`; no project dependencies. Not described wave by wave here; see ADR-0056, ADR-0195 (the Anthropic client) and the later desktop ADRs.
 
 | `kstep-rules`
-| Status model and report format `verify-report/1` (experimental, ADR-0196)
+| Status model and report format `verify-report/1` (experimental, ADR-0196); rule package format `rule-package/0`
+  (experimental, ADR-0201)
 | Data classes, computed verdict, strict JSON codec and JSON Schema. `kstep-script` creates results (`requirement`,
-  `expectShape`, ADR-0197); no command writes a report yet.
+  `expectShape`, ADR-0197); `kstep verify` writes reports (ADR-0198). The rule package reader and loader are not used
+  by any command yet.
 |===
 
 == Native runtime archive
