@@ -110,7 +110,7 @@ command line, MCP `verify` and one mesh export with OpenCascade.
 
 == Open decisions
 
-Proposed and built, to be confirmed:
+All seven were decided by the owner on 2026-12-26: confirmed as built.
 
 . A second entry by the same person is delivered, with `not_checked`.
 . A skeleton that names rules is always `not_checked`, so `verify` never passes with it. This differs from
