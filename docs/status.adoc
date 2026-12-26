@@ -1199,8 +1199,12 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
 * Koog removed (ADR-0195): the desktop AI panel has its own client for the Anthropic Messages API, without streaming and
   tools. Tested with fakes and local loopback servers, never against the real API; checked locally on macOS arm64 only;
   CI not run.
-* Rule package format `rule-package/0` (ADR-0201, experimental): format, JSON Schema and loader in `kstep-rules`. No
-  command or script uses it and no rule is executed. Checked by local tests on macOS arm64 only; CI not run.
+* `standards { use(...) }` in scripts (ADR-0202, experimental): named rule packages are loaded, checked for identity and
+  validity and listed by `kstep verify` and the MCP tool `verify`. No rule of a package is evaluated. Checked by local
+  tests on macOS arm64 only; CI not run, Linux and Windows not checked.
+* Rule package format `rule-package/0` (ADR-0201, experimental): format, JSON Schema and loader in `kstep-rules`.
+  Scripts load packages with `standards` (ADR-0202); no rule is executed. Checked by local tests on macOS arm64 only; CI
+  not run.
 * `waive` and `attest` in scripts (ADR-0200, experimental): recorded exceptions and attestations for requirements, shown
   by `kstep verify` and the MCP tool `verify`. No signatures. Checked by local tests on macOS arm64 only; CI not run,
   Linux and Windows not checked.
@@ -1211,7 +1215,7 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
 * MCP tool `verify` (ADR-0199, experimental): the verdict of `kstep verify` over MCP, with `--allow-scripts`. Checked by
   local tests on macOS arm64 only; CI not run, Linux and Windows not checked. Not tried with a real MCP client.
 * Verification report model (ADR-0196, experimental): module `kstep-rules` with `verify-report/1`, its JSON Schema and
-  examples. `kstep verify` (ADR-0198) writes reports; nothing reads them back and no rule package is executed. Checked locally on macOS arm64 only; CI not run,
+  examples. `kstep verify` (ADR-0198) writes reports; nothing reads them back and no rule of a rule package is executed. Checked locally on macOS arm64 only; CI not run,
   Linux and Windows not checked. The schema was checked with a small evaluator in the tests only, not with an
   independent validator.
 

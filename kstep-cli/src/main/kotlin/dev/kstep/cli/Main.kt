@@ -192,6 +192,8 @@ val COMMAND_HELP: Map<String, String> =
                                             Exit 0 passed, 1 error (no report), 2 usage, 3 violated, 4 incomplete.
                                             Waivers (waive) and attestations (attest) in the script are
                                             always listed. Runs the script as local code. Experimental.
+                                            Rule packages of standards { } are loaded and listed, but no rule of
+                                            a package is evaluated yet.
 """,
     )
 

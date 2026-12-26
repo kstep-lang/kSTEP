@@ -126,7 +126,8 @@ data class KStepModel(
      * One result per `requirement(...)` and per check of `expectShape { }`, in the order they were evaluated (ADR-0197),
      * followed by `not_checked` results for what a caught error left unevaluated (ADR-0198). `waive` and `attest` are
      * applied to the evaluated results; a statement without effect adds a result of its own after them (ADR-0200).
-     * Experimental until 1.0.
+     * Then follows one `kstep#rulePackage/<n>` per package of `standards { }`, which is never `satisfied` because no
+     * rule of a package is checked (ADR-0202). Experimental until 1.0.
      */
     val ruleResults: List<RuleResult> = emptyList(),
 ) {
@@ -181,6 +182,9 @@ class KStepModelBuilder internal constructor(
     private val ruleResults = mutableListOf<RuleResult>()
     private val requirements = RequirementRegistry()
     private val statements = StatementRegistry()
+
+    // Rule packages of standards { } (ADR-0202). After `requirements`, which it marks.
+    private val standards = StandardsRegistry { requirements.markRejected() }
 
     // Rules whose requirement has only notMeasurable(...) conditions: the only ones an attestation can act on.
     private val notMeasurableRules = HashSet<String>()
@@ -300,6 +304,8 @@ class KStepModelBuilder internal constructor(
                     statements.attestations,
                 ),
             )
+            // After the evaluator: no statement can ever act on a package result.
+            addAll(standards.results())
             requirements.lost().forEach { ref ->
                 add(
                     notEvaluated(
@@ -327,7 +333,7 @@ class KStepModelBuilder internal constructor(
                         "kstep#rejectedDeclaration",
                         "model",
                         Subject("model", "script"),
-                        "a requirement, expectShape, waive or attest declaration failed and was not evaluated",
+                        "a requirement, expectShape, waive, attest or standards declaration failed and was not evaluated",
                     ),
                 )
             }
@@ -623,6 +629,19 @@ class KStepModelBuilder internal constructor(
         sha256: String,
     ) {
         declaring { statements.attest(rule, by, on, evidence, sha256) }
+    }
+
+    /**
+     * Names the rule packages of the project for one [jurisdiction] (for example `DE`) and one [sector] (for example
+     * `machinery`), at most once per script (ADR-0202). The packages are loaded and listed, but none of their rules is
+     * checked. Also reachable from inside `part { }`. Experimental until 1.0.
+     */
+    fun standards(
+        jurisdiction: String,
+        sector: String,
+        block: StandardsScope.() -> Unit,
+    ) {
+        declaring { standards.declare(jurisdiction, sector, block) }
     }
 
     // Also when the script catches the error: something was not recorded, so the script cannot pass.

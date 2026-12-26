@@ -102,6 +102,27 @@ class McpVerifyIntegrationTest :
             noHostPath(answer)
         }
 
+        // ADR-0202.
+        "a report with a fitting and with another rule package equals the one of the CLI".config(timeout = limit) {
+            File(workDir, "demo.kstep-rules.json").writeText(demoRulePackage())
+            val use = """use("demo-works", "2026-03", "demo.kstep-rules.json")"""
+            for ((sector, used) in listOf("machinery" to 1, "vehicles" to 0)) {
+                val answer = verify(script(standards(use, sector = sector)), asOf = "2026-03-31")
+                answer.isError shouldBe null
+                answer.string("verdict") shouldBe "incomplete"
+                val out = "pack-$sector.json"
+                cli.run("verify", "v.kstep.kts", "--as-of", "2026-03-31", "--out", out).exitCode shouldBe 4
+                report(answer) shouldBe VerifyReportFormat.decode(File(workDir, out).readText())
+                report(answer).packages.size shouldBe used
+                noHostPath(answer)
+            }
+            val expired = verify(script(standards(use)), asOf = "2027-03-01")
+            expired.isError shouldBe true
+            expired.string("errorKind") shouldBe "script_failed"
+            expired.string("code") shouldBe "KSTEP-N-007"
+            noHostPath(expired)
+        }
+
         "a call writes nothing into the working folder".config(timeout = limit) {
             File(workDir, "v.kstep.kts").writeText(script(OPEN))
             val before = workDir.walkTopDown().map { it.path }.toSet()

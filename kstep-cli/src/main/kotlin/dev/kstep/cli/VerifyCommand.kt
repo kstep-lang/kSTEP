@@ -16,6 +16,7 @@ import dev.kstep.rules.report.statementLines
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepScriptOutcomeCodes
+import dev.kstep.script.UsedRulePackage
 import dev.kstep.script.input.InputPathRules
 import java.io.File
 import java.io.IOException
@@ -228,7 +229,7 @@ private fun verify(
     reportTarget?.let { checkReportTarget(it, listOf(scriptPath)) }
 
     val folder = scriptPath.toAbsolutePath().normalize().parent
-    val recorded = KStepScriptHost.evalRecording(script.code, script.name, folder.toFile())
+    val recorded = KStepScriptHost.evalRecording(script.code, script.name, folder.toFile(), asOf = command.asOf)
     val outcome = recorded.outcome
     var expectationFailed = false
     val results: List<RuleResult> =
@@ -257,13 +258,15 @@ private fun verify(
     }
 
     val dependencies = dependencyInputs(folder, recorded.dependencies)
-    requireUnchangedEvidence(results, dependencies.map { it.first })
+    requireUnchangedEvidence(results, recorded.rulePackages, dependencies.map { it.first })
     val report =
         try {
             VerifyReport.of(
                 tool = ToolInfo("kstep", cliVersion()),
                 asOf = command.asOf,
                 inputs = listOf(ReportInput(SCRIPT_ROLE, script.name, script.sha256)) + dependencies.map { it.first },
+                // Only packages that apply were "used"; the others are still listed as inputs.
+                packages = recorded.rulePackages.filter { it.applies }.map { it.ref },
                 results = results,
             )
         } catch (e: IllegalArgumentException) {
@@ -357,12 +360,18 @@ private fun dependencyInputs(
     }
 }
 
-// attest(...) hashed the file while the script ran; the report must list the very same bytes.
+// attest(...) and use(...) hashed their files while the script ran; the report must list the very same bytes.
 private fun requireUnchangedEvidence(
     results: List<RuleResult>,
+    packages: List<UsedRulePackage>,
     inputs: List<ReportInput>,
 ) {
     val hashes = inputs.associate { it.path to it.sha256 }
+    for (used in packages) {
+        if (hashes[used.file] != used.ref.sha256) {
+            fail(VerifyCodes.INPUT, "a rule package changed during the run")
+        }
+    }
     for (evidence in results.mapNotNull { it.attestation?.evidence }) {
         if (hashes[evidence.path] != evidence.sha256) {
             fail(VerifyCodes.INPUT, "an evidence file changed during the run")

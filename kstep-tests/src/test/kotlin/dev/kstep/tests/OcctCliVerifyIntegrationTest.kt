@@ -102,6 +102,17 @@ class OcctCliVerifyIntegrationTest :
             verify("$bad\n$second\n${waive("bad")}", "2026-01-15").first.exitCode shouldBe 3
         }
 
+        // ADR-0202: a failed expectShape still reports the packages of the run.
+        "a failed expectShape lists the rule package".config(enabled = available, timeout = limit) {
+            File(workDir, "demo.kstep-rules.json").writeText(demoRulePackage())
+            val use = """use("demo-works", "2026-03", "demo.kstep-rules.json")"""
+            val body = standards(use) + "\nexpectShape(box, \"box\") { volumeBetween(1.0, 2.0) }"
+            val (result, _) = verify(body, "2026-03-31")
+            result.exitCode shouldBe 3
+            val report = VerifyReportFormat.decode(File(workDir, "report.json").readText())
+            report.packages.map { it.id } shouldBe listOf("demo-works")
+        }
+
         "an impossible measurement is incomplete".config(enabled = available, timeout = limit) {
             val (result, verdict) = verify("box.close()\nrequirement(\"R\", \"t\", shape = box) { valid() }")
             result.exitCode shouldBe 4

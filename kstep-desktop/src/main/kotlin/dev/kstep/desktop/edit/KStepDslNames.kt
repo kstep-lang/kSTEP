@@ -6,7 +6,7 @@ package dev.kstep.desktop.edit
  * `kstep-script` sources and [libraryNames] for existence.
  */
 object KStepDslNames {
-    /** Top-level functions of kstep-script plus the members of `KStepModelBuilder`, `PartScope`, `ExportBlockBuilder`. */
+    /** Top-level functions of kstep-script plus the members of `KStepModelBuilder`, `PartScope`, `ExportBlockBuilder`, `StandardsScope`. */
     val scriptNames: Set<String> =
         setOf(
             "stepFile",
@@ -24,6 +24,8 @@ object KStepDslNames {
             "requirement",
             "waive",
             "attest",
+            "standards",
+            "use",
             "place",
             "style",
             "styleFaces",

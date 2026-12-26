@@ -3,6 +3,7 @@ package dev.kstep.rules.pack
 import dev.kstep.rules.pack.RulePackageErrorKind.FILE_NOT_USABLE
 import dev.kstep.rules.pack.RulePackageErrorKind.PATH_REFUSED
 import dev.kstep.rules.report.InvalidFieldException
+import dev.kstep.rules.report.RulePackageRef
 import dev.kstep.rules.report.requireRelativeFile
 import java.io.IOException
 import java.nio.channels.Channels
@@ -13,9 +14,20 @@ import java.nio.file.OpenOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.security.MessageDigest
+import java.util.HexFormat
 
 // Windows treats these names as devices, also with an extension.
 private val DEVICE = Regex("(CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|(COM|LPT)[0-9\u00b9\u00b2\u00b3])")
+
+/** A package together with the SHA-256 (lower-case hex) of the very bytes it was decoded from. */
+class LoadedRulePackage internal constructor(
+    val rulePackage: RulePackage,
+    val sha256: String,
+) {
+    /** The entry of `verify-report/1` for this package. */
+    fun ref(): RulePackageRef = RulePackageRef(rulePackage.id, rulePackage.edition, sha256, rulePackage.coverage)
+}
 
 /** Loads one rule package file from a folder that the caller names. */
 object RulePackageLoader {
@@ -27,7 +39,16 @@ object RulePackageLoader {
     fun load(
         folder: Path,
         relativePath: String,
-    ): RulePackage {
+    ): RulePackage = loadHashed(folder, relativePath).rulePackage
+
+    /**
+     * Like [load], and also the SHA-256 of the file. The file is read once, so the hash covers exactly the bytes that
+     * were decoded.
+     */
+    fun loadHashed(
+        folder: Path,
+        relativePath: String,
+    ): LoadedRulePackage {
         requireSafeName(relativePath)
         val bytes =
             try {
@@ -40,7 +61,10 @@ object RulePackageLoader {
             } catch (_: SecurityException) {
                 refuse(FILE_NOT_USABLE, "the file may not be read")
             }
-        return RulePackageFormat.decode(bytes)
+        // Decoding first: it refuses a document that is too large before anything is hashed.
+        val rulePackage = RulePackageFormat.decode(bytes)
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return LoadedRulePackage(rulePackage, HexFormat.of().formatHex(digest))
     }
 
     /** String checks only, so that every operating system judges alike. */

@@ -12,6 +12,7 @@ import dev.kstep.sketch.SketchSolverUnavailableException
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.script.experimental.api.EvaluationResult
@@ -38,13 +39,26 @@ data class RecordedEvaluation(
     val dependencies: List<String>,
     /** How often the run called [stepFile]; results are collected per call, only the returned model is handed out. */
     val stepFileCalls: Int = 0,
+    /** The rule packages the run loaded through `standards { use(...) }` (ADR-0202), in load order. */
+    val rulePackages: List<UsedRulePackage> = emptyList(),
 )
 
-/** Collects the relative input paths of one evaluation; owned by exactly one thread. */
+/**
+ * Collects the relative input paths and rule packages of one evaluation; owned by exactly one thread. [asOf] is the day
+ * the run is judged on (ADR-0202), `null` outside `verify`.
+ */
 internal class InputRecorder(
     val baseReal: java.nio.file.Path,
+    val asOf: LocalDate? = null,
 ) {
     private val paths = LinkedHashSet<String>()
+    private val usedPackages = mutableListOf<UsedRulePackage>()
+
+    fun recordPackage(used: UsedRulePackage) {
+        usedPackages += used
+    }
+
+    fun packages(): List<UsedRulePackage> = usedPackages.toList()
 
     /** Records [relative]; `false` when it would be the first file beyond [ScriptInputLimits.MAX_INPUT_FILES]. */
     fun record(relative: String): Boolean {
@@ -145,8 +159,9 @@ object KStepScriptHost {
         displayName: String,
         scriptDir: File,
         parameters: Map<String, Double> = emptyMap(),
+        asOf: LocalDate? = null,
     ): RecordedEvaluation =
-        evalWith(createRecorderForDir(scriptDir), displayName, parameters) { code.toScriptSource(displayName) }
+        evalWith(createRecorderForDir(scriptDir, asOf), displayName, parameters) { code.toScriptSource(displayName) }
 
     private fun evalWith(
         recorder: InputRecorder?,
@@ -171,7 +186,9 @@ object KStepScriptHost {
                 requireUsedParameters(evalToOutcome { host.eval(source(), compilationConfig, null) }, overrides)
             val dependencies =
                 if (outcome is KStepScriptOutcome.CompilationError) emptyList() else recorder?.sorted().orEmpty()
-            return RecordedEvaluation(outcome, dependencies, calls.get())
+            val packages =
+                if (outcome is KStepScriptOutcome.CompilationError) emptyList() else recorder?.packages().orEmpty()
+            return RecordedEvaluation(outcome, dependencies, calls.get(), packages)
         } finally {
             if (previousCounter == null) stepFileCounter.remove() else stepFileCounter.set(previousCounter)
             if (previous == null) context.remove() else context.set(previous)
@@ -210,12 +227,17 @@ object KStepScriptHost {
             .parent
             ?.let { createRecorderFor(it) }
 
-    private fun createRecorderForDir(dir: File): InputRecorder? =
-        createRecorderFor(dir.toPath().toAbsolutePath().normalize())
+    private fun createRecorderForDir(
+        dir: File,
+        asOf: LocalDate?,
+    ): InputRecorder? = createRecorderFor(dir.toPath().toAbsolutePath().normalize(), asOf)
 
-    private fun createRecorderFor(dir: java.nio.file.Path): InputRecorder? =
+    private fun createRecorderFor(
+        dir: java.nio.file.Path,
+        asOf: LocalDate? = null,
+    ): InputRecorder? =
         try {
-            InputRecorder(dir.toRealPath())
+            InputRecorder(dir.toRealPath(), asOf)
         } catch (_: java.io.IOException) {
             null
         } catch (_: SecurityException) {
@@ -366,6 +388,8 @@ object KStepScriptHost {
                     is PartException -> current.code to (current.message ?: "invalid part")
                     // ADR-0197: requirement(...) declarations; ADR-0200: waive(...) and attest(...).
                     is RequirementException -> current.code to (current.message ?: "invalid requirement")
+                    // ADR-0202: standards { use(...) }.
+                    is StandardsException -> current.code to (current.message ?: "invalid standards")
                     // ADR-0164: semantic PMI of the export.
                     is PmiException -> KStepScriptOutcomeCodes.PMI_INVALID to (current.message ?: "invalid PMI")
                     // ADR-0080: input files read next to the script.

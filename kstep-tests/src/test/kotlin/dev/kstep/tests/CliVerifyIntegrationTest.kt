@@ -5,6 +5,7 @@ import dev.kstep.rules.report.Verdict
 import dev.kstep.rules.report.VerifyReport
 import dev.kstep.rules.report.VerifyReportFormat
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -214,6 +215,85 @@ class CliVerifyIntegrationTest :
             val result = verify(script("waive(\"local#gone\", \"why\", \"me\", \"2026-01-01\")"))
             result.exitCode shouldBe 4
             result.stdout shouldContain "kstep#unusedWaiver/1"
+        }
+
+        // ADR-0202.
+        fun packageFile() = file("demo.kstep-rules.json", demoRulePackage())
+
+        fun standardsScript(
+            sector: String = "machinery",
+            extra: String = "",
+        ): String {
+            val use = """use("demo-works", "2026-03", "demo.kstep-rules.json")"""
+            return script(standards(use, sector = sector) + "\n" + extra)
+        }
+
+        fun attested(sector: String = "machinery"): String {
+            packageFile()
+            val attest = attestScript().removePrefix("stepFile(fileName = \"v.step\") {\n").removeSuffix("\n}\n")
+            return standardsScript(sector, attest)
+        }
+
+        "a fitting rule package is listed with the hash of its input and does not change the verdict".config(
+            timeout = limit,
+        ) {
+            val result = verify(attested(), "--as-of", "2026-03-31", "--out", "pack.json")
+            result.exitCode shouldBe 0
+            result.stdout shouldContain "not_applicable kstep#rulePackage/1 [rulePackage demo-works@2026-03]: "
+            val report = decode("pack.json")
+            val used = report.packages.single()
+            used.id shouldBe "demo-works"
+            used.edition shouldBe "2026-03"
+            used.sha256 shouldBe sha256(File(workDir, "demo.kstep-rules.json"))
+            report.inputs.single { it.path == "demo.kstep-rules.json" }.sha256 shouldBe used.sha256
+        }
+
+        "a package of another sector is incomplete, an input but not a used package".config(timeout = limit) {
+            val result = verify(attested("vehicles"), "--as-of", "2026-03-31", "--out", "sector.json")
+            result.exitCode shouldBe 4
+            val report = decode("sector.json")
+            report.packages shouldBe emptyList()
+            report.inputs.map { it.path } shouldContain "demo.kstep-rules.json"
+        }
+
+        "an expired package ends with exit 1, no report, and an old report file stays".config(timeout = limit) {
+            packageFile()
+            val old = file("expired.json", "keep")
+            val result = verify(standardsScript(), "--as-of", "2027-03-01", "--out", "expired.json")
+            result.exitCode shouldBe 1
+            result.stderr shouldContain "KSTEP-N-007"
+            old.readText() shouldBe "keep"
+        }
+
+        "a caught use error and a script with only standards are incomplete".config(timeout = limit) {
+            packageFile()
+            val wrongId = """runCatching { use("demo-else", "2026-03", "demo.kstep-rules.json") }"""
+            verify(script(standards(wrongId)), "--as-of", "2026-03-31").exitCode shouldBe 4
+            // A missing file stays a named input: caught or not, the run ends without a report (ADR-0198 D5).
+            val absent = """runCatching { use("demo-works", "2026-03", "absent.json") }"""
+            val missing = verify(script(standards(absent)), "--as-of", "2026-03-31")
+            missing.exitCode shouldBe 1
+            missing.stderr shouldContain "KSTEP-R-001"
+            val only = verify(standardsScript(), "--as-of", "2026-03-31")
+            only.exitCode shouldBe 4
+            only.stdout shouldContain "Verdict: incomplete\n"
+        }
+
+        "the report never overwrites a rule package".config(timeout = limit) {
+            val pack = packageFile()
+            val result = verify(standardsScript(), "--as-of", "2026-03-31", "--out", "demo.kstep-rules.json")
+            result.exitCode shouldBe 1
+            result.stderr shouldContain "KSTEP-R-003"
+            pack.readText() shouldBe demoRulePackage()
+        }
+
+        "a rule package changed after use ends with exit 1".config(timeout = limit) {
+            val path = packageFile().absolutePath.replace('\\', '/')
+            val overwrite = "java.io.File(\"$path\").appendText(\" \")"
+            val result = verify(standardsScript(extra = overwrite), "--as-of", "2026-03-31", "--out", "swap.json")
+            result.exitCode shouldBe 1
+            result.stderr shouldContain "KSTEP-R-001: a rule package changed during the run"
+            File(workDir, "swap.json").exists() shouldBe false
         }
 
         "a report path in a missing folder ends with exit 1".config(timeout = limit) {

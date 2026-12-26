@@ -8,6 +8,7 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Files
 import java.nio.file.Path
@@ -71,6 +72,31 @@ class RulePackageLoaderTest :
         test("a file directly and in a sub folder") {
             RulePackageLoader.load(folder, "demo.kstep-rules.json").id shouldBe "demo-works"
             RulePackageLoader.load(folder, "sub/demo.json").id shouldBe "demo-works"
+        }
+
+        test("loadHashed hashes exactly the bytes of the file, and ref() carries the hash") {
+            fun sha256(bytes: ByteArray) =
+                java.util.HexFormat
+                    .of()
+                    .formatHex(
+                        java.security.MessageDigest
+                            .getInstance("SHA-256")
+                            .digest(bytes),
+                    )
+            val lf = document().replace(",", ",\n")
+            Files.writeString(folder.resolve("lf.json"), lf)
+            Files.writeString(folder.resolve("crlf.json"), lf.replace("\n", "\r\n"))
+
+            val first = RulePackageLoader.loadHashed(folder, "lf.json")
+            val second = RulePackageLoader.loadHashed(folder, "crlf.json")
+
+            first.sha256 shouldBe sha256(Files.readAllBytes(folder.resolve("lf.json")))
+            second.sha256 shouldBe sha256(Files.readAllBytes(folder.resolve("crlf.json")))
+            first.sha256 shouldNotBe second.sha256
+            first.ref().id shouldBe "demo-works"
+            first.ref().edition shouldBe "2026-03"
+            first.ref().sha256 shouldBe first.sha256
+            first.ref().coverage shouldBe first.rulePackage.coverage
         }
 
         test("names that leave the folder or name a device are refused on every system") {

@@ -1,0 +1,120 @@
+= ADR-0202: `standards { use(...) }` in scripts
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental.
+
+== Context
+
+ADR-0201 defines the rule package format and its loader, but nothing used them. A script now has to say which packages
+belong to the project, for which jurisdiction and sector, and the report has to show this. No rule of a package is
+evaluated yet. The one danger of this step: a declared package must never look as if it had been checked.
+
+== Decisions
+
+D1. A member of the builder, also reachable from inside `part { }` (like `waive` and `attest`). Jurisdiction, sector,
+id, edition and file are all mandatory, without defaults. At most one `standards` block per script; an empty block is an
+error. All values below are invented.
+
+[source,kotlin]
+----
+standards(jurisdiction = "DE", sector = "machinery") {
+    use("demo-works", edition = "2026-03", file = "rules/demo.kstep-rules.json")
+}
+----
+
+D2. The day comes only from the verify run (`--as-of`, MCP `as_of`). There is deliberately no `asOf` in the script,
+which would make two days. It lives on the input recorder of the run: where a file can be read, the day is known too.
+On a foreign thread both are missing and `use` fails with `KSTEP-S-016`.
+
+D3. Nothing is chosen automatically. `use` names package, edition and file exactly. Two editions of one id are always an
+error, also if only one of them is valid.
+
+D4. Errors end the script (CLI exit 1, no report). If the script catches them, the result
+`kstep#rejectedDeclaration` appears, so the verdict is at least `incomplete`. A missing file stays a named input, so
+`verify` ends with `KSTEP-R-001` even if the script caught the error (ADR-0198 D5).
+
+[cols="1,3"]
+|===
+| Code | Meaning
+
+| `KSTEP-S-016` | the path breaks the `inputFile` rules, inline source, foreign thread, more than 64 files
+| `KSTEP-N-001` to `006` | from the loader, unchanged; a missing file is `N-002`
+| `KSTEP-N-007` | the edition is expired or not yet valid on the day of the run
+| `KSTEP-N-008` | a package id twice (same or another edition), or a second `standards` block
+| `KSTEP-N-009` | the file holds another id or edition than `use` names
+| `KSTEP-N-010` | unacceptable jurisdiction or sector, empty block, `use` after the block
+|===
+
+D5. Every loaded package gives exactly one rule result `kstep#rulePackage/<n>`, numbered from 1 in declaration order,
+domain `model`, subject `rulePackage <id>@<edition>`.
+
+[cols="2,1,3"]
+|===
+| Case | Status | Effect
+
+| no day (export, preview, library) | `not_checked` | validity open
+| jurisdiction or sector does not match | `not_checked`, the reason names every deviation | never `passed`
+| matches | `not_applicable`, reason: only loaded, tables only, no rule checked | visible, verdict unchanged
+|===
+
+These results are added after `waive` and `attest` are applied, so no statement can act on them.
+
+D6. `verify-report/1` and its schema are unchanged. `inputs` lists every package file with its SHA-256, also one that
+does not apply. `packages` lists only the applicable packages (id, edition, sha256, coverage), because `RulePackageRef`
+means "was used".
+
+D7. The hash covers the raw bytes, the very bytes that were decoded (one read), and matches `inputs`. A package file
+that changes during the run ends `verify` with `KSTEP-R-001`. This settles the open point of ADR-0201 for now. Note:
+Git on Windows may change line endings and with them the hash.
+
+D8. Jurisdiction and sector are compared exactly; `*` only on the side of the package. `DE` does not include `EU`.
+
+No migration: there is no database, and `rule-package/0` and `verify-report/1` are unchanged.
+
+== API
+
+`kstep-rules`: `LoadedRulePackage`, `RulePackageLoader.loadHashed`, `RulePackageScope`, `RulePackageValidity`,
+`RulePackage.validityOn`. `kstep-script`: `KStepModelBuilder.standards`, `StandardsScope`, `StandardsException`,
+`KStepStandardsCodes`, `UsedRulePackage`, `RecordedEvaluation.rulePackages`, `asOf` of `evalRecording`.
+
+== Limits and consequences
+
+* No rule of a package is evaluated. A `passed` says nothing about a package.
+* `kstep export` and the preview fail when a package file is missing or unreadable, but they do not check the validity:
+  they have no day.
+* One jurisdiction and one sector per script.
+* A script is trusted local code (ADR-0062, ADR-0198): it could end the process with `Runtime.halt`, or read files in
+  other ways. These checks are about honest reports, not a sandbox.
+* The limit of 64 input files per script also limits the packages.
+* The limits of the loader (ADR-0201) apply unchanged.
+* The desktop highlights `use` also in Kotlin's `Closeable.use { }`. Accepted.
+* The live preview watches package files, as they are recorded dependencies.
+
+== Verification
+
+Local tests on macOS arm64: scope and validity boundaries and the hash in `kstep-rules`; `StandardsScriptTest`; cases in
+the CLI and MCP integration tests, run in real child processes; one case with geometry in
+`OcctCliVerifyIntegrationTest`. Full run `./gradlew clean check --no-build-cache --rerun-tasks --continue`: 8230
+tests, 112 skipped, no failure.
+
+== Not tested
+
+* Linux and Windows (CI not run).
+* The desktop preview with a rule package.
+* A real MCP client.
+* No real table from a standard or a company was used.
+
+== Open decisions
+
+For the owner; the proposal is built and applies until answered.
+
+. A matching package without evaluable rules: `not_applicable`, so `passed` stays possible, with a visible line. The
+  stricter `not_checked` would make every script with `standards` `incomplete` until rules are evaluated.
+. Wrong jurisdiction or sector: `incomplete`, not a hard error.
+. The day only from the run, not in the script. Export and preview therefore do not check the validity. This must be
+  decided again when package values reach the geometry.
+. `file` is a mandatory argument of `use`: it follows from "only explicitly named paths".
+. Does `DE` include `EU`? Built: no, exact comparison.
+. One jurisdiction and one sector per script; lists could be added later.

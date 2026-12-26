@@ -7,6 +7,16 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0202)
+
+* `standards(jurisdiction, sector) { use(id, edition, file) }` in scripts loads named rule packages. *No rule of a
+  package is checked yet.* Each package appears as `kstep#rulePackage/<n>`: `not_applicable` if it fits the project,
+  `not_checked` if jurisdiction or sector do not fit or there is no day to judge on. Never `satisfied`.
+* `kstep verify` and the MCP tool `verify` list the package files under `inputs` with their SHA-256 and the applicable
+  ones under `packages`. An expired or not yet valid edition ends the run. New codes `KSTEP-N-007` to `KSTEP-N-010`.
+* API: `KStepModelBuilder.standards`, `StandardsScope`, `UsedRulePackage` and `asOf` of `evalRecording` in
+  `kstep-script`; `loadHashed`, `LoadedRulePackage`, `RulePackageScope` and `validityOn` in `kstep-rules`.
+
 === Added (experimental, ADR-0201)
 
 * Rule package format `rule-package/0` in `kstep-rules`: JSON data with tables, units and a validity range, with a JSON
@@ -15,7 +25,7 @@ minor versions may contain breaking changes.
   `KSTEP-N-001` to `KSTEP-N-006`.
 * API: package `dev.kstep.rules.pack` (`RulePackageFormat`, `RulePackageLoader`, `RulePackage`,
   `RulePackageException`, `RulePackageLimits`).
-* No command, script or MCP tool uses it yet.
+* Scripts load packages with `standards { use(...) }` (ADR-0202); no rule of a package is executed.
 
 === Added (experimental, ADR-0200)
 

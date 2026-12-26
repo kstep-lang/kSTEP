@@ -64,9 +64,9 @@ class RuleTable internal constructor(
 }
 
 /**
- * A rule package of `rule-package/0` (ADR-0201): data only, nothing in it is executed. It is experimental. Choosing
- * a package by day, jurisdiction or sector is not part of this class. Read it with [RulePackageFormat] or
- * [RulePackageLoader].
+ * A rule package of `rule-package/0` (ADR-0201): data only, nothing in it is executed. It is experimental. No package
+ * is ever chosen automatically; [validityOn] and [RulePackageScope] only say whether a named package fits a day, a
+ * jurisdiction and a sector (ADR-0202). Read it with [RulePackageFormat] or [RulePackageLoader].
  */
 class RulePackage internal constructor(
     val id: String,

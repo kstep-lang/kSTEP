@@ -1043,7 +1043,7 @@ attestations>> belong in the script.
 ----
 
 `violated` and `incomplete` are results, not tool errors: check `passed`. `passed` can rest on waivers or attestations
-of the script: read `statements`. If the answer would exceed 64 KiB, `report` is
+of the script: read `statements`. It never means that a rule of a <<standards,rule package>> was checked. If the answer would exceed 64 KiB, `report` is
 left out as a whole (`reportOmitted`, `reportBytes`); use `kstep verify --out` then. A run without a verdict is a tool
 error with `errorKind`, sometimes `code` and `details`:
 
@@ -1180,6 +1180,45 @@ A statement without effect stays visible:
 They appear as `kstep#unusedWaiver/<n>` and `kstep#unusedAttestation/<n>`. Codes: `KSTEP-Q-001` (the same rule twice),
 `KSTEP-Q-002` (invalid value), `KSTEP-Q-003` (more than 256 of one kind), `KSTEP-Q-004` (evidence hash differs).
 
+[[standards]]
+== Rule packages in scripts (experimental, ADR-0202)
+
+*No rule of a package is checked yet.* A script can only name the packages of the project; they are loaded and listed.
+
+[source,kotlin]
+----
+stepFile(fileName = "bracket.step") {
+    standards(jurisdiction = "DE", sector = "machinery") {
+        use("demo-works", edition = "2026-03", file = "rules/demo.kstep-rules.json")
+    }
+}
+----
+
+The package above is invented; its format is `rule-package/0` (ADR-0201).
+
+* `standards` can be declared once. Jurisdiction (two upper-case letters) and sector are one value each, compared
+  exactly: `DE` does not include `EU`.
+* `use` names id, edition and file (relative to the script, rules of `inputFile`). Nothing is searched or chosen
+  automatically.
+* Each package gives one result `kstep#rulePackage/<n>`: `not_applicable` if it fits the project (it was only loaded),
+  `not_checked` if jurisdiction or sector do not fit or there is no day. It is never `satisfied`, so a script with
+  packages alone is `incomplete`, and a `passed` says nothing about a package.
+* The validity is judged on `--as-of` (MCP `as_of`). The report lists every package file under `inputs` and only the
+  applicable packages under `packages`.
+* `kstep export` and the preview also fail when a package file is missing or broken, but they do not check the
+  validity: they have no day.
+
+[cols="1,3",options="header"]
+|===
+| Code | Meaning
+| `KSTEP-S-016` | the path is refused, or the source is not a script file
+| `KSTEP-N-001` to `006` | the file cannot be used or is not a valid package (ADR-0201)
+| `KSTEP-N-007` | expired or not yet valid on the day of the run
+| `KSTEP-N-008` | a package id twice, or a second `standards` block
+| `KSTEP-N-009` | the file holds another id or edition
+| `KSTEP-N-010` | unacceptable jurisdiction or sector, empty block, `use` outside the block
+|===
+
 [[kstep-verify]]
 == Verifying a script (experimental, ADR-0198)
 
@@ -1209,6 +1248,7 @@ result, the counts, the verdict and a notice. `--out` also writes the report as 
 * The report is not a declaration of conformity.
 * <<waive-attest,Waivers and attestations>> of the script are listed under their result, with the line
   `Statements (not checked by kSTEP): ...` above the verdict.
+* <<standards,Rule packages>> of the script are loaded and listed; none of their rules is checked.
 * The same judgement is available to MCP clients, see <<mcp-verify>>.
 
 [[colours-layers]]

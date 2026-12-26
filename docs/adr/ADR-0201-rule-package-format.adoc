@@ -13,6 +13,9 @@ format decides what such a file may contain and how it is read. A package comes 
 boundary. This wave builds only the format and the loader. No command, script or MCP tool uses them, no rule is
 executed, and nothing is selected by day, country or sector.
 
+_Amended by ADR-0202_: `standards { use(...) }` now loads packages with this loader, hashes the raw bytes and adds the
+codes `KSTEP-N-007` to `KSTEP-N-010`. Still no rule is executed.
+
 == Decisions
 
 D1. One JSON file per package. The strict pre-parse scan and the pattern of ADR-0196 exist already, so no dependency
