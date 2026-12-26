@@ -66,6 +66,14 @@ sealed interface RequirementCondition {
     data class Manual(
         val reason: String,
     ) : RequirementCondition
+
+    /**
+     * A value of a table was not delivered (ADR-0206): always `not_checked`. Unlike [Manual] no attestation can act on
+     * it.
+     */
+    data class MissingValue(
+        val reason: String,
+    ) : RequirementCondition
 }
 
 /** Receiver of a `requirement(...)` block: declares what must hold. Experimental until 1.0. */
@@ -191,6 +199,9 @@ internal class RequirementRegistry {
     // Taken where the builder is created, so that a declaration on another thread of the script reaches it too.
     private val recorder = KStepScriptHost.currentRecorder()
 
+    /** `true` in a run that judges on a day (`verify`): only there a missing value is caught (ADR-0206). */
+    val judging: Boolean get() = recorder?.asOf != null
+
     // Requirements of failed parts that were not declared again successfully.
     private val lost = LinkedHashMap<String, RequirementRef>()
 
@@ -234,8 +245,11 @@ internal class RequirementRegistry {
         }
         val scope = RequirementScope(id)
         declaring = true
+        var missing: MissingStandardValue? = null
         try {
             scope.block()
+        } catch (e: StandardsException) {
+            missing = e.missing?.takeIf { judging } ?: throw e
         } finally {
             declaring = false
         }
@@ -269,7 +283,17 @@ internal class RequirementRegistry {
         }
         ids += id
         recorder?.recordRequirementText(ref.textHash, RequirementText.normalize(text))
-        return PendingRequirement(ref, scope.conditions.toList())
+        // Appended directly, not through add(): the limit of conditions must never drop it.
+        val conditions =
+            scope.conditions +
+                listOfNotNull(
+                    missing?.let {
+                        RequirementCondition.MissingValue(
+                            "the block ended at a value that was not delivered: ${it.text()}",
+                        )
+                    },
+                )
+        return PendingRequirement(ref, conditions)
     }
 
     /** Frees the ids of requirements whose part failed. */
@@ -295,6 +319,7 @@ internal fun RequirementCondition.needsMeasurement(): Boolean =
         is RequirementCondition.Limit -> value != RequirementValue.MASS
         is RequirementCondition.Shape -> true
         is RequirementCondition.Manual -> false
+        is RequirementCondition.MissingValue -> false
     }
 
 /**
@@ -328,7 +353,7 @@ object RequirementEvaluator {
         val measured = conditions.indices.filter { conditions[it] is RequirementCondition.Limit }.singleOrNull()
         return RuleResult(
             rule = "local#${requirement.id}",
-            domain = if (conditions.all { it is RequirementCondition.Manual }) "requirement" else "geometry",
+            domain = if (conditions.all { !it.needsGeometry() }) "requirement" else "geometry",
             subject = subject,
             status = status,
             reason = reason,
@@ -355,6 +380,7 @@ object RequirementEvaluator {
     ): Outcome =
         when (condition) {
             is RequirementCondition.Manual -> notChecked(condition.reason)
+            is RequirementCondition.MissingValue -> notChecked(condition.reason)
             is RequirementCondition.Shape ->
                 if (measurement == null) {
                     notChecked(measurementProblem ?: NO_SHAPE)
@@ -433,6 +459,9 @@ object RequirementEvaluator {
         return Outcome(RuleStatus.VIOLATED, "${failure.check} is not fulfilled")
     }
 }
+
+private fun RequirementCondition.needsGeometry(): Boolean =
+    this !is RequirementCondition.Manual && this !is RequirementCondition.MissingValue
 
 private const val NO_SHAPE = "no shape was given"
 private const val INVALID_SHAPE = "the shape is not valid"
@@ -523,6 +552,21 @@ private fun ExpectationValue.isUnavailable(): Boolean =
         is ExpectationValue.Point -> !(x.isFinite() && y.isFinite() && z.isFinite())
         else -> false
     }
+
+/** The result of an `expectShape { }` block that ended at a value that was not delivered (ADR-0206). */
+internal fun missingExpectationResult(
+    blockNumber: Int,
+    subject: Subject,
+    value: MissingStandardValue,
+): RuleResult =
+    RuleResult(
+        rule = "local#${RequirementLimits.RESERVED_ID_PREFIX}$blockNumber/standard_value",
+        domain = "geometry",
+        subject = subject,
+        status = RuleStatus.NOT_CHECKED,
+        reason =
+            ReportText.clean("the block ended at a value that was not delivered: ${value.text()}"),
+    )
 
 internal fun partSubject(
     id: String,

@@ -33,6 +33,9 @@ internal object WithheldNumbers {
     private const val REPLACEMENT = "(withheld)"
     private val UNUSED_STATEMENTS = listOf("kstep#unusedWaiver/", "kstep#unusedAttestation/")
 
+    // Its reason quotes row keys, which a script can build from a delivered value (ADR-0206).
+    private const val MISSING_VALUE = "kstep#missingStandardValue/"
+
     // A whole number: not inside a word, a decimal fraction or a code such as KSTEP-P-007. A number with a decimal
     // part is also found after letters (D73.125, M-73.125). Linear: no nested quantifiers.
     private val NUMBER =
@@ -72,6 +75,9 @@ internal object WithheldNumbers {
                     m
                 }
             }
+        if (result.rule.startsWith(MISSING_VALUE)) {
+            return result.copy(reason = result.reason?.let { ReportText.clean(clean(it, numbers)) })
+        }
         val unused = UNUSED_STATEMENTS.any { result.rule.startsWith(it) }
         if (!unused && !result.rule.startsWith("local#")) return result.copy(measurement = measurement)
         val subject = result.subject

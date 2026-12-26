@@ -129,7 +129,8 @@ data class KStepModel(
      * Then follows one `kstep#rulePackage/<n>` per package of `standards { }`, which is never `satisfied` because no
      * rule of a package is checked (ADR-0202). Then follow one `kstep#standardValue/<n>` per different value read
      * with `standard(...)` and one `kstep#standardDeviation/<n>` per parameter that does not use its standard value
-     * (ADR-0203); neither is ever `satisfied`. Experimental until 1.0.
+     * (ADR-0203); neither is ever `satisfied`. Then one `kstep#missingStandardValue/<n>` per different cell that gave no
+     * value, always `not_checked` (ADR-0206). Experimental until 1.0.
      */
     val ruleResults: List<RuleResult> = emptyList(),
     /**
@@ -192,6 +193,9 @@ class KStepModelBuilder internal constructor(
     private var expectationsEvaluated = 0
     private var expectationFailuresTruncated = false
     private var expectationBlocks = 0
+
+    // Blocks that ended at a missing value: they count against the limit, but were not checked (ADR-0206).
+    private var expectationsSkipped = 0
     private val ruleResults = mutableListOf<RuleResult>()
     private val requirements = RequirementRegistry()
     private val statements = StatementRegistry()
@@ -306,7 +310,7 @@ class KStepModelBuilder internal constructor(
 
     // The evaluated results plus one not_checked result for everything a caught error left unevaluated, so that such a
     // script can never pass. "kstep#" cannot collide with the "local#" rules.
-    private fun finalRuleResults(): List<RuleResult> =
+    private fun finalRuleResults(ended: Boolean = false): List<RuleResult> =
         buildList {
             // Only the evaluated results: a lost requirement has the same rule id and must never be attested.
             addAll(
@@ -326,6 +330,9 @@ class KStepModelBuilder internal constructor(
                 .filter { it.deviates }
                 .mapIndexedNotNull { index, it -> StandardValueEvaluator.deviationResult(index + 1, it) }
                 .let(::addAll)
+            standards.missingValues().forEachIndexed { index, value ->
+                add(StandardValueEvaluator.missingResult(index + 1, value))
+            }
             requirements.lost().forEach { ref ->
                 add(
                     notEvaluated(
@@ -358,7 +365,28 @@ class KStepModelBuilder internal constructor(
                     ),
                 )
             }
+            if (ended) {
+                add(
+                    notEvaluated(
+                        "kstep#scriptEnded",
+                        "model",
+                        Subject("model", "script"),
+                        "the script ended at a value that was not delivered; " +
+                            "nothing after that point was declared or checked",
+                    ),
+                )
+            }
         }
+
+    /**
+     * ADR-0206: in a judging run a value that was not delivered ends the script with what was judged until then. Only
+     * the exception that leaves `stepFile` carries the results.
+     */
+    internal fun attachPartialResults(e: StandardsException) {
+        if (e.missing != null && requirements.judging) {
+            e.addSuppressed(PartialRuleResults(finalRuleResults(ended = true)))
+        }
+    }
 
     private fun notEvaluated(
         rule: String,
@@ -569,20 +597,31 @@ class KStepModelBuilder internal constructor(
         label: String,
         block: ShapeExpectationsBuilder.() -> Unit,
     ) {
-        val checks = ShapeExpectationsBuilder().apply(block).checks.toList()
+        val builder = ShapeExpectationsBuilder()
+        var missing: MissingStandardValue? = null
+        try {
+            builder.block()
+        } catch (e: StandardsException) {
+            // ADR-0206: the checks declared before the missing value are still judged.
+            missing = e.missing?.takeIf { requirements.judging } ?: throw e
+        }
+        val checks = builder.checks.toList()
         // Numbered per call, also for an empty block, so that the rule ids follow the source (ADR-0197).
         val blockNumber = ++expectationBlocks
-        if (checks.isEmpty()) return
-        require(expectationsEvaluated + checks.size <= ExpectationLimits.MAX_CHECKS) {
+        if (checks.isEmpty() && missing == null) return
+        val counted = expectationsEvaluated + expectationsSkipped + checks.size + if (missing == null) 0 else 1
+        require(counted <= ExpectationLimits.MAX_CHECKS) {
             "expectShape: at most ${ExpectationLimits.MAX_CHECKS} checks per script"
         }
         val line = ScriptCallSite.line(scriptSourceName)
         var measurement: ShapeMeasurement? = null
         var reason: String? = null
-        try {
-            measurement = shape.measurement
-        } catch (e: RuntimeException) {
-            reason = "shape could not be measured: ${e::class.simpleName}"
+        if (checks.isNotEmpty()) {
+            try {
+                measurement = shape.measurement
+            } catch (e: RuntimeException) {
+                reason = "shape could not be measured: ${e::class.simpleName}"
+            }
         }
         expectationsEvaluated += checks.size
         val subject = expectationSubject(blockNumber, label, scriptSourceName, line)
@@ -596,6 +635,10 @@ class KStepModelBuilder internal constructor(
             } else {
                 expectationFailuresTruncated = true
             }
+        }
+        missing?.let {
+            expectationsSkipped++
+            ruleResults += missingExpectationResult(blockNumber, subject, it)
         }
     }
 
@@ -678,7 +721,14 @@ class KStepModelBuilder internal constructor(
         vararg row: Pair<String, String>,
         column: String,
         unit: String,
-    ): StandardValue = declaring { standards.lookup(packageId, table, row.toList(), column, unit) }
+    ): StandardValue =
+        try {
+            standards.lookup(packageId, table, row.toList(), column, unit)
+        } catch (e: Throwable) {
+            // ADR-0206: a missing value is already held by the registry as its own result.
+            if ((e as? StandardsException)?.missing == null) requirements.markRejected()
+            throw e
+        }
 
     // Also when the script catches the error: something was not recorded, so the script cannot pass.
     private inline fun <T> declaring(declare: () -> T): T {
@@ -1123,7 +1173,13 @@ fun stepFile(
     block: KStepModelBuilder.() -> Unit,
 ): KStepModel {
     KStepScriptHost.recordStepFileCall()
-    val builder = KStepModelBuilder(clock).apply(block)
+    val builder = KStepModelBuilder(clock)
+    try {
+        builder.block()
+    } catch (e: StandardsException) {
+        builder.attachPartialResults(e)
+        throw e
+    }
     val header =
         Part21Header(
             fileName = fileName,

@@ -115,20 +115,43 @@ object StandardValueEvaluator {
             "uses $used ${standard.unit} instead of ${describe(standard)}"
         }
 
+    /** The result of one cell that gave no value (ADR-0206): always `not_checked`, without a measurement. */
+    internal fun missingResult(
+        number: Int,
+        value: MissingStandardValue,
+    ): RuleResult =
+        RuleResult(
+            rule = "kstep#missingStandardValue/$number",
+            domain = "model",
+            subject = Subject("standardValue", "${value.packageId}@${value.edition}#${value.table}"),
+            status = RuleStatus.NOT_CHECKED,
+            reason = ReportText.clean("no value was delivered: ${value.text()}"),
+        )
+
     private fun verdict(
         value: StandardValue,
         applying: String,
     ): List<String> = if (value.applies) listOf(applying) else value.openPoints
 
     private fun describe(value: StandardValue): String {
-        val row = value.row.entries.joinToString(", ") { "${it.key}='${it.value}'" }
         val shown =
             if (value.withheld) {
                 "value withheld, verified by ${value.verification}"
             } else {
                 "value ${value.value} ${value.unit}"
             }
-        return "${value.packageId}@${value.edition}, table '${value.table}', row $row, column '${value.column}', " +
-            shown
+        return cellText(value.packageId, value.edition, value.table, value.row, value.column) + ", " + shown
     }
+}
+
+/** Where a cell is: package, edition, table, row and column. */
+internal fun cellText(
+    packageId: String,
+    edition: String,
+    table: String,
+    row: Map<String, String>,
+    column: String,
+): String {
+    val keys = row.entries.joinToString(", ") { "${it.key}='${it.value}'" }
+    return "$packageId@$edition, table '$table', row $keys, column '$column'"
 }

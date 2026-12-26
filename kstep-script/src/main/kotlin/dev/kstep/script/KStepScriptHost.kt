@@ -541,7 +541,9 @@ object KStepScriptHost {
                     sketch = sketchFailureOf(current),
                     expectations = (current as? ExpectationFailedException)?.failures,
                     parameter = (current as? PartException)?.parameter,
-                    ruleResults = (current as? ExpectationFailedException)?.ruleResults,
+                    ruleResults =
+                        (current as? ExpectationFailedException)?.ruleResults
+                            ?: partialResults(error, current),
                 )
             }
             current = current.cause
@@ -549,6 +551,20 @@ object KStepScriptHost {
         }
         return null
     }
+
+    // ADR-0206: only for the exception that itself left the script, never for one wrapped as a cause.
+    private fun partialResults(
+        error: Throwable,
+        current: Throwable,
+    ): List<RuleResult>? =
+        if (current === error && current is StandardsException) {
+            error.suppressed
+                .filterIsInstance<PartialRuleResults>()
+                .lastOrNull()
+                ?.results
+        } else {
+            null
+        }
 
     private fun sketchFailureOf(error: Throwable): SketchFailure? =
         when (error) {

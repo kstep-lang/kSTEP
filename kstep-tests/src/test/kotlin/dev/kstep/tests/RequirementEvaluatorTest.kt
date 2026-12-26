@@ -68,6 +68,18 @@ class RequirementEvaluatorTest :
             result.measurement shouldBe Measurement.Values(6000.0, 5999.0, 1.0, "mm3")
         }
 
+        test("a missing value is not_checked, a violated condition stays violated") {
+            val missing = RequirementCondition.MissingValue("not delivered")
+            val alone = run(missing)
+            alone.status shouldBe RuleStatus.NOT_CHECKED
+            alone.domain shouldBe "requirement"
+            alone.reason shouldBe "not delivered"
+            run(limit(RequirementValue.VOLUME, max = 10.0), missing).status shouldBe RuleStatus.VIOLATED
+            val met = run(limit(RequirementValue.VOLUME, max = 6000.0), missing)
+            met.status shouldBe RuleStatus.NOT_CHECKED
+            met.domain shouldBe "geometry"
+        }
+
         test("no condition and manual are not_checked in the domain requirement") {
             val empty = run()
             empty.status shouldBe RuleStatus.NOT_CHECKED

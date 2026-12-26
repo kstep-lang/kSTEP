@@ -117,6 +117,8 @@ class SkeletonValuesScriptTest :
                     val error = failure(script(call))
                     error.code shouldBe KStepStandardsCodes.NOT_VERIFIED
                     error.message shouldContain "the cell is '$status'; only verified values are used"
+                    error.message shouldContain "row size='"
+                    error.message shouldContain "column '"
                     requireNoValueLeak(error.message)
                 }
             }
@@ -160,7 +162,7 @@ class SkeletonValuesScriptTest :
 
         "a caught lookup error leaves the run incomplete".config(timeout = limit) {
             val results = model(script("runCatching { ${skeletonCall(size = "B2")} }")).ruleResults
-            results.map { it.rule } shouldBe listOf("kstep#rulePackage/1", "kstep#rejectedDeclaration")
+            results.map { it.rule } shouldBe listOf("kstep#rulePackage/1", "kstep#missingStandardValue/1")
             report(results).verdict shouldBe Verdict.INCOMPLETE
         }
 

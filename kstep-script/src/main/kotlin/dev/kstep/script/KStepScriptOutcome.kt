@@ -142,7 +142,10 @@ sealed interface KStepScriptOutcome {
         val expectations: List<ExpectationFailure>? = null,
         /** The sanitised parameter key `<partId>.<name>` behind a `KSTEP-P-001` to `007` error, or `null` (ADR-0192). */
         val parameter: String? = null,
-        /** The rule results collected until a `KSTEP-S-020` error, or `null` (ADR-0197). */
+        /**
+         * The rule results collected until a `KSTEP-S-020` error (ADR-0197), or until a `KSTEP-N-015` that ended a
+         * judging run (ADR-0206); else `null`.
+         */
         val ruleResults: List<RuleResult>? = null,
     ) : KStepScriptOutcome
 }

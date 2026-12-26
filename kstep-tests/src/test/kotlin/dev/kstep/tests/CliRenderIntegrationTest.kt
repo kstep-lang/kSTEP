@@ -914,6 +914,22 @@ class CliRenderIntegrationTest :
             }
         }
 
+        // ADR-0206: only verify judges on a day; render and export still end at a value that is not delivered.
+        "render and export end with KSTEP-N-015 and write no file".config(timeout = 180.seconds) {
+            File(workDir, SKELETON_FILE).writeText(skeletonJson())
+            val script = valuesScript("unverified.kstep.kts", skeletonCall())
+            script.writeText(script.readText().replace(VALUES_USE, SKELETON_USE))
+            for ((command, flag, out) in listOf(
+                Triple("render", "-o", "unverified.txt"),
+                Triple("export", "--out", "unverified.step"),
+            )) {
+                val result = runner.run(command, script.name, flag, out)
+                result.exitCode shouldBe 1
+                (result.stdout + result.stderr) shouldContain "KSTEP-N-015"
+                File(workDir, out).exists() shouldBe false
+            }
+        }
+
         "a values file that cannot be loaded ends render and export with exit 1, no file".config(
             timeout = 180.seconds,
         ) {

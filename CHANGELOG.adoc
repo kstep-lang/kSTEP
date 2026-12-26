@@ -7,6 +7,15 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0206)
+
+* `kstep verify` and the MCP tool `verify` report a value of a skeleton that is not delivered (`KSTEP-N-015`) as
+  `not_checked` instead of ending without a report. Every such cell is `kstep#missingStandardValue/<n>` with package,
+  edition, table, row, column and why. Inside `requirement` and `expectShape` the checks before it are still judged
+  (`local#expectShape/<n>/standard_value`); elsewhere a partial report ends with `kstep#scriptEnded` (exit 4, or 3 with
+  an earlier violation). Such a run is never `passed`. `export` and `render` end as before.
+* API: `RequirementCondition.MissingValue`.
+
 === Added (experimental, ADR-0205)
 
 * `use(...)` also loads a `rule-skeleton/0`; `kstep verify`, `export` and `render` take `--standard-values <file.json>`

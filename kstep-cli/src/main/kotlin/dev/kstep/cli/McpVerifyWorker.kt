@@ -61,7 +61,7 @@ object McpVerifyWorker {
 internal class WorkerVerifyOutput(
     private val out: PrintStream,
 ) : VerifyOutput {
-    override fun expectationFailed(message: String) = Unit
+    override fun endedEarly(message: String) = Unit
 
     override fun failed(
         failure: VerifyFailure,

@@ -350,6 +350,64 @@ class OcctStandardParamTest :
             }
         }
 
+        // ADR-0206: B2 of the skeleton is entered, not verified.
+        "expectShape and requirements keep their checks around a missing value".config(
+            enabled = available,
+            timeout = limit,
+        ) {
+            File(workDir, SKELETON_FILE).writeText(skeletonJson())
+            val valuesFile = tempValuesFile()
+            try {
+                val values = StandardValueFiles.load(listOf(valuesFile.toPath()))
+                val inRange = LocalDate.of(2026, 6, 1)
+                val missing = "${skeletonCall(size = "B2")}.value"
+                val box = "dev.kstep.geometry.OcctKernel.makeBox(10.0, 10.0, 10.0)"
+
+                fun outcome(body: String) =
+                    KStepScriptHost
+                        .evalRecording(
+                            "stepFile(fileName = \"v.step\") {\n" + standards(SKELETON_USE) + "\n$body\n}\n",
+                            "v.kstep.kts",
+                            workDir,
+                            emptyMap(),
+                            inRange,
+                            values,
+                        ).outcome
+
+                val model =
+                    outcome("expectShape($box, \"box\") { volumeBetween(900.0, 1100.0)\nareaBetween($missing, 1e9) }")
+                        .shouldBeInstanceOf<KStepScriptOutcome.Success>()
+                        .model
+                model.expectationsChecked shouldBe 1
+                val status = model.ruleResults.associate { it.rule to it.status }
+                status["local#expectShape/1/volume_between"] shouldBe RuleStatus.SATISFIED
+                status["local#expectShape/1/standard_value"] shouldBe RuleStatus.NOT_CHECKED
+
+                val failed =
+                    outcome("expectShape($box, \"box\") { volumeBetween(1.0, 2.0)\nareaBetween($missing, 1e9) }")
+                        .shouldBeInstanceOf<KStepScriptOutcome.RuntimeError>()
+                val after = failed.ruleResults!!.associate { it.rule to it.status }
+                after["local#expectShape/1/volume_between"] shouldBe RuleStatus.VIOLATED
+                after["local#expectShape/1/standard_value"] shouldBe RuleStatus.NOT_CHECKED
+
+                val part =
+                    outcome(
+                        "part(\"PL\", \"plate\") {\n" +
+                            "requirement(\"R\", \"t\") { volume() lessOrEqual $missing }\n" +
+                            "requirement(\"S\", \"t\") { volume() lessOrEqual 2000.0 }\n" +
+                            "result($box)\n}",
+                    ).shouldBeInstanceOf<KStepScriptOutcome.Success>().model.ruleResults.associate {
+                        it.rule to
+                            it.status
+                    }
+                part["local#R"] shouldBe RuleStatus.NOT_CHECKED
+                part["local#S"] shouldBe RuleStatus.SATISFIED
+                part["kstep#missingStandardValue/1"] shouldBe RuleStatus.NOT_CHECKED
+            } finally {
+                valuesFile.parentFile.deleteRecursively()
+            }
+        }
+
         "verify with a fulfilled requirement still passes".config(enabled = available, timeout = limit) {
             val requirement = "requirement(\"R\", \"small\") { volume() lessOrEqual 2000.0 }"
             File(workDir, "verify.kstep.kts").writeText(boxScript(requirement))

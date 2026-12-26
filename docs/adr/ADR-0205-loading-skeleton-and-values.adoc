@@ -25,7 +25,8 @@ environment variable or setting. They are read and checked once, before the scri
 uses the same objects. `StandardValueFiles.load` refuses to work while a script is evaluated.
 
 D3. Only verified values are delivered. A cell that is `empty`, `draft` or `entered`, a table without values and a
-missing values file end the lookup with `KSTEP-N-015`. A script that catches it leaves `kstep#rejectedDeclaration`, so
+missing values file end the lookup with `KSTEP-N-015`. _Amended by ADR-0206: in a judging run this is a `not_checked`
+result, and `kstep#missingStandardValue/<n>` replaces the next sentence._ A script that catches it leaves `kstep#rejectedDeclaration`, so
 `verify` is at best `incomplete`. A value verified by `double-entry-same-person` is delivered with the open point "the
 value was entered twice by the same person", so its result is `not_checked`.
 
@@ -46,7 +47,7 @@ declares as input (`inputFile`, `readInput`, `attest`) ends `verify` with `KSTEP
 file named in `use` ends the run with `KSTEP-N-005`; only if the script catches that error, `verify` ends with
 `KSTEP-R-001`. For `verify`, a values file is recognized by the suffix `.kstep-values.json`, by being one of the loaded files or by its content.
 
-D6. MCP, the desktop, `drawing`, `asciidoc` and `run_script` load no values file. A skeleton is loaded; a lookup ends
+D6. _Amended by ADR-0206: over MCP `verify` the lookup no longer is a tool error._ MCP, the desktop, `drawing`, `asciidoc` and `run_script` load no values file. A skeleton is loaded; a lookup ends
 with `KSTEP-N-015`, which says so. `kstep mcp --standard-values` is a usage error (exit 2).
 
 D7. A values file in the project of the script (its folder, or the nearest parent with `.git`, a folder or a file) gives
@@ -118,4 +119,5 @@ Proposed and built, to be confirmed:
 . A values file in the project is only a warning, not an error.
 . The place is a single file. A folder or a setting is not built.
 . MCP loads no values file at all.
-. The refusal of unverified cells is built here; their use in rules is a later wave.
+. The refusal of unverified cells is built here, their report in `verify` with ADR-0206; their use in rules is a later
+  wave.

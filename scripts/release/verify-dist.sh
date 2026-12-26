@@ -168,4 +168,13 @@ printf '%s' "$OUT" | grep -q 'KSTEP-N-015' && fail "the value of the values file
 grep -q '73\.125' "$TMP/skel/report.json" && fail "the report contains a value of the values file"
 printf '%s' "$OUT" | grep -q '73\.125' && fail "the output contains a value of the values file"
 
-echo "OK: $ZIP verified (layout, no natives, --help, export, export targets, import, convert incl. json, folder and recursive, verify and values file smoke tests)"
+# Missing value smoke test (ADR-0206): without the values file the run is incomplete with a report that names it.
+rc=0
+OUT="$("$BIN" verify "$TMP/skel/v.kstep.kts" --out "$TMP/skel/missing.json" 2>&1)" || rc=$?
+[ "$rc" -eq 4 ] || fail "kstep-cli verify without a values file exited $rc, expected 4 (incomplete): $OUT"
+[ -f "$TMP/skel/missing.json" ] || fail "verify without a values file wrote no report"
+grep -q 'kstep#missingStandardValue/1' "$TMP/skel/missing.json" || fail "the report names no missing value"
+grep -q '73\.125' "$TMP/skel/missing.json" && fail "the report contains a value of the values file"
+printf '%s' "$OUT" | grep -q '73\.125' && fail "the output contains a value of the values file"
+
+echo "OK: $ZIP verified (layout, no natives, --help, export, export targets, import, convert incl. json, folder and recursive, verify, values file and missing value smoke tests)"

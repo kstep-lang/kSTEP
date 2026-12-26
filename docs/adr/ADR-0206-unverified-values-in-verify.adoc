@@ -1,0 +1,80 @@
+= ADR-0206: Values that are not delivered in `kstep verify`
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. Amends ADR-0198 and ADR-0205. Verified by local tests on macOS arm64 only; CI
+not run.
+
+== Context
+
+With ADR-0205 a lookup on a skeleton fails with `KSTEP-N-015` when there is no verified value. In `kstep verify` this
+had the following effect, measured with `MissingStandardValueTest` run against the code before this change (9 of 12
+cases failed):
+
+* In a `requirement` or `expectShape` block, and everywhere else, the whole run ended with exit 1 and no report.
+* A script that caught the error left `kstep#rejectedDeclaration` without the place of the cell.
+* The message named package, table and status, but not edition, row or column.
+
+The three cases that already held, and still do, are those where the run must end as before: a self made or wrapped
+`StandardsException`, a run without a day to judge on, and a wrong table, row or unit.
+
+== Decisions
+
+E1. The exception of a cell that gave no value carries internally where the cell is (package, edition, table, row,
+column) and why, never a value or an origin of a values file. Only this mark, not the code, tells kSTEP that a value was
+not delivered: a script can throw `StandardsException("KSTEP-N-015", ...)` itself, which changes nothing.
+
+E2. Every different cell that gave no value leaves exactly one result `kstep#missingStandardValue/<n>` (domain `model`,
+`not_checked`, in the order of reading), in every run, also when the script catches the error. So `passed` and
+`passed_with_waivers` are not possible after a `KSTEP-N-015`. It replaces `kstep#rejectedDeclaration` for this case.
+
+E3. Only a judging run catches the error (`asOf` is set: `kstep verify` and the MCP tool `verify`). `export`, `render`,
+the desktop, `run_script` and the other runs end as before.
+
+E4. It is caught inside `requirement` and `expectShape` blocks. The conditions declared before the failing statement are
+judged as usual; the block gets one more `not_checked` condition (`RequirementCondition.MissingValue`), or for
+`expectShape` the result `local#expectShape/<n>/standard_value`. A real violation stays `violated`. No attestation can
+act on such a requirement, and it is not counted in `expectationsChecked`, though it counts against the limit of checks.
+
+E5. Where the exception itself leaves `stepFile` (top level, `param(default = standard(...))`, a measure of a part, an
+argument of `requirement(...)`), `verify` gives a partial report: the results until then, the missing cells, the failed
+part if any and `kstep#scriptEnded` (`not_checked`). Exit 4, or 3 with an earlier violation. stderr names the cell and
+says that the script ended there.
+
+E6. A `KSTEP-N-015` that only arrives wrapped as the cause of another exception stays exit 1 without a report.
+
+A missing table, row or column (`KSTEP-N-011`) and a wrong unit (`KSTEP-N-012`) are script errors as before.
+
+== Limits and known limits
+
+* At most 256 different missing cells are listed; beyond that the run is marked with `kstep#rejectedDeclaration`.
+* An argument is evaluated before the call: `requirement("R", "text ${standard(...).value}") { }` is the case E5, not E4.
+* The reason of `kstep#missingStandardValue/<n>` quotes the row keys. A key that equals a delivered value of the run is
+  replaced by `(withheld)` (a script can build a key from a value); the place is then harder to read. The subject id is
+  not changed.
+* What follows the end of the script in E5 is unknown; `kstep#scriptEnded` says only that.
+* A script that wraps the lookup in `runCatching` and continues with another number is not stopped; its requirement is
+  judged against that number. The verdict still cannot be `passed` (E2).
+* No replacement value is ever used.
+
+== Verification
+
+Local tests on macOS arm64: `MissingStandardValueTest`, `RequirementEvaluatorTest`, `SkeletonValuesScriptTest`, the
+integration tests of the CLI and of the MCP tool, and one case with OpenCascade in `OcctStandardParamTest`.
+
+== Not tested
+
+* Linux and Windows (CI not run).
+* The added case in `scripts/release/verify-dist.sh` against a built zip.
+* No real table from a standard or a company was used.
+
+== Open decisions
+
+Proposed and built, to be confirmed:
+
+. Exit code when the script ends outside a check block: 4 with a partial report. The alternative is exit 1 with an
+  explaining message and no report.
+. The same over MCP: `verify` answers `incomplete` instead of the tool error `script_failed`.
+. A violation found before stays `violated` (exit 3), so that a missing value never hides a finding.
+. `attest` cannot fulfil a requirement with a missing value.

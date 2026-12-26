@@ -59,11 +59,33 @@ object KStepStandardsCodes {
     const val VALUES_IN_PROJECT = "KSTEP-N-017"
 }
 
-/** A structured failure of `standards(...)` or `use(...)`; [code] is a `KSTEP-N-...` code. */
-class StandardsException(
+/** A structured failure of `standards(...)`, `use(...)` or `standard(...)`; [code] is a `KSTEP-N-...` code. */
+class StandardsException internal constructor(
     val code: String,
     message: String,
-) : RuntimeException(message)
+    /** Set only for a cell that gave no value (ADR-0206); a script cannot set it. */
+    internal val missing: MissingStandardValue?,
+) : RuntimeException(message) {
+    constructor(code: String, message: String) : this(code, message, null)
+}
+
+/** A cell that gave no value. Holds no number and no origin of a values file. */
+internal class MissingStandardValue(
+    val packageId: String,
+    val edition: String,
+    val table: String,
+    val row: Map<String, String>,
+    val column: String,
+    val reason: String,
+) {
+    /** The reason comes first, so that a cut off text still says why. */
+    fun text(): String = "$reason; cell: ${cellText(packageId, edition, table, row, column)}"
+}
+
+/** Marker on a [StandardsException] that ended a judging run: the results collected until then (ADR-0206). */
+internal class PartialRuleResults(
+    val results: List<RuleResult>,
+) : RuntimeException(null, null, false, false)
 
 /** One loaded package of a run; [file] is the normalised path as in the dependencies. */
 data class UsedRulePackage(
@@ -236,6 +258,9 @@ internal class StandardsRegistry(
     // In the order of the first read (ADR-0203).
     private val lookups = LinkedHashMap<LookupKey, StandardValue>()
 
+    // Cells that gave no value, in the order of the first read (ADR-0206).
+    private val missing = LinkedHashMap<LookupKey, MissingStandardValue>()
+
     fun declare(
         jurisdiction: String,
         sector: String,
@@ -404,10 +429,20 @@ internal class StandardsRegistry(
         val cells = keyCells(shown, ruleTable, row)
         if (!ruleTable.hasRow(cells)) throw lookupError("$shown: no row with these key values")
         val read = ruleTable.cell(cells, column)
-        if (read is CellRead.Unusable) {
-            throw StandardsException(KStepStandardsCodes.NOT_VERIFIED, "$shown: ${read.reason}")
-        }
         val key = LookupKey(packageId, table, cells, column)
+        if (read is CellRead.Unusable) {
+            val cell =
+                MissingStandardValue(
+                    packageId = header.id,
+                    edition = header.edition,
+                    table = ruleTable.id,
+                    row = LinkedHashMap(ruleTable.keys.zip(cells).toMap()),
+                    column = ruleColumn.id,
+                    reason = read.reason,
+                )
+            remember(key, cell)
+            throw StandardsException(KStepStandardsCodes.NOT_VERIFIED, "$shown: ${cell.text()}", cell)
+        }
         lookups[key]?.let { return it }
         if (lookups.size >= StandardLimits.MAX_LOOKUPS) {
             throw StandardsException(
@@ -449,8 +484,20 @@ internal class StandardsRegistry(
         return value
     }
 
+    // Bounded like the lookups; beyond the limit the run is still marked as incomplete.
+    private fun remember(
+        key: LookupKey,
+        cell: MissingStandardValue,
+    ) {
+        if (key in missing) return
+        if (missing.size >= StandardLimits.MAX_LOOKUPS) onRejected() else missing[key] = cell
+    }
+
     /** The different values read, in the order of the first read. */
     fun values(): List<StandardValue> = lookups.values.toList()
+
+    /** The different cells that gave no value, in the order of the first read. */
+    fun missingValues(): List<MissingStandardValue> = missing.values.toList()
 
     // The key cells in the order of the table; every key exactly once and no other name.
     private fun keyCells(

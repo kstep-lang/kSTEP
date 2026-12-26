@@ -444,6 +444,81 @@ class CliVerifyIntegrationTest :
             }
         }
 
+        // ADR-0206: the B2 cell of the fixture is entered, not verified.
+        "a requirement with a value that is not verified is not_checked, the rest is judged".config(timeout = limit) {
+            file(SKELETON_FILE, skeletonJson())
+            val values = tempValuesFile()
+            try {
+                val body =
+                    standards(SKELETON_USE) + "\n" +
+                        "requirement(\"A\", \"t\") { volume() lessOrEqual ${skeletonCall(size = "B2")}.value }\n" +
+                        "requirement(\"B\", \"t\") { notMeasurable(\"manual\") }"
+                val result =
+                    verify(
+                        script(body),
+                        "--as-of",
+                        "2026-03-31",
+                        "--standard-values",
+                        values.absolutePath,
+                        "--out",
+                        "missing.json",
+                    )
+                result.exitCode shouldBe 4
+                val rules = decode("missing.json").results.map { it.rule }
+                rules shouldContain "local#A"
+                rules shouldContain "local#B"
+                rules shouldContain "kstep#missingStandardValue/1"
+                val text = File(workDir, "missing.json").readText()
+                for (shown in listOf(text, result.stdout, result.stderr)) {
+                    requireNoValueLeak(shown)
+                    shown shouldNotContain values.name
+                    shown shouldNotContain values.parentFile.name
+                    shown shouldNotContain sha256(values)
+                }
+            } finally {
+                values.parentFile.deleteRecursively()
+            }
+        }
+
+        "a value that is not delivered outside a check ends the script with a partial report".config(timeout = limit) {
+            file(SKELETON_FILE, skeletonJson())
+            val values = tempValuesFile()
+            try {
+                val body =
+                    standards(SKELETON_USE) + "\n" +
+                        "requirement(\"A\", \"t\") { notMeasurable(\"manual\") }\n" +
+                        "val d = ${skeletonCall()}.value\n" +
+                        "${skeletonCall(size = "B2")}\n" +
+                        "requirement(\"Z\", \"t\") { notMeasurable(\"manual\") }"
+                val result =
+                    verify(
+                        script(body),
+                        "--as-of",
+                        "2026-03-31",
+                        "--standard-values",
+                        values.absolutePath,
+                        "--out",
+                        "ended.json",
+                    )
+                result.exitCode shouldBe 4
+                result.stderr shouldContain "KSTEP-N-015"
+                result.stderr shouldContain "row size='B2', fit='loose', column 'diameter'"
+                result.stderr shouldContain "the script ended at this point"
+                result.stdout shouldContain "Report written: ended.json"
+                val rules = decode("ended.json").results.map { it.rule }
+                rules shouldContain "local#A"
+                rules shouldContain "kstep#scriptEnded"
+                (("local#Z") in rules) shouldBe false
+                for (shown in listOf(File(workDir, "ended.json").readText(), result.stdout, result.stderr)) {
+                    requireNoValueLeak(shown)
+                    shown shouldNotContain values.name
+                    shown shouldNotContain sha256(values)
+                }
+            } finally {
+                values.parentFile.deleteRecursively()
+            }
+        }
+
         "an unusable values file ends verify with its code before the script runs".config(timeout = limit) {
             val result = verify("error(\"ran\")\n", "--standard-values", "absent-values.json")
             result.exitCode shouldBe 1

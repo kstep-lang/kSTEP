@@ -17,6 +17,7 @@ import dev.kstep.rules.report.statementLines
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepScriptOutcomeCodes
+import dev.kstep.script.KStepStandardsCodes
 import dev.kstep.script.StandardValueFiles
 import dev.kstep.script.StandardsException
 import dev.kstep.script.UsedRulePackage
@@ -65,6 +66,8 @@ private const val SCRIPT_ROLE = "script"
 private const val INPUT_ROLE = "input"
 private const val NO_REPORT_NOTE = "no report was written; an existing report file was left unchanged"
 private const val MAX_DETAILS = 5
+private const val ENDED_AT_VALUE_NOTE =
+    "kstep verify: the script ended at this point; what follows in it was not declared and not checked"
 
 internal fun exitCodeOf(verdict: Verdict): Int =
     when (verdict) {
@@ -131,8 +134,11 @@ internal class VerifyFailure(
  * refusals come from one place (the CLI and the MCP worker, ADR-0199).
  */
 internal interface VerifyOutput {
-    /** A failed `expectShape` ended the script; the results collected until then are still judged. */
-    fun expectationFailed(message: String)
+    /**
+     * A failed `expectShape` or a value that was not delivered (ADR-0206) ended the script; the results collected
+     * until then are still judged.
+     */
+    fun endedEarly(message: String)
 
     /** The run ended without a verdict. */
     fun failed(
@@ -152,7 +158,7 @@ internal interface VerifyOutput {
 
 /** The text output of `kstep verify`. */
 internal object CliVerifyOutput : VerifyOutput {
-    override fun expectationFailed(message: String) = errLine(printableReport(message))
+    override fun endedEarly(message: String) = errLine(printableReport(message))
 
     override fun failed(
         failure: VerifyFailure,
@@ -258,7 +264,7 @@ private fun verify(
             standardValues = standardValues,
         )
     val outcome = recorded.outcome
-    var expectationFailed = false
+    var endedEarly = false
     val results: List<RuleResult> =
         when {
             outcome is KStepScriptOutcome.Success -> {
@@ -269,8 +275,15 @@ private fun verify(
             outcome is KStepScriptOutcome.RuntimeError &&
                 outcome.code == KStepScriptOutcomeCodes.EXPECTATION_FAILED &&
                 outcome.ruleResults != null -> {
-                expectationFailed = true
-                output.expectationFailed(outcome.message)
+                endedEarly = true
+                output.endedEarly(outcome.message)
+                outcome.ruleResults!!
+            }
+            outcome is KStepScriptOutcome.RuntimeError &&
+                outcome.code == KStepStandardsCodes.NOT_VERIFIED &&
+                outcome.ruleResults != null -> {
+                endedEarly = true
+                output.endedEarly("${outcome.message}\n$ENDED_AT_VALUE_NOTE")
                 outcome.ruleResults!!
             }
             else -> throw scriptFailure(outcome)
@@ -299,8 +312,8 @@ private fun verify(
         } catch (e: IllegalArgumentException) {
             fail(VerifyCodes.REPORT, "the report cannot be built: ${e.message}")
         }
-    if (expectationFailed && exitCodeOf(report.verdict) == VerifyExit.PASSED) {
-        fail(VerifyCodes.REPORT, "a failed expectation is missing from the results")
+    if (endedEarly && exitCodeOf(report.verdict) == VerifyExit.PASSED) {
+        fail(VerifyCodes.REPORT, "the reason why the script ended early is missing from the results")
     }
     if (reportTarget != null) {
         writeReport(report, reportTarget, listOf(scriptPath) + valuePaths + dependencies.map { it.second })
