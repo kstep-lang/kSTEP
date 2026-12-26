@@ -1,0 +1,39 @@
+{
+    "schema": "verify-report/1",
+    "tool": {
+        "name": "kstep",
+        "version": "0.11.0"
+    },
+    "asOf": "2027-01-15",
+    "inputs": [
+        {
+            "role": "input",
+            "path": "evidence/inspection.pdf",
+            "sha256": "f469802a31447f90d6a033d43f18db7ebfbee7cc3c378024bcc0f1573d3feef8"
+        }
+    ],
+    "packages": [],
+    "results": [
+        {
+            "rule": "local#surface",
+            "domain": "requirement",
+            "subject": {
+                "kind": "model",
+                "id": "surface"
+            },
+            "status": "satisfied",
+            "reason": "stated, not measured: needs a visual inspection",
+            "attestation": {
+                "by": "A. Tester",
+                "on": "2027-01-12",
+                "evidence": {
+                    "path": "evidence/inspection.pdf",
+                    "sha256": "f469802a31447f90d6a033d43f18db7ebfbee7cc3c378024bcc0f1573d3feef8"
+                }
+            }
+        }
+    ],
+    "outOfScope": [],
+    "verdict": "passed",
+    "notice": "Only the rules listed in this report were checked, in the stated edition. This is not a declaration of conformity; the conformity assessment remains with the manufacturer."
+}

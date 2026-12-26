@@ -1,0 +1,25 @@
+{
+    "schema": "verify-report/1",
+    "tool": {
+        "name": "kstep",
+        "version": "0.11.0"
+    },
+    "asOf": "2027-01-15",
+    "inputs": [],
+    "packages": [],
+    "results": [
+        {
+            "rule": "kstep#unusedWaiver/1",
+            "domain": "model",
+            "subject": {
+                "kind": "rule",
+                "id": "local#gone"
+            },
+            "status": "not_checked",
+            "reason": "waive(local#gone) has no effect: no result has this rule id; by I. B. on 2027-01-10, no end date"
+        }
+    ],
+    "outOfScope": [],
+    "verdict": "incomplete",
+    "notice": "Only the rules listed in this report were checked, in the stated edition. This is not a declaration of conformity; the conformity assessment remains with the manufacturer."
+}

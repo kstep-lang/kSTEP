@@ -146,4 +146,100 @@ class RequirementScriptTest :
             val error = shouldThrow<RequirementException> { model { requirement("R", "SECRET\u202e") {} } }
             error.message.orEmpty() shouldNotContain "SECRET"
         }
+
+        // ADR-0200: waive and attest. The attest cases with evidence files are in AttestScriptTest.
+        test("waive acts the same before and after the requirement") {
+            val before =
+                model {
+                    waive("local#R", "why", "me", "2026-01-01")
+                    requirement("R", "t") {}
+                }.ruleResults
+            val after =
+                model {
+                    requirement("R", "t") {}
+                    waive("local#R", "why", "me", "2026-01-01")
+                }.ruleResults
+            before shouldBe after
+            before.map { it.rule } shouldBe listOf("local#R", "kstep#unusedWaiver/1")
+        }
+
+        test("a waiver for an unknown rule is not_checked") {
+            val results = model { waive("local#gone", "why", "me", "2026-01-01") }.ruleResults
+            results.single().rule shouldBe "kstep#unusedWaiver/1"
+            results.single().status shouldBe RuleStatus.NOT_CHECKED
+        }
+
+        test("a rule used twice in waive is KSTEP-Q-001") {
+            code {
+                waive("local#R", "a", "me", "2026-01-01")
+                waive("local#R", "b", "me", "2026-01-01")
+            } shouldBe KStepRequirementCodes.DUPLICATE_ID
+        }
+
+        test("bad waiver values are KSTEP-Q-002") {
+            fun bad(
+                rule: String = "local#R",
+                reason: String = "why",
+                by: String = "me",
+                on: String = "2026-01-01",
+                until: String? = null,
+            ) = code { waive(rule, reason, by, on, until) } shouldBe KStepRequirementCodes.INVALID
+
+            bad(rule = "R")
+            bad(rule = "local#")
+            bad(rule = "local# ")
+            bad(rule = "local#expectShape/1/valid")
+            bad(rule = "kstep#failedPart/1")
+            bad(rule = "local#a\nb")
+            bad(rule = "local#" + "x".repeat(201))
+            bad(reason = " ")
+            bad(reason = "a\u202eb")
+            bad(reason = "x".repeat(4097))
+            bad(by = "")
+            bad(by = "a\nb")
+            bad(by = "x".repeat(257))
+            bad(on = "2026-02-30")
+            bad(on = "today")
+            bad(until = "2026-13-01")
+            bad(until = "2025-12-31")
+        }
+
+        test("more than 256 waivers are KSTEP-Q-003") {
+            model { repeat(256) { waive("local#R$it", "t", "me", "2026-01-01") } }.ruleResults.size shouldBe 256
+            code { repeat(257) { waive("local#R$it", "t", "me", "2026-01-01") } } shouldBe KStepRequirementCodes.LIMIT
+        }
+
+        test("a caught waive error is a rejected declaration") {
+            val results =
+                model {
+                    requirement("R", "t") {}
+                    runCatching { waive("local#R", " ", "me", "2026-01-01") }
+                }.ruleResults
+            results.map { it.rule } shouldBe listOf("local#R", "kstep#rejectedDeclaration")
+            results.last().status shouldBe RuleStatus.NOT_CHECKED
+        }
+
+        test("messages of waive name neither reason nor name") {
+            val error =
+                shouldThrow<RequirementException> {
+                    model { waive("local#R", "SECRET\u202e", "NAMEX", "2026-01-01") }
+                }
+            error.message.orEmpty() shouldNotContain "SECRET"
+            error.message.orEmpty() shouldNotContain "NAMEX"
+        }
+
+        test("a waiver declared in a failed part has no effect on the lost requirement") {
+            val results =
+                model {
+                    val builder = this
+                    runCatching {
+                        part("A", "A") {
+                            requirement("R", "t") { notMeasurable("manual") }
+                            builder.waive("local#R", "why", "me", "2026-01-01")
+                        }
+                    }
+                }.ruleResults
+            results.map { it.rule } shouldBe listOf("kstep#unusedWaiver/1", "local#R", "kstep#failedPart/1")
+            results.all { it.status == RuleStatus.NOT_CHECKED && it.waiver == null } shouldBe true
+        }
     })

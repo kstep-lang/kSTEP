@@ -13,7 +13,11 @@ import dev.kstep.rules.report.Verdict
 import dev.kstep.rules.report.VerifyReport
 import dev.kstep.rules.report.VerifyReportFormat
 import dev.kstep.rules.report.VerifyReportFormatException
+import dev.kstep.rules.report.WaiverState
 import dev.kstep.rules.report.parseReportDay
+import dev.kstep.rules.report.stateOn
+import dev.kstep.rules.report.statementCounts
+import dev.kstep.rules.report.statementLines
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
@@ -55,6 +59,7 @@ fun registerVerifyTool(
                 "like `kstep verify`, in a separate, time-limited process, and returns " +
                 "verdict, passed, counts and the " +
                 "verify-report/1 report. violated and incomplete are results, not errors: always check passed. " +
+                "passed can rest on waivers or attestations written in the script: read statements. " +
                 "Writes no file. Use only scripts you trust.",
         inputSchema =
             ToolSchema(
@@ -154,6 +159,12 @@ private fun verifyResult(
                     put(status.id, counts[status] ?: 0)
                 }
             }
+            val statements = report.statementCounts()
+            putJsonObject("statements") {
+                put("waived", statements.waived)
+                put("waiversNotEffective", statements.waiversNotEffective)
+                put("attested", statements.attested)
+            }
             if (withReport) {
                 put("report", json)
             } else {
@@ -185,14 +196,33 @@ private fun verifyToolText(
     lines +=
         "Results: ${counts[RuleStatus.SATISFIED] ?: 0} satisfied, ${counts[RuleStatus.VIOLATED] ?: 0} violated, " +
         "${counts[RuleStatus.NOT_CHECKED] ?: 0} not checked, ${counts[RuleStatus.NOT_APPLICABLE] ?: 0} not applicable"
-    val open =
-        report.results.filter { it.status == RuleStatus.VIOLATED } +
-            report.results.filter { it.status == RuleStatus.NOT_CHECKED }
-    open.take(MAX_LISTED_RESULTS).forEach { lines += resultLine(it) }
-    if (open.size > MAX_LISTED_RESULTS) lines += "... and ${open.size - MAX_LISTED_RESULTS} more"
+    val statements = report.statementCounts()
+    if (!statements.isEmpty) lines += statements.text()
+    val listed = listedResults(report)
+    for (result in listed.take(MAX_LISTED_RESULTS)) {
+        lines += resultLine(result)
+        // A line of its own, so that a long reason cannot cut the statement off.
+        for (statement in result.statementLines(report.asOf)) {
+            lines += "  " + cutWhole(oneLine(statement), MAX_RESULT_LINE_CHARS)
+        }
+    }
+    if (listed.size > MAX_LISTED_RESULTS) lines += "... and ${listed.size - MAX_LISTED_RESULTS} more"
     if (report.results.isEmpty()) lines += "no requirement and no check was declared"
     lines += oneLine(report.notice)
     return lines.joinToString("\n")
+}
+
+/** What the text names: open results first, then what rests on a statement or had no use for one. */
+private fun listedResults(report: VerifyReport): List<RuleResult> {
+    val (waived, open) =
+        report.results
+            .filter { it.status == RuleStatus.VIOLATED }
+            .partition { it.waiver?.stateOn(report.asOf) == WaiverState.EFFECTIVE }
+    return open +
+        report.results.filter { it.status == RuleStatus.NOT_CHECKED } +
+        waived +
+        report.results.filter { it.status == RuleStatus.SATISFIED && it.attestation != null } +
+        report.results.filter { it.status == RuleStatus.NOT_APPLICABLE && it.rule.startsWith("kstep#") }
 }
 
 private fun resultLine(result: RuleResult): String {

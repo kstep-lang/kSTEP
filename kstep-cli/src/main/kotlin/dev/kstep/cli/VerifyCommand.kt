@@ -11,6 +11,8 @@ import dev.kstep.rules.report.VerifyReport
 import dev.kstep.rules.report.VerifyReportFormat
 import dev.kstep.rules.report.VerifyReportFormatException
 import dev.kstep.rules.report.parseReportDay
+import dev.kstep.rules.report.statementCounts
+import dev.kstep.rules.report.statementLines
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepScriptOutcomeCodes
@@ -255,6 +257,7 @@ private fun verify(
     }
 
     val dependencies = dependencyInputs(folder, recorded.dependencies)
+    requireUnchangedEvidence(results, dependencies.map { it.first })
     val report =
         try {
             VerifyReport.of(
@@ -354,6 +357,19 @@ private fun dependencyInputs(
     }
 }
 
+// attest(...) hashed the file while the script ran; the report must list the very same bytes.
+private fun requireUnchangedEvidence(
+    results: List<RuleResult>,
+    inputs: List<ReportInput>,
+) {
+    val hashes = inputs.associate { it.path to it.sha256 }
+    for (evidence in results.mapNotNull { it.attestation?.evidence }) {
+        if (hashes[evidence.path] != evidence.sha256) {
+            fail(VerifyCodes.INPUT, "an evidence file changed during the run")
+        }
+    }
+}
+
 private fun sha256Of(file: Path): String {
     val digest = MessageDigest.getInstance("SHA-256")
     Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS).use { stream ->
@@ -449,14 +465,21 @@ internal fun verifyText(report: VerifyReport): String {
     for (result in report.results) {
         val reason = result.reason?.let { ": ${printable(it, keepBreaks = false)}" }.orEmpty()
         val subject = "${result.subject.kind} ${result.subject.id}"
-        lines += "  ${result.status.id.padEnd(STATUS_WIDTH)}${result.rule} [$subject]$reason"
+        // At least one space, also after the longest status id (not_applicable).
+        val status = result.status.id.padEnd(STATUS_WIDTH - 1) + " "
+        lines += "  $status${result.rule} [$subject]$reason"
         measurementText(result.measurement)?.let { lines += " ".repeat(STATUS_WIDTH + 2) + it }
+        for (statement in result.statementLines(report.asOf)) {
+            lines += " ".repeat(STATUS_WIDTH + 2) + printable(statement, keepBreaks = false)
+        }
     }
     if (report.results.isEmpty()) lines += "  no requirement and no check was declared"
     val count = report.results.groupingBy { it.status }.eachCount()
     lines +=
         "Results: ${count[RuleStatus.SATISFIED] ?: 0} satisfied, ${count[RuleStatus.VIOLATED] ?: 0} violated, " +
         "${count[RuleStatus.NOT_CHECKED] ?: 0} not checked, ${count[RuleStatus.NOT_APPLICABLE] ?: 0} not applicable"
+    val statements = report.statementCounts()
+    if (!statements.isEmpty) lines += statements.text()
     lines += "Verdict: ${report.verdict.id}"
     lines += printable(report.notice)
     return lines.joinToString("\n")

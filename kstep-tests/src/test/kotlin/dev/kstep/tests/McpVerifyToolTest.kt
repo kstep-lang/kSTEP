@@ -5,6 +5,8 @@ import dev.kstep.mcp.VerifyRunRequest
 import dev.kstep.mcp.VerifyRunResponse
 import dev.kstep.mcp.VerifyRunner
 import dev.kstep.mcp.tools.registerVerifyTool
+import dev.kstep.rules.report.Attestation
+import dev.kstep.rules.report.Evidence
 import dev.kstep.rules.report.ReportInput
 import dev.kstep.rules.report.RuleResult
 import dev.kstep.rules.report.RuleStatus
@@ -15,6 +17,7 @@ import dev.kstep.rules.report.VerifyReportFormat
 import dev.kstep.rules.report.Waiver
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -238,6 +241,70 @@ class McpVerifyToolTest :
                 .lines()
                 .filter { it.startsWith("- ") }
                 .size shouldBe 20
+        }
+
+        // ADR-0200.
+        fun attested(on: LocalDate) =
+            result(RuleStatus.SATISFIED, "local#A", reason = "stated, not measured: m")
+                .copy(attestation = Attestation("A. T.", on, Evidence("e.txt", "a".repeat(64))))
+
+        fun statements(answer: CallToolResult) =
+            answer.structuredContent!!["statements"]!!.jsonObject.let { s ->
+                listOf("waived", "waiversNotEffective", "attested").map { s[it]!!.jsonPrimitive.int }
+            }
+
+        "waivers and attestations are counted and named" {
+            clock.now = Instant.parse("2026-01-31T12:00:00Z")
+            val day = LocalDate.of(2026, 1, 1)
+            val results =
+                listOf(
+                    attested(day),
+                    result(RuleStatus.VIOLATED, "local#W", waiver = Waiver("fine", "me", day)),
+                    result(RuleStatus.VIOLATED, "local#X", waiver = Waiver("old", "me", day, day)),
+                )
+            val answer = call(FakeVerify(judged(results)))
+            statements(answer) shouldBe listOf(1, 1, 1)
+            val lines = answer.text().lines()
+            lines shouldContain "Statements (not checked by kSTEP): 1 waived, 1 waivers not effective, 1 attested"
+            lines shouldContain "  waived by me on 2026-01-01, no end date: fine"
+            lines shouldContain "  waiver EXPIRED on 2026-01-01, by me on 2026-01-01: old"
+            lines shouldContain "  attested by A. T. on 2026-01-01, evidence e.txt sha256 " + "a".repeat(64)
+            lines.filter { it.startsWith("- ") }.map { it.split(' ')[2] } shouldBe
+                listOf("local#X", "local#W", "local#A")
+        }
+
+        "without statements the counts are zero and the text has no statement line" {
+            val answer = call(FakeVerify(satisfied))
+            statements(answer) shouldBe listOf(0, 0, 0)
+            answer.text() shouldNotContain "Statements"
+        }
+
+        "a long reason does not cut off the waiver line" {
+            val waived =
+                result(
+                    RuleStatus.VIOLATED,
+                    reason = "r".repeat(3000),
+                    waiver = Waiver("kept", "me", LocalDate.of(2026, 1, 1)),
+                )
+            call(FakeVerify(judged(listOf(waived)))).text() shouldContain
+                "\n  waived by me on 2026-01-01, no end date: kept\n"
+        }
+
+        "the statement counts stay when the report is left out" {
+            val many =
+                List(900) { result(RuleStatus.NOT_CHECKED, "local#N$it", "ü€".repeat(100)) } +
+                    attested(LocalDate.of(2026, 1, 1))
+            val answer = call(FakeVerify(judged(many)))
+            answer.structuredContent!!["reportOmitted"]!!.jsonPrimitive.boolean shouldBe true
+            statements(answer) shouldBe listOf(0, 0, 1)
+        }
+
+        "a local path in a waiver reason refuses the report" {
+            val waived =
+                result(RuleStatus.VIOLATED, waiver = Waiver("see $root/x", "me", LocalDate.of(2026, 1, 1)))
+            val answer = call(FakeVerify(judged(listOf(waived))))
+            answer.string("errorKind") shouldBe "report_error"
+            answer.everything() shouldNotContain root.fileName.toString()
         }
 
         "failure texts carry no path of this computer" {

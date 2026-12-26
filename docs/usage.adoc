@@ -1030,17 +1030,20 @@ outside 1 to 25000 kg/m³.
 
 With `kstep mcp --allow-scripts` the tool `verify` judges a script like <<kstep-verify>>. It *executes the script as
 local code* in a separate, time-limited process and writes no file. Arguments: `path` (a `*.kstep.kts` file in the
-working folder) and optional `as_of` (`YYYY-MM-DD`, default the day of the call). There is no `out`, `waive` or `attest`.
+working folder) and optional `as_of` (`YYYY-MM-DD`, default the day of the call). There is no `out`, `waive` or `attest` argument; <<waive-attest,waivers and
+attestations>> belong in the script.
 
 ----
 {"path": "bracket.kstep.kts", "as_of": "2026-12-31"}
 
 {"verdict": "incomplete", "passed": false, "asOf": "2026-12-31",
  "counts": {"satisfied": 0, "violated": 0, "not_checked": 1, "not_applicable": 0},
+ "statements": {"waived": 0, "waiversNotEffective": 0, "attested": 0},
  "report": { "...": "the complete verify-report/1 document" }}
 ----
 
-`violated` and `incomplete` are results, not tool errors: check `passed`. If the answer would exceed 64 KiB, `report` is
+`violated` and `incomplete` are results, not tool errors: check `passed`. `passed` can rest on waivers or attestations
+of the script: read `statements`. If the answer would exceed 64 KiB, `report` is
 left out as a whole (`reportOmitted`, `reportBytes`); use `kstep verify --out` then. A run without a verdict is a tool
 error with `errorKind`, sometimes `code` and `details`:
 
@@ -1125,11 +1128,57 @@ stepFile(fileName = "bracket.step") {
 * *A violated requirement does not end the script.* `kstep export` runs through without a word; <<kstep-verify>> shows the
   results (in the library: `KStepModel.ruleResults`). Use `expectShape` when a script has to fail.
 * A requirement id is unique per script and must not start with `expectShape/`. Codes: `KSTEP-Q-001` (duplicate id),
-  `KSTEP-Q-002` (invalid value), `KSTEP-Q-003` (limit).
+  `KSTEP-Q-002` (invalid value), `KSTEP-Q-003` (limit), `KSTEP-Q-004` (evidence hash of <<waive-attest,`attest`>>).
 * An error that a script catches (a failed `part`, `requirement` or `expectShape`) stays visible: the results contain a
   `not_checked` entry for what was not evaluated.
 
 A result is a statement about the listed conditions only, not a declaration of conformity.
+
+[[waive-attest]]
+== Waivers and attestations (experimental, ADR-0200)
+
+[source,kotlin]
+----
+stepFile(fileName = "bracket.step") {
+    requirement("R-2", "The paint does not peel.") {
+        notMeasurable("checked by a climate test")
+    }
+    attest("local#R-2", "A. Tester", "2026-03-01", "evidence/climate-test.pdf",
+        "f469802a31447f90d6a033d43f18db7ebfbee7cc3c378024bcc0f1573d3feef8")
+
+    requirement("R-3", "The part is at most 1 mm3.", shape = OcctKernel.makeBox(10.0, 20.0, 30.0)) {
+        volume() lessOrEqual 1.0
+    }
+    waive("local#R-3", "Prototype only", "I. B.", on = "2026-03-01", until = "2026-06-30")
+}
+----
+
+* `rule` is the id as `kstep verify` shows it (`local#<id>`). `expectShape` checks cannot be waived or attested.
+* Days are `YYYY-MM-DD`. A waiver counts from `on` up to and including `until`, judged on `--as-of`; without `until`
+  there is no end date. It never changes a status: an effective one gives `passed_with_waivers`, an expired or not yet
+  valid one leaves `violated`.
+* `attest` acts only on a requirement whose conditions are all `notMeasurable(...)`. The result is then `satisfied`,
+  marked as stated and not measured, and the verdict can be `passed`. An attestation dated after `--as-of` ends `verify`
+  with `KSTEP-R-002`.
+* `evidence` is a file next to the script (rules of `inputFile`), and `sha256` must be its hash
+  (`shasum -a 256 <file>`, in PowerShell `Get-FileHash <file>`). Because of this check `kstep export` and the preview
+  also fail when the file is missing or changed.
+* Both are statements of the script author, not signatures.
+
+A statement without effect stays visible:
+
+[cols="2,3,3",options="header"]
+|===
+| Result of the rule | `waive` | `attest`
+| none, or several | `not_checked` | `not_checked`
+| `violated` | attached to the result | `not_checked`
+| `satisfied` | `not_applicable` | `not_applicable`
+| `not_checked`, only `notMeasurable` | `not_checked` | makes it `satisfied`
+| `not_checked`, otherwise | `not_checked` | `not_checked`
+|===
+
+They appear as `kstep#unusedWaiver/<n>` and `kstep#unusedAttestation/<n>`. Codes: `KSTEP-Q-001` (the same rule twice),
+`KSTEP-Q-002` (invalid value), `KSTEP-Q-003` (more than 256 of one kind), `KSTEP-Q-004` (evidence hash differs).
 
 [[kstep-verify]]
 == Verifying a script (experimental, ADR-0198)
@@ -1158,6 +1207,8 @@ result, the counts, the verdict and a notice. `--out` also writes the report as 
 * A script with geometry needs OpenCascade; without it the exit code is 1.
 * A script can end the process itself with `Runtime.halt`; a CI job should require the report file, not only exit 0.
 * The report is not a declaration of conformity.
+* <<waive-attest,Waivers and attestations>> of the script are listed under their result, with the line
+  `Statements (not checked by kSTEP): ...` above the verdict.
 * The same judgement is available to MCP clients, see <<mcp-verify>>.
 
 [[colours-layers]]

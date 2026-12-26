@@ -298,7 +298,7 @@ link:docs/usage.adoc[Usage].
   behind a hardened transport. Pure JVM, never on the worker class path or in the CLI zip.
 
 | `kstep-rules`
-| Status model and report format `verify-report/1` (experimental, ADR-0196). Scripts produce results with `requirement` (ADR-0197); `kstep verify` judges and writes them (ADR-0198).
+| Status model and report format `verify-report/1` (experimental, ADR-0196). Scripts produce results with `requirement` (ADR-0197); `kstep verify` judges and writes them (ADR-0198), `waive` and `attest` record exceptions and attestations (ADR-0200).
 
 | `kstep-tests`
 | Cross-module integration tests (Kotest).

@@ -114,6 +114,8 @@ object KStepScriptCompilationConfiguration : ScriptCompilationConfiguration({
         // ADR-0197 adds requirement(...), RequirementScope, RequirementCondition, RequirementValue, RequirementQuantity,
         // RequirementEvaluator and RequirementException (script); checked by grep: no collision with the generated AP242
         // types or other default imports. dev.kstep.rules.* is deliberately not a default import.
+        // ADR-0200 adds the builder functions waive(...) and attest(...) and RuleStatementEvaluator (script); checked by
+        // grep: no `waive`, `attest` or `RuleStatementEvaluator` in kstep-core or the generated AP242 types.
         "dev.kstep.geometry.*",
         // ADR-0166: ProjectionMethod, DrawingView for `drawing { }`; checked by grep, no collision.
         "dev.kstep.geometry.drawing.*",

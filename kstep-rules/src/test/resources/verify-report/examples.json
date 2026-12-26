@@ -43,6 +43,14 @@
         {
             "file": "valid/unknown-fields.json",
             "verdict": "passed"
+        },
+        {
+            "file": "valid/passed-attested.json",
+            "verdict": "passed"
+        },
+        {
+            "file": "valid/incomplete-unused-waiver.json",
+            "verdict": "incomplete"
         }
     ],
     "invalid": [

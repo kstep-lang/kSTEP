@@ -174,6 +174,48 @@ class CliVerifyIntegrationTest :
             result.stderr shouldContain "KSTEP-R-001"
         }
 
+        // ADR-0200.
+        fun attestScript(on: String = "2026-01-10"): String {
+            val evidence = file("evidence.txt", "checked\n")
+            val call = """attest("local#R", "A. T.", "$on", "evidence.txt", "${sha256(evidence)}")"""
+            return script("$OPEN\n$call")
+        }
+
+        "an attested requirement passes and says so".config(timeout = limit) {
+            val result = verify(attestScript(), "--as-of", "2026-01-31", "--out", "attest.json")
+            result.exitCode shouldBe 0
+            result.stdout shouldContain "  satisfied    local#R [model R]: stated, not measured: manual\n"
+            result.stdout shouldContain "attested by A. T. on 2026-01-10, evidence evidence.txt sha256 "
+            result.stdout shouldContain
+                "Statements (not checked by kSTEP): 0 waived, 0 waivers not effective, 1 attested\n"
+            result.stdout shouldContain "Verdict: passed\n"
+            decode("attest.json").inputs.map { it.path } shouldBe listOf("v.kstep.kts", "evidence.txt")
+        }
+
+        "an attestation dated after as-of ends with exit 1 and no report".config(timeout = limit) {
+            val result = verify(attestScript("2026-02-01"), "--as-of", "2026-01-31", "--out", "late.json")
+            result.exitCode shouldBe 1
+            result.stderr shouldContain "KSTEP-R-002"
+            File(workDir, "late.json").exists() shouldBe false
+        }
+
+        "evidence changed after attest ends with exit 1".config(timeout = limit) {
+            val path = File(workDir, "evidence.txt").absolutePath.replace('\\', '/')
+            // Before the last expression, which has to stay the stepFile call.
+            val overwrite = "java.io.File(\"$path\").writeText(\"other\")\n"
+            val content = attestScript().replace("\n}\n", "\n$overwrite}\n")
+            val result = verify(content, "--out", "changed.json")
+            result.exitCode shouldBe 1
+            result.stderr shouldContain "KSTEP-R-001: an evidence file changed during the run"
+            File(workDir, "changed.json").exists() shouldBe false
+        }
+
+        "a waiver for an unknown rule is incomplete".config(timeout = limit) {
+            val result = verify(script("waive(\"local#gone\", \"why\", \"me\", \"2026-01-01\")"))
+            result.exitCode shouldBe 4
+            result.stdout shouldContain "kstep#unusedWaiver/1"
+        }
+
         "a report path in a missing folder ends with exit 1".config(timeout = limit) {
             val result = verify(script(OPEN), "--out", "no/such/r.json")
             result.exitCode shouldBe 1

@@ -54,5 +54,5 @@ D10. `kstep-script` depends on `kstep-rules` with `api`, so `kstep-rules` is now
 
 == Open
 
-No MCP access, no output in `kstep export`, no `waive` or `attest`. `kstep verify` is ADR-0198, which keeps the rule ids
+No MCP access, no output in `kstep export`, no `waive` or `attest` (amended by ADR-0200). `kstep verify` is ADR-0198, which keeps the rule ids
 and the non-aborting behaviour as experimental.

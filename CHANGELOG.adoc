@@ -7,6 +7,18 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0200)
+
+* `waive(rule, reason, by, on, until)` and `attest(rule, by, on, evidence, sha256)` in scripts, for rules of
+  `requirement(...)`. A waiver never changes a status; an attestation only answers a requirement that has nothing but
+  `notMeasurable(...)` conditions. A statement without effect becomes a `kstep#unusedWaiver/<n>` or
+  `kstep#unusedAttestation/<n>` result. New code `KSTEP-Q-004` (the evidence file has another SHA-256). Both are
+  statements, not signatures.
+* `kstep verify` lists waivers and attestations under their result and counts them; the status word `not_applicable` is
+  now followed by a space. The MCP tool `verify` adds the object `statements` to its answer.
+* API: `RuleStatementEvaluator` in `kstep-script`; `WaiverState`, `stateOn`, `StatementCounts`, `statementCounts` and
+  `statementLines` in `kstep-rules`.
+
 === Added (experimental, ADR-0199)
 
 * MCP tool `verify`, offered with `kstep mcp --allow-scripts`: judges a script like `kstep verify` in a separate process

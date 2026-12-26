@@ -62,6 +62,8 @@ then cut. A report is never changed: if one of its strings holds the working fol
 the temporary folder, the call ends with `report_error` and the path is not shown. This is the only deliberate difference
 from the CLI result.
 
+Amended by ADR-0200: the answer has the object `statements` (`waived`, `waiversNotEffective`, `attested`).
+
 == Limits
 
 * The script runs as local code without an OS sandbox. A malicious script could forge the private report file; scripts

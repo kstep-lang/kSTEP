@@ -1,0 +1,88 @@
+= ADR-0200: `waive` and `attest` in scripts
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. Verified by local tests on macOS arm64 only; CI not run.
+
+== Context
+
+`verify-report/1` (ADR-0196) already has `waiver` and `attestation`, but a script (ADR-0197) could not write them. A
+project needs a visible way to record an accepted violation and a human answer to a requirement that kSTEP cannot
+measure, without ever turning something unchecked into a silent pass.
+
+== Decisions
+
+D1. Both functions are members of `KStepModelBuilder`, so they are also callable inside a `part { }` block through the
+outer receiver.
+
+[source,kotlin]
+----
+fun waive(rule: String, reason: String, by: String, on: String, until: String? = null)
+fun attest(rule: String, by: String, on: String, evidence: String, sha256: String)
+----
+
+Days are `YYYY-MM-DD`. `on` is mandatory because the format requires it and no clock is read. Without `until` a waiver
+has no end date, and the output says so. `rule` is the full rule id as `kstep verify` shows it, for example `local#R-1`.
+
+D2. Only rules of `requirement(...)` can be named (`local#<id>`). `local#expectShape/<n>/...` and anything without
+`local#` is `KSTEP-Q-002`: the number is a running number, so an inserted check would silently move a statement to
+another check; two equal checks share an id; and a failed `expectShape` ends the script anyway (`KSTEP-S-020`). Who
+needs an exception writes a `requirement`.
+
+D3. `waive` never changes a status. It attaches to a `violated` result. An effective waiver gives
+`passed_with_waivers`, an expired or not yet valid one leaves `violated`; in every case it stays on the result.
+
+D4. `attest` is the answer of a person to a requirement that kSTEP cannot measure. It acts only on an evaluated
+requirement with at least one condition where *all* conditions are `notMeasurable(...)`. The result then is
+`satisfied` with `attestation` and the reason `stated, not measured: <previous reason>`. It never acts on an empty
+block, a missing or unmeasurable shape, a mixed requirement, a requirement lost by a failed part, or a `kstep#` rule. A
+result is measured or attested, never both; split mixed requirements in two. The verdict rules of ADR-0196 are
+unchanged, so the verdict can be `passed`. It is not silent: the reason, `attestation` in the report, an own line and a
+counter in the CLI and MCP show it. `passed_with_waivers` would be wrong, it claims a violation.
+
+D5. A statement without effect becomes a result of its own: `kstep#unusedWaiver/<n>` or
+`kstep#unusedAttestation/<n>` (`<n>` from 1 in declaration order among the unused ones), domain `model`, subject
+`rule <rule id>`. Attestations are applied before waivers.
+
+[cols="2,3,3",options="header"]
+|===
+| Target | `waive` | `attest`
+| no result, or more than one, with the rule id | `not_checked`, verdict `incomplete` | `not_checked`
+| `violated` | acts as in D3 | `not_checked` (the verdict stays `violated`)
+| `satisfied` | `not_applicable` ("not needed"), verdict unchanged | `not_applicable`
+| `not_checked`, only `notMeasurable` | `not_checked` | acts as in D4
+| `not_checked`, otherwise | `not_checked` | `not_checked`
+|===
+
+D6. A wrong call ends the script like a wrong `requirement`; if the script catches the error, the results contain
+`kstep#rejectedDeclaration`. `KSTEP-Q-001`: the same rule twice in `waive` or twice in `attest`. `KSTEP-Q-002`:
+invalid value. `KSTEP-Q-003`: more than 256 of one kind. `KSTEP-Q-004`: the evidence file has another SHA-256.
+Messages name the field and the rule, never `reason` or `by`.
+
+D7. The expected SHA-256 is written in the script and checked against the file, so a statement binds exactly that
+version; a computed hash alone would silently accept a replaced file. Upper case is accepted. The path obeys the rules
+of `inputFile` and is listed in `inputs`; a missing file is `KSTEP-S-017`, a refused path or inline source
+`KSTEP-S-016`. Consequently `kstep export` and the preview also fail on a missing or changed evidence file. `kstep
+verify` compares the hash once more when it records the inputs and ends with `KSTEP-R-001` if the file changed during
+the run.
+
+D8. An attestation dated after `asOf` ends `verify` with `KSTEP-R-002` and no report.
+
+D9. There is no signature. Both are statements of the script author, not proof of identity.
+
+D10. A `waive` in a `part` block that failed and is repeated is a duplicate (`KSTEP-Q-001`). The id is not freed; this
+is the safe side.
+
+== Consequences
+
+* The report format and its JSON Schema are unchanged: the fields and their conditions were already there.
+* `kstep-rules` gets `StatementText` (`WaiverState`, `stateOn`, `statementCounts`, `statementLines`), the one source of
+  the text of CLI and MCP. `kstep-script` gets `RuleStatementEvaluator`.
+* The MCP answer of `verify` has the additional object `statements`; `waive` and `attest` are not arguments.
+* The `kstep verify` text pads the status word so that `not_applicable` is followed by a space.
+
+== Limits
+
+* Anyone who can edit the script can waive or attest. Review the script like code.
+* The evidence file is only hashed; its content is not read or judged.

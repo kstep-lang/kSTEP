@@ -124,7 +124,8 @@ data class KStepModel(
     val parts: List<PartSummary> = emptyList(),
     /**
      * One result per `requirement(...)` and per check of `expectShape { }`, in the order they were evaluated (ADR-0197),
-     * followed by `not_checked` results for what a caught error left unevaluated (ADR-0198).
+     * followed by `not_checked` results for what a caught error left unevaluated (ADR-0198). `waive` and `attest` are
+     * applied to the evaluated results; a statement without effect adds a result of its own after them (ADR-0200).
      * Experimental until 1.0.
      */
     val ruleResults: List<RuleResult> = emptyList(),
@@ -179,6 +180,10 @@ class KStepModelBuilder internal constructor(
     private var expectationBlocks = 0
     private val ruleResults = mutableListOf<RuleResult>()
     private val requirements = RequirementRegistry()
+    private val statements = StatementRegistry()
+
+    // Rules whose requirement has only notMeasurable(...) conditions: the only ones an attestation can act on.
+    private val notMeasurableRules = HashSet<String>()
 
     // Raw ids of part(...) calls that failed and were not repeated successfully (ADR-0198).
     private val failedParts = LinkedHashSet<String>()
@@ -286,7 +291,15 @@ class KStepModelBuilder internal constructor(
     // script can never pass. "kstep#" cannot collide with the "local#" rules.
     private fun finalRuleResults(): List<RuleResult> =
         buildList {
-            addAll(ruleResults)
+            // Only the evaluated results: a lost requirement has the same rule id and must never be attested.
+            addAll(
+                RuleStatementEvaluator.apply(
+                    ruleResults,
+                    notMeasurableRules,
+                    statements.waivers,
+                    statements.attestations,
+                ),
+            )
             requirements.lost().forEach { ref ->
                 add(
                     notEvaluated(
@@ -314,7 +327,7 @@ class KStepModelBuilder internal constructor(
                         "kstep#rejectedDeclaration",
                         "model",
                         Subject("model", "script"),
-                        "a requirement or expectShape declaration failed and was not evaluated",
+                        "a requirement, expectShape, waive or attest declaration failed and was not evaluated",
                     ),
                 )
             }
@@ -578,12 +591,64 @@ class KStepModelBuilder internal constructor(
         ruleResults += evaluateRequirement(pending, shapeSubject(pending.ref.id, shape != null), shape, null)
     }
 
+    /**
+     * Records an exception for the violated requirement [rule] (`local#<id>`, as `kstep verify` shows it), from the day
+     * [on] up to and including [until] (`YYYY-MM-DD`; without [until] there is no end date). It never changes a status:
+     * an effective waiver gives the verdict `passed_with_waivers`, an expired or not yet valid one leaves `violated`.
+     * Without a violated result to act on it shows up as `kstep#unusedWaiver/<n>`. A statement of the script author,
+     * not a signature (ADR-0200). Experimental until 1.0.
+     */
+    fun waive(
+        rule: String,
+        reason: String,
+        by: String,
+        on: String,
+        until: String? = null,
+    ) {
+        declaring { statements.waive(rule, reason, by, on, until) }
+    }
+
+    /**
+     * States that the requirement [rule] (`local#<id>`) is fulfilled, with the file [evidence] (relative to the script,
+     * rules of [inputFile]) whose SHA-256 must be [sha256]. It acts only on a requirement whose conditions are all
+     * `notMeasurable(...)`; the result is then `satisfied` and marked as stated, not measured. Without such a result it
+     * shows up as `kstep#unusedAttestation/<n>`. A statement of the script author, not a signature (ADR-0200).
+     * Experimental until 1.0.
+     */
+    fun attest(
+        rule: String,
+        by: String,
+        on: String,
+        evidence: String,
+        sha256: String,
+    ) {
+        declaring { statements.attest(rule, by, on, evidence, sha256) }
+    }
+
+    // Also when the script catches the error: something was not recorded, so the script cannot pass.
+    private inline fun declaring(declare: () -> Unit) {
+        try {
+            declare()
+        } catch (e: Throwable) {
+            requirements.markRejected()
+            throw e
+        }
+    }
+
     private fun evaluateRequirement(
         pending: PendingRequirement,
         subject: Subject,
         shape: OcctShape?,
         mass: PartMass?,
     ): RuleResult {
+        // Set or removed every time: an id can be declared again after a failed part.
+        val rule = "local#${pending.ref.id}"
+        val conditions = pending.conditions
+        if (conditions.isNotEmpty() && conditions.all { it is RequirementCondition.Manual }) {
+            notMeasurableRules += rule
+        } else {
+            notMeasurableRules -= rule
+        }
         var measurement: ShapeMeasurement? = null
         var problem: String? = null
         if (shape != null && pending.conditions.any { it.needsMeasurement() }) {

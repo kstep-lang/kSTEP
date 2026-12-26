@@ -13,7 +13,7 @@ command that judges and writes them.
 
 == Decisions
 
-D1. `kstep verify <script.kstep.kts> [--as-of YYYY-MM-DD] [--out <report.json>]`. No MCP tool, no `waive` or `attest`,
+D1. `kstep verify <script.kstep.kts> [--as-of YYYY-MM-DD] [--out <report.json>]`. No MCP tool, no `waive` or `attest` (amended by ADR-0200),
 no rule packages. _Amended by ADR-0199_: the MCP tool `verify` exists.
 
 D2. `asOf` defaults to today in the local time zone, like the title block date keyword `today` (ADR-0179). The report
@@ -43,6 +43,8 @@ D8. Nothing that was silently left unevaluated may pass. The results of a script
 failed nested `part` call is never cleared); `kstep#rejectedDeclaration` once, if a `requirement` or `expectShape` call
 failed, or if more than 256 lost requirements or failed parts would have to be remembered. So an error that a script
 catches still makes the verdict at least `incomplete`.
+
+Amended by ADR-0200: statements without effect add `kstep#unusedWaiver/<n>` and `kstep#unusedAttestation/<n>`.
 
 D9. Requirement ids must not start with `expectShape/` (`KSTEP-Q-002`), so they cannot collide with the rule ids of
 `expectShape`. The rule ids of ADR-0197 and the rule that a violation does not end the script stay, still experimental.

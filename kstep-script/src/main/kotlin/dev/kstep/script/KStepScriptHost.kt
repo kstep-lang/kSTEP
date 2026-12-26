@@ -364,7 +364,7 @@ object KStepScriptHost {
                         KStepScriptOutcomeCodes.EXPECTATION_FAILED to (current.message ?: "expectation failed")
                     // ADR-0191: part { } blocks.
                     is PartException -> current.code to (current.message ?: "invalid part")
-                    // ADR-0197: requirement(...) declarations.
+                    // ADR-0197: requirement(...) declarations; ADR-0200: waive(...) and attest(...).
                     is RequirementException -> current.code to (current.message ?: "invalid requirement")
                     // ADR-0164: semantic PMI of the export.
                     is PmiException -> KStepScriptOutcomeCodes.PMI_INVALID to (current.message ?: "invalid PMI")

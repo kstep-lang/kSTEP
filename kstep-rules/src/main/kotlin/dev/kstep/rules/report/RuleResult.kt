@@ -142,7 +142,7 @@ data class Waiver(
     }
 
     /** `true` if `on <= asOf <= until` (no upper bound without [until]). */
-    fun isEffective(asOf: LocalDate): Boolean = !on.isAfter(asOf) && (until == null || !asOf.isAfter(until))
+    fun isEffective(asOf: LocalDate): Boolean = stateOn(asOf) == WaiverState.EFFECTIVE
 }
 
 /** Somebody's statement, with a file as evidence. Not a signature. */

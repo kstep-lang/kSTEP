@@ -1,6 +1,7 @@
 package dev.kstep.script
 
 import dev.kstep.script.input.InputPathRules
+import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -8,6 +9,8 @@ import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.util.HexFormat
 
 /** Limits of the input-file helpers (ADR-0080). */
 object ScriptInputLimits {
@@ -51,7 +54,7 @@ class ScriptInputException(
  * Refused: empty or over-long paths, control characters, `\`, `..`, absolute paths, symbolic links below the
  * script folder, and anything that is not a regular file. Works only in script files (not inline source).
  */
-fun inputFile(relativePath: String): Path = resolveAndRecordInput(relativePath)
+fun inputFile(relativePath: String): Path = resolveAndRecordInput(relativePath).absolute
 
 /**
  * Script DSL. Same rules as [inputFile]: the path is recorded first, then the file is read as UTF-8 text without
@@ -65,7 +68,7 @@ fun readInput(
     relativePath: String,
     maxBytes: Long = ScriptInputLimits.MAX_READ_BYTES,
 ): String {
-    val path = resolveAndRecordInput(relativePath)
+    val path = resolveAndRecordInput(relativePath).absolute
     val limit = maxBytes.coerceIn(0L, ScriptInputLimits.MAX_READ_BYTES)
     val shown = shortened(relativePath)
     try {
@@ -80,17 +83,46 @@ fun readInput(
             return String(bytes, StandardCharsets.UTF_8)
         }
     } catch (_: NoSuchFileException) {
-        throw ScriptInputException(
-            ScriptInputErrorKind.MISSING,
-            "input file '$shown' not found next to the script",
-        )
+        throw notFound(shown)
     } catch (e: java.io.IOException) {
-        throw ScriptInputException(
-            ScriptInputErrorKind.MISSING,
-            "input file '$shown' cannot be read (${e::class.simpleName})",
-        )
+        throw unreadable(shown, e)
     }
 }
+
+/**
+ * Same path rules as [inputFile]; returns the normalised relative path and the SHA-256 (lower-case hex) of the file,
+ * read in blocks without following a link.
+ */
+internal fun hashInput(relativePath: String): Pair<String, String> {
+    val resolved = resolveAndRecordInput(relativePath)
+    val shown = shortened(relativePath)
+    val digest = MessageDigest.getInstance("SHA-256")
+    try {
+        Files.newByteChannel(resolved.absolute, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
+            val buffer = ByteBuffer.allocate(HASH_BUFFER_BYTES)
+            while (channel.read(buffer) >= 0) {
+                buffer.flip()
+                digest.update(buffer)
+                buffer.clear()
+            }
+        }
+    } catch (_: NoSuchFileException) {
+        throw notFound(shown)
+    } catch (e: java.io.IOException) {
+        throw unreadable(shown, e)
+    }
+    return resolved.relative to HexFormat.of().formatHex(digest.digest())
+}
+
+private const val HASH_BUFFER_BYTES = 64 * 1024
+
+private fun notFound(shown: String) =
+    ScriptInputException(ScriptInputErrorKind.MISSING, "input file '$shown' not found next to the script")
+
+private fun unreadable(
+    shown: String,
+    e: java.io.IOException,
+) = ScriptInputException(ScriptInputErrorKind.MISSING, "input file '$shown' cannot be read (${e::class.simpleName})")
 
 private const val SHOWN_PATH_CHARS = 120
 
@@ -100,7 +132,7 @@ private fun shortened(text: String): String =
         .joinToString("")
         .let { if (it.length > SHOWN_PATH_CHARS) it.take(SHOWN_PATH_CHARS) + "..." else it }
 
-private fun resolveAndRecordInput(relativePath: String): Path {
+internal fun resolveAndRecordInput(relativePath: String): InputPathRules.Resolution.Ok {
     val recorder =
         KStepScriptHost.currentRecorder()
             ?: throw ScriptInputException(
@@ -121,7 +153,7 @@ private fun resolveAndRecordInput(relativePath: String): Path {
                     "a script may name at most ${ScriptInputLimits.MAX_INPUT_FILES} different input files",
                 )
             }
-            resolution.absolute
+            resolution
         }
     }
 }

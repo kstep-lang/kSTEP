@@ -87,6 +87,21 @@ class McpVerifyIntegrationTest :
             noHostPath(answer)
         }
 
+        "a report with an attestation equals the one of the CLI".config(timeout = limit) {
+            val evidence = File(workDir, "evidence.txt").apply { writeText("checked\n") }
+            val hash =
+                java.security.MessageDigest
+                    .getInstance("SHA-256")
+                    .digest(evidence.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+            val call = """attest("local#R", "A. T.", "2026-01-10", "evidence.txt", "$hash")"""
+            val answer = verify(script("$OPEN\n$call"))
+            answer.string("verdict") shouldBe "passed"
+            cli.run("verify", "v.kstep.kts", "--as-of", "2026-01-31", "--out", "attest.json").exitCode shouldBe 0
+            report(answer) shouldBe VerifyReportFormat.decode(File(workDir, "attest.json").readText())
+            noHostPath(answer)
+        }
+
         "a call writes nothing into the working folder".config(timeout = limit) {
             File(workDir, "v.kstep.kts").writeText(script(OPEN))
             val before = workDir.walkTopDown().map { it.path }.toSet()

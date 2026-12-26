@@ -8,19 +8,28 @@ import dev.kstep.rules.report.RuleResult
 import dev.kstep.rules.report.RuleStatus
 import dev.kstep.rules.report.Subject
 
-/** Error codes of `requirement(...)` (ADR-0197). */
+/** Error codes of `requirement(...)` (ADR-0197), `waive(...)` and `attest(...)` (ADR-0200). */
 object KStepRequirementCodes {
-    /** A requirement id is used twice in one script. */
+    /** A requirement id, or a rule in `waive` or in `attest`, is used twice in one script. */
     const val DUPLICATE_ID = "KSTEP-Q-001"
 
-    /** An unacceptable id, text, source, reason or limit value, or a requirement declared inside a requirement block. */
+    /**
+     * An unacceptable id, text, source, reason, limit value, rule, name, day or hash, or a requirement declared inside a
+     * requirement block.
+     */
     const val INVALID = "KSTEP-Q-002"
 
-    /** More than 256 requirements per script or 16 conditions per requirement. */
+    /** More than 256 requirements, waivers or attestations per script, or 16 conditions per requirement. */
     const val LIMIT = "KSTEP-Q-003"
+
+    /** The evidence file of `attest(...)` does not have the stated SHA-256. */
+    const val EVIDENCE_MISMATCH = "KSTEP-Q-004"
 }
 
-/** A structured failure of a `requirement(...)` declaration; [code] is one of [KStepRequirementCodes]. */
+/**
+ * A structured failure of a `requirement(...)`, `waive(...)` or `attest(...)` declaration; [code] is one of
+ * [KStepRequirementCodes].
+ */
 class RequirementException(
     val code: String,
     message: String,
@@ -152,6 +161,9 @@ class RequirementScope internal constructor(
 internal object RequirementLimits {
     const val MAX_REQUIREMENTS = 256
     const val MAX_CONDITIONS = 16
+
+    /** Waivers per script, and attestations per script (ADR-0200). */
+    const val MAX_STATEMENTS = 256
     const val MAX_ID_CHARS = 200
     const val MAX_TEXT_CHARS = ReportLimits.MAX_TEXT_CHARS
     const val MAX_SOURCE_CHARS = ReportLimits.MAX_PATH_CHARS

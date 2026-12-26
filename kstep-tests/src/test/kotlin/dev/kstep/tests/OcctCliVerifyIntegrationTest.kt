@@ -23,12 +23,16 @@ class OcctCliVerifyIntegrationTest :
         val runner = CliProcessRunner(workDir)
 
         // Volume of the box: 6000 mm3.
-        fun verify(body: String): Pair<CliInvocationResult, Verdict> {
+        fun verify(
+            body: String,
+            asOf: String? = null,
+        ): Pair<CliInvocationResult, Verdict> {
             File(workDir, "v.kstep.kts").writeText(
                 "val box = OcctKernel.makeBox(10.0, 20.0, 30.0)\nstepFile(fileName = \"v.step\") {\n$body\n}\n",
             )
             val report = File(workDir, "report.json").apply { delete() }
-            val result = runner.run("verify", "v.kstep.kts", "--out", "report.json")
+            val day = asOf?.let { listOf("--as-of", it) }.orEmpty()
+            val result = runner.run("verify", "v.kstep.kts", "--out", "report.json", *day.toTypedArray())
             return result to VerifyReportFormat.decode(report.readText()).verdict
         }
 
@@ -58,6 +62,44 @@ class OcctCliVerifyIntegrationTest :
             result.exitCode shouldBe 3
             verdict shouldBe Verdict.VIOLATED
             result.stderr shouldContain "volume_between"
+        }
+
+        // ADR-0200.
+        fun waive(rule: String) = """waive("local#$rule", "why", "me", "2026-01-10", "2026-01-20")"""
+
+        "a waived violation passes with waivers, both ends of the span included".config(
+            enabled = available,
+            timeout = limit,
+        ) {
+            for (day in listOf("2026-01-10", "2026-01-20")) {
+                val (result, verdict) = verify("$bad\n${waive("bad")}", day)
+                result.exitCode shouldBe 0
+                verdict shouldBe Verdict.PASSED_WITH_WAIVERS
+                result.stdout shouldContain "waived by me on 2026-01-10 until 2026-01-20: why"
+                result.stdout shouldContain "1 waived"
+            }
+        }
+
+        "an expired or not yet valid waiver stays violated".config(enabled = available, timeout = limit) {
+            val (expired, verdict) = verify("$bad\n${waive("bad")}", "2026-01-21")
+            expired.exitCode shouldBe 3
+            verdict shouldBe Verdict.VIOLATED
+            expired.stdout shouldContain "waiver EXPIRED on 2026-01-20"
+            val (early, _) = verify("$bad\n${waive("bad")}", "2026-01-09")
+            early.exitCode shouldBe 3
+            early.stdout shouldContain "waiver NOT YET VALID before 2026-01-10"
+        }
+
+        "a waiver on a satisfied rule is visible, a second violation stays open".config(
+            enabled = available,
+            timeout = limit,
+        ) {
+            val (unused, verdict) = verify("$ok\n${waive("ok")}", "2026-01-15")
+            unused.exitCode shouldBe 0
+            verdict shouldBe Verdict.PASSED
+            unused.stdout shouldContain "not_applicable kstep#unusedWaiver/1"
+            val second = bad.replace("\"bad\"", "\"other\"")
+            verify("$bad\n$second\n${waive("bad")}", "2026-01-15").first.exitCode shouldBe 3
         }
 
         "an impossible measurement is incomplete".config(enabled = available, timeout = limit) {

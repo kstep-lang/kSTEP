@@ -183,6 +183,42 @@ class OcctScriptRequirementTest :
                 listOf(RuleStatus.NOT_CHECKED, RuleStatus.VIOLATED, RuleStatus.SATISFIED)
         }
 
+        // ADR-0200.
+        "waive inside a part block acts on its requirement".config(enabled = available, timeout = limit) {
+            val model =
+                success(
+                    """
+                    val builder = this
+                    part("A", "A") {
+                        requirement("R", "t") { volume() lessOrEqual 1.0 }
+                        builder.waive("local#R", "why", "me", "2026-01-01")
+                        result(box)
+                    }
+                    """,
+                )
+            model.ruleResults
+                .single()
+                .waiver!!
+                .reason shouldBe "why"
+            model.ruleResults.single().status shouldBe RuleStatus.VIOLATED
+        }
+
+        "a waiver does not lift a failed expectShape".config(enabled = available, timeout = limit) {
+            val outcome =
+                failure(
+                    """
+                    requirement("R", "t", shape = box) { volume() lessOrEqual 1.0 }
+                    waive("local#R", "why", "me", "2026-01-01")
+                    expectShape(box, "box") { volumeBetween(1.0, 2.0) }
+                    """,
+                )
+            outcome.code shouldBe KStepScriptOutcomeCodes.EXPECTATION_FAILED
+            outcome.ruleResults!!
+                .first()
+                .waiver!!
+                .reason shouldBe "why"
+        }
+
         "a closed shape is not_checked".config(enabled = available, timeout = limit) {
             val outcome = failure("box.close()\nexpectShape(box, \"gone\") { valid() }")
             outcome.ruleResults!!.single().status shouldBe RuleStatus.NOT_CHECKED
