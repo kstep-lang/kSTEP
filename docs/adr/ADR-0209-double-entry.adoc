@@ -116,7 +116,7 @@ processes, the release scripts' self-test.
 
 == Open decisions
 
-Proposed and built, to be confirmed:
+All five were decided by the owner on 2026-12-26: confirmed as built.
 
 . Matching cells are taken despite differences (exit 3), not all or nothing.
 . A `double-entry-same-person` cell is not raised to `double-entry` by a second person, because verified cells are
