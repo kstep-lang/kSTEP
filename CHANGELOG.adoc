@@ -7,6 +7,17 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0208)
+
+* `kstep standards check` runs the plausibility checks a skeleton declares (`row-order`, `column-order`, `grid`,
+  `neighbour-magnitude`, `sum`) on the captured values. It reads only and verifies nothing. Exit 0, 3 (finding),
+  4 (incomplete), 1 and 2. New code `KSTEP-N-021`; findings name table, row number and column, never a value or key.
+* A table of `rule-skeleton/0` can declare `checks` without any number. Older kSTEP versions refuse such a skeleton as
+  an unknown field.
+* API: `CheckKind`, `CellOrder`, `ValueGrid`, `SkeletonCheck` and its five classes, `SkeletonTable.checks`,
+  `RulePackageLimits.MAX_CHECKS`, `FilledSkeleton.checkPlausibility`, `PlausibilityReport`, `PlausibilityFinding`,
+  `CheckOutcome`, `TableCoverage`, `MAX_LISTED_FINDINGS`, `IMPLAUSIBLE_CODE`.
+
 === Added (experimental, ADR-0207)
 
 * `kstep standards new`, `export-template` and `import` write a values file of a skeleton and take over a filled CSV

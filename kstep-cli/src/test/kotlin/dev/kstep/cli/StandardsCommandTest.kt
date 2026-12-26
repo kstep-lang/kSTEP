@@ -296,6 +296,130 @@ class StandardsCommandTest :
             )
         }
 
+        test("check: usage errors never echo an argument") {
+            val cases =
+                listOf(
+                    arrayOf("check") to "missing --skeleton",
+                    arrayOf("check", "--skeleton", "s") to "missing --values",
+                    arrayOf("check", "--skeleton", "s", "--values") to "--values needs a value",
+                    arrayOf("check", "--values", "v", "--values", "w") to "--values given twice",
+                    arrayOf("check", "/abs/SECRETPATH") to "unexpected argument",
+                    arrayOf("check", "--replace") to "unknown option",
+                    arrayOf("check", "--out=/abs/SECRETPATH") to "unknown option",
+                )
+            for ((args, expected) in cases) {
+                withClue(args.toList()) {
+                    val text = message(*args)
+                    text shouldContain expected
+                    text shouldNotContain "SECRETPATH"
+                }
+            }
+        }
+
+        test("check: exit 0, 3 and 4, read only and without a value, key or path").config(timeout = 60.seconds) {
+            val f = Folder()
+            f.create().code shouldBe 0
+            f.csv.writeText("size;d [mm]\r\nSECRETKEY;$VALUE\r\nb;\r\n")
+            f.import().code shouldBe 0
+
+            fun skeletonWith(checks: String): String {
+                val file = File(f.project, "checked.kstep-skeleton.json")
+                file.writeText(SKELETON.replace("[\"b\"]]}", "[\"b\"]],\"checks\":[$checks]}"))
+                return file.path
+            }
+
+            fun check(skeleton: String): Run {
+                val before = f.values.readBytes()
+                val files =
+                    f.root
+                        .walk()
+                        .map { it.path }
+                        .toSet()
+                val result = run("check", "--skeleton", skeleton, "--values", f.values.path)
+                f.values.readBytes().toList() shouldBe before.toList()
+                f.root
+                    .walk()
+                    .map { it.path }
+                    .toSet() shouldBe files
+                for (shown in listOf(result.out, result.err)) {
+                    shown shouldNotContain "\r"
+                    shown shouldNotContain f.root.name
+                    shown shouldNotContain VALUE
+                    shown shouldNotContain "SECRETKEY"
+                    shown shouldNotContain "invented sheet"
+                    shown shouldNotContain "sheet 7"
+                }
+                return result
+            }
+
+            val none = check(f.skeleton.path)
+            none.code shouldBe 4
+            none.out shouldBe
+                "Checked demo-works 2026-03: no findings, incomplete.\n" +
+                "table demo-holes: 2 cells, 1 with a value, 0 covered by a performed check\n" +
+                "  row-order, column-order, grid, neighbour-magnitude, sum: not performed (not declared)\n" +
+                "sample calculations: not performed (not supported)\n" +
+                "No status was changed. A value without a finding is not verified.\n"
+
+            // One cell is empty and one is off the grid: a finding comes before incomplete.
+            val finding = check(skeletonWith("""{"kind":"grid","columns":["d"],"grid":"tenth"}"""))
+            finding.code shouldBe 3
+            finding.out shouldContain "Checked demo-works 2026-03: 1 finding.\n"
+            finding.out shouldContain "  check 1 grid: 1 of 2 comparisons performed, 1 finding\n"
+            finding.out shouldContain "KSTEP-N-021 table demo-holes, row 1, column d: not on the declared grid\n"
+
+            val gap = check(skeletonWith("""{"kind":"grid","columns":["d"],"grid":"thousandth"}"""))
+            gap.code shouldBe 4
+            gap.out shouldContain "no findings, incomplete."
+
+            f.csv.writeText("size;d [mm]\r\nSECRETKEY;\r\nb;$VALUE\r\n")
+            f.import().code shouldBe 0
+            val all = check(skeletonWith("""{"kind":"grid","columns":["d"],"grid":"thousandth"}"""))
+            all.code shouldBe 0
+            all.out shouldContain "Checked demo-works 2026-03: no findings.\n"
+            all.out shouldContain "No status was changed."
+        }
+
+        test("check: errors are exit 1, a values file in the project only warns").config(timeout = 60.seconds) {
+            val f = Folder()
+
+            fun check(
+                values: String,
+                skeleton: String = f.skeleton.path,
+            ) = run("check", "--skeleton", skeleton, "--values", values)
+
+            fun failed(
+                result: Run,
+                code: String,
+            ) {
+                withClue(result.err) {
+                    result.code shouldBe 1
+                    result.out shouldBe ""
+                    result.err shouldContain code
+                    result.err shouldNotContain f.root.name
+                    result.err shouldNotContain "SECRETKEY"
+                }
+            }
+            failed(check(f.values.path), "KSTEP-N-002")
+            f.create().code shouldBe 0
+            val other = File(f.project, "other.kstep-skeleton.json")
+            other.writeText(SKELETON.replace("demo-works", "other-works"))
+            failed(check(f.values.path, other.path), "KSTEP-N-014")
+            failed(check(f.values.path, File(f.root, "no.json").path), "KSTEP-N-002")
+
+            val inside = File(f.project, "v.kstep-values.json")
+            f.values.copyTo(inside)
+            val warned = check(inside.path)
+            warned.code shouldBe 4
+            warned.err shouldContain "KSTEP-N-017"
+            warned.err shouldNotContain f.root.name
+
+            f.values.writeText("{}")
+            failed(check(f.values.path), "KSTEP-N-006")
+            f.values.writeBytes(byteArrayOf(0xFF.toByte(), 0xFE.toByte()))
+            failed(check(f.values.path), "KSTEP-N-004")
+        }
+
         test("files in the folder of the skeleton warn and still succeed").config(timeout = 60.seconds) {
             val f = Folder()
             val inside = File(f.project, "v.kstep-values.json")

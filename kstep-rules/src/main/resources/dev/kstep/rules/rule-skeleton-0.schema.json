@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "kSTEP rule skeleton (rule-skeleton/0, experimental)",
-  "description": "Looser than the reader of ADR-0204: duplicates, row width, the order of dates and references between rules and tables are not described.",
+  "description": "Looser than the reader of ADR-0204: duplicates, row width, the order of dates, the fields of each kind of check and references between rules, checks and tables are not described.",
   "type": "object",
   "required": ["schema", "id", "edition", "title", "coverage", "validFrom", "jurisdictions", "sectors", "tables"],
   "additionalProperties": false,
@@ -71,9 +71,25 @@
           "minItems": 1,
           "maxItems": 10000,
           "items": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/keyCell" } }
-        }
+        },
+        "checks": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "$ref": "#/$defs/check" } }
       }
     },
+    "check": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["row-order", "column-order", "grid", "neighbour-magnitude", "sum"] },
+        "columns": { "$ref": "#/$defs/names" },
+        "parts": { "$ref": "#/$defs/names" },
+        "total": { "$ref": "#/$defs/id" },
+        "key": { "$ref": "#/$defs/id" },
+        "order": { "enum": ["increasing", "non-decreasing", "decreasing", "non-increasing"] },
+        "grid": { "enum": ["whole", "half", "tenth", "twentieth", "hundredth", "thousandth"] }
+      }
+    },
+    "names": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/id" } },
     "rule": {
       "type": "object",
       "required": ["id", "clause", "title", "tables"],

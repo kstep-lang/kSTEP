@@ -1368,6 +1368,66 @@ Fill in the value fields of the template and import it. The commands read and wr
 | `KSTEP-N-020` | the target exists or cannot be written safely
 |===
 
+[[standard-value-check]]
+=== Checking captured values (experimental, ADR-0208)
+
+A table of a skeleton can declare checks. They contain no number:
+
+[source,json]
+----
+"checks": [
+  { "kind": "row-order", "columns": ["diameter"], "key": "size", "order": "increasing" },
+  { "kind": "grid", "columns": ["diameter"], "grid": "tenth" }
+]
+----
+
+[source]
+----
+kstep standards check --skeleton demo.kstep-skeleton.json --values ~/licensed/demo.kstep-values.json
+----
+
+The skeleton and the numbers in this example are invented.
+
+[source]
+----
+Checked demo-works 2026-03: 2 findings.
+table demo-holes: 6 cells, 5 with a value, 5 covered by a performed check
+  check 1 row-order: 4 of 5 comparisons performed, 1 finding
+  check 2 grid: 5 of 6 comparisons performed, 1 finding
+  column-order, neighbour-magnitude, sum: not performed (not declared)
+sample calculations: not performed (not supported)
+KSTEP-N-021 table demo-holes, row 3, column diameter: not in the declared order compared with row 2
+KSTEP-N-021 table demo-holes, row 4, column diameter: not on the declared grid
+No status was changed. A value without a finding is not verified.
+----
+
+[cols="1,3",options="header"]
+|===
+| `kind` | Checks
+| `row-order` | the values of a column along the rows that differ only in `key` (`order`: `increasing`,
+  `non-decreasing`, `decreasing`, `non-increasing`)
+| `column-order` | the listed columns (at least 2, one unit) within a row
+| `grid` | multiples of `whole`, `half`, `tenth`, `twentieth`, `hundredth` or `thousandth`
+| `neighbour-magnitude` | direct neighbours along `key` must differ by less than a factor of ten
+| `sum` | `total` is exactly the sum of `parts` (at least 2) in a row; all of one unit
+|===
+
+[cols="1,3",options="header"]
+|===
+| Exit code | Meaning
+| 0 | No finding, every declared check done in full, every cell looked at.
+| 1 | Error (file, format, values of another skeleton).
+| 2 | Usage error.
+| 3 | At least one finding (`KSTEP-N-021`).
+| 4 | No finding, but incomplete: empty cells, a column without a check, or a check that could not be done.
+|===
+
+* The command reads only. It verifies nothing; a value without a finding may still be wrong.
+* A finding names the row number of the skeleton (line number + 1 in the CSV template), never a key or a value. It names
+  both compared cells; the mistake can be in either.
+* At most 50 findings are listed. A rounded table may not add up exactly: then do not declare `sum`.
+* Sample calculations are not supported.
+
 [[kstep-verify]]
 == Verifying a script (experimental, ADR-0198)
 

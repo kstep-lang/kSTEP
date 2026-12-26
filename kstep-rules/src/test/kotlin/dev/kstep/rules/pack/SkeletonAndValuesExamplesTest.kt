@@ -18,7 +18,7 @@ class SkeletonAndValuesExamplesTest :
 
         for ((folder, read) in folders) {
             test("$folder: valid examples are read") {
-                packageExamples("valid", folder).size shouldBe 2
+                packageExamples("valid", folder).size shouldBe if (folder == "rule-skeleton") 3 else 2
                 for (entry in packageExamples("valid", folder)) {
                     withClue(entry.name()) { read(entry.file(folder)) shouldBe "demo-works" }
                 }

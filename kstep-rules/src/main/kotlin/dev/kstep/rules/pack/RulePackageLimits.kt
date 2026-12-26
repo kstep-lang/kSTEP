@@ -17,6 +17,9 @@ object RulePackageLimits {
     /** Rows of one table. */
     const val MAX_ROWS: Int = 10_000
 
+    /** Plausibility checks of one table of a skeleton. */
+    const val MAX_CHECKS: Int = 16
+
     /** Rules of a skeleton. */
     const val MAX_RULES: Int = 256
 

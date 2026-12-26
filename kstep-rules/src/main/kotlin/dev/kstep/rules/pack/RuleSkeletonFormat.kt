@@ -28,7 +28,18 @@ object RuleSkeletonFormat {
             "tables",
             "rules",
         )
-    private val TABLE_FIELDS = setOf("id", "title", "clause", "keys", "columns", "rows")
+    private val TABLE_FIELDS = setOf("id", "title", "clause", "keys", "columns", "rows", "checks")
+    private val CHECK_FIELDS =
+        mapOf(
+            CheckKind.ROW_ORDER to setOf("kind", "columns", "key", "order"),
+            CheckKind.COLUMN_ORDER to setOf("kind", "columns", "order"),
+            CheckKind.GRID to setOf("kind", "columns", "grid"),
+            CheckKind.NEIGHBOUR_MAGNITUDE to setOf("kind", "columns", "key"),
+            CheckKind.SUM to setOf("kind", "total", "parts"),
+        )
+    private val CHECK_KINDS = CheckKind.entries.associateBy { it.id }
+    private val CELL_ORDERS = CellOrder.entries.associateBy { it.id }
+    private val VALUE_GRIDS = ValueGrid.entries.associateBy { it.id }
     private val RULE_FIELDS = setOf("id", "clause", "title", "tables")
 
     /** Reads at most one byte more than the size limit. Does not close [input]. */
@@ -88,7 +99,72 @@ object RuleSkeletonFormat {
             row.forEachIndexed { j, cell -> r.guard { requireKeyCell("rows/$i/$j", cell) } }
             if (!seen.add(rowKey(row))) r.fail(DUPLICATE, "the key combination occurs twice", "rows/$i")
         }
-        return SkeletonTable(id, title, clause, keys, columns, rows)
+        return SkeletonTable(id, title, clause, keys, columns, rows, checks(r, keys, columns))
+    }
+
+    private fun checks(
+        r: PackageValueReader,
+        keys: List<String>,
+        columns: List<RuleColumn>,
+    ): List<SkeletonCheck> {
+        if (!r.has("checks")) return emptyList()
+        val units = columns.associate { it.id to it.unit }
+        return r.objects("checks", RulePackageLimits.MAX_CHECKS) { check(it, keys, units) }
+    }
+
+    private fun check(
+        r: PackageValueReader,
+        keys: List<String>,
+        units: Map<String, RuleUnit>,
+    ): SkeletonCheck {
+        val kind = r.choice("kind", CHECK_KINDS)
+        r.only(CHECK_FIELDS.getValue(kind))
+
+        fun columnList(field: String): List<String> {
+            val ids = r.strings(field, RulePackageLimits.MAX_COLUMNS)
+            ids.forEachIndexed { i, id ->
+                if (id !in units) r.fail(INVALID_VALUE, "names no column of this table", "$field/$i")
+            }
+            return ids
+        }
+
+        fun atLeastTwoOfOneUnit(
+            field: String,
+            ids: List<String>,
+        ) {
+            if (ids.size < 2) r.fail(INVALID_VALUE, "must name at least 2 columns", field)
+            if (ids.mapTo(HashSet()) { units.getValue(it) }.size > 1) {
+                r.fail(INVALID_VALUE, "the columns have different units", field)
+            }
+        }
+
+        fun key(): String {
+            val key = r.string("key")
+            if (key !in keys) r.fail(INVALID_VALUE, "names no key of this table", "key")
+            return key
+        }
+
+        return when (kind) {
+            CheckKind.ROW_ORDER -> RowOrderCheck(columnList("columns"), key(), r.choice("order", CELL_ORDERS))
+            CheckKind.COLUMN_ORDER -> {
+                val ids = columnList("columns")
+                atLeastTwoOfOneUnit("columns", ids)
+                ColumnOrderCheck(ids, r.choice("order", CELL_ORDERS))
+            }
+            CheckKind.GRID -> GridCheck(columnList("columns"), r.choice("grid", VALUE_GRIDS))
+            CheckKind.NEIGHBOUR_MAGNITUDE -> NeighbourMagnitudeCheck(columnList("columns"), key())
+            CheckKind.SUM -> {
+                val total = r.string("total")
+                if (total !in units) r.fail(INVALID_VALUE, "names no column of this table", "total")
+                val parts = columnList("parts")
+                if (total in parts) r.fail(INVALID_VALUE, "the total must not be one of the parts", "total")
+                atLeastTwoOfOneUnit("parts", parts)
+                if (units.getValue(total) != units.getValue(parts.first())) {
+                    r.fail(INVALID_VALUE, "the columns have different units", "total")
+                }
+                SumCheck(total, parts)
+            }
+        }
     }
 
     private fun rule(

@@ -298,7 +298,7 @@ link:docs/usage.adoc[Usage].
   behind a hardened transport. Pure JVM, never on the worker class path or in the CLI zip.
 
 | `kstep-rules`
-| Status model and report format `verify-report/1` (experimental, ADR-0196). Scripts produce results with `requirement` (ADR-0197); `kstep verify` judges and writes them (ADR-0198), `waive` and `attest` record exceptions and attestations (ADR-0200). Rule package format `rule-package/0` with its loader (experimental, ADR-0201); scripts name packages with `standards { use(...) }` (ADR-0202) and read values with `standard(...)` (ADR-0203), no rule of a package is evaluated yet. Skeleton and values files (`rule-skeleton/0`, `rule-values/0`) can be read (experimental, ADR-0204); nothing uses them yet.
+| Status model and report format `verify-report/1` (experimental, ADR-0196). Scripts produce results with `requirement` (ADR-0197); `kstep verify` judges and writes them (ADR-0198), `waive` and `attest` record exceptions and attestations (ADR-0200). Rule package format `rule-package/0` with its loader (experimental, ADR-0201); scripts name packages with `standards { use(...) }` (ADR-0202) and read values with `standard(...)` (ADR-0203), no rule of a package is evaluated yet. Skeleton and values files (`rule-skeleton/0`, `rule-values/0`, experimental, ADR-0204) are loaded by scripts (ADR-0205), filled with `kstep standards` (ADR-0207) and checked for plausibility with `kstep standards check` (ADR-0208).
 
 | `kstep-tests`
 | Cross-module integration tests (Kotest).

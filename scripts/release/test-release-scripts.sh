@@ -257,15 +257,25 @@ case "$1" in
     fi
     exit 0 ;;
   standards)
-    # kstep-cli standards new|export-template|import: writes the --out file, import reports one captured value.
-    # STUB_STANDARDS=nocapture reports none.
-    sub="$2"; out=""; shift 2
+    # kstep-cli standards new|export-template|import|check: writes the --out file, import reports one captured
+    # value. STUB_STANDARDS=nocapture reports none. check finds something for check.kstep-skeleton.json (exit 3) and is
+    # incomplete otherwise (exit 4); STUB_STANDARDS=nofinding exits 0.
+    sub="$2"; out=""; skeleton=""; shift 2
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --out) out="$2"; shift 2 ;;
+        --skeleton) skeleton="$2"; shift 2 ;;
         *) shift ;;
       esac
     done
+    if [ "$sub" = "check" ]; then
+      [ "${STUB_STANDARDS:-}" = "nofinding" ] && exit 0
+      case "$skeleton" in
+        */check.kstep-skeleton.json) echo "KSTEP-N-021 table t, row 1, column d"; exit 3 ;;
+      esac
+      echo "not performed (not declared)"
+      exit 4
+    fi
     [ -n "$out" ] && : > "$out"
     if [ "$sub" = "import" ]; then
       if [ "${STUB_STANDARDS:-}" = "nocapture" ]; then echo "0 captured"; else echo "1 captured"; fi
@@ -330,9 +340,14 @@ STUB
     bash "$D" "$WORK/ok.zip" 1.0.0 "$WORK/fixture.kts"
   contains "$WORK/err" "expected 4 (incomplete)"; check "reports the verify exit code" $?
   STUB_IMPORT=unavailable STUB_VERIFY=nomissing expect_rc "verify-dist rejects a report that names no missing value" 1 \
-    bash "$D" "$WORK/smoke.zip" 1.0.0 "$WORK/fixture.kts" "$WORK/export-block.kstep.kts"
+    bash "$D" "$WORK/ok.zip" 1.0.0 "$WORK/fixture.kts" "$WORK/export-block.kstep.kts"
+  contains "$WORK/err" "names no missing value"; check "reports the missing name in the report" $?
   STUB_IMPORT=unavailable STUB_STANDARDS=nocapture expect_rc "verify-dist rejects an import that captures nothing" 1 \
-    bash "$D" "$WORK/smoke.zip" 1.0.0 "$WORK/fixture.kts" "$WORK/export-block.kstep.kts"
+    bash "$D" "$WORK/ok.zip" 1.0.0 "$WORK/fixture.kts" "$WORK/export-block.kstep.kts"
+  contains "$WORK/err" "captured nothing"; check "reports the empty import" $?
+  STUB_IMPORT=unavailable STUB_STANDARDS=nofinding expect_rc "verify-dist rejects a check without the finding" 1 \
+    bash "$D" "$WORK/ok.zip" 1.0.0 "$WORK/fixture.kts" "$WORK/export-block.kstep.kts"
+  contains "$WORK/err" "expected 3 (finding)"; check "reports the check exit code" $?
   STUB_IMPORT=unavailable STUB_VERIFY=noreport expect_rc "verify-dist rejects a verify without a report" 1 \
     bash "$D" "$WORK/ok.zip" 1.0.0 "$WORK/fixture.kts"
   contains "$WORK/err" "verify wrote no report"; check "reports the missing verify report" $?

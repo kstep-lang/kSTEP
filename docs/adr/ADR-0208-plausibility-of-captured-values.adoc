@@ -1,0 +1,124 @@
+= ADR-0208: Plausibility checks of captured values (`kstep standards check`)
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. Amends ADR-0204 (optional field `checks` of a skeleton table) and ADR-0207 (a
+fourth subcommand). Verified by local tests on macOS arm64 only; CI not run.
+
+== Context
+
+Since ADR-0207 numbers of a licensed table can be typed into a spreadsheet and imported. A typing mistake (a shifted
+decimal sign, a transposed digit, a value in the wrong row) stays unnoticed until a second entry. Many tables have a
+shape that reveals such mistakes: values grow with the size, lie on a step, or add up. The skeleton knows the shape and
+contains no number, so it is the place to state it.
+
+== Decisions
+
+D1. The checks stand only in the skeleton, in the optional field `checks` of a table. Grid and order of magnitude are
+named by closed enum names, so ADR-0204 D2 (every number is refused) and D3 (no expressions) stay valid. Old skeletons
+stay readable. Older kSTEP versions refuse a skeleton with `checks` as an unknown field; `/0` allows this.
+
+D2. Fixed kinds of checks:
+
+[cols="1,2,3",options="header"]
+|===
+| `kind` | Fields | Meaning
+
+| `row-order` | `columns`, `key`, `order` | Per column: rows that differ only in `key` form a series in the order of
+  the skeleton. Key texts are never read as numbers or sizes.
+| `column-order` | `columns` (at least 2, one unit), `order` | Within one row, in the listed column order.
+| `grid` | `columns`, `grid` | Every value is a multiple of `whole`, `half`, `tenth`, `twentieth`, `hundredth` or
+  `thousandth`.
+| `neighbour-magnitude` | `columns`, `key` | Direct neighbours of a series: a finding if the larger absolute value is at
+  least ten times the smaller one (fixed).
+| `sum` | `total`, `parts` (at least 2), all of one unit | `total` is exactly the sum of `parts` in the same row.
+|===
+
+`order` is `increasing`, `non-decreasing`, `decreasing` or `non-increasing`. `neighbour-magnitude` adds to the order
+checks: a wrong decimal sign in an inner cell is found by it; at the end of a series it mostly shows only in
+`row-order`.
+
+D3. Sample calculations are limited to the fixed relation `sum`. Worked examples with own numbers are not supported:
+they contain values and would need a file of their own at the customer, free formulas would need an expression language,
+and one expected value is a second entry. The output always says `sample calculations: not performed (not supported)`.
+A rounded table may not add up exactly; its skeleton must then not declare `sum`.
+
+D4. Values are compared as `BigDecimal.valueOf(double)`, exactly, without tolerance, with `compareTo` only. With at most
+15 significant digits this is unambiguous.
+
+D5. Empty cells: `row-order` and `column-order` compare with the previous *filled* cell. `neighbour-magnitude` compares
+direct neighbours only; a pair with an empty cell, a zero or different signs counts as not performed. `sum` needs all
+its cells. `draft`, `entered` and `verified` values are checked alike.
+
+D6. Exit codes:
+
+[cols="1,4",options="header"]
+|===
+| Code | Meaning
+
+| 0 | No finding, every declared check done in full, and every cell of the skeleton looked at by a performed check.
+| 1 | Error (file, format, wrong skeleton).
+| 2 | Usage error.
+| 3 | At least one finding (before 4).
+| 4 | No finding, but incomplete: empty cells, a table or column without a check, or a check not or only partly done.
+|===
+
+A kind that a table does not declare is listed as `not performed (not declared)`; alone it does not make the run
+incomplete.
+
+D7. The output names table id, row number in the skeleton (from 1), column id and kind of check, never a value, a key
+cell, `place`, `by`, `document` or a path. Key cells can hold values (ADR-0204), hence the number. In the CSV template
+the row is line number + 1. A comparison names both cells, because the mistake can be in either.
+
+D8. The command only reads: nothing is written, no status changes, no network. `KSTEP-N-017` warns as before and does not
+change the exit code.
+
+D9. At most 16 checks per table and 50 listed findings, then `and N more`. The limits of ADR-0204 apply to the files.
+
+New code: `KSTEP-N-021`, a value that does not fit a declared check. Reused: `KSTEP-N-001` to `006`, `014`, `017`.
+
+== API
+
+`dev.kstep.rules.pack`: `CheckKind`, `CellOrder`, `ValueGrid`, `SkeletonCheck`, `RowOrderCheck`, `ColumnOrderCheck`,
+`GridCheck`, `NeighbourMagnitudeCheck`, `SumCheck`, `SkeletonTable.checks`, `RulePackageLimits.MAX_CHECKS`,
+`FilledSkeleton.checkPlausibility`, `PlausibilityReport`, `PlausibilityFinding`, `CheckOutcome`, `TableCoverage`,
+`MAX_LISTED_FINDINGS`, `IMPLAUSIBLE_CODE`.
+
+== Alternatives
+
+* Expression strings such as `value > nominal(row)`: needs a language and an evaluator (ADR-0204 D3).
+* Numbers in the skeleton (step, limits): the skeleton would carry content of the table (ADR-0204 D2).
+* Checks given on the command line: not stored with the skeleton, easily forgotten.
+* A file of worked examples at the customer: later, if wanted.
+
+== Known limits
+
+* A check finds only what it declares. No finding does not mean that a value is right, and nothing is verified.
+* Contradicting checks in a skeleton are not detected; they produce findings.
+* A wrong value that keeps order, step and magnitude is not found.
+* A skeleton that declares a grid or an order reveals something about the table, although no number.
+* MCP and the desktop offer none of this.
+
+== Verification
+
+Local tests on macOS arm64: reader of the checks including a number at every place, each kind with good, bad and boundary
+cases, a large table with colliding keys, the command with its exit codes and no leak of values, keys or paths, one
+chain of real CLI processes, the release scripts' self-test.
+
+== Not tested
+
+* Linux and Windows, CI.
+* No real table from a standard or a company was used.
+
+== Open decisions
+
+Proposed and built, to be confirmed:
+
+. Sample calculations: the fixed sum is enough for now; a customer file with worked examples would be a later wave of
+  its own, after N6.
+. A run without findings but with gaps exits with 4, as `verify` does.
+. Grid names in a shareable skeleton reveal the writing precision of a table; accepted, as they are optional and hold no
+  value of the table.
+. The factor ten of `neighbour-magnitude` is fixed; tables with larger steps do not declare the check.
+. Findings name the row number, not the key cells (`verify` names rows by their keys, ADR-0206).

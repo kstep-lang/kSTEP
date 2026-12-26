@@ -205,9 +205,10 @@ val COMMAND_HELP: Map<String, String> =
                                             a package is evaluated yet.
 """,
         "standards" to
-            """  kstep standards new|export-template|import
+            """  kstep standards new|export-template|import|check
                                             Capture the numbers of a rule skeleton in a rule-values/0 file of your
-                                            own (experimental). Only the named files are read and written
+                                            own and check them (experimental). Only the named files are read and
+                                            written
       new --skeleton <file.json> --out <file.kstep-values.json> --document <text>
           [--licensee <text>] [--acquired <YYYY-MM-DD>]
                                             Write the empty values file (never over an existing file)
@@ -218,7 +219,12 @@ val COMMAND_HELP: Map<String, String> =
                                             Take the filled template over into the values file, all or nothing;
                                             cells become 'entered', never 'verified'. --replace overwrites draft
                                             and entered cells, never verified ones
-                                            Exit 0 done, 1 error (nothing written), 2 usage.
+                                            new, export-template and import: exit 0 done, 1 error (nothing written),
+                                            2 usage.
+      check --skeleton <file.json> --values <file.json>
+                                            Run the checks the skeleton declares on the captured values. Reads only,
+                                            verifies nothing. Exit 0 no finding and everything checked, 1 error,
+                                            2 usage, 3 finding, 4 no finding but incomplete.
 """,
     )
 
@@ -439,6 +445,12 @@ sealed interface CliCommand {
         val replace: Boolean,
         /** The day of the import, the `origin.on` of every captured cell. */
         val on: java.time.LocalDate,
+    ) : Standards
+
+    /** `kstep standards check` (ADR-0208): reads both files and runs the checks of the skeleton. */
+    data class StandardsCheck(
+        val skeletonPath: String,
+        val valuesPath: String,
     ) : Standards
 
     /** `kstep desktop [path]` (ADR-0083): starts the packaged macOS app. */

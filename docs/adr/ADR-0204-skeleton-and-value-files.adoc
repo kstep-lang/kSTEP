@@ -4,7 +4,8 @@
 == Status
 
 Implemented (unreleased), experimental. `/0` may break until 1.0. Amends ADR-0201. Amended by ADR-0205, which loads
-both files in scripts. Amended by ADR-0207 (writer, CSV import). Verified by local tests on macOS
+both files in scripts. Amended by ADR-0207 (writer, CSV import). Amended by ADR-0208 (optional `checks` of
+a table). Verified by local tests on macOS
 arm64 only; CI not run.
 
 == Context
@@ -28,7 +29,8 @@ the right values are not allowed either: the set of numbers is small, and a hash
 cannot check whether free texts or row keys hold values or text of a standard.
 
 D3. A rule of a skeleton is only a reference (`id`, `clause`, `title`, `tables`). There is no expression, no limit, and
-nothing is evaluated.
+nothing is evaluated. _Amended by ADR-0208: a table can declare plausibility checks. They are closed enum names, not
+expressions, and take no number._
 
 D4. The values file has only fixed field names. Row keys stand in arrays, never as object keys, so a JSON pointer holds
 only fixed names and indexes.
@@ -106,6 +108,7 @@ All names and numbers are invented.
 | `tables[].title`, `tables[].clause` | no | one line
 | `tables[].keys`, `tables[].columns` | yes | as in `rule-package/0`, one name space
 | `tables[].rows` | yes | arrays of key cells, one per key; no row twice; equal cells within a row are allowed
+| `tables[].checks` | no | _Added by ADR-0208:_ if present 1 to 16 checks
 | `rules` | no | if present not empty
 | `rules[].id`, `clause`, `title`, `tables` | yes | `tables` names tables of this file, none twice
 |===

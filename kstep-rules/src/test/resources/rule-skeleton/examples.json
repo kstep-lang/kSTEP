@@ -5,6 +5,9 @@
     },
     {
       "file": "valid/full.json"
+    },
+    {
+      "file": "valid/checks.json"
     }
   ],
   "invalid": [
@@ -41,6 +44,16 @@
     {
       "file": "invalid/wrong-schema.json",
       "error": "UNSUPPORTED_SCHEMA",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/check-with-expression.json",
+      "error": "UNKNOWN_FIELD",
+      "schemaRejects": true
+    },
+    {
+      "file": "invalid/check-with-number.json",
+      "error": "WRONG_TYPE",
       "schemaRejects": true
     }
   ]

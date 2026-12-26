@@ -2,6 +2,7 @@ package dev.kstep.rules.pack
 
 import dev.kstep.rules.pack.RulePackageErrorKind.DUPLICATE
 import dev.kstep.rules.pack.RulePackageErrorKind.INVALID_VALUE
+import dev.kstep.rules.pack.RulePackageErrorKind.LIMIT_EXCEEDED
 import dev.kstep.rules.pack.RulePackageErrorKind.MISSING_FIELD
 import dev.kstep.rules.pack.RulePackageErrorKind.UNKNOWN_FIELD
 import dev.kstep.rules.pack.RulePackageErrorKind.UNSUPPORTED_SCHEMA
@@ -11,6 +12,7 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -34,6 +36,23 @@ private fun withOneNumber(element: JsonElement): List<JsonElement> =
             }
         else -> listOf(JsonPrimitive(73125.5))
     }
+
+private val THREE_COLUMNS =
+    """[{"id":"a","unit":"mm"},{"id":"b","unit":"mm"},{"id":"c","unit":"mm"},{"id":"w","unit":"deg"}]"""
+
+private val FIVE_CHECKS =
+    listOf(
+        """{"kind":"row-order","columns":["a","b"],"key":"size","order":"non-decreasing"}""",
+        """{"kind":"column-order","columns":["b","a"],"order":"decreasing"}""",
+        """{"kind":"grid","columns":["a"],"grid":"twentieth"}""",
+        """{"kind":"neighbour-magnitude","columns":["w"],"key":"fit"}""",
+        """{"kind":"sum","total":"c","parts":["a","b"]}""",
+    )
+
+private fun withChecks(vararg checks: String): String {
+    val table = skeletonTable(columns = THREE_COLUMNS).dropLast(1)
+    return skeletonDocument("tables" to "[$table,\"checks\":[${checks.joinToString(",")}]}]")
+}
 
 class RuleSkeletonFormatTest :
     FunSpec({
@@ -129,6 +148,81 @@ class RuleSkeletonFormatTest :
                     checkQuiet(error, WRONG_TYPE, "rule skeleton")
                 }
             }
+        }
+
+        test("every kind of check is read") {
+            val checks = decodeSkeleton(withChecks(*FIVE_CHECKS.toTypedArray())).tables.single().checks
+            checks.map { it.kind } shouldBe CheckKind.entries.toList()
+            val rowOrder = checks[0].shouldBeInstanceOf<RowOrderCheck>()
+            rowOrder.columns shouldBe listOf("a", "b")
+            rowOrder.key shouldBe "size"
+            rowOrder.order shouldBe CellOrder.NON_DECREASING
+            checks[1].shouldBeInstanceOf<ColumnOrderCheck>().columns shouldBe listOf("b", "a")
+            checks[2].shouldBeInstanceOf<GridCheck>().grid shouldBe ValueGrid.TWENTIETH
+            checks[3].shouldBeInstanceOf<NeighbourMagnitudeCheck>().key shouldBe "fit"
+            val sum = checks[4].shouldBeInstanceOf<SumCheck>()
+            sum.total shouldBe "c"
+            sum.parts shouldBe listOf("a", "b")
+            sum.columns shouldBe listOf("a", "b", "c")
+        }
+
+        test("a skeleton without checks has none") {
+            decodeSkeleton(skeletonDocument()).tables.single().checks shouldBe emptyList()
+        }
+
+        test("a number is refused at every place of a skeleton with checks") {
+            val golden = Json.parseToJsonElement(withChecks(*FIVE_CHECKS.toTypedArray()))
+            val changed = withOneNumber(golden)
+            (changed.size > 40) shouldBe true
+            for (document in changed) {
+                withClue(document.toString()) {
+                    val error = shouldThrow<RulePackageException> { decodeSkeleton(document.toString()) }
+                    checkQuiet(error, WRONG_TYPE, "rule skeleton")
+                }
+            }
+        }
+
+        test("checks that are refused") {
+            fun refused(
+                kind: RulePackageErrorKind,
+                path: String,
+                check: String,
+            ) = withClue(check) {
+                skeletonRejected(kind) { withChecks(check) }.path shouldBe "/tables/0/checks/0$path"
+            }
+
+            refused(INVALID_VALUE, "/kind", """{"kind":"SECRETCELL","columns":["a"]}""")
+            refused(INVALID_VALUE, "/kind", """{"kind":"value > nominal(row)","columns":["a"]}""")
+            refused(MISSING_FIELD, "/kind", """{"columns":["a"]}""")
+            refused(UNKNOWN_FIELD, "", """{"kind":"grid","columns":["a"],"grid":"half","key":"size"}""")
+            refused(UNKNOWN_FIELD, "", """{"kind":"grid","columns":["a"],"grid":"half","expression":"SECRETCELL"}""")
+            refused(UNKNOWN_FIELD, "", """{"kind":"sum","total":"c","parts":["a","b"],"columns":["a"]}""")
+            refused(INVALID_VALUE, "/order", """{"kind":"column-order","columns":["a","b"],"order":"a < b"}""")
+            refused(INVALID_VALUE, "/grid", """{"kind":"grid","columns":["a"],"grid":"step 0.1"}""")
+            refused(MISSING_FIELD, "/grid", """{"kind":"grid","columns":["a"]}""")
+            refused(INVALID_VALUE, "/columns/1", """{"kind":"grid","columns":["a","SECRETCELL"],"grid":"half"}""")
+            refused(DUPLICATE, "/columns/1", """{"kind":"grid","columns":["a","a"],"grid":"half"}""")
+            refused(INVALID_VALUE, "/columns", """{"kind":"grid","columns":[],"grid":"half"}""")
+            refused(INVALID_VALUE, "/key", """{"kind":"neighbour-magnitude","columns":["a"],"key":"a"}""")
+            refused(INVALID_VALUE, "/key", """{"kind":"row-order","columns":["a"],"key":"x","order":"increasing"}""")
+            refused(INVALID_VALUE, "/columns", """{"kind":"column-order","columns":["a"],"order":"increasing"}""")
+            refused(INVALID_VALUE, "/columns", """{"kind":"column-order","columns":["a","w"],"order":"increasing"}""")
+            refused(INVALID_VALUE, "/total", """{"kind":"sum","total":"x","parts":["a","b"]}""")
+            refused(INVALID_VALUE, "/total", """{"kind":"sum","total":"a","parts":["a","b"]}""")
+            refused(INVALID_VALUE, "/parts", """{"kind":"sum","total":"c","parts":["a"]}""")
+            refused(INVALID_VALUE, "/parts", """{"kind":"sum","total":"c","parts":["a","w"]}""")
+            refused(INVALID_VALUE, "/total", """{"kind":"sum","total":"w","parts":["a","b"]}""")
+        }
+
+        test("the number of checks of a table, exactly and one over") {
+            val check = """{"kind":"grid","columns":["a"],"grid":"half"}"""
+            val most = Array(RulePackageLimits.MAX_CHECKS) { check }
+            decodeSkeleton(withChecks(*most))
+                .tables
+                .single()
+                .checks.size shouldBe RulePackageLimits.MAX_CHECKS
+            skeletonRejected(LIMIT_EXCEEDED) { withChecks(*most, check) }.path shouldBe "/tables/0/checks"
+            skeletonRejected(INVALID_VALUE) { withChecks() }.path shouldBe "/tables/0/checks"
         }
 
         test("values, hashes and salts are unknown fields on every level") {

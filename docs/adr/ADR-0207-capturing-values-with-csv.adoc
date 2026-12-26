@@ -4,7 +4,8 @@
 == Status
 
 Implemented (unreleased), experimental. Amends ADR-0204 (there is now a writer; an import sets `entered`) and ADR-0205
-(CSV ending). Verified by local tests on macOS arm64 only; CI not run.
+(CSV ending). Amended by ADR-0208
+(`kstep standards check`). Verified by local tests on macOS arm64 only; CI not run.
 
 == Context
 

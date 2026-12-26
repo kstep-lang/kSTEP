@@ -2,7 +2,10 @@ package dev.kstep.rules.pack
 
 import java.time.LocalDate
 
-/** A table of a skeleton: its shape and the key cells of its rows, without any value. */
+/**
+ * A table of a skeleton: its shape, the key cells of its rows and the plausibility [checks] it declares (ADR-0208),
+ * without any value or number.
+ */
 class SkeletonTable internal constructor(
     val id: String,
     val title: String?,
@@ -10,7 +13,9 @@ class SkeletonTable internal constructor(
     keys: List<String>,
     columns: List<RuleColumn>,
     rows: List<List<String>>,
+    checks: List<SkeletonCheck> = emptyList(),
 ) {
+    val checks: List<SkeletonCheck> = java.util.List.copyOf(checks)
     val keys: List<String> = java.util.List.copyOf(keys)
     val columns: List<RuleColumn> = java.util.List.copyOf(columns)
     val rows: List<List<String>> = java.util.List.copyOf(rows.map { java.util.List.copyOf(it) })

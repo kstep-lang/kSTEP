@@ -2,6 +2,7 @@ package dev.kstep.cli
 
 import dev.kstep.rules.pack.CsvDecimal
 import dev.kstep.rules.pack.CsvSeparator
+import dev.kstep.rules.pack.PlausibilityReport
 import dev.kstep.rules.pack.RulePackageException
 import dev.kstep.rules.pack.RulePackageLimits
 import dev.kstep.rules.pack.RuleSkeleton
@@ -11,6 +12,7 @@ import dev.kstep.rules.pack.RuleValuesCsvException
 import dev.kstep.rules.pack.RuleValuesFormat
 import dev.kstep.rules.pack.SkeletonTable
 import dev.kstep.rules.pack.ValueSource
+import dev.kstep.rules.pack.checkPlausibility
 import dev.kstep.rules.pack.emptyValues
 import dev.kstep.rules.pack.fill
 import dev.kstep.rules.pack.importCsv
@@ -24,7 +26,7 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.LocalDate
 
-// `kstep standards new|export-template|import` (ADR-0207). No message holds a path, a value or a text of the input,
+// `kstep standards new|export-template|import` (ADR-0207) and `check` (ADR-0208). No message holds a path, a value or a text of the input,
 // also no usage error: unexpectedArgument and unknownOption echo the argument and are not used here.
 
 private const val COMMAND = "standards"
@@ -41,6 +43,9 @@ private const val PLACE = "--place"
 private const val BY = "--by"
 private const val REPLACE = "--replace"
 
+private const val FINDING_EXIT_CODE = 3
+private const val INCOMPLETE_EXIT_CODE = 4
+
 private const val VALUES_ENDING = ".kstep-values.json"
 private const val CSV_ENDING = ".kstep-values.csv"
 
@@ -53,8 +58,9 @@ internal fun resolveStandardsCommand(
         "new" -> resolveNew(options)
         "export-template" -> resolveTemplate(options)
         "import" -> resolveImport(options, clock)
-        null -> usageError(COMMAND, "missing subcommand: new, export-template or import")
-        else -> usageError(COMMAND, "unknown subcommand: expected new, export-template or import")
+        "check" -> resolveCheck(options)
+        null -> usageError(COMMAND, "missing subcommand: new, export-template, import or check")
+        else -> usageError(COMMAND, "unknown subcommand: expected new, export-template, import or check")
     }
 }
 
@@ -172,10 +178,23 @@ private fun resolveImport(
     )
 }
 
+private fun resolveCheck(args: List<String>): CliCommand {
+    val all = listOf(SKELETON, VALUES)
+    val read = readOptions(args, all.toSet(), all)
+    val options = if (read is Read.Ok) read.options else return (read as Read.Wrong).command
+    return CliCommand.StandardsCheck(
+        skeletonPath = options.values.getValue(SKELETON),
+        valuesPath = options.values.getValue(VALUES),
+    )
+}
+
 private fun separatorOf(options: Options): CsvSeparator? =
     CsvSeparator.entries.firstOrNull { it.id == options.values[SEPARATOR] }
 
-/** Exit 0 done, 1 error. Nothing is written on an error. */
+/**
+ * Exit 0 done, 1 error; nothing is written on an error. `check` writes nothing at all and also exits with 3 (finding)
+ * and 4 (incomplete).
+ */
 internal fun runStandards(
     command: CliCommand.Standards,
     out: PrintStream = System.out,
@@ -183,11 +202,20 @@ internal fun runStandards(
 ): Int =
     try {
         when (command) {
-            is CliCommand.StandardsNew -> runNew(command, out, err)
-            is CliCommand.StandardsTemplate -> runTemplate(command, out, err)
-            is CliCommand.StandardsImport -> runImportValues(command, out, err)
+            is CliCommand.StandardsNew -> {
+                runNew(command, out, err)
+                0
+            }
+            is CliCommand.StandardsTemplate -> {
+                runTemplate(command, out, err)
+                0
+            }
+            is CliCommand.StandardsImport -> {
+                runImportValues(command, out, err)
+                0
+            }
+            is CliCommand.StandardsCheck -> runCheck(command, out, err)
         }
-        0
     } catch (e: StandardsFileException) {
         err.printLine("${e.code} ${e.message}")
         1
@@ -287,13 +315,7 @@ private fun runImportValues(
 ) {
     val (skeleton, folder) = readSkeleton(command.skeletonPath)
     val valuesPath = StandardsFiles.path(command.valuesPath, "values file")
-    if (!Files.exists(valuesPath, LinkOption.NOFOLLOW_LINKS)) {
-        throw StandardsFileException(
-            "KSTEP-N-002",
-            "values file: the file does not exist; create it with 'kstep standards new'",
-        )
-    }
-    val valuesText = StandardsFiles.readText(valuesPath, "values file", RulePackageLimits.MAX_DOCUMENT_BYTES)
+    val valuesText = readValues(valuesPath)
     val filled = skeleton.fill(RuleValuesFormat.read(valuesText.toByteArray().inputStream()))
     val table = tableOf(skeleton, command.tableId)
     val csvPath = StandardsFiles.path(command.csvPath, "CSV file")
@@ -311,3 +333,77 @@ private fun runImportValues(
             "(entered, not verified), $replaced${result.unchanged} unchanged, ${csv.emptyFields} left empty.",
     )
 }
+
+/** The text of an existing values file: bounded in size and never through a link. */
+private fun readValues(valuesPath: Path): String {
+    if (!Files.exists(valuesPath, LinkOption.NOFOLLOW_LINKS)) {
+        throw StandardsFileException(
+            "KSTEP-N-002",
+            "values file: the file does not exist; create it with 'kstep standards new'",
+        )
+    }
+    return StandardsFiles.readText(valuesPath, "values file", RulePackageLimits.MAX_DOCUMENT_BYTES)
+}
+
+// Fixed wording only: no value, key cell, place, person, document or path (ADR-0208 D7).
+private fun runCheck(
+    command: CliCommand.StandardsCheck,
+    out: PrintStream,
+    err: PrintStream,
+): Int {
+    val (skeleton, folder) = readSkeleton(command.skeletonPath)
+    val valuesPath = StandardsFiles.path(command.valuesPath, "values file")
+    val valuesText = readValues(valuesPath)
+    val filled = skeleton.fill(RuleValuesFormat.read(valuesText.toByteArray().inputStream()))
+    val report = filled.checkPlausibility()
+    warnIfInProject(valuesPath, folder, "the values file", err)
+
+    val found =
+        if (report.findingCount == 0L) {
+            "no findings" + if (report.complete) "" else ", incomplete"
+        } else {
+            counted(report.findingCount, "finding")
+        }
+    out.printLine("Checked ${skeleton.id} ${skeleton.edition}: $found.")
+    printTables(report, out)
+    out.printLine("sample calculations: not performed (not supported)")
+    report.findings.forEach { out.printLine(it.text()) }
+    if (report.more > 0) out.printLine("and ${report.more} more")
+    out.printLine("No status was changed. A value without a finding is not verified.")
+    return when {
+        report.findingCount > 0 -> FINDING_EXIT_CODE
+        !report.complete -> INCOMPLETE_EXIT_CODE
+        else -> 0
+    }
+}
+
+private fun printTables(
+    report: PlausibilityReport,
+    out: PrintStream,
+) {
+    val outcomes = report.outcomes.groupBy { it.table }
+    for (table in report.tables) {
+        out.printLine(
+            "table ${table.table}: ${table.cells} cells, ${table.filled} with a value, " +
+                "${table.checked} covered by a performed check",
+        )
+        for (outcome in outcomes[table.table].orEmpty()) {
+            val result =
+                if (outcome.possible == 0L) {
+                    "not performed (nothing to compare)"
+                } else {
+                    "${outcome.done} of ${outcome.possible} comparisons performed, " +
+                        counted(outcome.findings, "finding")
+                }
+            out.printLine("  check ${outcome.check} ${outcome.kind.id}: $result")
+        }
+        if (table.undeclared.isNotEmpty()) {
+            out.printLine("  ${table.undeclared.joinToString { it.id }}: not performed (not declared)")
+        }
+    }
+}
+
+private fun counted(
+    count: Long,
+    noun: String,
+): String = if (count == 1L) "1 $noun" else "$count ${noun}s"

@@ -1,0 +1,51 @@
+{
+  "schema": "rule-skeleton/0",
+  "id": "demo-works",
+  "edition": "2026-03",
+  "title": "Invented demo skeleton",
+  "coverage": "Only the invented hole table.",
+  "validFrom": "2026-03-01",
+  "jurisdictions": [
+    "*"
+  ],
+  "sectors": [
+    "*"
+  ],
+  "tables": [
+    {
+      "id": "demo-holes",
+      "keys": [
+        "size"
+      ],
+      "columns": [
+        {
+          "id": "diameter",
+          "unit": "mm"
+        },
+        {
+          "id": "depth",
+          "unit": "mm"
+        },
+        {
+          "id": "total",
+          "unit": "mm"
+        }
+      ],
+      "rows": [
+        [
+          "A1"
+        ]
+      ],
+      "checks": [
+        {
+          "kind": "grid",
+          "columns": [
+            "diameter"
+          ],
+          "grid": "tenth",
+          "expression": "value > 0"
+        }
+      ]
+    }
+  ]
+}

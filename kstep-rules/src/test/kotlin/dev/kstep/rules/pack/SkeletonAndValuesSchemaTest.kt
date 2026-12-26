@@ -84,6 +84,12 @@ class SkeletonAndValuesSchemaTest :
             skeleton.max("properties", "jurisdictions") shouldBe RulePackageLimits.MAX_JURISDICTIONS
             skeleton.max("properties", "sectors") shouldBe RulePackageLimits.MAX_SECTORS
             skeleton.max("\$defs", "table", "properties", "rows") shouldBe RulePackageLimits.MAX_ROWS
+            skeleton.max("\$defs", "table", "properties", "checks") shouldBe RulePackageLimits.MAX_CHECKS
+            skeleton.max("\$defs", "names") shouldBe RulePackageLimits.MAX_COLUMNS
+            val check = skeleton.node("\$defs", "check", "properties")
+            check.node("kind").strings("enum") shouldBe CheckKind.entries.map { it.id }
+            check.node("order").strings("enum") shouldBe CellOrder.entries.map { it.id }
+            check.node("grid").strings("enum") shouldBe ValueGrid.entries.map { it.id }
             values.strings("required").toSet() shouldBe valuesHeader().keys
             values.node("properties").keys shouldBe valuesHeader().keys
             values.max("properties", "tables") shouldBe RulePackageLimits.MAX_TABLES

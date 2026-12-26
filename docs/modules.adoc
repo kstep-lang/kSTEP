@@ -636,10 +636,11 @@ and `validate_model`. Eight more are registered only when the matching runner is
 
 | `kstep-rules`
 | Status model and report format `verify-report/1` (experimental, ADR-0196); rule package format `rule-package/0`
-  (experimental, ADR-0201); skeleton and values files `rule-skeleton/0` and `rule-values/0` (experimental, ADR-0204)
+  (experimental, ADR-0201); skeleton and values files `rule-skeleton/0` and `rule-values/0` (experimental, ADR-0204),
+  plausibility checks of captured values (ADR-0208)
 | Data classes, computed verdict, strict JSON codec and JSON Schema. `kstep-script` creates results (`requirement`,
-  `expectShape`, ADR-0197); `kstep verify` writes reports (ADR-0198). The rule package reader and loader are not used
-  by any command yet. The readers of ADR-0204 are not used by any command or script.
+  `expectShape`, ADR-0197); `kstep verify` writes reports (ADR-0198). Scripts load rule packages (ADR-0202) and
+  skeletons (ADR-0205); `kstep standards` captures and checks values (ADR-0207, ADR-0208).
 |===
 
 == Native runtime archive

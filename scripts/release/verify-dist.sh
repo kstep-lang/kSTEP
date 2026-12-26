@@ -199,4 +199,24 @@ grep -q 'kstep#missingStandardValue/1' "$TMP/skel/entered.json" || fail "the rep
 grep -q '73\.125' "$TMP/skel/entered.json" && fail "the report contains a value of the values file"
 printf '%s' "$OUT" | grep -q '73\.125' && fail "the output contains a value of the values file"
 
-echo "OK: $ZIP verified (layout, no natives, --help, export, export targets, import, convert incl. json, folder and recursive, verify, values file, missing value and value capture smoke tests)"
+# Check smoke test (ADR-0208): the imported value is not on the declared grid (exit 3); a skeleton without checks is
+# incomplete (exit 4). Neither run changes the values file or shows a value.
+cat > "$TMP/skel/check.kstep-skeleton.json" <<'JSON'
+{"schema":"rule-skeleton/0","id":"demo-skel","edition":"1","title":"invented","coverage":"invented","validFrom":"2026-01-01","jurisdictions":["DE"],"sectors":["machinery"],"tables":[{"id":"t","keys":["size"],"columns":[{"id":"d","unit":"mm"}],"rows":[["a"]],"checks":[{"kind":"grid","columns":["d"],"grid":"tenth"}]}]}
+JSON
+cp "$TMP/values/demo.kstep-values.json" "$TMP/values/before-check.json"
+rc=0
+OUT="$("$BIN" standards check --skeleton "$TMP/skel/check.kstep-skeleton.json" \
+  --values "$TMP/values/demo.kstep-values.json" 2>&1)" || rc=$?
+[ "$rc" -eq 3 ] || fail "kstep-cli standards check exited $rc, expected 3 (finding): $OUT"
+printf '%s' "$OUT" | grep -q 'KSTEP-N-021' || fail "standards check names no finding: $OUT"
+printf '%s' "$OUT" | grep -q '73\.125' && fail "the output of the check contains a value"
+rc=0
+OUT="$("$BIN" standards check --skeleton "$TMP/skel/demo.kstep-skeleton.json" \
+  --values "$TMP/values/demo.kstep-values.json" 2>&1)" || rc=$?
+[ "$rc" -eq 4 ] || fail "kstep-cli standards check without checks exited $rc, expected 4 (incomplete): $OUT"
+printf '%s' "$OUT" | grep -q 'not performed' || fail "standards check does not say what it did not perform: $OUT"
+printf '%s' "$OUT" | grep -q '73\.125' && fail "the output of the check contains a value"
+cmp -s "$TMP/values/demo.kstep-values.json" "$TMP/values/before-check.json" || fail "standards check changed the values file"
+
+echo "OK: $ZIP verified (layout, no natives, --help, export, export targets, import, convert incl. json, folder and recursive, verify, values file, missing value, value capture and value check smoke tests)"

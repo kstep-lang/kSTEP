@@ -14,6 +14,77 @@ class CliStandardsIntegrationTest :
     StringSpec({
         val limit = 180.seconds
 
+        "import, check with a finding, verify: a check verifies nothing".config(timeout = limit) {
+            val root = Files.createTempDirectory("kstep-standards-check").toFile().canonicalFile
+            val workDir = File(root, "project").apply { mkdirs() }
+            val licensed = File(root, "licensed").apply { mkdirs() }
+            val runner = CliProcessRunner(workDir)
+            val checked =
+                skeletonJson().replace(
+                    "\"rows\"",
+                    "\"checks\":[{\"kind\":\"grid\",\"columns\":[\"diameter\"],\"grid\":\"tenth\"}],\"rows\"",
+                )
+            checked shouldContain "checks"
+            File(workDir, SKELETON_FILE).writeText(checked)
+            File(workDir, "v.kstep.kts").writeText(
+                "stepFile(fileName = \"v.step\") {\n" +
+                    "    standards(\"DE\", \"machinery\") { $SKELETON_USE }\n" +
+                    "    requirement(\"A\", \"t\") { volume() lessOrEqual ${skeletonCall()}.value }\n" +
+                    "}\n",
+            )
+            val values = File(licensed, "secret-values.kstep-values.json")
+            val csv = File(licensed, "secret-values.kstep-values.csv")
+            runner
+                .run("standards", "new", "--skeleton", SKELETON_FILE, "--out", values.path, "--document", "SECRETDOC")
+                .exitCode shouldBe 0
+            csv.writeText("size;fit;diameter [mm];angle [deg]\r\nA1;loose;73,125;\r\n")
+            runner
+                .run(
+                    "standards",
+                    "import",
+                    csv.path,
+                    "--skeleton",
+                    SKELETON_FILE,
+                    "--values",
+                    values.path,
+                    "--table",
+                    "demo-holes",
+                    "--separator",
+                    "semicolon",
+                    "--decimal",
+                    "comma",
+                    "--place",
+                    "SECRETPLACE",
+                    "--by",
+                    "SECRETBY",
+                ).exitCode shouldBe 0
+            val before = values.readText()
+
+            val check = runner.run("standards", "check", "--skeleton", SKELETON_FILE, "--values", values.path)
+            check.exitCode shouldBe 3
+            check.stdout shouldContain "KSTEP-N-021"
+            values.readText() shouldBe before
+            val verified =
+                runner.run(
+                    "verify",
+                    "v.kstep.kts",
+                    "--as-of",
+                    "2026-03-31",
+                    "--standard-values",
+                    values.path,
+                    "--out",
+                    "report.json",
+                )
+            verified.exitCode shouldBe 4
+            val report = File(workDir, "report.json").readText()
+            report shouldContain "kstep#missingStandardValue/1"
+            for (shown in listOf(check.stdout, check.stderr)) {
+                requireNoValueLeak(shown)
+                shown shouldNotContain licensed.path
+            }
+            root.deleteRecursively()
+        }
+
         "new, export-template, fill in, import, verify: entered values are not passed".config(timeout = limit) {
             val root = Files.createTempDirectory("kstep-standards-it").toFile().canonicalFile
             val workDir = File(root, "project").apply { mkdirs() }
