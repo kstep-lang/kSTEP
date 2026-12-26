@@ -289,6 +289,64 @@ class McpPartParametersTest :
             Files.exists(request.out.parent) shouldBe false
         }
 
+        // ADR-0203.
+        "a hostile standard field is rebuilt or marked omitted, never dropped".config(timeout = limit) {
+            val good =
+                """{"package":"demo-values","edition":"2026-03","sha256":"${"a".repeat(64)}","table":"demo-holes",""" +
+                    """"row":{"size":"A1"},"column":"diameter","value":12.5,"unit":"mm","applies":true,""" +
+                    """"openPoints":[],"extra":"SECRET"}"""
+
+            fun entry(
+                name: String,
+                standard: String,
+                deviates: String = "false",
+            ) = """{"name":"$name","type":"double","value":13.0,"default":12.5,"min":null,"max":null,""" +
+                """"unit":"mm","overridden":true,"standard":$standard,"deviates":$deviates}"""
+
+            val cases =
+                mapOf(
+                    "good" to entry("good", good),
+                    "text" to entry("text", "\"nonsense\""),
+                    "nan" to entry("nan", good.replace("12.5", "\"NaN\""), "true"),
+                    "unit" to entry("unit", good.replace("\"mm\"", "\"furlong\"")),
+                    "long" to entry("long", good.replace("demo-values", "p".repeat(500))),
+                    "rows" to
+                        entry(
+                            "rows",
+                            good.replace("""{"size":"A1"}""", """{"a":"1","b":"2","c":"3","d":"4","e":"5"}"""),
+                        ),
+                )
+            val answer = list(ParamRunner(success(part("A", cases.values.toList()))))
+            answer.isError shouldBe null
+            val parameters =
+                answer.structuredContent!!["parts"]!!
+                    .jsonArray
+                    .single()
+                    .jsonObject["parameters"]!!
+                    .jsonArray
+                    .map { it.jsonObject }
+                    .associateBy { it["name"]!!.jsonPrimitive.content }
+            parameters.keys shouldBe cases.keys
+            // The worker said false, the values differ: computed here.
+            parameters.getValue("good")["deviates"]!!.jsonPrimitive.content shouldBe "true"
+            answer.text() shouldContain "standard 12.5 mm from demo-values@2026-03#demo-holes DEVIATES"
+            for (name in listOf("text", "nan", "unit", "rows")) {
+                withClue(name) {
+                    parameters
+                        .getValue(name)["standard"]!!
+                        .jsonObject["omitted"]!!
+                        .jsonPrimitive.content shouldBe
+                        "true"
+                }
+            }
+            parameters.getValue("nan")["deviates"]!!.jsonPrimitive.content shouldBe "true"
+            parameters
+                .getValue("long")["standard"]!!
+                .jsonObject["package"]!!
+                .jsonPrimitive.content.length shouldBe 64
+            answer.structuredContent.toString() shouldNotContain "SECRET"
+        }
+
         "a script without parts is a success".config(timeout = limit) {
             val result = list(ParamRunner(success()))
             result.isError shouldBe null

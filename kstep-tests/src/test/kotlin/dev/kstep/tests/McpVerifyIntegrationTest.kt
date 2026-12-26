@@ -6,6 +6,7 @@ import dev.kstep.rules.report.RuleStatus
 import dev.kstep.rules.report.VerifyReport
 import dev.kstep.rules.report.VerifyReportFormat
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -121,6 +122,26 @@ class McpVerifyIntegrationTest :
             expired.string("errorKind") shouldBe "script_failed"
             expired.string("code") shouldBe "KSTEP-N-007"
             noHostPath(expired)
+        }
+
+        // ADR-0203.
+        "a report with a standard value equals the one of the CLI, a failed lookup is script_failed".config(
+            timeout = limit,
+        ) {
+            File(workDir, "rules").mkdirs()
+            File(workDir, VALUES_FILE).writeText(valuesRulePackage())
+            val answer = verify(script(standards(VALUES_USE) + "\n" + standardCall()), asOf = "2026-03-31")
+            answer.isError shouldBe null
+            cli.run("verify", "v.kstep.kts", "--as-of", "2026-03-31", "--out", "values.json").exitCode shouldBe 4
+            report(answer) shouldBe VerifyReportFormat.decode(File(workDir, "values.json").readText())
+            report(answer).results.map { it.rule } shouldContain "kstep#standardValue/1"
+            noHostPath(answer)
+            val failed =
+                verify(script(standards(VALUES_USE) + "\n" + standardCall(size = "Z9")), asOf = "2026-03-31")
+            failed.isError shouldBe true
+            failed.string("errorKind") shouldBe "script_failed"
+            failed.string("code") shouldBe "KSTEP-N-011"
+            noHostPath(failed)
         }
 
         "a call writes nothing into the working folder".config(timeout = limit) {

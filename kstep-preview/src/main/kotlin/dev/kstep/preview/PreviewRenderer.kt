@@ -444,6 +444,7 @@ object PreviewRenderer {
             exportTargets = model?.exportTargets.orEmpty().map { RenderedExportTarget(it.format.id, it.fileName) },
             dependencies = dependencies,
             validation = validation,
+            standardValues = model?.standardValues.orEmpty(),
         )
     }
 

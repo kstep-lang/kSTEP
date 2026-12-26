@@ -2,7 +2,7 @@
 
 == Status
 
-Accepted. Experimental until 1.0. Amends ADR-0191. Amended by ADR-0193 (MCP access, `KStepModel.parts`).
+Accepted. Experimental until 1.0. Amends ADR-0191. Amended by ADR-0193 (MCP access, `KStepModel.parts`). _Amended by ADR-0203_: a `Double` default can be a value of a rule package.
 
 == Context
 

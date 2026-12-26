@@ -143,13 +143,13 @@ internal interface VerifyOutput {
 
 /** The text output of `kstep verify`. */
 internal object CliVerifyOutput : VerifyOutput {
-    override fun expectationFailed(message: String) = errLine(printable(message))
+    override fun expectationFailed(message: String) = errLine(printableReport(message))
 
     override fun failed(
         failure: VerifyFailure,
         reportRequested: Boolean,
     ) {
-        errLine(printable(failure.message.orEmpty()))
+        errLine(printableReport(failure.message.orEmpty()))
         if (reportRequested) errLine("kstep verify: $NO_REPORT_NOTE")
     }
 
@@ -163,7 +163,7 @@ internal object CliVerifyOutput : VerifyOutput {
         reportPath: String?,
     ) {
         outLine(verifyText(report))
-        reportPath?.let { outLine("Report written: ${printable(it, keepBreaks = false)}") }
+        reportPath?.let { outLine("Report written: ${printableReport(it, keepBreaks = false)}") }
     }
 }
 
@@ -446,7 +446,7 @@ private fun writeReport(
 }
 
 /** No terminal control or format characters; with [keepBreaks] line breaks and tabs stay. */
-private fun printable(
+private fun printableReport(
     text: String,
     keepBreaks: Boolean = true,
 ): String =
@@ -472,14 +472,14 @@ internal fun verifyText(report: VerifyReport): String {
             .orEmpty()
     lines += "kstep verify: $script (asOf ${report.asOf})"
     for (result in report.results) {
-        val reason = result.reason?.let { ": ${printable(it, keepBreaks = false)}" }.orEmpty()
+        val reason = result.reason?.let { ": ${printableReport(it, keepBreaks = false)}" }.orEmpty()
         val subject = "${result.subject.kind} ${result.subject.id}"
         // At least one space, also after the longest status id (not_applicable).
         val status = result.status.id.padEnd(STATUS_WIDTH - 1) + " "
         lines += "  $status${result.rule} [$subject]$reason"
         measurementText(result.measurement)?.let { lines += " ".repeat(STATUS_WIDTH + 2) + it }
         for (statement in result.statementLines(report.asOf)) {
-            lines += " ".repeat(STATUS_WIDTH + 2) + printable(statement, keepBreaks = false)
+            lines += " ".repeat(STATUS_WIDTH + 2) + printableReport(statement, keepBreaks = false)
         }
     }
     if (report.results.isEmpty()) lines += "  no requirement and no check was declared"
@@ -490,7 +490,7 @@ internal fun verifyText(report: VerifyReport): String {
     val statements = report.statementCounts()
     if (!statements.isEmpty) lines += statements.text()
     lines += "Verdict: ${report.verdict.id}"
-    lines += printable(report.notice)
+    lines += printableReport(report.notice)
     return lines.joinToString("\n")
 }
 

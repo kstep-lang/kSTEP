@@ -6,12 +6,14 @@ import dev.kstep.rules.pack.RulePackageException
 import dev.kstep.rules.pack.RulePackageLoader
 import dev.kstep.rules.pack.RulePackageScope
 import dev.kstep.rules.pack.RulePackageValidity
+import dev.kstep.rules.pack.RuleTable
 import dev.kstep.rules.pack.validityOn
 import dev.kstep.rules.report.RulePackageRef
 import dev.kstep.rules.report.RuleResult
 import dev.kstep.rules.report.RuleStatus
 import dev.kstep.rules.report.Subject
 import java.time.LocalDate
+import java.util.Collections
 
 // `standards { use(...) }` of a script (ADR-0202). Loading a package checks none of its rules: every result here is
 // `not_applicable` or `not_checked`, never `satisfied`.
@@ -29,6 +31,15 @@ object KStepStandardsCodes {
 
     /** An unacceptable jurisdiction or sector, an empty block, or `use` after the block. */
     const val INVALID = "KSTEP-N-010"
+
+    /** `standard(...)`: package not loaded, table, column or row missing, or wrong key names (ADR-0203). */
+    const val LOOKUP = "KSTEP-N-011"
+
+    /** `standard(...)`: the unit is unknown or not the unit of the column (ADR-0203). */
+    const val UNIT = "KSTEP-N-012"
+
+    /** `standard(...)`: more than 256 different lookups in one script (ADR-0203). */
+    const val LIMIT = "KSTEP-N-013"
 }
 
 /** A structured failure of `standards(...)` or `use(...)`; [code] is a `KSTEP-N-...` code. */
@@ -68,6 +79,14 @@ internal class StandardsRegistry(
     private class Entry(
         val rulePackage: RulePackage,
         val asOf: LocalDate?,
+        val sha256: String,
+    )
+
+    private data class LookupKey(
+        val packageId: String,
+        val table: String,
+        val row: List<String>,
+        val column: String,
     )
 
     private var declared = false
@@ -76,6 +95,9 @@ internal class StandardsRegistry(
     private var calls = 0
     private val ids = HashSet<String>()
     private val entries = mutableListOf<Entry>()
+
+    // In the order of the first read (ADR-0203).
+    private val lookups = LinkedHashMap<LookupKey, StandardValue>()
 
     fun declare(
         jurisdiction: String,
@@ -157,7 +179,7 @@ internal class StandardsRegistry(
         if (asOf != null) requireValid(rulePackage, asOf)
         val project = checkNotNull(scope)
         ids += id
-        entries += Entry(rulePackage, asOf)
+        entries += Entry(rulePackage, asOf, loaded.ref().sha256)
         recorder.recordPackage(
             UsedRulePackage(
                 resolved.relative,
@@ -184,6 +206,92 @@ internal class StandardsRegistry(
         )
     }
 
+    /**
+     * The value of one cell of a loaded package (ADR-0203). The checks run in this order: package, table, column, unit,
+     * key names, row, limit. The same lookup returns the same instance. Messages name only what was asked for and ids of
+     * the package, never titles, coverage, paths or cell contents.
+     */
+    fun lookup(
+        packageId: String,
+        table: String,
+        row: List<Pair<String, String>>,
+        column: String,
+        unit: String,
+    ): StandardValue {
+        val shown = "standard '${PartRules.shown(packageId)}' table '${PartRules.shown(table)}'"
+        val entry =
+            entries.firstOrNull { it.rulePackage.id == packageId }
+                ?: throw lookupError(
+                    "$shown: the package is not loaded; name it with standards { use(...) } before this call",
+                )
+        val rulePackage = entry.rulePackage
+        val ruleTable =
+            rulePackage.table(table)
+                ?: throw lookupError("$shown: no such table; tables: ${listed(rulePackage.tables.map { it.id })}")
+        val ruleColumn =
+            ruleTable.columns.firstOrNull { it.id == column }
+                ?: throw lookupError(
+                    "$shown: no column '${PartRules.shown(column)}'; columns: " +
+                        listed(ruleTable.columns.map { it.id }),
+                )
+        if (ruleColumn.unit.id != unit) {
+            throw StandardsException(
+                KStepStandardsCodes.UNIT,
+                "$shown: the unit '${PartRules.shown(unit)}' is not the unit of column '${ruleColumn.id}', " +
+                    "which is '${ruleColumn.unit.id}'; nothing is converted",
+            )
+        }
+        val cells = keyCells(shown, ruleTable, row)
+        val found = ruleTable.find(cells) ?: throw lookupError("$shown: no row with these key values")
+        val key = LookupKey(packageId, table, cells, column)
+        lookups[key]?.let { return it }
+        if (lookups.size >= StandardLimits.MAX_LOOKUPS) {
+            throw StandardsException(
+                KStepStandardsCodes.LIMIT,
+                "$shown: at most ${StandardLimits.MAX_LOOKUPS} different lookups per script",
+            )
+        }
+        val project = checkNotNull(scope)
+        val value =
+            StandardValue(
+                value = checkNotNull(found.value(column)).number,
+                unit = ruleColumn.unit.id,
+                packageId = rulePackage.id,
+                edition = rulePackage.edition,
+                packageSha256 = entry.sha256,
+                table = ruleTable.id,
+                row = Collections.unmodifiableMap(LinkedHashMap(ruleTable.keys.zip(cells).toMap())),
+                column = ruleColumn.id,
+                openPoints = java.util.List.copyOf(openPoints(rulePackage, project, entry.asOf)),
+            )
+        lookups[key] = value
+        return value
+    }
+
+    /** The different values read, in the order of the first read. */
+    fun values(): List<StandardValue> = lookups.values.toList()
+
+    // The key cells in the order of the table; every key exactly once and no other name.
+    private fun keyCells(
+        shown: String,
+        table: RuleTable,
+        row: List<Pair<String, String>>,
+    ): List<String> {
+        val names = row.map { it.first }
+        val complete = names.size == table.keys.size && names.toSet() == table.keys.toSet()
+        if (row.isEmpty() || !complete) {
+            throw lookupError("$shown: give every key of the table exactly once; keys: ${listed(table.keys)}")
+        }
+        val byName = row.toMap()
+        return table.keys.map { byName.getValue(it) }
+    }
+
+    private fun listed(ids: List<String>): String =
+        ids.take(StandardLimits.MAX_LISTED).joinToString(", ") { PartRules.shown(it) } +
+            if (ids.size > StandardLimits.MAX_LISTED) ", ..." else ""
+
+    private fun lookupError(message: String) = StandardsException(KStepStandardsCodes.LOOKUP, message)
+
     /** One result per loaded package, in declaration order. */
     fun results(): List<RuleResult> {
         val project = scope ?: return emptyList()
@@ -201,14 +309,7 @@ internal fun packageResult(
     scope: RulePackageScope,
     asOf: LocalDate?,
 ): RuleResult {
-    val deviations =
-        buildList {
-            if (!scope.coversJurisdiction(rulePackage)) {
-                add("the package does not cover the jurisdiction ${scope.jurisdiction}")
-            }
-            if (!scope.coversSector(rulePackage)) add("the package does not cover the sector ${scope.sector}")
-            if (asOf == null) add("there is no day to judge on, so its validity was not checked")
-        }
+    val deviations = openPoints(rulePackage, scope, asOf)
     return RuleResult(
         rule = "kstep#rulePackage/$number",
         domain = "model",
@@ -224,3 +325,17 @@ internal fun packageResult(
             ),
     )
 }
+
+/** Why [rulePackage] does not fit the project or could not be judged; empty if it fits and the day was checked. */
+internal fun openPoints(
+    rulePackage: RulePackage,
+    scope: RulePackageScope,
+    asOf: LocalDate?,
+): List<String> =
+    buildList {
+        if (!scope.coversJurisdiction(rulePackage)) {
+            add("the package does not cover the jurisdiction ${scope.jurisdiction}")
+        }
+        if (!scope.coversSector(rulePackage)) add("the package does not cover the sector ${scope.sector}")
+        if (asOf == null) add("there is no day to judge on, so its validity was not checked")
+    }

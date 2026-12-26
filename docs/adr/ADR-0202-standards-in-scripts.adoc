@@ -114,7 +114,8 @@ For the owner; the proposal is built and applies until answered.
   stricter `not_checked` would make every script with `standards` `incomplete` until rules are evaluated.
 . Wrong jurisdiction or sector: `incomplete`, not a hard error.
 . The day only from the run, not in the script. Export and preview therefore do not check the validity. This must be
-  decided again when package values reach the geometry.
+  decided again when package values reach the geometry. _Amended by ADR-0203_: values reach the geometry; export and
+  preview still have no day and report the validity as not checked.
 . `file` is a mandatory argument of `use`: it follows from "only explicitly named paths".
 . Does `DE` include `EU`? Built: no, exact comparison.
 . One jurisdiction and one sector per script; lists could be added later.

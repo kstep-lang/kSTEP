@@ -21,9 +21,14 @@ data class ParamInfo(
     val max: Number?,
     val unit: String,
     val overridden: Boolean,
+    /** The standard value this parameter is bound to by `param(standard(...))` (ADR-0203), or `null`. */
+    val standard: StandardValue? = null,
 ) {
     /** The override key, `"<partId>.<name>"`. */
     val key: String get() = "$partId.$name"
+
+    /** `true` if the parameter is bound to a standard value and the run used another one. Exact comparison. */
+    val deviates: Boolean get() = standard != null && value.toDouble() != standard.value
 }
 
 /**

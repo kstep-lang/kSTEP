@@ -9,11 +9,13 @@ import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import javax.imageio.ImageIO
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.time.Duration.Companion.seconds
 
 // Mirrors dev.kstep.geometry.occt.OcctNativeLibrary.OVERRIDE_PROPERTY, which is `internal` to
 // kstep-geometry and therefore not visible from this module -- the property NAME itself is not
@@ -834,5 +836,55 @@ class CliRenderIntegrationTest :
             json["errorKind"]?.jsonPrimitive?.content shouldBe "io_error"
             json["command"]?.jsonPrimitive?.content shouldBe "render"
             dirTarget.isDirectory shouldBe true
+        }
+
+        // ADR-0203.
+        fun valuesScript(
+            name: String,
+            lines: String,
+        ): File {
+            File(workDir, "rules").mkdirs()
+            File(workDir, VALUES_FILE).writeText(valuesRulePackage())
+            return File(workDir, name).apply {
+                writeText(
+                    CONTEXT_PRELUDE +
+                        """
+                        val item = product("SV-001") { name = "Part"; frameOfReference = setOf(prodCtx) }.getOrThrow()
+                        """.trimIndent() +
+                        "\nstepFile(fileName = \"sv.step\") {\n" + standards(VALUES_USE) + "\n" + lines +
+                        "\nroot(item)\n}\n",
+                )
+            }
+        }
+
+        "render names the standard value on stderr and in JSON".config(timeout = 180.seconds) {
+            val script = valuesScript("values.kstep.kts", standardCall())
+
+            val result = runner.run("render", script.name, "--output", "json")
+
+            result.exitCode shouldBe 0
+            result.stderr shouldContain "Standard value demo-values@2026-03#demo-holes"
+            val standards = Json.parseToJsonElement(result.stdout.trim()).jsonObject["standards"]!!.jsonObject
+            standards["values"]!!.jsonArray.size shouldBe 1
+        }
+
+        "render without standard(...) has no standards field".config(timeout = 180.seconds) {
+            val script = valuesScript("plain.kstep.kts", "")
+
+            val result = runner.run("render", script.name, "--output", "json")
+
+            result.exitCode shouldBe 0
+            result.stderr shouldNotContain "Standard value"
+            Json.parseToJsonElement(result.stdout.trim()).jsonObject["standards"] shouldBe null
+        }
+
+        "a failed lookup ends render with exit 1 and writes no file".config(timeout = 180.seconds) {
+            val script = valuesScript("lookup.kstep.kts", standardCall(unit = "deg"))
+
+            val result = runner.run("render", script.name, "-o", "lookup.txt")
+
+            result.exitCode shouldBe 1
+            (result.stdout + result.stderr) shouldContain "KSTEP-N-012"
+            File(workDir, "lookup.txt").exists() shouldBe false
         }
     })

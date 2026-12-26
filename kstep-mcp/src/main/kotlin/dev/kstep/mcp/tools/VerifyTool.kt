@@ -61,6 +61,7 @@ fun registerVerifyTool(
                 "verify-report/1 report. violated and incomplete are results, not errors: always check passed. " +
                 "passed can rest on waivers or attestations written in the script: read statements. " +
                 "passed never means that a rule of a standards { } package was checked: none is evaluated yet. " +
+                "Values read with standard(...) are listed, not checked. " +
                 "Writes no file. Use only scripts you trust.",
         inputSchema =
             ToolSchema(

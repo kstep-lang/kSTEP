@@ -25,6 +25,7 @@ object KStepDslNames {
             "waive",
             "attest",
             "standards",
+            "standard",
             "use",
             "place",
             "style",

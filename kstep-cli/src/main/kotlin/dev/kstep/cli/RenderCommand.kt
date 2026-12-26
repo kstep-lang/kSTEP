@@ -147,6 +147,8 @@ private fun handleRendered(
         reportIoFailure(command, e.message ?: "unknown I/O error")
         return
     }
+    // ADR-0203: the desktop worker shows no provenance, its output stays as it was.
+    if (!includeParts) standardLines(outcome.standardValues, emptyList()).forEach { errLine("kstep render: $it") }
     reportSuccess(command, outPath, outcome, includeParts)
 }
 
@@ -157,7 +159,8 @@ private fun reportSuccess(
     includeParts: Boolean,
 ) {
     if (command.jsonOutput) {
-        outLine(successJson(outPath, outcome, command.toleranceMm, includeParts).toString())
+        val document = successJson(outPath, outcome, command.toleranceMm, includeParts).toString()
+        outLine(if (!includeParts && outcome.standardValues.isNotEmpty()) asciiJson(document) else document)
     } else {
         outLine("Wrote $outPath")
         outcome.validation?.let { outLine(it.passedText()) }
@@ -295,6 +298,7 @@ internal fun successJson(
         put("sketchCount", outcome.model?.sketchCount ?: 0)
         outcome.validation?.let { put("validation", validationSummaryJson(it)) }
         outcome.glb?.let { glbResult -> putGlb(glbResult) }
+        if (!includeParts) standardsJson(outcome.standardValues, emptyList())?.let { put("standards", it) }
         if (includeParts) {
             // ADR-0080: always present for the desktop worker (also empty), so "no report" is distinguishable.
             putDependencies(outcome.dependencies)

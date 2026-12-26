@@ -52,6 +52,9 @@ private const val COMMON_DESCRIPTION =
         "and nothing is set permanently. Parts with a material report their mass in kg, computed from the " +
         "model in mm; material and mass are not written to STEP. Use only scripts you trust."
 
+private const val STANDARD_DESCRIPTION =
+    "A parameter bound to a value of a rule package (standard(...)) has `standard` with its provenance and `deviates`. "
+
 private fun schema(withValues: Boolean) =
     ToolSchema(
         properties =
@@ -86,7 +89,7 @@ fun registerParameterTools(
         description =
             "Executes the script as local code with your user rights. " +
                 "Lists the parts of a script with their parameters (by param: key, value, default, range) and " +
-                "feature protocol. " + COMMON_DESCRIPTION,
+                "feature protocol. " + STANDARD_DESCRIPTION + COMMON_DESCRIPTION,
         inputSchema = schema(withValues = false),
     ) { request ->
         mcpToolCall(LIST_TOOL) {
@@ -102,7 +105,7 @@ fun registerParameterTools(
         description =
             "Executes the script as local code with your user rights. " +
                 "Runs a script with other values for its part parameters and reports the measured result and the " +
-                "parameters used. " + COMMON_DESCRIPTION,
+                "parameters used. " + STANDARD_DESCRIPTION + COMMON_DESCRIPTION,
         inputSchema = schema(withValues = true),
     ) { request ->
         mcpToolCall(SET_TOOL) {
@@ -208,6 +211,9 @@ private fun setResult(
                 put("key", key)
                 put("value", parameter.json.getValue("value"))
                 put("default", parameter.json.getValue("default"))
+                parameter.standard?.let {
+                    put("deviatesFromStandard", parameter.json.getValue("deviates"))
+                }
             }
         }
     val run = successResult(json, validate = false, keptOut = null, pmi = null, maxBytes = MAX_RUN_PART_BYTES)
@@ -249,7 +255,10 @@ private fun parameterLines(parameters: List<CleanParameter>): String =
         val min = p.json.getValue("min").toString()
         val max = p.json.getValue("max").toString()
         val range = if (min == "null" || max == "null") "" else " (range $min..$max)"
-        "\n- ${plainText(p.key, MAX_PARAMETER_KEY_CHARS)} = ${p.json.getValue("value")}$range"
+        "\n- ${plainText(
+            p.key,
+            MAX_PARAMETER_KEY_CHARS,
+        )} = ${p.json.getValue("value")}$range${standardSuffix(p.standard)}"
     } + if (parameters.size > MAX_TEXT_PARAMETERS) "\n... and ${parameters.size - MAX_TEXT_PARAMETERS} more" else ""
 
 /** One line per part with a material, at most [MAX_TEXT_MASSES] (ADR-0194). Printable ASCII only. */

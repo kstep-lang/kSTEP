@@ -3,12 +3,14 @@ package dev.kstep.tests
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import kotlin.time.Duration.Companion.seconds
 
 // Prepended to every fixture script below that builds a product/product_definition: as of kSTEP
 // M2 Welle 10 both need a real context, kstep-core no longer invents one (see
@@ -217,5 +219,63 @@ class CliExportIntegrationTest :
             result.exitCode shouldBe 1
             result.stdout shouldContain "Script export failed (dev.kstep.step21.Part21EncodingException):"
             result.stdout shouldContain "unsupported code point"
+        }
+
+        // ADR-0203. No geometry: the script has only product structure, so no OCCT is needed.
+        fun valuesScript(
+            name: String,
+            lines: String,
+        ): File {
+            File(workDir, "rules").mkdirs()
+            File(workDir, VALUES_FILE).writeText(valuesRulePackage())
+            return File(workDir, name).apply {
+                writeText(
+                    CONTEXT_PRELUDE +
+                        """
+                        val item = product("SV-001") { name = "Part"; frameOfReference = setOf(prodCtx) }.getOrThrow()
+                        """.trimIndent() +
+                        "\nstepFile(fileName = \"sv.step\") {\n" + standards(VALUES_USE) + "\n" + lines +
+                        "\nroot(item)\n}\n",
+                )
+            }
+        }
+
+        "export names the standard value in text and JSON and judges no day".config(timeout = 180.seconds) {
+            val script = valuesScript("values.kstep.kts", standardCall())
+
+            val text = runCli("export", script.name, "--out", "values.step")
+            text.exitCode shouldBe 0
+            text.stdout shouldContain
+                "Standard value demo-values@2026-03#demo-holes row size=A1, fit=loose column diameter: 12.5 mm"
+            text.stdout shouldContain "validity was not checked"
+
+            val json = runCli("export", script.name, "--out", "values.step", "--output", "json")
+            val standards =
+                Json.parseToJsonElement(json.stdout.trim()).jsonObject["standards"]!!.jsonObject
+            standards["deviationCount"]!!.jsonPrimitive.content shouldBe "0"
+            val value = standards["values"]!!.jsonArray.single().jsonObject
+            value["package"]!!.jsonPrimitive.content shouldBe "demo-values"
+            value["applies"]!!.jsonPrimitive.content shouldBe "false"
+            value["row"]!!.jsonObject["size"]!!.jsonPrimitive.content shouldBe "A1"
+        }
+
+        "export without standard(...) has no standards field or line".config(timeout = 180.seconds) {
+            val script = valuesScript("plain.kstep.kts", "")
+
+            val result = runCli("export", script.name, "--out", "plain.step", "--output", "json")
+
+            result.exitCode shouldBe 0
+            Json.parseToJsonElement(result.stdout.trim()).jsonObject["standards"] shouldBe null
+            runCli("export", script.name, "--out", "plain.step").stdout shouldNotContain "Standard value"
+        }
+
+        "a failed lookup ends export with exit 1 and writes no file".config(timeout = 180.seconds) {
+            val script = valuesScript("lookup.kstep.kts", standardCall(size = "Z9"))
+
+            val result = runCli("export", script.name, "--out", "lookup.step", "--output", "json")
+
+            result.exitCode shouldBe 1
+            result.stdout shouldContain "KSTEP-N-011"
+            File(workDir, "lookup.step").exists() shouldBe false
         }
     })

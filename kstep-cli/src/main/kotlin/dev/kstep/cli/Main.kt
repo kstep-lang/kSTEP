@@ -1390,6 +1390,8 @@ private fun exportModel(
     if (command.jsonOutput) {
         // ADR-0194: with a partReport the masses are already in it; twice would strain the worker's output limit.
         val masses = if (command.partReport) null else partMassesJson(model.parts)
+        // ADR-0203: likewise already part of the partReport.
+        val standards = if (command.partReport) null else standardsJson(model.standardValues, model.parameters)
         val document =
             buildJsonObject {
                 put("status", "success")
@@ -1414,12 +1416,16 @@ private fun exportModel(
                     put("parts", masses.first)
                     put("partsOmitted", masses.second)
                 }
+                if (standards != null) put("standards", standards)
             }.toString()
         // ADR-0193: part ids may be non-ASCII and the console charset of the reader is not ours to choose.
-        outLine(if (command.partReport || masses != null) asciiJson(document) else document)
+        outLine(
+            if (command.partReport || masses != null || standards != null) asciiJson(document) else document,
+        )
     } else {
         outLine(stepSuccessText(model.roots.size, shapeCount, geometry, outPath))
         partMassLines(model.parts).forEach { outLine(it) }
+        standardLines(model.standardValues, model.parameters).forEach { outLine(it) }
         if (validation != null) outLine(validation.passedText())
         if (measurements != null) measurementText(measurements).forEach { outLine(it) }
     }

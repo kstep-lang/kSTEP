@@ -296,6 +296,53 @@ class CliVerifyIntegrationTest :
             File(workDir, "swap.json").exists() shouldBe false
         }
 
+        // ADR-0203.
+        fun valuesScript(
+            body: String,
+            sector: String = "machinery",
+        ): String {
+            File(workDir, "rules").mkdirs()
+            File(workDir, VALUES_FILE).writeText(valuesRulePackage())
+            return script(standards(VALUES_USE, sector = sector) + "\n" + body)
+        }
+
+        fun attestedBody(): String =
+            attestScript().removePrefix("stepFile(fileName = \"v.step\") {\n").removeSuffix("\n}\n")
+
+        "a read standard value is listed with its provenance in text and report".config(timeout = limit) {
+            val content = valuesScript(standardCall() + "\n" + attestedBody())
+            val result = verify(content, "--as-of", "2026-03-31", "--out", "values.json")
+            result.exitCode shouldBe 0
+            result.stdout shouldContain
+                "not_applicable kstep#standardValue/1 [standardValue demo-values@2026-03#demo-holes]: "
+            result.stdout shouldContain "row size='A1', fit='loose', column 'diameter', value 12.5 mm"
+            val read = decode("values.json").results.single { it.rule == "kstep#standardValue/1" }
+            read.subject.id shouldBe "demo-values@2026-03#demo-holes"
+            read.measurement shouldBe
+                dev.kstep.rules.report.Measurement
+                    .Values(value = 12.5, unit = "mm")
+        }
+
+        "another sector and a caught standard error are incomplete".config(timeout = limit) {
+            val other = valuesScript(standardCall() + "\n" + attestedBody(), sector = "vehicles")
+            verify(other, "--as-of", "2026-03-31").exitCode shouldBe 4
+            val caught = "runCatching { ${standardCall(size = "Z9")} }\n" + attestedBody()
+            val result = verify(valuesScript(caught), "--as-of", "2026-03-31")
+            result.exitCode shouldBe 4
+            result.stdout shouldContain "kstep#rejectedDeclaration"
+        }
+
+        "a failed lookup or unit ends with exit 1, no report, and an old report file stays".config(timeout = limit) {
+            val cases = listOf(standardCall(size = "Z9") to "KSTEP-N-011", standardCall(unit = "deg") to "KSTEP-N-012")
+            for ((call, code) in cases) {
+                val old = file("lookup.json", "keep")
+                val result = verify(valuesScript(call), "--as-of", "2026-03-31", "--out", "lookup.json")
+                result.exitCode shouldBe 1
+                result.stderr shouldContain code
+                old.readText() shouldBe "keep"
+            }
+        }
+
         "a report path in a missing folder ends with exit 1".config(timeout = limit) {
             val result = verify(script(OPEN), "--out", "no/such/r.json")
             result.exitCode shouldBe 1

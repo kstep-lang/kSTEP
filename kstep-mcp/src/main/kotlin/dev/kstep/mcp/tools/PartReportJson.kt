@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
@@ -50,6 +51,7 @@ internal class CleanParameter(
     val name: String,
     val json: JsonObject,
     val overridden: Boolean,
+    val standard: CleanStandard? = null,
 ) {
     val key: String get() = "$partId.$name"
 }
@@ -169,6 +171,7 @@ private fun cleanParameter(
     val value = number("value") ?: return null
     val default = number("default") ?: return null
     val overridden = (o["overridden"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
+    val standard = cleanStandard(o["standard"], value.double, o["deviates"])
     val json =
         buildJsonObject {
             put("name", name)
@@ -180,8 +183,12 @@ private fun cleanParameter(
             put("max", number("max") ?: JsonNull)
             put("unit", cleanText(o["unit"], MAX_UNIT_CHARS) ?: "")
             put("overridden", overridden)
+            if (standard != null) {
+                put("standard", standard.json)
+                put("deviates", standard.deviates?.let { JsonPrimitive(it) } ?: JsonNull)
+            }
         }
-    return CleanParameter(partId, name, json, overridden)
+    return CleanParameter(partId, name, json, overridden, standard)
 }
 
 private fun cleanFeature(element: JsonElement): JsonObject? {

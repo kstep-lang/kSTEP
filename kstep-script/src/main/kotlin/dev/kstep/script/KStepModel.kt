@@ -127,9 +127,16 @@ data class KStepModel(
      * followed by `not_checked` results for what a caught error left unevaluated (ADR-0198). `waive` and `attest` are
      * applied to the evaluated results; a statement without effect adds a result of its own after them (ADR-0200).
      * Then follows one `kstep#rulePackage/<n>` per package of `standards { }`, which is never `satisfied` because no
-     * rule of a package is checked (ADR-0202). Experimental until 1.0.
+     * rule of a package is checked (ADR-0202). Then follow one `kstep#standardValue/<n>` per different value read
+     * with `standard(...)` and one `kstep#standardDeviation/<n>` per parameter that does not use its standard value
+     * (ADR-0203); neither is ever `satisfied`. Experimental until 1.0.
      */
     val ruleResults: List<RuleResult> = emptyList(),
+    /**
+     * The different values read with `standard(...)` in this run, in the order of the first read (ADR-0203).
+     * Experimental until 1.0.
+     */
+    val standardValues: List<StandardValue> = emptyList(),
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -306,6 +313,13 @@ class KStepModelBuilder internal constructor(
             )
             // After the evaluator: no statement can ever act on a package result.
             addAll(standards.results())
+            standards.values().forEachIndexed { index, value ->
+                add(StandardValueEvaluator.valueResult(index + 1, value))
+            }
+            declaredParameters
+                .filter { it.deviates }
+                .mapIndexedNotNull { index, it -> StandardValueEvaluator.deviationResult(index + 1, it) }
+                .let(::addAll)
             requirements.lost().forEach { ref ->
                 add(
                     notEvaluated(
@@ -333,7 +347,8 @@ class KStepModelBuilder internal constructor(
                         "kstep#rejectedDeclaration",
                         "model",
                         Subject("model", "script"),
-                        "a requirement, expectShape, waive, attest or standards declaration failed and was not evaluated",
+                        "a requirement, expectShape, waive, attest, standards or standard declaration failed " +
+                            "and was not evaluated",
                     ),
                 )
             }
@@ -644,10 +659,25 @@ class KStepModelBuilder internal constructor(
         declaring { standards.declare(jurisdiction, sector, block) }
     }
 
+    /**
+     * Reads one value of a table of a loaded rule package (ADR-0203): the cell of [column] in the row of [table] of
+     * [packageId] whose key cells are [row], given as named pairs such as `"size" to "A1"`. Names and cells must match
+     * exactly, [unit] must be the unit of the column, nothing is converted, rounded or interpolated. The package must
+     * have been loaded before with `standards { use(...) }`. No rule is checked. Also reachable from inside
+     * `part { }`. Experimental until 1.0.
+     */
+    fun standard(
+        packageId: String,
+        table: String,
+        vararg row: Pair<String, String>,
+        column: String,
+        unit: String,
+    ): StandardValue = declaring { standards.lookup(packageId, table, row.toList(), column, unit) }
+
     // Also when the script catches the error: something was not recorded, so the script cannot pass.
-    private inline fun declaring(declare: () -> Unit) {
+    private inline fun <T> declaring(declare: () -> T): T {
         try {
-            declare()
+            return declare()
         } catch (e: Throwable) {
             requirements.markRejected()
             throw e
@@ -1056,6 +1086,7 @@ class KStepModelBuilder internal constructor(
             drawing = declaredDrawing,
             expectationsChecked = expectationsEvaluated,
             ruleResults = finalRuleResults(),
+            standardValues = standards.values(),
             parameters = declaredParameters.toList(),
             parts = finishedParts.toList(),
         )

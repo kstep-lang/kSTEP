@@ -7,6 +7,19 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0203)
+
+* `standard(packageId, table, "key" to "cell", ..., column = ..., unit = ...)` in scripts reads one cell of a loaded rule
+  package, and `param(default = standard(...))` binds a part parameter to it. Exact match and the unit of the column;
+  nothing is converted. *No rule of a package is checked.* New codes `KSTEP-N-011` to `KSTEP-N-013`.
+* Reports list each value read as `kstep#standardValue/<n>` and each parameter that uses another value as
+  `kstep#standardDeviation/<n>` (`violated` if the package applies, else `not_checked`); never `satisfied`.
+* `kstep export` (also `--target`) and `render` name the values and deviations in text and in a JSON field `standards`,
+  only when a value was read. `list_parameters` and `set_parameters` show `standard` and `deviates`.
+* API: `KStepModelBuilder.standard`, `StandardValue`, `StandardValueEvaluator`, `KStepModel.standardValues`,
+  `ParamInfo.standard` and `deviates`, `PartScope.param(StandardValue)`, `PreviewOutcome.Rendered.standardValues`.
+  `standard(...)` is a new default name in scripts.
+
 === Added (experimental, ADR-0202)
 
 * `standards(jurisdiction, sector) { use(id, edition, file) }` in scripts loads named rule packages. *No rule of a

@@ -1,0 +1,134 @@
+= ADR-0203: `standard(...)` and `param(default = standard(...))`
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. Amends ADR-0192, ADR-0201 and ADR-0202.
+
+== Context
+
+ADR-0202 loads rule packages but nothing reads them. A script now has to be able to take a number from a table into its
+geometry, and a report has to say where the number came from and whether the model still uses it. The danger: a value
+taken from a table must never look like a check. No rule of a package is evaluated.
+
+== Decisions
+
+D1. A member of the builder, also reachable from inside `part { }`. All values below are invented.
+
+[source,kotlin]
+----
+standards("DE", "machinery") { use("demo-works", "2026-03", "rules/demo.kstep-rules.json") }
+part("P", "Plate") {
+    val d by param(
+        default = standard("demo-works", "demo-holes", "size" to "A1", column = "diameter", unit = "mm"),
+        range = 5.0..20.0,
+    )
+}
+----
+
+Row keys are named pairs, so that swapped keys are noticed. Comparison is exact and case matters. No defaults, no
+search, no rounding, no interpolation.
+
+D2. `unit` is mandatory and must equal the unit of the column; nothing is converted. `param(StandardValue)` has no unit
+argument of its own, the unit comes with the value. A `--set` value counts in the same unit.
+
+D3. Failures are `StandardsException` with a code. Messages name what was asked for (through the printable-ASCII filter)
+and at most 8 existing table, column or key ids; never cell contents, values, titles, coverage or paths. The order of
+checks is package, table, column, unit, key names, row, limit.
+
+[cols="1,3"]
+|===
+| Code | Meaning
+
+| `KSTEP-N-011` | package not loaded (before), table, column or row missing, key names missing, foreign, double or none
+| `KSTEP-N-012` | unit unknown or not the unit of the column
+| `KSTEP-N-013` | more than 256 different lookups per script; the same lookup is one value
+|===
+
+D4. A caught error of `standard(...)`, and any caught error of `param(StandardValue)` (for example a default outside
+`range`), leaves `kstep#rejectedDeclaration`, so the verdict is at least `incomplete`.
+
+D5. Results are appended after the package results, so no `waive` or `attest` can act on them. Domain `model`.
+
+[cols="2,3,2"]
+|===
+| Rule | Case | Status
+
+| `kstep#standardValue/<n>`, one per different lookup, in the order of the first read | the package fits and is valid on the day | `not_applicable`: only read
+| | jurisdiction or sector do not fit, or no day | `not_checked`, all reasons
+| `kstep#standardDeviation/<n>`, one per bound parameter whose value differs | the package fits | `violated`
+| | it does not fit, or no day | `not_checked`, the reasons
+|===
+
+Never `satisfied`: a value set from a table proves nothing. The subject is `standardValue
+<package>@<edition>#<table>` or `parameter <partId>.<name>`. The measurement holds `value` and the unit; for a deviation
+`value` is the used value and *`limit` is the standard value* (no margin). Comparison is exact on doubles; an override
+with the same value is no deviation.
+
+D6. Behaviour per surface.
+
+[cols="1,3"]
+|===
+| Way | Behaviour
+
+| `verify`, MCP `verify` | results as D5; an expired package is still `KSTEP-N-007`; no `--set`
+| `export`, `export --target` | values are used; a failed lookup is exit 1 and no file; no day, so `applies: false` with the reason; a deviation is reported and does not stop the export
+| `render` | like `export` without `--set`; lines on stderr, JSON field `standards` only when a value was read
+| desktop preview | values are used, errors are script errors with their code, the package file stays a dependency; no provenance is shown
+| `drawing`, `asciidoc`, MCP `run_script` | values are used, errors are loud, no provenance
+| MCP `list_parameters`, `set_parameters` | per bound parameter `standard` and `deviates`; `changed` has `deviatesFromStandard`
+|===
+
+No migration: there is no database, and `rule-package/0` and `verify-report/1` are unchanged.
+
+== API
+
+`kstep-script`: `KStepModelBuilder.standard`, `StandardValue` (not a data class, created only by `standard(...)`),
+`StandardValueEvaluator`, `KStepStandardsCodes.LOOKUP`, `UNIT`, `LIMIT`, `KStepModel.standardValues`,
+`ParamInfo.standard`, `ParamInfo.deviates`, `PartScope.param(StandardValue, range)`. `kstep-preview`:
+`PreviewOutcome.Rendered.standardValues`.
+
+== Limits and consequences
+
+* No rule of a package is evaluated.
+* Only `Double` parameters can be bound.
+* `param(standard(...).value)` loses the binding: the lookup is in the report, a deviation is not.
+* For the mesh targets `export --target` evaluates the script again; the values of the first evaluation are reported.
+* `verify` has no `--set`, so no report of `kstep verify` or MCP `verify` can hold a deviation that an override causes.
+  Such a deviation shows in `export`, in `set_parameters` and in reports built through the host API. This follows from
+  the missing option; it is not a tested behaviour of the CLI.
+* A part that fails lists no parameters, so also no deviation; the values it read stay listed.
+* The output is bounded: in the worker report the `standard` fields take at most 128 KiB, after which an entry is only
+  `{omitted, deviates, applies}`; `standards` of `export` and `render` takes at most 64 KiB (deviations first,
+  `deviationCount` stays exact); text output lists at most 20 values and 64 deviations.
+* Table values are shown in reports and MCP answers.
+* A script is trusted local code (ADR-0062); these are checks for honest reports, not a sandbox.
+
+== Verification
+
+Local tests on macOS arm64: `StandardValueScriptTest` and `StandardValueEvaluatorTest` (lookup, codes, limits,
+results, report round trip); `StandardsReportTest` (worker report and export object, budgets, text lines); cases in the
+CLI `verify`, `export` and `render` tests, the MCP `verify` and parameter tests and `StandardValuePreviewTest`; five
+cases with geometry in `OcctStandardParamTest`. Full run
+`./gradlew clean check --no-build-cache --rerun-tasks --continue -Pkstep.occt.require=true
+-Pkstep.planegcs.require=true`: 8267 tests, 112 skipped, no failure.
+
+== Not tested
+
+* Linux and Windows (CI not run).
+* The desktop preview window with a rule package.
+* A real MCP client.
+* No table from a real standard or company was used.
+
+== Open decisions
+
+For the owner; the proposal is built and applies until answered.
+
+. A deviation from an applicable package is `violated` and cannot be waived, because `waive` accepts only `local#`
+  rules. Alternative: `not_checked`.
+. No `verify --set`. A report with overrides would need the option and a record of all overrides (a wave of its own).
+. A package that does not fit still delivers the value and gives `incomplete` (as ADR-0202), instead of a hard error.
+. Export has no day: the hint "validity not checked". Later an `export --as-of` could judge it. Until then an expired
+  package is exported with that hint.
+. Table values are shown openly. Licensed values would later need `Measurement.Redacted`.
+. The desktop preview shows no provenance in this wave.

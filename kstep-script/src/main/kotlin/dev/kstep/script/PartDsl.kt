@@ -262,6 +262,25 @@ class PartScope internal constructor(
         unit: String = "mm",
     ): ParamProvider<Double> = ParamProvider { declareDouble(it, default, range, unit) }
 
+    /**
+     * A `Double` parameter whose default is a value of a rule package: `val d by param(standard(...))`. The unit is the
+     * one of the value, and an override counts in the same unit. A run that uses another value is reported as a
+     * deviation (ADR-0203). Experimental until 1.0.
+     */
+    fun param(
+        default: StandardValue,
+        range: ClosedFloatingPointRange<Double>? = null,
+    ): ParamProvider<Double> =
+        ParamProvider {
+            try {
+                declareDouble(it, default.value, range, default.unit, default)
+            } catch (e: Throwable) {
+                // Also when the script catches the error: a bound value is missing from the run (ADR-0203).
+                requirements.markRejected()
+                throw e
+            }
+        }
+
     /** An `Int` parameter: `val holes by param(8, range = 4..12)`. An override must be a whole number. */
     fun param(
         default: Int,
@@ -276,6 +295,7 @@ class PartScope internal constructor(
         default: Double,
         range: ClosedFloatingPointRange<Double>?,
         unit: String,
+        standard: StandardValue? = null,
     ): Double {
         requireDeclarable(name)
         val min = range?.start
@@ -304,7 +324,7 @@ class PartScope internal constructor(
             }
         }
         val value = override ?: default
-        register(name, ParamType.DOUBLE, value, default, min, max, unit, override != null)
+        register(name, ParamType.DOUBLE, value, default, min, max, unit, override != null, standard)
         return value
     }
 
@@ -375,9 +395,10 @@ class PartScope internal constructor(
         max: Number?,
         unit: String,
         overridden: Boolean,
+        standard: StandardValue? = null,
     ) {
         parameterNames += name
-        declared += ParamInfo(partId, name, type, value, default, min, max, unit, overridden)
+        declared += ParamInfo(partId, name, type, value, default, min, max, unit, overridden, standard)
     }
 
     private fun declarationError(

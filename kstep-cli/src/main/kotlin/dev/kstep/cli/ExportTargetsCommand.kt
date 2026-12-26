@@ -472,6 +472,7 @@ internal fun exportTargetsReportJson(
     validation: JsonElement?,
     geometry: JsonElement?,
     sketchGeometry: GeometryReport? = null,
+    standards: JsonObject? = null,
 ): JsonObject =
     buildJsonObject {
         put("status", "success")
@@ -496,6 +497,7 @@ internal fun exportTargetsReportJson(
         if (validation != null) put("validation", validation)
         if (geometry != null) put("geometry", geometry)
         putSketchReport(sketchGeometry)
+        if (standards != null) put("standards", standards)
     }
 
 private fun report(
@@ -730,8 +732,10 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
         }
     }
 
+    // ADR-0203: the values and deviations of the planning evaluation.
     if (json) {
-        outLine(
+        val standards = standardsJson(model.standardValues, model.parameters)
+        val document =
             exportTargetsReportJson(
                 outReal,
                 rootCount,
@@ -740,8 +744,9 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
                 validation?.let { validationSummaryJson(it) },
                 stepProduction?.geometry?.let { geometryJson(it) },
                 stepProduction?.geometry,
-            ).toString(),
-        )
+                standards,
+            ).toString()
+        outLine(if (standards != null) asciiJson(document) else document)
     } else {
         for (w in written) {
             if (w.produced.target.format == ScriptExportFormat.STEP) {
@@ -751,5 +756,6 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
             }
         }
         if (validation != null) outLine(validation.passedText())
+        standardLines(model.standardValues, model.parameters).forEach { outLine(it) }
     }
 }

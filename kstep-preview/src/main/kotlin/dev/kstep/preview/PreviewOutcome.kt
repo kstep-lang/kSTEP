@@ -6,6 +6,7 @@ import dev.kstep.render.export.MeshExportResult
 import dev.kstep.render.gltf.GlbWriteResult
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.ModelValidationOutcome
+import dev.kstep.script.StandardValue
 
 enum class PreviewContentKind { GEOMETRY, SUMMARY, NOTICE }
 
@@ -111,6 +112,8 @@ sealed interface PreviewOutcome {
         val dependencies: List<String> = emptyList(),
         /** The clean validation result; non-null only when the request asked for `validateModel` (ADR-0024). */
         val validation: ModelValidationResult? = null,
+        /** The values the script read with `standard(...)` (ADR-0203). */
+        val standardValues: List<StandardValue> = emptyList(),
     ) : PreviewOutcome
 
     /**

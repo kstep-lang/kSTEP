@@ -7,6 +7,7 @@ import dev.kstep.script.ParamInfo
 import dev.kstep.script.ParamType
 import dev.kstep.script.PartMass
 import dev.kstep.script.PartSummary
+import dev.kstep.script.StandardValue
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -52,6 +53,7 @@ internal fun partReportJson(
     var partsOmitted = 0
     var featuresOmitted = 0
     val listed = ArrayList<JsonObject>()
+    val standardBudget = StandardBudget()
     for (part in parts) {
         val own = byPart[part.id]
         if (own == null && others-- <= 0) {
@@ -76,7 +78,7 @@ internal fun partReportJson(
             buildJsonObject {
                 put("id", part.id)
                 put("name", part.name)
-                put("parameters", JsonArray(own.orEmpty().map(::parameterJson)))
+                put("parameters", JsonArray(own.orEmpty().map { parameterJson(it, standardBudget) }))
                 put("features", JsonArray(features))
                 putMass(part)
             }
@@ -179,7 +181,7 @@ private fun decimal(value: Double): String =
         .toPlainString()
 
 // A part id may hold format characters such as bidi overrides: none of them reaches the terminal.
-private fun printable(text: String): String {
+internal fun printable(text: String): String {
     val out = StringBuilder()
     text.codePoints().forEach { if (Character.getType(it) !in UNPRINTABLE) out.appendCodePoint(it) }
     return out.toString()
@@ -194,7 +196,34 @@ private val UNPRINTABLE =
         Character.SURROGATE.toInt(),
     )
 
-private fun parameterJson(info: ParamInfo): JsonObject =
+// The encoded size left for the `standard` fields of one report (ADR-0203).
+private class StandardBudget {
+    private var left = MAX_REPORTED_STANDARD_BYTES
+
+    // The full object, or a short one that still says that the parameter deviates.
+    fun entry(
+        standard: StandardValue,
+        deviates: Boolean,
+    ): JsonObject {
+        val full = standardValueJson(standard)
+        val size = asciiJson(full.toString()).length
+        if (size <= left) {
+            left -= size
+            return full
+        }
+        left = 0
+        return buildJsonObject {
+            put("omitted", true)
+            put("deviates", deviates)
+            put("applies", standard.applies)
+        }
+    }
+}
+
+private fun parameterJson(
+    info: ParamInfo,
+    standardBudget: StandardBudget,
+): JsonObject =
     buildJsonObject {
         put("name", info.name)
         put("type", if (info.type == ParamType.INT) "int" else "double")
@@ -204,6 +233,10 @@ private fun parameterJson(info: ParamInfo): JsonObject =
         put("max", info.max?.let { JsonPrimitive(it) } ?: JsonNull)
         put("unit", info.unit)
         put("overridden", info.overridden)
+        info.standard?.let {
+            put("standard", standardBudget.entry(it, info.deviates))
+            put("deviates", info.deviates)
+        }
     }
 
 private fun featureJson(record: FeatureRecord): JsonObject =
