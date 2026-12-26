@@ -80,7 +80,7 @@ checked for leaks only, not for a successful result with a values file in the pr
 
 == Open decisions
 
-For the owner; until then the proposal stands:
+All four were decided by the owner on 2026-12-26: they stay as proposed.
 
 . Its own flag `--allow-standards-list`, or the tool always on.
 . Row keys are left out, only the row count is given. With them a model could write `standard(...)` completely, but they
