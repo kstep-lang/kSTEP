@@ -1,12 +1,23 @@
 package dev.kstep.tests
 
 import dev.kstep.geometry.OcctAvailability
+import dev.kstep.preview.PreviewOutcome
+import dev.kstep.preview.PreviewRenderer
+import dev.kstep.preview.PreviewRequest
+import dev.kstep.preview.PreviewSource
 import dev.kstep.preview.PreviewSummary
+import dev.kstep.preview.RenderFormat
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
+import dev.kstep.script.StandardValueFiles
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import java.io.File
+import java.nio.file.Files
+import kotlin.time.Duration.Companion.seconds
 
 private const val FIXED_TIMESTAMP = "2026-01-01T00:00:00Z"
 
@@ -24,8 +35,57 @@ private const val PRODUCT_STRUCTURE_SCRIPT =
 private val availableOcct = OcctAvailability.Available(librarySource = "test", occtVersion = "7.9.2")
 private val unavailableOcct = OcctAvailability.Unavailable(reason = "OCCT native bridge unavailable: test")
 
+// A whole number, so that a script can use it as an index of an error message (invented).
+internal const val SECRET_WHOLE = "4242"
+
+internal fun wholeValuesFile(): File = tempValuesFile(valuesJson().replace(SECRET_DIAMETER, SECRET_WHOLE))
+
 class PreviewSummaryTest :
     StringSpec({
+        // ADR-0210. The STEP writer refuses the lone surrogate and names its index, which the script sets.
+        val folder = Files.createTempDirectory("kstep-preview-summary").toFile()
+        File(folder, SKELETON_FILE).writeText(skeletonJson())
+        val valuesFile = wholeValuesFile()
+        val values = StandardValueFiles.load(listOf(valuesFile.toPath()))
+
+        afterSpec {
+            folder.deleteRecursively()
+            valuesFile.parentFile.deleteRecursively()
+        }
+
+        fun card(index: String): String {
+            val source =
+                "stepFile(fileName = \"p.step\") {\n" + standards(SKELETON_USE) + "\n" +
+                    "val d = ${skeletonCall()}.value\n" +
+                    "val appCtx = applicationContext { application = \"config control\" }.getOrThrow()\n" +
+                    "val prodCtx = productContext { name = \"e\"; frameOfReference = appCtx; " +
+                    "disciplineType = \"mechanical\" }.getOrThrow()\n" +
+                    "root(product(\"P\") { name = \"x\".repeat($index) + Char(0xD800); " +
+                    "frameOfReference = setOf(prodCtx) }.getOrThrow())\n}\n"
+            return PreviewRenderer
+                .render(
+                    PreviewRequest(
+                        source = PreviewSource.BufferScript(source, "p.kstep.kts", folder),
+                        format = RenderFormat.TEXT,
+                        withStep = true,
+                        standardValues = values,
+                    ),
+                ).shouldBeInstanceOf<PreviewOutcome.Rendered>()
+                .bytes
+                .toString(Charsets.UTF_8)
+        }
+
+        "the detail of a failed STEP text shows no number of a values file".config(timeout = 180.seconds) {
+            val text = card("d.toInt()")
+            // Control: the writer really failed and the card says why.
+            text shouldContain "unsupported code point U+D800 at index (withheld)"
+            text shouldNotContain SECRET_WHOLE
+        }
+
+        "a number in an error detail that is no value of the file stays".config(timeout = 180.seconds) {
+            card("17") shouldContain "at index 17 of 18"
+        }
+
         fun fixedModel() =
             (KStepScriptHost.eval(PRODUCT_STRUCTURE_SCRIPT, "ps.kstep.kts") as KStepScriptOutcome.Success)
                 .model

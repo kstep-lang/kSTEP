@@ -44,6 +44,8 @@ class ModuleBoundaryTest :
                     "EmptyValues.kt",
                     "RuleValuesCsv.kt",
                     "ValuesImport.kt",
+                    "SecondEntry.kt",
+                    "WithheldValue.kt",
                 )
             val models = readers.filter { it.name in names }
             models.size shouldBe names.size

@@ -6,7 +6,8 @@
 Implemented (unreleased), experimental. `/0` may break until 1.0. Amends ADR-0201. Amended by ADR-0205, which loads
 both files in scripts. Amended by ADR-0207 (writer, CSV import). Amended by ADR-0208 (optional `checks` of
 a table) and ADR-0209 (second entry). Verified by local tests on macOS
-arm64 only; CI not run.
+arm64 only; CI not run. Amended by ADR-0210
+(`ValueCell.value` is a `WithheldValue`).
 
 == Context
 

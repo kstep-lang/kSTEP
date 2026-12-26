@@ -63,6 +63,21 @@ class PartReportTest :
             report["featuresOmitted"]!!.jsonPrimitive.int shouldBe 0
         }
 
+        // ADR-0210: a value of an open package keeps its limits.
+        "an open value keeps min and max" {
+            val p =
+                partReportJson(
+                    listOf(PartSummary("P", "p", emptyList())),
+                    listOf(ParamInfo("P", "w", ParamType.DOUBLE, 12.5, 12.5, 12.5, 20.0, "mm", false)),
+                ).parts()
+                    .single()["parameters"]!!
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            p["min"]!!.jsonPrimitive.content shouldBe "12.5"
+            p["max"]!!.jsonPrimitive.content shouldBe "20.0"
+        }
+
         "a double without a range has explicit nulls" {
             val p =
                 partReportJson(listOf(PartSummary("P", "p", emptyList())), listOf(parameter("P", "w")))

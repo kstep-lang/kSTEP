@@ -1,0 +1,83 @@
+= ADR-0210: Wrapper type for values of a values file and closed output gaps
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. Amends ADR-0204 (type of `ValueCell.value`) and ADR-0205 (further outputs are
+cleaned). Verified by local tests on macOS arm64 only; CI not run.
+
+== Context
+
+ADR-0205 keeps the numbers of a values file out of outputs. Reading the code showed four gaps:
+
+* A captured number was a `RuleValue` with a public `number`, or a bare `Double` in the CSV and script layers. Nothing
+  in the types told it apart from an open number of a `rule-package/0`.
+* `ParamInfo.toString` and the parameter part report showed `min` and `max` of a parameter bound to a withheld value.
+  With `range = d..x` a limit is the value.
+* `kstep render` did not clean notices, warnings, error details of the STEP text or the message of a refused mesh export.
+* No test matrix covered the five `standards` subcommands together, and none ran with debug logging.
+
+== Decisions
+
+D1. `WithheldValue` holds a number of a values file with its unit. It is no data class, is not serializable, has no
+`equals` or `hashCode` (a hash of the number would give it away) and shows `(withheld)`. `ValueCell.value`,
+`CsvEntry` and the verified cell of the script host use it. `RuleValue` stays the type of open packages.
+
+D2. The number leaves the wrapper only through `reveal()`, which needs the opt-in `RevealsWithheldValue`. There is one
+such place in main code: the lookup of `standard(...)`. This is a hurdle for review, not a security boundary: a script is
+local code.
+
+D3. The numbers to redact are held by the class `WithheldNumbers`, which shows none of them. `StandardValue.toString`
+shows a withheld value as `value withheld`.
+
+D4. For a parameter bound to a withheld value, `ParamInfo.toString` shows neither value, default, `min` nor `max`, and
+the part report writes `min` and `max` as `null` with `redacted: true`.
+
+D5. In `kstep render` notices, warnings (also those of a mesh export), the detail of a STEP text that could not be
+written and the message of a refused mesh export are cleaned with the display cleaner of the model. A refused export is
+thrown again only if the text changes, and then without a cause. Paths are redacted before the cleaning. The list of
+Part 21 instances stays as it is: its error can only name constants and class names. Without a values file every output
+is as before.
+
+D6. `--redact-limits` is not built. With a values file the value, the limit and the margin are already withheld, always
+and without an option. An option would only act on limits of open `rule-package/0` packages and of limits written in the
+script itself; bought standards belong in a skeleton with a values file. An option would suggest that values are visible
+without it.
+
+The formats `rule-values/0`, `rule-skeleton/0`, `rule-package/0` and `verify-report/1` are unchanged. There is no new
+option and no change of MCP.
+
+== Alternatives
+
+* A value class: its `toString` and `equals` would expose the number, and it is erased to `Double` in many places.
+* `equals` on the number: a `hashCode` of a `Double` identifies it among few candidates.
+* Cleaning every line of the text card: it would withhold versions and counts that equal a value.
+
+== Known limits
+
+* Those of ADR-0205 stay: `println` in a script, geometry and STEP content, ids, the file names of export targets,
+  derived, rounded or reformatted numbers.
+* A warning or error text that names a count or an index equal to a value shows `(withheld)` there, which tells that
+  some value equals that number.
+* `StandardValue.value` is a normal number in a script.
+
+== Verification
+
+`ValuesLeakTest`, `ModuleBoundaryTest` (`kstep-rules`), `StandardsLeakTest`, `PartReportTest`, `StandardsReportTest`
+(`kstep-cli`), `CliValueLeakTest` (child processes with debug logging), `SkeletonValuesScriptTest`,
+`PreviewSummaryTest` and `OcctStandardParamTest` (`kstep-tests`). The tests of notices, warnings, the mesh export and
+the STEP detail failed before the change.
+
+== Not tested
+
+Linux, Windows and CI. The warning of a mesh that is not watertight with a part name built from a value (same code path
+as the other warnings). `render` with geometry in a child process.
+
+== Open decisions
+
+For the owner:
+
+. `--redact-limits` is not built (D6).
+. The replacement text stays `(withheld)`.
+. `min` and `max` of a parameter bound to a withheld value are withheld as a whole, also a harmless limit.
+. `StandardValue.value` stays a normal number in scripts, so `println` stays a known limit.

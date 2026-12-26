@@ -4,7 +4,7 @@
 == Status
 
 Implemented (unreleased), experimental. Amends ADR-0202, ADR-0203 and ADR-0204. Verified by local tests on macOS arm64
-only; CI not run.
+only; CI not run. Amended by ADR-0210 (wrapper type, further outputs cleaned).
 
 == Context
 

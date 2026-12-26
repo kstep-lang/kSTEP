@@ -35,6 +35,10 @@ class StandardValue internal constructor(
 
     /** `<package>@<edition>#<table>`. */
     fun source(): String = "$packageId@$edition#$table"
+
+    /** Without the number for a value of a values file (ADR-0210). */
+    override fun toString(): String =
+        "${source()}, column $column: " + if (withheld) "value withheld" else "$value $unit"
 }
 
 /** Limits of `standard(...)` (ADR-0203). */

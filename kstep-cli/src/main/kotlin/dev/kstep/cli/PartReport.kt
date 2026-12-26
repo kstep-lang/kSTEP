@@ -231,13 +231,16 @@ private fun parameterJson(
         if (info.standard?.withheld == true) {
             put("value", JsonNull)
             put("default", JsonNull)
+            // ADR-0210: a limit bound to the value would be the value.
+            put("min", JsonNull)
+            put("max", JsonNull)
             put("redacted", true)
         } else {
             put("value", JsonPrimitive(info.value))
             put("default", JsonPrimitive(info.default))
+            put("min", info.min?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("max", info.max?.let { JsonPrimitive(it) } ?: JsonNull)
         }
-        put("min", info.min?.let { JsonPrimitive(it) } ?: JsonNull)
-        put("max", info.max?.let { JsonPrimitive(it) } ?: JsonNull)
         put("unit", info.unit)
         put("overridden", info.overridden)
         info.standard?.let {

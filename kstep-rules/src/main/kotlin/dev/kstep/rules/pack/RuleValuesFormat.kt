@@ -193,7 +193,7 @@ object RuleValuesFormat {
             r.fail(INVALID_VALUE, "not allowed with status '${status.id}'", it)
         }
         if (status == CellStatus.EMPTY) return ValueCell(row, column, status, null, null, null)
-        val value = RuleValue(r.number("value"), unit)
+        val value = WithheldValue(r.number("value"), unit)
         val origin = origin(r.child("origin"))
         val verification =
             if (status == CellStatus.VERIFIED) verification(r.child("verification"), origin) else null

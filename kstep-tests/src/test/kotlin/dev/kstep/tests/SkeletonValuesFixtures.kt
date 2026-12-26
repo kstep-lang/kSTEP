@@ -93,7 +93,8 @@ internal fun skeletonCall(
 
 /** Fails if [text] shows a number or a text of the values file. */
 internal fun requireNoValueLeak(text: String) {
-    for (secret in SECRET_NUMBERS + VALUE_FILE_TEXTS) {
+    val commaNumbers = SECRET_NUMBERS.map { it.replace('.', ',') }
+    for (secret in SECRET_NUMBERS + commaNumbers + VALUE_FILE_TEXTS) {
         check(secret !in text) { "leaked '$secret'" }
     }
 }

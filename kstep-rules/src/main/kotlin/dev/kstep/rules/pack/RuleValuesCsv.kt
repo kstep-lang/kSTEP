@@ -47,7 +47,7 @@ class CsvEntry internal constructor(
     val column: Int,
     val row: List<String>,
     val valueColumn: String,
-    internal val number: Double,
+    internal val value: WithheldValue,
 )
 
 /** The values of one table of a CSV file. [emptyFields] counts the value fields that were left empty. */
@@ -281,7 +281,9 @@ object RuleValuesCsv {
                 if (field.isEmpty()) {
                     emptyFields++
                 } else {
-                    parse(line, at + 1, field)?.let { entries.add(CsvEntry(line, at + 1, row, column.id, it)) }
+                    parse(line, at + 1, field)?.let {
+                        entries.add(CsvEntry(line, at + 1, row, column.id, WithheldValue(it, column.unit)))
+                    }
                 }
             }
         }

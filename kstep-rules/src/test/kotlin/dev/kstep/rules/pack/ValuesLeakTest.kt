@@ -7,6 +7,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.types.shouldNotBeInstanceOf
 
 class ValuesLeakTest :
     FunSpec({
@@ -63,7 +64,6 @@ class ValuesLeakTest :
                     values.source,
                     table,
                     cell,
-                    cell.value!!,
                     cell.origin!!,
                     cell.verification!!,
                     skeleton,
@@ -79,6 +79,34 @@ class ValuesLeakTest :
                     shown shouldContain "@"
                 }
             }
+        }
+
+        // ADR-0210.
+        test("a withheld value shows nothing, is not serializable and compares by identity") {
+            val cell = decodeValues(valuesDocument()).tables[0].cells[0]
+            val value = cell.value!!
+            // Control: the number is really there.
+            value.number shouldBe VALUE.toDouble()
+            val shown =
+                listOf(
+                    value.toString(),
+                    "value $value",
+                    listOf(value).toString(),
+                    mapOf("d" to value).toString(),
+                    (value to value).toString(),
+                    IllegalStateException("bad $value").message.orEmpty(),
+                )
+            for (text in shown) {
+                withClue(text) {
+                    text shouldContain "(withheld)"
+                    text shouldNotContain SECRET
+                    text shouldNotContain "73125,5"
+                }
+            }
+            (value as Any).shouldNotBeInstanceOf<java.io.Serializable>()
+            val other = decodeValues(valuesDocument()).tables[0].cells[0].value!!
+            other.sameNumber(value) shouldBe true
+            (other == value) shouldBe false
         }
 
         test("control: a rule package still quotes an unknown field name") {

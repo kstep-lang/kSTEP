@@ -58,6 +58,16 @@ object PreviewSummary {
             if (baseName.isEmpty()) "<redacted>" else "<redacted>/$baseName"
         }
 
+    // ADR-0210: no number of a values file in an error text. Paths are redacted first, because the replacement holds
+    // characters at which the path pattern stops. Without a values file the text is only path-redacted.
+    private fun shown(
+        text: String,
+        model: KStepModel?,
+    ): String {
+        val redacted = redactPaths(text)
+        return model?.display?.clean(redacted) ?: redacted
+    }
+
     private fun occtLines(occt: OcctAvailability): List<String> =
         when (occt) {
             is OcctAvailability.Available ->
@@ -124,7 +134,7 @@ object PreviewSummary {
         lines += "  This script builds geometry, but no image could be rendered this run, so a"
         lines += "  text preview is shown instead."
         lines += ""
-        lines += "  reason: ${redactPaths(reason)}"
+        lines += "  reason: ${shown(reason, model)}"
         lines += ""
         if (occt is OcctAvailability.Unavailable) {
             lines += "  Install the OCCT dev packages, then rebuild:"
@@ -181,7 +191,7 @@ object PreviewSummary {
                 Part21Writer.write(model.header, model.roots)
             } catch (e: RuntimeException) {
                 val detail = e.message ?: e::class.simpleName ?: "unknown error"
-                return listOf("Part 21 text", "  unavailable: ${redactPaths(detail)}")
+                return listOf("Part 21 text", "  unavailable: ${shown(detail, model)}")
             }
         return listOf("Part 21 text") + text.lines().map { "  $it" }
     }

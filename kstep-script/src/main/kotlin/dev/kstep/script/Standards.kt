@@ -5,6 +5,7 @@ import dev.kstep.rules.pack.FilledSkeleton
 import dev.kstep.rules.pack.LoadedRuleFile
 import dev.kstep.rules.pack.LoadedRulePackage
 import dev.kstep.rules.pack.LoadedRuleSkeleton
+import dev.kstep.rules.pack.RevealsWithheldValue
 import dev.kstep.rules.pack.RuleColumn
 import dev.kstep.rules.pack.RulePackage
 import dev.kstep.rules.pack.RulePackageException
@@ -14,6 +15,7 @@ import dev.kstep.rules.pack.RulePackageScope
 import dev.kstep.rules.pack.RulePackageValidity
 import dev.kstep.rules.pack.RuleSkeleton
 import dev.kstep.rules.pack.VerificationMethod
+import dev.kstep.rules.pack.WithheldValue
 import dev.kstep.rules.pack.fill
 import dev.kstep.rules.pack.validityOn
 import dev.kstep.rules.report.RulePackageRef
@@ -121,7 +123,7 @@ internal sealed interface CellRead {
 
     /** A verified cell of a values file: the number is withheld from every output. */
     class Verified(
-        val number: Double,
+        val value: WithheldValue,
         val method: VerificationMethod,
     ) : CellRead
 
@@ -225,7 +227,7 @@ internal class SkeletonSource(
             return CellRead.Unusable("the cell is '${status.id}'; only verified values are used")
         }
         return CellRead.Verified(
-            checkNotNull(cell?.value).number,
+            checkNotNull(cell?.value),
             checkNotNull(cell?.verification).method,
         )
     }
@@ -457,7 +459,10 @@ internal class StandardsRegistry(
         when (read) {
             is CellRead.Open -> number = read.number
             is CellRead.Verified -> {
-                number = read.number
+                // ADR-0210: the only place where a number of a values file leaves its wrapper.
+                @OptIn(RevealsWithheldValue::class)
+                val revealed = read.value.reveal()
+                number = revealed
                 method = read.method
                 entry.recorder.recordWithheld(number)
                 if (method == VerificationMethod.DOUBLE_ENTRY_SAME_PERSON) {

@@ -7,6 +7,15 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0210)
+
+* A number of a values file has its own type `WithheldValue`, which shows `(withheld)`; the only way to the number needs
+  the opt-in `RevealsWithheldValue`.
+* `kstep render` cleans notices, warnings, the detail of a STEP text that could not be written and the message of a
+  refused mesh export. The part report writes `min` and `max` of a parameter bound to a withheld value as `null`.
+* API change (experimental, unreleased): `ValueCell.value` is a `WithheldValue?` instead of a `RuleValue?`.
+  `StandardValue.toString` no longer is the default one.
+
 === Added (experimental, ADR-0209)
 
 * `kstep standards verify-entry` compares a second filled CSV template with the captured values. An `entered` cell with

@@ -4,14 +4,22 @@ import dev.kstep.cli.McpScriptRunner
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.mcp.tools.registerParameterTools
+import dev.kstep.preview.PreviewOutcome
+import dev.kstep.preview.PreviewRenderer
+import dev.kstep.preview.PreviewRequest
+import dev.kstep.preview.PreviewSource
+import dev.kstep.preview.RenderFallbackReasons
+import dev.kstep.preview.RenderFormat
 import dev.kstep.rules.report.Measurement
 import dev.kstep.rules.report.RuleStatus
 import dev.kstep.script.ExpectationValue
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.StandardValueFiles
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.doubles.plusOrMinus
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
@@ -51,6 +59,24 @@ private fun boxScript(extra: String = "") =
     |stl("b.stl") }
     |}
     """.trimMargin() + "\n"
+
+private const val PREVIEW_PARTS =
+    """
+    val appCtx = applicationContext { application = "config control" }.getOrThrow()
+    val prodCtx = productContext { name = "e"; frameOfReference = appCtx; disciplineType = "mechanical" }.getOrThrow()
+    val defCtx = productDefinitionContext { name = "e"; frameOfReference = appCtx; lifeCycleStage = "design" }.getOrThrow()
+    fun pd(id: String): ProductDefinition {
+        val p = product(id) { name = "part"; frameOfReference = setOf(prodCtx) }.getOrThrow()
+        val f = productDefinitionFormation("${'$'}id-F") { ofProduct = p }.getOrThrow()
+        return productDefinition("${'$'}id-D") { formation = f; frameOfReference = defCtx }.getOrThrow()
+    }
+    fun usage(id: String, parent: ProductDefinition, child: ProductDefinition) =
+        nextAssemblyUsageOccurrence(id) {
+            name = id
+            relatingProductDefinition = parent
+            relatedProductDefinition = child
+        }.getOrThrow()
+    """
 
 @OptIn(ExperimentalMcpApi::class)
 private suspend fun clientFor(root: Path): Client {
@@ -403,6 +429,86 @@ class OcctStandardParamTest :
                 part["local#R"] shouldBe RuleStatus.NOT_CHECKED
                 part["local#S"] shouldBe RuleStatus.SATISFIED
                 part["kstep#missingStandardValue/1"] shouldBe RuleStatus.NOT_CHECKED
+            } finally {
+                valuesFile.parentFile.deleteRecursively()
+            }
+        }
+
+        // ADR-0210: notices, warnings and errors of `kstep render` show no number of a values file.
+        fun preview(
+            body: String,
+            values: File,
+            format: RenderFormat = RenderFormat.TEXT,
+        ): PreviewOutcome.Rendered {
+            File(workDir, SKELETON_FILE).writeText(skeletonJson())
+            val source =
+                "stepFile(fileName = \"r.step\") {\n" + standards(SKELETON_USE) + "\n" +
+                    "val d = ${skeletonCall()}.value\n" + PREVIEW_PARTS + body + "\n}\n"
+            return PreviewRenderer
+                .render(
+                    PreviewRequest(
+                        source = PreviewSource.BufferScript(source, "r.kstep.kts", workDir),
+                        format = format,
+                        standardValues = StandardValueFiles.load(listOf(values.toPath())),
+                    ),
+                ).shouldBeInstanceOf<PreviewOutcome.Rendered>()
+        }
+
+        "a render notice that quotes a value is cleaned".config(enabled = available, timeout = limit) {
+            val valuesFile = tempValuesFile()
+            try {
+                // Two shapes on one definition: the notice names the id, which the script built from the value.
+                val outcome =
+                    preview(
+                        "val top = pd(\"TOP\")\nval b = pd(\"B-\$d\")\nroot(usage(\"U\", top, b))\n" +
+                            "shape(b, OcctKernel.makeBox(1.0, 1.0, 1.0))\n" +
+                            "shape(b, OcctKernel.makeBox(2.0, 2.0, 2.0))",
+                        valuesFile,
+                    )
+                outcome.fallbackReason shouldBe RenderFallbackReasons.PLACEMENT_INVALID
+                val shown = outcome.noticeLines.joinToString("\n")
+                shown shouldContain "product definition 'B-(withheld)-D'"
+                requireNoValueLeak(shown)
+                requireNoValueLeak(outcome.bytes.toString(Charsets.UTF_8))
+            } finally {
+                valuesFile.parentFile.deleteRecursively()
+            }
+        }
+
+        "a render warning that quotes a value is cleaned".config(enabled = available, timeout = limit) {
+            val valuesFile = wholeValuesFile()
+            try {
+                val outcome =
+                    preview(
+                        "val b = pd(\"B\")\nroot(b)\n" +
+                            "shape(dev.kstep.shape.ShapeAssignment(b, OcctKernel.makeBox(1.0, 1.0, 1.0), \"\", " +
+                            "ShapeStyle(faces = listOf(FaceStyle(d.toInt(), StepColour.rgb(1.0, 0.0, 0.0))))))",
+                        valuesFile,
+                        RenderFormat.SVG,
+                    )
+                outcome.warnings.single() shouldContain "face style index (withheld) is outside the shape's 6 faces"
+            } finally {
+                valuesFile.parentFile.deleteRecursively()
+            }
+        }
+
+        "a refused mesh export does not quote a value".config(enabled = available, timeout = limit) {
+            val valuesFile = tempValuesFile()
+            try {
+                val refused =
+                    shouldThrow<IllegalArgumentException> {
+                        preview(
+                            // Repeated moves put the mesh beyond the coordinate limit of 3MF (1e9 mm).
+                            "val b = pd(\"B-\$d\")\nroot(b)\nvar s = OcctKernel.makeBox(1000.0, 1000.0, 1000.0)\n" +
+                                "repeat(200) { s = OcctKernel.translate(s, 1.0e7, 0.0, 0.0) }\nshape(b, s)",
+                            valuesFile,
+                            RenderFormat.THREE_MF,
+                        )
+                    }
+                refused.message!! shouldContain "in part '"
+                refused.message!! shouldContain "(withheld)"
+                refused.cause.shouldBeNull()
+                requireNoValueLeak(refused.message!!)
             } finally {
                 valuesFile.parentFile.deleteRecursively()
             }

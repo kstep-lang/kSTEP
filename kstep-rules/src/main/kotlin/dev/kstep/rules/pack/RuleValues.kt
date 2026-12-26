@@ -58,7 +58,7 @@ class ValueCell internal constructor(
     row: List<String>,
     val column: String,
     val status: CellStatus,
-    val value: RuleValue?,
+    val value: WithheldValue?,
     val origin: CellOrigin?,
     val verification: CellVerification?,
 ) {

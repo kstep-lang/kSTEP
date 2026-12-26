@@ -135,7 +135,7 @@ fun FilledSkeleton.verifyEntry(
         if (old == null || (status != CellStatus.ENTERED && status != CellStatus.VERIFIED)) {
             withoutFirst++
             problem(entry, status, SecondEntryProblemKind.NO_FIRST_ENTRY)
-        } else if (old.value!!.number != entry.number) {
+        } else if (!old.value!!.sameNumber(entry.value)) {
             differing++
             problem(entry, status, SecondEntryProblemKind.DIFFERS)
         } else if (status == CellStatus.VERIFIED) {

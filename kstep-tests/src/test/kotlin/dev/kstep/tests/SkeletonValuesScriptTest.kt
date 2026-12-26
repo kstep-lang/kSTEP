@@ -13,6 +13,8 @@ import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepStandardsCodes
 import dev.kstep.script.ModelValidationOutcome
+import dev.kstep.script.ParamInfo
+import dev.kstep.script.ParamType
 import dev.kstep.script.RecordedEvaluation
 import dev.kstep.script.StandardValueFiles
 import dev.kstep.script.failureText
@@ -211,6 +213,23 @@ class SkeletonValuesScriptTest :
 
             val code = failure(script("val d = ${skeletonCall()}.value\nerror(\"KSTEP-P-007 at 1..\$d\")"))
             code.message shouldContain "KSTEP-P-007 at 1..(withheld)"
+        }
+
+        // ADR-0210. A part needs geometry, so the parameter bound to the value is built here as the host would.
+        "toString of a value, a bound parameter and the model results shows no number".config(timeout = limit) {
+            val model = model(script("val s = ${skeletonCall()}"))
+            val value = model.standardValues.single()
+            val info =
+                ParamInfo("P", "d", ParamType.DOUBLE, value.value, value.value, value.value, 100.0, "mm", false, value)
+            // Control: the value was delivered.
+            value.value shouldBe SECRET_DIAMETER.toDouble()
+
+            value.toString() shouldContain "column diameter: value withheld"
+            info.toString() shouldContain "withheld"
+            info.toString() shouldNotContain "100.0"
+            for (shown in listOf(value, info, model.standardValues, model.ruleResults, model)) {
+                requireNoValueLeak(shown.toString())
+            }
         }
 
         "statements and the requirement source are withheld, with and without effect".config(timeout = limit) {

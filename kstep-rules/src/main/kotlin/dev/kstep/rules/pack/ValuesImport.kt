@@ -36,7 +36,6 @@ fun FilledSkeleton.importCsv(
     requireCellLine("origin", "place", place, RulePackageLimits.MAX_TITLE_CHARS)
     requireCellLine("origin", "by", by, RulePackageLimits.MAX_ID_CHARS)
     val shape = requireNotNull(skeleton.table(csv.tableId)) { "the CSV table belongs to another skeleton" }
-    val units = shape.columns.associate { it.id to it.unit }
     val columnIndex = HashMap<String, Int>()
     shape.columns.forEachIndexed { i, column -> columnIndex[column.id] = i }
     val rowIndex = HashMap<String, Int>()
@@ -57,7 +56,7 @@ fun FilledSkeleton.importCsv(
     for (entry in csv.entries) {
         val key = rowKey(entry.row + entry.valueColumn)
         val old = cells[key]
-        val same = old?.value?.number == entry.number
+        val same = old?.value?.sameNumber(entry.value) == true
         val conflict =
             when (old?.status) {
                 null, CellStatus.EMPTY -> null
@@ -79,8 +78,7 @@ fun FilledSkeleton.importCsv(
             continue
         }
         if (status == null || status == CellStatus.EMPTY) captured++ else replaced++
-        val value = RuleValue(entry.number, units.getValue(entry.valueColumn))
-        cells[key] = ValueCell(entry.row, entry.valueColumn, CellStatus.ENTERED, value, origin, null)
+        cells[key] = ValueCell(entry.row, entry.valueColumn, CellStatus.ENTERED, entry.value, origin, null)
     }
     if (conflicts.isNotEmpty()) throw RuleValuesCsvException(ALREADY_CAPTURED, conflicts, more)
     if (captured == 0 && replaced == 0) return ValuesImport(values, 0, 0, unchanged)

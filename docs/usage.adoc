@@ -1304,6 +1304,9 @@ Skeleton, values and script are invented.
   Names that are only shown (parts, materials, measured shapes, sketches) are cleaned the same way. Ids, the file names
   of `export { }` targets, numbers passed on as plain data (a material density), measured numbers, numbers derived from a
   value and exported files can still show it.
+* `kstep render` also cleans its notices, warnings and error texts (ADR-0210). The `min` and `max` of a parameter bound
+  to such a value are withheld, also a limit that is not the value. A count or index in a message that equals a value is
+  shown as `(withheld)` too.
 * A values file in the folder of the script or in its Git work tree gives the warning `KSTEP-N-017`.
 * MCP tools and kSTEP Desktop load no values file: the skeleton is loaded, a lookup fails with `KSTEP-N-015`.
 * In `verify` (CLI and MCP) a value that is not delivered is a `not_checked` result, not an error (ADR-0206). The run

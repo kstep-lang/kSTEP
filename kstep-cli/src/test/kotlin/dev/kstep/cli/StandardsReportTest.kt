@@ -14,6 +14,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -159,14 +160,19 @@ class StandardsReportTest :
                         .shouldBeInstanceOf<KStepScriptOutcome.Success>()
                         .model
                 val used = model.standardValues.single()
-                val info = ParamInfo("P", "d", ParamType.DOUBLE, 12.25, used.value, null, null, "mm", true, used)
+                val info = ParamInfo("P", "d", ParamType.DOUBLE, 12.25, used.value, used.value, 90.5, "mm", true, used)
                 val report = partReportJson(listOf(PartSummary("P", "p", emptyList())), listOf(info))
                 val standards = standardsJson(model.standardValues, listOf(info))
                 val text = standardLines(model.standardValues, listOf(info)).joinToString("\n")
                 for (shown in listOf(report.toString(), standards.toString(), text, info.toString())) {
                     shown shouldNotContain "73.125"
                     shown shouldNotContain "12.25"
+                    shown shouldNotContain "90.5"
                 }
+                val parameter = report.parameters().single()
+                // ADR-0210: both limits, also the one that is not the value itself.
+                parameter["min"] shouldBe JsonNull
+                parameter["max"] shouldBe JsonNull
                 report
                     .parameters()
                     .single()["redacted"]!!

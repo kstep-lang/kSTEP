@@ -10,7 +10,7 @@ class RuleValuesCsvTest :
     FunSpec({
         val table = csvSkeleton().tables.single()
 
-        fun numbers(csv: CsvTable) = csv.entries.map { Triple(it.row, it.valueColumn, it.number) }
+        fun numbers(csv: CsvTable) = csv.entries.map { Triple(it.row, it.valueColumn, it.value.number) }
 
         test("the template is ASCII, CRLF, without a mark, one line per row") {
             RuleValuesCsv.template(table, CsvSeparator.SEMICOLON) shouldBe

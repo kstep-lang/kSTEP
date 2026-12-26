@@ -12,41 +12,33 @@ import dev.kstep.rules.report.RuleResult
  * geometry and no STEP file. Experimental until 1.0.
  */
 class DisplayText internal constructor(
-    private val numbers: Set<Double>,
+    private val withheld: WithheldNumbers,
 ) {
-    fun clean(text: String): String = WithheldNumbers.clean(text, numbers)
+    fun clean(text: String): String = withheld.clean(text)
 
     // Never shows the numbers, also not through the toString of a model.
     override fun toString(): String = "DisplayText"
 
     companion object {
-        val NONE = DisplayText(emptySet())
+        val NONE = DisplayText(WithheldNumbers(emptySet()))
     }
 }
 
 /**
  * Withholds every number that equals (by magnitude) a number of a values file (ADR-0205): number tokens of texts, and
  * the numbers of rule results and failed expectations. Derived numbers (half a diameter, a rounded or reformatted one)
- * are not recognised.
+ * are not recognised. It holds its own copy of the numbers and never shows them (ADR-0210).
  */
-internal object WithheldNumbers {
-    private const val REPLACEMENT = "(withheld)"
-    private val UNUSED_STATEMENTS = listOf("kstep#unusedWaiver/", "kstep#unusedAttestation/")
+internal class WithheldNumbers(
+    numbers: Set<Double>,
+) {
+    private val numbers: Set<Double> = HashSet(numbers)
 
-    // Its reason quotes row keys, which a script can build from a delivered value (ADR-0206).
-    private const val MISSING_VALUE = "kstep#missingStandardValue/"
+    val isEmpty: Boolean get() = numbers.isEmpty()
 
-    // A whole number: not inside a word, a decimal fraction or a code such as KSTEP-P-007. A number with a decimal
-    // part is also found after letters (D73.125, M-73.125). Linear: no nested quantifiers.
-    private val NUMBER =
-        Regex(
-            """(?:(?<![\w]|\d\.)(?<![A-Za-z]-)-?\d+(\.\d+)?|(?<!\d|\d\.)\d+\.\d+)([eE][+-]?\d+)?""",
-        )
+    override fun toString(): String = "WithheldNumbers"
 
-    fun clean(
-        text: String,
-        numbers: Set<Double>,
-    ): String {
+    fun clean(text: String): String {
         if (numbers.isEmpty()) return text
         return NUMBER.replace(text) { match ->
             val number = match.value.toDoubleOrNull()
@@ -64,37 +56,34 @@ internal object WithheldNumbers {
      */
     fun clean(
         result: RuleResult,
-        numbers: Set<Double>,
         requirementText: (String) -> String?,
     ): RuleResult {
         val measurement =
             result.measurement.let { m ->
-                if (m is Measurement.Values && holds(numbers, m.value, m.limit, m.margin)) {
+                if (m is Measurement.Values && holds(m.value, m.limit, m.margin)) {
                     Measurement.Redacted(m.unit)
                 } else {
                     m
                 }
             }
         if (result.rule.startsWith(MISSING_VALUE)) {
-            return result.copy(reason = result.reason?.let { ReportText.clean(clean(it, numbers)) })
+            return result.copy(reason = result.reason?.let { ReportText.clean(clean(it)) })
         }
         val unused = UNUSED_STATEMENTS.any { result.rule.startsWith(it) }
         if (!unused && !result.rule.startsWith("local#")) return result.copy(measurement = measurement)
         val subject = result.subject
         return result.copy(
             measurement = measurement,
-            reason = result.reason?.let { ReportText.clean(clean(it, numbers)) },
+            reason = result.reason?.let { ReportText.clean(clean(it)) },
             subject =
                 subject.copy(
-                    id = if (unused) line(subject.id, numbers) else subject.id,
-                    name = subject.name?.let { ReportText.line(clean(it, numbers)) },
+                    id = if (unused) line(subject.id) else subject.id,
+                    name = subject.name?.let { ReportText.line(clean(it)) },
                 ),
-            requirement = result.requirement?.let { clean(it, numbers, requirementText) },
+            requirement = result.requirement?.let { clean(it, requirementText) },
             waiver =
-                result.waiver?.let {
-                    it.copy(reason = ReportText.clean(clean(it.reason, numbers)), by = line(it.by, numbers))
-                },
-            attestation = result.attestation?.let { it.copy(by = line(it.by, numbers)) },
+                result.waiver?.let { it.copy(reason = ReportText.clean(clean(it.reason)), by = line(it.by)) },
+            attestation = result.attestation?.let { it.copy(by = line(it.by)) },
         )
     }
 
@@ -102,51 +91,52 @@ internal object WithheldNumbers {
     // cleaned text. A text that is not known counts as withheld as a whole.
     private fun clean(
         ref: RequirementRef,
-        numbers: Set<Double>,
         requirementText: (String) -> String?,
     ): RequirementRef {
-        val text = requirementText(ref.textHash)?.let { clean(it, numbers) } ?: REPLACEMENT
-        return ref.copy(textHash = RequirementText.hash(text), source = ref.source?.let { line(it, numbers) })
+        val text = requirementText(ref.textHash)?.let { clean(it) } ?: REPLACEMENT
+        return ref.copy(textHash = RequirementText.hash(text), source = ref.source?.let { line(it) })
     }
 
-    private fun line(
-        text: String,
-        numbers: Set<Double>,
-    ): String = ReportText.line(clean(text, numbers)) ?: REPLACEMENT
+    private fun line(text: String): String = ReportText.line(clean(text)) ?: REPLACEMENT
 
-    fun clean(
-        failure: ExpectationFailure,
-        numbers: Set<Double>,
-    ): ExpectationFailure =
+    fun clean(failure: ExpectationFailure): ExpectationFailure =
         failure.copy(
-            label = clean(failure.label, numbers),
-            actual = clean(failure.actual, numbers),
-            expected = clean(failure.expected, numbers),
+            label = clean(failure.label),
+            actual = clean(failure.actual),
+            expected = clean(failure.expected),
         )
 
-    private fun clean(
-        value: ExpectationValue,
-        numbers: Set<Double>,
-    ): ExpectationValue {
+    private fun clean(value: ExpectationValue): ExpectationValue {
         val withheld =
             when (value) {
-                is ExpectationValue.Scalar -> holds(numbers, value.value)
-                is ExpectationValue.Range -> holds(numbers, value.min, value.max)
-                is ExpectationValue.Box -> holds(numbers, value.tolerance) || holds(numbers, value.box)
-                is ExpectationValue.Point -> holds(numbers, value.x, value.y, value.z, value.tolerance)
+                is ExpectationValue.Scalar -> holds(value.value)
+                is ExpectationValue.Range -> holds(value.min, value.max)
+                is ExpectationValue.Box -> holds(value.tolerance) || holds(value.box)
+                is ExpectationValue.Point -> holds(value.x, value.y, value.z, value.tolerance)
                 is ExpectationValue.Flag, ExpectationValue.Withheld -> false
-                is ExpectationValue.Unavailable -> return ExpectationValue.Unavailable(clean(value.reason, numbers))
+                is ExpectationValue.Unavailable -> return ExpectationValue.Unavailable(clean(value.reason))
             }
         return if (withheld) ExpectationValue.Withheld else value
     }
 
-    private fun holds(
-        numbers: Set<Double>,
-        box: BoundingBox?,
-    ): Boolean = box != null && holds(numbers, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ)
+    private fun holds(box: BoundingBox?): Boolean =
+        box != null && holds(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ)
 
-    private fun holds(
-        numbers: Set<Double>,
-        vararg candidates: Double?,
-    ): Boolean = candidates.any { it != null && kotlin.math.abs(it) in numbers }
+    private fun holds(vararg candidates: Double?): Boolean =
+        candidates.any { it != null && kotlin.math.abs(it) in numbers }
+
+    private companion object {
+        const val REPLACEMENT = "(withheld)"
+        val UNUSED_STATEMENTS = listOf("kstep#unusedWaiver/", "kstep#unusedAttestation/")
+
+        // Its reason quotes row keys, which a script can build from a delivered value (ADR-0206).
+        const val MISSING_VALUE = "kstep#missingStandardValue/"
+
+        // A whole number: not inside a word, a decimal fraction or a code such as KSTEP-P-007. A number with a decimal
+        // part is also found after letters (D73.125, M-73.125). Linear: no nested quantifiers.
+        val NUMBER =
+            Regex(
+                """(?:(?<![\w]|\d\.)(?<![A-Za-z]-)-?\d+(\.\d+)?|(?<!\d|\d\.)\d+\.\d+)([eE][+-]?\d+)?""",
+            )
+    }
 }

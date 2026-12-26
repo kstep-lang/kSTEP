@@ -74,7 +74,7 @@ internal class InputRecorder(
         synchronized(delivered) { delivered.add(kotlin.math.abs(number)) }
     }
 
-    fun withheldNumbers(): Set<Double> = synchronized(delivered) { delivered.toHashSet() }
+    fun withheldNumbers(): WithheldNumbers = synchronized(delivered) { WithheldNumbers(delivered) }
 
     fun recordPackage(used: UsedRulePackage) {
         usedPackages += used
@@ -258,24 +258,24 @@ object KStepScriptHost {
         outcome: KStepScriptOutcome,
         recorder: InputRecorder?,
     ): KStepScriptOutcome {
-        val numbers = recorder?.withheldNumbers().orEmpty()
-        if (numbers.isEmpty()) return outcome
-        val clean = { result: RuleResult -> WithheldNumbers.clean(result, numbers) { recorder?.requirementText(it) } }
+        val numbers = recorder?.withheldNumbers() ?: return outcome
+        if (numbers.isEmpty) return outcome
+        val clean = { result: RuleResult -> numbers.clean(result) { recorder.requirementText(it) } }
         return when (outcome) {
             is KStepScriptOutcome.RuntimeError ->
                 outcome.copy(
-                    message = WithheldNumbers.clean(outcome.message, numbers),
+                    message = numbers.clean(outcome.message),
                     sketch =
                         outcome.sketch?.let { sketch ->
-                            sketch.copy(details = sketch.details.map { WithheldNumbers.clean(it, numbers) })
+                            sketch.copy(details = sketch.details.map { numbers.clean(it) })
                         },
-                    expectations = outcome.expectations?.map { WithheldNumbers.clean(it, numbers) },
+                    expectations = outcome.expectations?.map { numbers.clean(it) },
                     ruleResults = outcome.ruleResults?.map(clean),
                 )
             is KStepScriptOutcome.ValidationErrors ->
                 outcome.copy(
                     violations =
-                        outcome.violations.map { it.copy(message = WithheldNumbers.clean(it.message, numbers)) },
+                        outcome.violations.map { it.copy(message = numbers.clean(it.message)) },
                 )
             is KStepScriptOutcome.Success ->
                 KStepScriptOutcome.Success(withheldModel(outcome.model, DisplayText(numbers), clean))
@@ -392,7 +392,7 @@ object KStepScriptHost {
             mapResult(block())
         } catch (e: Exception) {
             // ADR-0205: the message of the exception could hold a number of a values file.
-            val cause = e.takeIf { recorder?.withheldNumbers().isNullOrEmpty() }
+            val cause = e.takeIf { recorder?.withheldNumbers()?.isEmpty != false }
             logger.warn(cause) { "kSTEP script evaluation threw before producing a scripting result" }
             KStepScriptOutcome.RuntimeError(
                 message = e.message ?: "unknown error",

@@ -31,6 +31,7 @@ import dev.kstep.render.gltf.GlbWriter
 import dev.kstep.render.mesh.MeshProjection
 import dev.kstep.render.mesh.ProjectedTriangle
 import dev.kstep.render.text.TextCardRenderer
+import dev.kstep.script.DisplayText
 import dev.kstep.script.KStepModel
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
@@ -353,6 +354,12 @@ object PreviewRenderer {
                     wantsPreviewMesh(request),
                 )
             return finishRender(request, content, model, occt, warnings, dependencies, validation)
+        } catch (e: IllegalArgumentException) {
+            // ADR-0210: a refused mesh export names a part. Without a cause, which holds the text as it was.
+            val message = e.message.orEmpty()
+            val shown = model.display.clean(message)
+            if (shown == message) throw e
+            throw IllegalArgumentException(shown)
         } finally {
             closeShapes(model)
         }
@@ -402,7 +409,9 @@ object PreviewRenderer {
             renderBytes(format, content, scriptName, model, occt, request.withStep, request.width, request.height)
         val bytes = produced.bytes
         val glbResult = produced.glb
-        val meshExport = produced.meshExport
+        // ADR-0210: warnings name parts and indices of the script.
+        val display = model?.display ?: DisplayText.NONE
+        val meshExport = produced.meshExport?.let { withShownWarnings(it, display) }
         val parts = produced.parts
         val tree = produced.tree
 
@@ -445,7 +454,7 @@ object PreviewRenderer {
             model = modelStats,
             geometry = geometryStats,
             glb = glbResult,
-            warnings = warnings + (meshExport?.warnings ?: emptyList()),
+            warnings = warnings.map(display::clean) + (meshExport?.warnings ?: emptyList()),
             meshExport = meshExport,
             parts = parts,
             tree = tree,
@@ -453,6 +462,28 @@ object PreviewRenderer {
             dependencies = dependencies,
             validation = validation,
             standardValues = model?.standardValues.orEmpty(),
+        )
+    }
+
+    private fun withShownWarnings(
+        export: MeshExportResult,
+        display: DisplayText,
+    ): MeshExportResult {
+        val warnings = export.warnings.map(display::clean)
+        if (warnings == export.warnings) return export
+        return MeshExportResult(
+            bytes = export.bytes,
+            format = export.format,
+            triangleCount = export.triangleCount,
+            vertexCount = export.vertexCount,
+            droppedTriangleCount = export.droppedTriangleCount,
+            partCount = export.partCount,
+            buildItemCount = export.buildItemCount,
+            watertight = export.watertight,
+            openEdgeCount = export.openEdgeCount,
+            nonManifoldEdgeCount = export.nonManifoldEdgeCount,
+            colorsDropped = export.colorsDropped,
+            warnings = warnings,
         )
     }
 
