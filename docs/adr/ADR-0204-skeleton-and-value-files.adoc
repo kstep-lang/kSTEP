@@ -3,7 +3,8 @@
 
 == Status
 
-Implemented (unreleased), experimental. `/0` may break until 1.0. Amends ADR-0201. Verified by local tests on macOS
+Implemented (unreleased), experimental. `/0` may break until 1.0. Amends ADR-0201. Amended by ADR-0205, which loads
+both files in scripts. Verified by local tests on macOS
 arm64 only; CI not run.
 
 == Context
@@ -13,8 +14,8 @@ A check still needs them. So the shape of a table and its numbers are separated:
 stay with the customer. Both files come from outside, so reading them is a trust boundary. A second boundary is new: a
 message of the reader must not carry values or anything else of these files into a log or a report.
 
-This wave builds only the formats, the readers and the match between the two files. No command, script, MCP tool or
-desktop function uses them.
+This wave builds only the formats, the readers and the match between the two files. Their use in commands and scripts is
+ADR-0205.
 
 == Decisions
 

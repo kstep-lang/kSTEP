@@ -66,4 +66,14 @@ class RulePackageScopeTest :
                 }
             }
         }
+
+        // ADR-0205: a skeleton is judged exactly like a package.
+        test("validity and scope of a skeleton") {
+            val skeleton = RuleSkeletonFormat.decode(skeletonDocument().toByteArray())
+            skeleton.validityOn(day("2026-02-28")) shouldBe NOT_YET_VALID
+            skeleton.validityOn(day("2026-03-01")) shouldBe VALID
+            skeleton.validityOn(day("2027-03-01")) shouldBe EXPIRED
+            RulePackageScope("DE", "machinery").coversJurisdiction(skeleton) shouldBe true
+            RulePackageScope("CH", "vehicles").coversSector(skeleton) shouldBe false
+        }
     })

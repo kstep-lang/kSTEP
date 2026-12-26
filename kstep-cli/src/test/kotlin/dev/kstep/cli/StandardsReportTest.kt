@@ -6,6 +6,7 @@ import dev.kstep.script.ParamInfo
 import dev.kstep.script.ParamType
 import dev.kstep.script.PartSummary
 import dev.kstep.script.StandardValue
+import dev.kstep.script.StandardValueFiles
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.ints.shouldBeLessThan
@@ -120,5 +121,59 @@ class StandardsReportTest :
             lines.last() shouldBe "... and 36 more deviation(s)"
             lines.forEach { it shouldNotContain "\u202E" }
             lines[1] shouldContain "Deviation: P.d1 = 13.0 mm, standard 12.5 mm from demo@1#t"
+        }
+
+        // ADR-0205.
+        "a value of a values file is written without any number".config(timeout = 180.seconds) {
+            val folder = Files.createTempDirectory("kstep-report-skeleton").toFile()
+            try {
+                val shape = """"keys":["size"],"columns":[{"id":"d","unit":"mm"}]"""
+                File(folder, "s.json").writeText(
+                    """{"schema":"rule-skeleton/0","id":"demo","edition":"1","title":"t","coverage":"c",""" +
+                        """"validFrom":"2026-01-01","jurisdictions":["DE"],"sectors":["machinery"],""" +
+                        """"tables":[{"id":"t",$shape,"rows":[["a"]]}]}""",
+                )
+                val data =
+                    File(folder, "v.json").apply {
+                        writeText(
+                            """{"schema":"rule-values/0","skeleton":{"id":"demo","edition":"1"},""" +
+                                """"source":{"document":"x"},"tables":[{"id":"t",$shape,"cells":[""" +
+                                """{"row":["a"],"column":"d","status":"verified","value":73.125,""" +
+                                """"origin":{"place":"p","by":"a","on":"2026-01-02","method":"typed"},""" +
+                                """"verification":{"by":"b","on":"2026-01-03","method":"double-entry"}}]}]}""",
+                        )
+                    }
+                val source =
+                    "stepFile(fileName = \"v.step\") {\n" +
+                        "standards(\"DE\", \"machinery\") { use(\"demo\", \"1\", \"s.json\") }\n" +
+                        "standard(\"demo\", \"t\", \"size\" to \"a\", column = \"d\", unit = \"mm\")\n}\n"
+                val model =
+                    KStepScriptHost
+                        .evalRecording(
+                            source,
+                            "v.kstep.kts",
+                            folder,
+                            asOf = LocalDate.of(2026, 6, 1),
+                            standardValues = StandardValueFiles.load(listOf(data.toPath())),
+                        ).outcome
+                        .shouldBeInstanceOf<KStepScriptOutcome.Success>()
+                        .model
+                val used = model.standardValues.single()
+                val info = ParamInfo("P", "d", ParamType.DOUBLE, 12.25, used.value, null, null, "mm", true, used)
+                val report = partReportJson(listOf(PartSummary("P", "p", emptyList())), listOf(info))
+                val standards = standardsJson(model.standardValues, listOf(info))
+                val text = standardLines(model.standardValues, listOf(info)).joinToString("\n")
+                for (shown in listOf(report.toString(), standards.toString(), text, info.toString())) {
+                    shown shouldNotContain "73.125"
+                    shown shouldNotContain "12.25"
+                }
+                report
+                    .parameters()
+                    .single()["redacted"]!!
+                    .jsonPrimitive.content shouldBe "true"
+                text shouldContain "value withheld"
+            } finally {
+                folder.deleteRecursively()
+            }
         }
     })

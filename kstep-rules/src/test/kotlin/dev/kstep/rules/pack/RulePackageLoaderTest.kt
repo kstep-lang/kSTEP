@@ -9,6 +9,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Files
 import java.nio.file.Path
@@ -214,5 +215,54 @@ class RulePackageLoaderTest :
             if (link(root.resolve("base-link"), folder)) {
                 RulePackageLoader.load(root.resolve("base-link"), "sub/demo.json").id shouldBe "demo-works"
             }
+        }
+
+        // ADR-0205.
+        test("loadForScript takes a package or a skeleton and hashes the raw bytes") {
+            fun sha256(file: Path) =
+                java.util.HexFormat
+                    .of()
+                    .formatHex(
+                        java.security.MessageDigest
+                            .getInstance("SHA-256")
+                            .digest(Files.readAllBytes(file)),
+                    )
+            Files.writeString(folder.resolve("script-package.json"), document())
+            Files.writeString(folder.resolve("script-skeleton.json"), skeletonDocument())
+            val pack = RulePackageLoader.loadForScript(folder, "script-package.json")
+            val skeleton = RulePackageLoader.loadForScript(folder, "script-skeleton.json")
+            (pack is LoadedRulePackage) shouldBe true
+            (skeleton is LoadedRuleSkeleton) shouldBe true
+            pack.sha256 shouldBe sha256(folder.resolve("script-package.json"))
+            skeleton.sha256 shouldBe sha256(folder.resolve("script-skeleton.json"))
+            skeleton.ref().sha256 shouldBe skeleton.sha256
+        }
+
+        test("loadForScript refuses a values file and unknown schemas without quoting them") {
+            Files.writeString(folder.resolve("script-values.json"), valuesDocument())
+            Files.writeString(folder.resolve("unknown.json"), document("schema" to "\"rule-SECRETCELL/9\""))
+            Files.writeString(folder.resolve("broken-skeleton.json"), skeletonDocument().dropLast(3))
+            for (name in listOf("script-values.json", "unknown.json", "broken-skeleton.json")) {
+                withClue(name) {
+                    val error = shouldThrow<RulePackageException> { RulePackageLoader.loadForScript(folder, name) }
+                    error.message!! shouldNotContain SECRET
+                    error.message!! shouldNotContain "73125"
+                }
+            }
+            val values =
+                shouldThrow<RulePackageException> { RulePackageLoader.loadForScript(folder, "script-values.json") }
+            values.message!! shouldContain "a values file cannot be named in a script"
+        }
+
+        test("isValuesDocument recognizes values files only") {
+            Files.writeString(folder.resolve("is-values.json"), valuesDocument())
+            val escaped = valuesDocument().replace("rule-values/0", "rule-values\\/0")
+            Files.writeString(folder.resolve("is-escaped.json"), escaped)
+            Files.writeString(folder.resolve("is-package.json"), document())
+            RulePackageLoader.isValuesDocument(folder.resolve("is-values.json")) shouldBe true
+            RulePackageLoader.isValuesDocument(folder.resolve("is-escaped.json")) shouldBe true
+            RulePackageLoader.isValuesDocument(folder.resolve("is-package.json")) shouldBe false
+            RulePackageLoader.isValuesDocument(folder.resolve("is-missing.json")) shouldBe false
+            RulePackageLoader.isValuesDocument(folder) shouldBe false
         }
     })

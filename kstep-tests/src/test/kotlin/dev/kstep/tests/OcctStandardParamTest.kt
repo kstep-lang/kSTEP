@@ -4,12 +4,16 @@ import dev.kstep.cli.McpScriptRunner
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.mcp.tools.registerParameterTools
+import dev.kstep.rules.report.Measurement
 import dev.kstep.rules.report.RuleStatus
+import dev.kstep.script.ExpectationValue
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
+import dev.kstep.script.StandardValueFiles
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.modelcontextprotocol.kotlin.sdk.ExperimentalMcpApi
@@ -174,6 +178,176 @@ class OcctStandardParamTest :
             parameter["standard"]!!.jsonObject["package"]!!.jsonPrimitive.content shouldBe "demo-values"
             (answer.content.single() as TextContent).text!! shouldContain "DEVIATES"
             client.close()
+        }
+
+        // ADR-0205: the planning evaluation and the one of each mesh target get the same values.
+        "export --target with a skeleton and a values file withholds the value".config(
+            enabled = available,
+            timeout = limit,
+        ) {
+            File(workDir, SKELETON_FILE).writeText(skeletonJson())
+            val valuesFile = tempValuesFile()
+            try {
+                File(workDir, "skeleton.kstep.kts").writeText(
+                    boxScript()
+                        .replace(VALUES_USE, SKELETON_USE)
+                        .replace(standardCall(), skeletonCall())
+                        .replace("5.0..20.0", "5.0..100.0"),
+                )
+                File(workDir, "out-skeleton").mkdirs()
+                val common =
+                    arrayOf(
+                        "export",
+                        "skeleton.kstep.kts",
+                        "--all-targets",
+                        "--out-dir",
+                        "out-skeleton",
+                        "--standard-values",
+                        valuesFile.absolutePath,
+                        "--set",
+                        "BOX.d=15",
+                        "--force",
+                    )
+                val text = cli.run(*common)
+                text.exitCode shouldBe 0
+                text.stdout shouldContain "value withheld"
+                requireNoValueLeak(text.stdout + text.stderr)
+                val json = cli.run(*common, "--output", "json")
+                json.exitCode shouldBe 0
+                val standards = Json.parseToJsonElement(json.stdout.trim()).jsonObject["standards"]!!.jsonObject
+                standards["deviationCount"]!!.jsonPrimitive.content shouldBe "1"
+                requireNoValueLeak(json.stdout + json.stderr)
+            } finally {
+                valuesFile.parentFile.deleteRecursively()
+            }
+        }
+
+        "a value used as the limit or bound of a check is withheld from the results".config(
+            enabled = available,
+            timeout = limit,
+        ) {
+            File(workDir, SKELETON_FILE).writeText(skeletonJson())
+            val valuesFile = tempValuesFile()
+            try {
+                val values = StandardValueFiles.load(listOf(valuesFile.toPath()))
+                val inRange = LocalDate.of(2026, 6, 1)
+
+                fun outcome(body: String): KStepScriptOutcome {
+                    val source =
+                        "stepFile(fileName = \"v.step\") {\n" + standards(SKELETON_USE) +
+                            "\nval d = ${skeletonCall()}.value\n$body\n}\n"
+                    return KStepScriptHost
+                        .evalRecording(source, "v.kstep.kts", workDir, emptyMap(), inRange, values)
+                        .outcome
+                }
+                val results =
+                    outcome(
+                        "part(\"PLT-001\", \"plate \$d\") {\n" +
+                            "requirement(\"R1\", \"small\") { volume() lessOrEqual d }\n" +
+                            "requirement(\"R2\", \"big\") { volume() greaterOrEqual d }\n" +
+                            "result(dev.kstep.geometry.OcctKernel.makeBox(1.0, 1.0, 1.0))\n}",
+                    ).shouldBeInstanceOf<KStepScriptOutcome.Success>().model.ruleResults
+                for (id in listOf("local#R1", "local#R2")) {
+                    val result = results.single { it.rule == id }
+                    result.measurement shouldBe Measurement.Redacted("mm3")
+                    requireNoValueLeak(result.toString())
+                }
+                results.single { it.rule == "local#R2" }.reason!! shouldContain "required at least (withheld)"
+
+                val error =
+                    outcome(
+                        "expectShape(dev.kstep.geometry.OcctKernel.makeBox(10.0, 10.0, 10.0), \"box\") " +
+                            "{ volumeBetween(d, 80.0) }",
+                    ).shouldBeInstanceOf<KStepScriptOutcome.RuntimeError>()
+                error.expectations!!.single().expected shouldBe ExpectationValue.Withheld
+                requireNoValueLeak(error.message)
+                requireNoValueLeak(error.expectations.toString())
+                requireNoValueLeak(error.ruleResults.toString())
+            } finally {
+                valuesFile.parentFile.deleteRecursively()
+            }
+        }
+
+        "a withheld bound is not written by export, render or verify".config(
+            enabled = available,
+            timeout = limit,
+        ) {
+            File(workDir, SKELETON_FILE).writeText(skeletonJson())
+            val valuesFile = tempValuesFile()
+            try {
+                val bound = "val d = ${skeletonCall()}.value"
+
+                fun script(body: String) =
+                    "stepFile(fileName = \"b.step\") {\n" + standards(SKELETON_USE) + "\n$bound\n$body\n}\n"
+                File(workDir, "expect.kstep.kts").writeText(
+                    script(
+                        "expectShape(dev.kstep.geometry.OcctKernel.makeBox(10.0, 10.0, 10.0), \"box\") " +
+                            "{ volumeBetween(d, 80.0) }",
+                    ),
+                )
+                val values = arrayOf("--standard-values", valuesFile.absolutePath)
+                for (command in listOf("export", "render")) {
+                    val result = cli.run(command, "expect.kstep.kts", *values, "--output", "json")
+                    result.exitCode shouldNotBe 0
+                    result.stdout shouldContain "\"redacted\":true"
+                    requireNoValueLeak(result.stdout + result.stderr)
+                }
+                File(workDir, "required.kstep.kts").writeText(
+                    script(
+                        "part(\"PLT-001\", \"plate\") {\n" +
+                            "requirement(\"R\", \"big\") { volume() greaterOrEqual d }\n" +
+                            "result(dev.kstep.geometry.OcctKernel.makeBox(1.0, 1.0, 1.0))\n}",
+                    ),
+                )
+                val verify =
+                    cli.run("verify", "required.kstep.kts", *values, "--as-of", "2026-06-01", "--out", "required.json")
+                val report = File(workDir, "required.json").readText()
+                report shouldContain "\"redacted\": true"
+                requireNoValueLeak(verify.stdout + verify.stderr + report)
+            } finally {
+                valuesFile.parentFile.deleteRecursively()
+            }
+        }
+
+        "export does not write a value through a part or material name".config(
+            enabled = available,
+            timeout = limit,
+        ) {
+            File(workDir, SKELETON_FILE).writeText(skeletonJson())
+            val valuesFile = tempValuesFile()
+            try {
+                File(workDir, "names.kstep.kts").writeText(
+                    "stepFile(fileName = \"b.step\") {\n" + standards(SKELETON_USE) +
+                        "\nval d = ${skeletonCall()}.value\n" +
+                        "part(\"PL\", \"plate \$d\") {\n" +
+                        "material(\"steel \$d\", 7850.0)\n" +
+                        "result(dev.kstep.geometry.OcctKernel.makeBox(1.0, 1.0, 1.0))\n}\n}\n",
+                )
+                val common =
+                    arrayOf(
+                        "export",
+                        "names.kstep.kts",
+                        "--out",
+                        "names.step",
+                        "--measure",
+                        "--standard-values",
+                        valuesFile.absolutePath,
+                    )
+                val text = cli.run(*common)
+                val json = cli.run(*common, "--output", "json")
+
+                for (result in listOf(text, json)) {
+                    result.exitCode shouldBe 0
+                    requireNoValueLeak(result.stdout + result.stderr)
+                }
+                text.stdout shouldContain "material 'steel (withheld)'"
+                val document = Json.parseToJsonElement(json.stdout.trim()).jsonObject
+                val part = document["parts"]!!.jsonArray.single().jsonObject
+                part["name"]!!.jsonPrimitive.content shouldBe "plate (withheld)"
+                part["material"]!!.jsonObject["name"]!!.jsonPrimitive.content shouldBe "steel (withheld)"
+            } finally {
+                valuesFile.parentFile.deleteRecursively()
+            }
         }
 
         "verify with a fulfilled requirement still passes".config(enabled = available, timeout = limit) {

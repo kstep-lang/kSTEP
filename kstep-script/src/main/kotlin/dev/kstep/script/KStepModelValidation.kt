@@ -1,6 +1,7 @@
 package dev.kstep.script
 
 import dev.kstep.core.ap242.Ap242ModelValidator
+import dev.kstep.core.ap242.InstanceFinding
 import dev.kstep.core.ap242.ModelValidationResult
 import dev.kstep.express.semantic.SemanticModelException
 import dev.kstep.express.validation.IndeterminateDerivedValueException
@@ -57,7 +58,7 @@ fun KStepModel.validateModel(
     limits: ReverseReferenceIndex.Limits = ReverseReferenceIndex.Limits(),
 ): ModelValidationOutcome =
     try {
-        ModelValidationOutcome.Checked(Ap242ModelValidator.validate(roots, limits))
+        ModelValidationOutcome.Checked(withheld(Ap242ModelValidator.validate(roots, limits), display))
     } catch (e: UnknownInstanceTypeException) {
         e.unavailable(UnavailableKind.UNKNOWN_INSTANCE_TYPE)
     } catch (e: InstanceGraphException) {
@@ -75,7 +76,32 @@ fun KStepModel.validateModel(
         e.unavailable(UnavailableKind.EVALUATION_FAILED)
     } catch (e: SemanticModelException) {
         e.unavailable(UnavailableKind.SCHEMA_MODEL)
+    }.let { outcome ->
+        if (outcome is ModelValidationOutcome.Unavailable) {
+            outcome.copy(message = display.clean(outcome.message))
+        } else {
+            outcome
+        }
     }
+
+// ADR-0205: a UNIQUE finding quotes the field values of the script.
+private fun withheld(
+    result: ModelValidationResult,
+    display: DisplayText,
+): ModelValidationResult =
+    ModelValidationResult(
+        result.findings.map { finding ->
+            InstanceFinding(
+                finding.instance,
+                finding.entityName,
+                finding.violations.map { it.copy(message = display.clean(it.message)) },
+            )
+        },
+        result.assumptions,
+        result.instanceCount,
+        result.suppressedFindingCount,
+        result.indeterminateCount,
+    )
 
 private fun Exception.unavailable(kind: UnavailableKind): ModelValidationOutcome.Unavailable =
     ModelValidationOutcome.Unavailable(

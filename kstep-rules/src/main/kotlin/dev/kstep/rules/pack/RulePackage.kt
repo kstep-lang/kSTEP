@@ -69,20 +69,20 @@ class RuleTable internal constructor(
  * jurisdiction and a sector (ADR-0202). Read it with [RulePackageFormat] or [RulePackageLoader].
  */
 class RulePackage internal constructor(
-    val id: String,
-    val edition: String,
-    val title: String,
+    override val id: String,
+    override val edition: String,
+    override val title: String,
     /** Which parts of the source the package covers. */
-    val coverage: String,
-    val validFrom: LocalDate,
+    override val coverage: String,
+    override val validFrom: LocalDate,
     /** The last day of validity (inclusive), or null. */
-    val validUntil: LocalDate?,
+    override val validUntil: LocalDate?,
     jurisdictions: List<String>,
     sectors: List<String>,
     tables: List<RuleTable>,
-) {
-    val jurisdictions: List<String> = java.util.List.copyOf(jurisdictions)
-    val sectors: List<String> = java.util.List.copyOf(sectors)
+) : RulePackageHeader {
+    override val jurisdictions: List<String> = java.util.List.copyOf(jurisdictions)
+    override val sectors: List<String> = java.util.List.copyOf(sectors)
     val tables: List<RuleTable> = java.util.List.copyOf(tables)
 
     fun table(id: String): RuleTable? = tables.firstOrNull { it.id == id }

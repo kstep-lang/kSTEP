@@ -17,7 +17,7 @@ class StandardValue internal constructor(
     val unit: String,
     val packageId: String,
     val edition: String,
-    /** SHA-256 of the package file the value was read from. */
+    /** SHA-256 of the package or skeleton file the value was read from; never of a values file. */
     val packageSha256: String,
     val table: String,
     /** The key cells of the row, in the order of the keys of the table. */
@@ -25,6 +25,10 @@ class StandardValue internal constructor(
     val column: String,
     /** Why the package does not fit the project or was not judged on a day; empty if it fits and is valid. */
     val openPoints: List<String>,
+    /** `true` for a value from a values file (ADR-0205): no output of kSTEP shows [value]. */
+    val withheld: Boolean = false,
+    /** How a value of a values file was verified (`double-entry`, ...); `null` for a package. */
+    val verification: String? = null,
 ) {
     /** `true` if the package fits jurisdiction and sector and its validity on the day of the run was checked. */
     val applies: Boolean get() = openPoints.isEmpty()
@@ -59,7 +63,12 @@ object StandardValueEvaluator {
                     (listOf("read ${describe(value)}") + verdict(value, "the value was only read, no rule was checked"))
                         .joinToString("; "),
                 ),
-            measurement = Measurement.Values(value = value.value, unit = value.unit),
+            measurement =
+                if (value.withheld) {
+                    Measurement.Redacted(value.unit)
+                } else {
+                    Measurement.Values(value = value.value, unit = value.unit)
+                },
         )
 
     /**
@@ -82,13 +91,29 @@ object StandardValueEvaluator {
             reason =
                 ReportText.clean(
                     (
-                        listOf("uses $used ${standard.unit} instead of ${describe(standard)}") +
+                        listOf(deviationText(standard, used)) +
                             verdict(standard, "the parameter differs from the standard value")
                     ).joinToString("; "),
                 ),
-            measurement = Measurement.Values(value = used, limit = standard.value, unit = standard.unit),
+            measurement =
+                if (standard.withheld) {
+                    Measurement.Redacted(standard.unit)
+                } else {
+                    Measurement.Values(value = used, limit = standard.value, unit = standard.unit)
+                },
         )
     }
+
+    // ADR-0205: neither the standard value nor the used one for a value of a values file.
+    private fun deviationText(
+        standard: StandardValue,
+        used: Double,
+    ): String =
+        if (standard.withheld) {
+            "uses a value other than ${describe(standard)}"
+        } else {
+            "uses $used ${standard.unit} instead of ${describe(standard)}"
+        }
 
     private fun verdict(
         value: StandardValue,
@@ -97,7 +122,13 @@ object StandardValueEvaluator {
 
     private fun describe(value: StandardValue): String {
         val row = value.row.entries.joinToString(", ") { "${it.key}='${it.value}'" }
+        val shown =
+            if (value.withheld) {
+                "value withheld, verified by ${value.verification}"
+            } else {
+                "value ${value.value} ${value.unit}"
+            }
         return "${value.packageId}@${value.edition}, table '${value.table}', row $row, column '${value.column}', " +
-            "value ${value.value} ${value.unit}"
+            shown
     }
 }

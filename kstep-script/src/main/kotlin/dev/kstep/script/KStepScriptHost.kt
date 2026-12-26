@@ -6,6 +6,7 @@ import dev.kstep.geometry.select.FaceNamingException
 import dev.kstep.geometry.select.TopologySelectionException
 import dev.kstep.geometry.style.StyleErrorKind
 import dev.kstep.geometry.style.StyleException
+import dev.kstep.rules.report.RuleResult
 import dev.kstep.shape.pmi.PmiException
 import dev.kstep.sketch.SketchException
 import dev.kstep.sketch.SketchSolverUnavailableException
@@ -50,9 +51,30 @@ data class RecordedEvaluation(
 internal class InputRecorder(
     val baseReal: java.nio.file.Path,
     val asOf: LocalDate? = null,
+    val standardValues: StandardValueFiles = StandardValueFiles.NONE,
 ) {
     private val paths = LinkedHashSet<String>()
     private val usedPackages = mutableListOf<UsedRulePackage>()
+    private val delivered = HashSet<Double>()
+    private val requirementTexts = HashMap<String, String>()
+
+    /** Keeps a requirement text until the run is cleaned: its hash must not cover a withheld number (ADR-0205). */
+    fun recordRequirementText(
+        hash: String,
+        text: String,
+    ) {
+        if (standardValues.size == 0) return
+        synchronized(requirementTexts) { requirementTexts[hash] = text }
+    }
+
+    fun requirementText(hash: String): String? = synchronized(requirementTexts) { requirementTexts[hash] }
+
+    /** Remembers a number handed out from a values file, so that messages can withhold it (ADR-0205). */
+    fun recordWithheld(number: Double) {
+        synchronized(delivered) { delivered.add(kotlin.math.abs(number)) }
+    }
+
+    fun withheldNumbers(): Set<Double> = synchronized(delivered) { delivered.toHashSet() }
 
     fun recordPackage(used: UsedRulePackage) {
         usedPackages += used
@@ -123,11 +145,21 @@ object KStepScriptHost {
 
     // Counts the stepFile calls of the running evaluation (ADR-0198). Inheritable, so that a thread the script starts
     // counts into the same evaluation; restored in a finally block.
-    private val stepFileCounter = InheritableThreadLocal<AtomicInteger?>()
+    private val stepFileCounter = InheritableThreadLocal<StepFileCounter?>()
+
+    // `active` ends with the run: a pool thread that inherited the counter must not count as inside an evaluation.
+    private class StepFileCounter {
+        val calls = AtomicInteger()
+
+        @Volatile var active = true
+    }
 
     internal fun recordStepFileCall() {
-        stepFileCounter.get()?.incrementAndGet()
+        stepFileCounter.get()?.calls?.incrementAndGet()
     }
+
+    /** `true` on the thread of a running evaluation and on threads it started (ADR-0205). */
+    internal fun insideEvaluation(): Boolean = stepFileCounter.get()?.active == true
 
     /**
      * Evaluates a `*.kstep.kts` file. [parameters] override `by param(...)` values of the script's parts, keyed
@@ -137,17 +169,25 @@ object KStepScriptHost {
     fun eval(
         file: File,
         parameters: Map<String, Double> = emptyMap(),
-    ): KStepScriptOutcome = evalRecording(file, parameters).outcome
+        standardValues: StandardValueFiles = StandardValueFiles.NONE,
+    ): KStepScriptOutcome = evalRecording(file, parameters, standardValues).outcome
 
     /**
      * Evaluates a `*.kstep.kts` file and reports the input files the script named through `inputFile`/`readInput`
      * (ADR-0080): relative, `/`-separated, sorted, duplicate-free. A file is recorded before it is read, so a
      * missing file is reported too. Empty after a compilation error (the script never ran).
+     *
+     * [standardValues] are the values files the user gave for rule skeletons (ADR-0205). They are refused inside a
+     * running evaluation (`KSTEP-N-010`).
      */
     fun evalRecording(
         file: File,
         parameters: Map<String, Double> = emptyMap(),
-    ): RecordedEvaluation = evalWith(createRecorder(file), file.name, parameters) { file.toScriptSource() }
+        standardValues: StandardValueFiles = StandardValueFiles.NONE,
+    ): RecordedEvaluation {
+        requireNoValuesFromAScript(standardValues)
+        return evalWith(createRecorder(file, standardValues), file.name, parameters) { file.toScriptSource() }
+    }
 
     /**
      * Evaluates [code] as if it were the file [displayName] in [scriptDir] (ADR-0086): input files resolve against
@@ -160,8 +200,17 @@ object KStepScriptHost {
         scriptDir: File,
         parameters: Map<String, Double> = emptyMap(),
         asOf: LocalDate? = null,
-    ): RecordedEvaluation =
-        evalWith(createRecorderForDir(scriptDir, asOf), displayName, parameters) { code.toScriptSource(displayName) }
+        standardValues: StandardValueFiles = StandardValueFiles.NONE,
+    ): RecordedEvaluation {
+        requireNoValuesFromAScript(standardValues)
+        return evalWith(createRecorderForDir(scriptDir, asOf, standardValues), displayName, parameters) {
+            code.toScriptSource(displayName)
+        }
+    }
+
+    private fun requireNoValuesFromAScript(standardValues: StandardValueFiles) {
+        if (standardValues.size > 0) StandardValueFiles.requireOutsideEvaluation()
+    }
 
     private fun evalWith(
         recorder: InputRecorder?,
@@ -176,26 +225,98 @@ object KStepScriptHost {
         val previousName = sourceName.get()
         val previousParameters = parameterValues.get()
         val previousCounter = stepFileCounter.get()
-        val calls = AtomicInteger()
-        stepFileCounter.set(calls)
+        val counter = StepFileCounter()
+        stepFileCounter.set(counter)
         context.set(recorder)
         sourceName.set(scriptSourceName)
         parameterValues.set(overrides)
         try {
             val outcome =
-                requireUsedParameters(evalToOutcome { host.eval(source(), compilationConfig, null) }, overrides)
+                withheld(
+                    requireUsedParameters(
+                        evalToOutcome(recorder) { host.eval(source(), compilationConfig, null) },
+                        overrides,
+                    ),
+                    recorder,
+                )
             val dependencies =
                 if (outcome is KStepScriptOutcome.CompilationError) emptyList() else recorder?.sorted().orEmpty()
             val packages =
                 if (outcome is KStepScriptOutcome.CompilationError) emptyList() else recorder?.packages().orEmpty()
-            return RecordedEvaluation(outcome, dependencies, calls.get(), packages)
+            return RecordedEvaluation(outcome, dependencies, counter.calls.get(), packages)
         } finally {
+            counter.active = false
             if (previousCounter == null) stepFileCounter.remove() else stepFileCounter.set(previousCounter)
             if (previous == null) context.remove() else context.set(previous)
             if (previousName == null) sourceName.remove() else sourceName.set(previousName)
             if (previousParameters == null) parameterValues.remove() else parameterValues.set(previousParameters)
         }
     }
+
+    // ADR-0205: no number of a values file in a message, a failed expectation or a rule result of the run.
+    private fun withheld(
+        outcome: KStepScriptOutcome,
+        recorder: InputRecorder?,
+    ): KStepScriptOutcome {
+        val numbers = recorder?.withheldNumbers().orEmpty()
+        if (numbers.isEmpty()) return outcome
+        val clean = { result: RuleResult -> WithheldNumbers.clean(result, numbers) { recorder?.requirementText(it) } }
+        return when (outcome) {
+            is KStepScriptOutcome.RuntimeError ->
+                outcome.copy(
+                    message = WithheldNumbers.clean(outcome.message, numbers),
+                    sketch =
+                        outcome.sketch?.let { sketch ->
+                            sketch.copy(details = sketch.details.map { WithheldNumbers.clean(it, numbers) })
+                        },
+                    expectations = outcome.expectations?.map { WithheldNumbers.clean(it, numbers) },
+                    ruleResults = outcome.ruleResults?.map(clean),
+                )
+            is KStepScriptOutcome.ValidationErrors ->
+                outcome.copy(
+                    violations =
+                        outcome.violations.map { it.copy(message = WithheldNumbers.clean(it.message, numbers)) },
+                )
+            is KStepScriptOutcome.Success ->
+                KStepScriptOutcome.Success(withheldModel(outcome.model, DisplayText(numbers), clean))
+            else -> outcome
+        }
+    }
+
+    // Only what is shown is cleaned: shape and sketch names go into the STEP file and stay.
+    private fun withheldModel(
+        model: KStepModel,
+        display: DisplayText,
+        clean: (RuleResult) -> RuleResult,
+    ): KStepModel =
+        model.copy(
+            ruleResults = model.ruleResults.map(clean),
+            parts = model.parts.map { withheldPart(it, display) },
+            parameters = model.parameters.map { it.copy(unit = display.clean(it.unit)) },
+            display = display,
+        )
+
+    private fun withheldPart(
+        part: PartSummary,
+        display: DisplayText,
+    ): PartSummary =
+        part.copy(
+            name = display.clean(part.name),
+            material = part.material?.let { it.copy(name = display.clean(it.name)) },
+            features =
+                part.features.map { record ->
+                    val outcome = record.outcome
+                    record.copy(
+                        name = display.clean(record.name),
+                        outcome =
+                            if (outcome is FeatureOutcome.Failed) {
+                                outcome.copy(message = display.clean(outcome.message))
+                            } else {
+                                outcome
+                            },
+                    )
+                },
+        )
 
     // Only a successful run is checked: a script error wins. A refused model is never handed out, so its native
     // shapes are released here.
@@ -219,25 +340,30 @@ object KStepScriptHost {
 
     // Same base the desktop derives from the script path: the real path of the script's folder. Failing to
     // resolve it just means no recorder (the helpers then answer NO_SCRIPT_FOLDER).
-    private fun createRecorder(file: File): InputRecorder? =
+    private fun createRecorder(
+        file: File,
+        standardValues: StandardValueFiles,
+    ): InputRecorder? =
         file
             .toPath()
             .toAbsolutePath()
             .normalize()
             .parent
-            ?.let { createRecorderFor(it) }
+            ?.let { createRecorderFor(it, standardValues = standardValues) }
 
     private fun createRecorderForDir(
         dir: File,
         asOf: LocalDate?,
-    ): InputRecorder? = createRecorderFor(dir.toPath().toAbsolutePath().normalize(), asOf)
+        standardValues: StandardValueFiles,
+    ): InputRecorder? = createRecorderFor(dir.toPath().toAbsolutePath().normalize(), asOf, standardValues)
 
     private fun createRecorderFor(
         dir: java.nio.file.Path,
         asOf: LocalDate? = null,
+        standardValues: StandardValueFiles = StandardValueFiles.NONE,
     ): InputRecorder? =
         try {
-            InputRecorder(dir.toRealPath(), asOf)
+            InputRecorder(dir.toRealPath(), asOf, standardValues)
         } catch (_: java.io.IOException) {
             null
         } catch (_: SecurityException) {
@@ -258,11 +384,16 @@ object KStepScriptHost {
     // be read (e.g. a file deleted between resolveCommand and eval), or an internal scripting-
     // host failure, could still throw directly. Catching here is what keeps that from ever
     // reaching kstep-cli as a raw stack trace.
-    private fun evalToOutcome(block: () -> ResultWithDiagnostics<EvaluationResult>): KStepScriptOutcome =
+    private fun evalToOutcome(
+        recorder: InputRecorder?,
+        block: () -> ResultWithDiagnostics<EvaluationResult>,
+    ): KStepScriptOutcome =
         try {
             mapResult(block())
         } catch (e: Exception) {
-            logger.warn(e) { "kSTEP script evaluation threw before producing a scripting result" }
+            // ADR-0205: the message of the exception could hold a number of a values file.
+            val cause = e.takeIf { recorder?.withheldNumbers().isNullOrEmpty() }
+            logger.warn(cause) { "kSTEP script evaluation threw before producing a scripting result" }
             KStepScriptOutcome.RuntimeError(
                 message = e.message ?: "unknown error",
                 exceptionClass = e::class.qualifiedName ?: "unknown",

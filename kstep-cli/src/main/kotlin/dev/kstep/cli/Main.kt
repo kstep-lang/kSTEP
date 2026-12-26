@@ -10,6 +10,7 @@ import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepScriptOutcomeCodes
 import dev.kstep.script.ScriptExportFormat
 import dev.kstep.script.SketchFailure
+import dev.kstep.script.StandardsException
 import dev.kstep.script.passedText
 import dev.kstep.shape.SectionViewException
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
@@ -71,6 +72,8 @@ val COMMAND_HELP: Map<String, String> =
       --out-dir <dir>                      Folder for declared targets, must exist (default: the script's folder)
       --force                              Replace existing target files (never a link or a non-regular file)
       --tolerance <mm>                     Declared stl/3mf targets only: absolute chordal deviation
+      --standard-values <file.json>        rule-values/0 file for a rule skeleton of standards { }; repeatable,
+                                            at most 16; read once, never searched for (experimental)
                                             Declared targets are checked and produced first; then each file is
                                             written atomically. Exit 1 on any error.
 """,
@@ -92,6 +95,8 @@ val COMMAND_HELP: Map<String, String> =
           --validate                       Run model-level validation (USEDIN/INVERSE/UNIQUE, acyclic
                                             assemblies); exit 1 on violations, nothing is written
           --output json                    Emit the result as a JSON document instead of text
+      --standard-values <file.json>        rule-values/0 file for a rule skeleton of standards { }; repeatable,
+                                            at most 16; read once, never searched for (experimental)
 """,
         "import" to
             """  kstep import <file.step> [opts]          Read a STEP file (kSTEP, OCCT, FreeCAD, ...) and report
@@ -189,6 +194,8 @@ val COMMAND_HELP: Map<String, String> =
             """  kstep verify <script.kstep.kts> [opts]   Evaluate the requirement(...) and expectShape checks of a script
       --as-of <YYYY-MM-DD>                 Day the report is judged on (default: today, local time)
       --out <report.json>                  Also write the report as verify-report/1 JSON
+      --standard-values <file.json>        rule-values/0 file for a rule skeleton of standards { }; repeatable,
+                                            at most 16; read once, never searched for (experimental)
                                             Exit 0 passed, 1 error (no report), 2 usage, 3 violated, 4 incomplete.
                                             Waivers (waive) and attestations (attest) in the script are
                                             always listed. Runs the script as local code. Experimental.
@@ -237,6 +244,8 @@ sealed interface CliCommand {
         val parametersFile: String? = null,
         /** Add the `partReport` object to the JSON result (ADR-0193). Only the desktop export worker sets it. */
         val partReport: Boolean = false,
+        /** `--standard-values`: values files of rule skeletons (ADR-0205). */
+        val standardValuePaths: List<String> = emptyList(),
     ) : CliCommand
 
     /**
@@ -289,6 +298,8 @@ sealed interface CliCommand {
         val toleranceMm: Double? = null,
         /** `--set` overrides, see [Export.parameters]. */
         val parameters: Map<String, Double> = emptyMap(),
+        /** See [Export.standardValuePaths]. */
+        val standardValuePaths: List<String> = emptyList(),
     ) : CliCommand
 
     data class Render(
@@ -303,6 +314,8 @@ sealed interface CliCommand {
         val toleranceMm: Double? = null,
         val requireWatertight: Boolean = false,
         val validate: Boolean = false,
+        /** See [Export.standardValuePaths]. */
+        val standardValuePaths: List<String> = emptyList(),
     ) : CliCommand
 
     /**
@@ -374,6 +387,8 @@ sealed interface CliCommand {
         val scriptPath: String,
         val asOf: java.time.LocalDate,
         val reportPath: String?,
+        /** See [Export.standardValuePaths]. */
+        val standardValuePaths: List<String> = emptyList(),
     ) : CliCommand
 
     /** `kstep desktop [path]` (ADR-0083): starts the packaged macOS app. */
@@ -485,7 +500,13 @@ internal fun givenTwice(
 internal fun unknownOption(
     cmd: String,
     arg: String,
-): CliCommand = usageError(cmd, "unknown option '${shown(arg)}'")
+): CliCommand =
+    // ADR-0205: the `=` form must not echo the path of a values file.
+    if (arg.startsWith("$STANDARD_VALUES=")) {
+        usageError(cmd, "$STANDARD_VALUES takes the file as the next argument, without '='")
+    } else {
+        usageError(cmd, "unknown option '${shown(arg)}'")
+    }
 
 internal fun unexpectedArgument(
     cmd: String,
@@ -547,6 +568,9 @@ internal fun usageErrorLines(e: CliCommand.UsageError): String =
 // or unknown flag is a usage error (exit 2, ADR-0189).
 private fun resolveMcpCommand(rest: List<String>): CliCommand {
     val known = setOf("--allow-scripts", "--allow-pmi-read", "--allow-drawing", "--allow-measure", "--allow-render")
+    if (rest.any { it == STANDARD_VALUES || it.startsWith("$STANDARD_VALUES=") }) {
+        return usageError("mcp", "$STANDARD_VALUES is not available: values files are never loaded over MCP")
+    }
     rest.firstOrNull { it !in known }?.let { return unknownOption("mcp", it) }
     rest.firstOrNull { flag -> rest.count { it == flag } > 1 }?.let { return givenTwice("mcp", it) }
     return CliCommand.StartMcpServer(
@@ -577,9 +601,14 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
     var toleranceMm: Double? = null
     var toleranceSeen = false
     val parameters = LinkedHashMap<String, Double>()
+    val standardValuePaths = ArrayList<String>()
     var i = 0
     while (i < rest.size) {
         when (rest[i]) {
+            STANDARD_VALUES -> {
+                standardValuePaths += rest.getOrNull(i + 1) ?: return missingValue("export", STANDARD_VALUES)
+                i += 2
+            }
             "--set" -> {
                 val text = rest.getOrNull(i + 1) ?: return missingValue("export", "--set")
                 val (key, value) = parseParameterOption(text) ?: return invalidValue("export", "--set", text)
@@ -660,6 +689,7 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
             requireGeometry = requireGeometry,
             measure = measure,
             parameters = parameters,
+            standardValuePaths = standardValuePaths,
         )
     }
     if (measure) return notWith("export", "--measure", "--target/--all-targets")
@@ -684,6 +714,7 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
         requireGeometry = requireGeometry,
         toleranceMm = toleranceMm,
         parameters = parameters,
+        standardValuePaths = standardValuePaths,
     )
 }
 
@@ -1018,9 +1049,14 @@ private fun resolveRenderCommand(rest: List<String>): CliCommand {
     var toleranceMm: Double? = null
     var requireWatertight = false
     var validate = false
+    val standardValuePaths = ArrayList<String>()
     var i = 0
     while (i < rest.size) {
         when (rest[i]) {
+            STANDARD_VALUES -> {
+                standardValuePaths += rest.getOrNull(i + 1) ?: return missingValue("render", STANDARD_VALUES)
+                i += 2
+            }
             "--validate" -> {
                 validate = true
                 i += 1
@@ -1091,6 +1127,7 @@ private fun resolveRenderCommand(rest: List<String>): CliCommand {
         toleranceMm = toleranceMm,
         requireWatertight = requireWatertight,
         validate = validate,
+        standardValuePaths = standardValuePaths,
     )
 }
 
@@ -1304,7 +1341,15 @@ private fun deriveOutputPath(scriptPath: String): String =
     }
 
 internal fun runExport(command: CliCommand.Export) {
-    when (val outcome = KStepScriptHost.eval(File(command.scriptPath), command.parameters)) {
+    // ADR-0205: the values files are read and checked before the script runs.
+    val standardValues =
+        try {
+            loadStandardValues(command.standardValuePaths)
+        } catch (e: StandardsException) {
+            printError(command.jsonOutput, e.toLoadFailure())
+        }
+    projectWarnings(standardValues, command.scriptPath).forEach { errLine("kstep export: $it") }
+    when (val outcome = KStepScriptHost.eval(File(command.scriptPath), command.parameters, standardValues)) {
         is KStepScriptOutcome.Success -> writeExport(command, outcome)
         is KStepScriptOutcome.CompilationError -> printError(command.jsonOutput, outcome)
         is KStepScriptOutcome.NoModelProduced -> printError(command.jsonOutput, outcome)
@@ -1377,7 +1422,7 @@ private fun exportModel(
                     command.jsonOutput,
                     SECTION_VIEW_FAILED,
                     SECTION_VIEW_FAILED_CODE,
-                    e.message.orEmpty(),
+                    model.display.clean(e.message.orEmpty()),
                 )
             }
         }

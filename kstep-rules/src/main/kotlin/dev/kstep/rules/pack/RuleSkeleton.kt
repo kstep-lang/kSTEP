@@ -39,21 +39,21 @@ class SkeletonRule internal constructor(
  * [RulePackageLoader.loadSkeleton].
  */
 class RuleSkeleton internal constructor(
-    val id: String,
-    val edition: String,
-    val title: String,
+    override val id: String,
+    override val edition: String,
+    override val title: String,
     /** Which parts of the source the skeleton covers. */
-    val coverage: String,
-    val validFrom: LocalDate,
+    override val coverage: String,
+    override val validFrom: LocalDate,
     /** The last day of validity (inclusive), or null. */
-    val validUntil: LocalDate?,
+    override val validUntil: LocalDate?,
     jurisdictions: List<String>,
     sectors: List<String>,
     tables: List<SkeletonTable>,
     rules: List<SkeletonRule>,
-) {
-    val jurisdictions: List<String> = java.util.List.copyOf(jurisdictions)
-    val sectors: List<String> = java.util.List.copyOf(sectors)
+) : RulePackageHeader {
+    override val jurisdictions: List<String> = java.util.List.copyOf(jurisdictions)
+    override val sectors: List<String> = java.util.List.copyOf(sectors)
     val tables: List<SkeletonTable> = java.util.List.copyOf(tables)
     val rules: List<SkeletonRule> = java.util.List.copyOf(rules)
     private val index: Map<String, SkeletonTable> = this.tables.associateBy { it.id }

@@ -1,6 +1,7 @@
 package dev.kstep.cli
 
 import dev.kstep.core.io.AtomicFileWriter
+import dev.kstep.rules.pack.RulePackageLoader
 import dev.kstep.rules.report.Measurement
 import dev.kstep.rules.report.ReportInput
 import dev.kstep.rules.report.RuleResult
@@ -16,6 +17,8 @@ import dev.kstep.rules.report.statementLines
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepScriptOutcomeCodes
+import dev.kstep.script.StandardValueFiles
+import dev.kstep.script.StandardsException
 import dev.kstep.script.UsedRulePackage
 import dev.kstep.script.input.InputPathRules
 import java.io.File
@@ -78,9 +81,14 @@ internal fun resolveVerifyCommand(
     var scriptPath: String? = null
     var asOf: LocalDate? = null
     var reportPath: String? = null
+    val standardValuePaths = ArrayList<String>()
     var i = 0
     while (i < rest.size) {
         when (rest[i]) {
+            STANDARD_VALUES -> {
+                standardValuePaths += rest.getOrNull(i + 1) ?: return missingValue("verify", STANDARD_VALUES)
+                i += 2
+            }
             "--as-of" -> {
                 if (asOf != null) return givenTwice("verify", "--as-of")
                 val text = rest.getOrNull(i + 1) ?: return missingValue("verify", "--as-of")
@@ -107,6 +115,7 @@ internal fun resolveVerifyCommand(
         scriptPath = scriptPath ?: return missingArg("verify", "<script.kstep.kts>"),
         asOf = asOf ?: LocalDate.now(clock),
         reportPath = reportPath,
+        standardValuePaths = standardValuePaths,
     )
 }
 
@@ -227,9 +236,27 @@ private fun verify(
     val reportTarget = command.reportPath?.let { reportTargetOf(it) }
     // Before anything runs: a target that must not be overwritten is refused at once.
     reportTarget?.let { checkReportTarget(it, listOf(scriptPath)) }
+    // ADR-0205: read once, before the script runs.
+    val standardValues =
+        try {
+            loadStandardValues(command.standardValuePaths)
+        } catch (e: StandardsException) {
+            fail(e.code, e.message.orEmpty())
+        }
+    projectWarnings(standardValues, command.scriptPath).forEach { errLine("kstep verify: $it") }
+    // A report must not replace a values file either.
+    val valuePaths = command.standardValuePaths.map { Path.of(it) }
+    reportTarget?.let { checkReportTarget(it, valuePaths) }
 
     val folder = scriptPath.toAbsolutePath().normalize().parent
-    val recorded = KStepScriptHost.evalRecording(script.code, script.name, folder.toFile(), asOf = command.asOf)
+    val recorded =
+        KStepScriptHost.evalRecording(
+            script.code,
+            script.name,
+            folder.toFile(),
+            asOf = command.asOf,
+            standardValues = standardValues,
+        )
     val outcome = recorded.outcome
     var expectationFailed = false
     val results: List<RuleResult> =
@@ -257,7 +284,7 @@ private fun verify(
         )
     }
 
-    val dependencies = dependencyInputs(folder, recorded.dependencies)
+    val dependencies = dependencyInputs(folder, recorded.dependencies, standardValues)
     requireUnchangedEvidence(results, recorded.rulePackages, dependencies.map { it.first })
     val report =
         try {
@@ -275,7 +302,9 @@ private fun verify(
     if (expectationFailed && exitCodeOf(report.verdict) == VerifyExit.PASSED) {
         fail(VerifyCodes.REPORT, "a failed expectation is missing from the results")
     }
-    if (reportTarget != null) writeReport(report, reportTarget, listOf(scriptPath) + dependencies.map { it.second })
+    if (reportTarget != null) {
+        writeReport(report, reportTarget, listOf(scriptPath) + valuePaths + dependencies.map { it.second })
+    }
 
     output.judged(report, command.reportPath)
     return exitCodeOf(report.verdict)
@@ -340,6 +369,7 @@ internal fun reportInputPath(fileName: String): String? =
 private fun dependencyInputs(
     folder: Path,
     dependencies: List<String>,
+    standardValues: StandardValueFiles,
 ): List<Pair<ReportInput, Path>> {
     if (dependencies.isEmpty()) return emptyList()
     return try {
@@ -353,12 +383,26 @@ private fun dependencyInputs(
             ) {
                 fail(VerifyCodes.INPUT, "input file '${shown(relative)}' is missing or cannot be recorded in a report")
             }
+            // ADR-0205: no hash of a values file in a report; its few numbers could be guessed from it.
+            if (isValuesFile(resolved.absolute, standardValues)) {
+                fail(VerifyCodes.INPUT, "a values file must not be an input file of the script")
+            }
             ReportInput(INPUT_ROLE, name, sha256Of(resolved.absolute)) to resolved.absolute
         }
     } catch (e: IOException) {
         fail(VerifyCodes.INPUT, "an input file cannot be read (${e::class.simpleName})")
     }
 }
+
+private const val VALUES_SUFFIX = ".kstep-values.json"
+
+private fun isValuesFile(
+    file: Path,
+    standardValues: StandardValueFiles,
+): Boolean =
+    file.fileName.toString().endsWith(VALUES_SUFFIX, ignoreCase = true) ||
+        standardValues.contains(file) ||
+        RulePackageLoader.isValuesDocument(file)
 
 // attest(...) and use(...) hashed their files while the script ran; the report must list the very same bytes.
 private fun requireUnchangedEvidence(

@@ -137,6 +137,12 @@ data class KStepModel(
      * Experimental until 1.0.
      */
     val standardValues: List<StandardValue> = emptyList(),
+    /**
+     * Apply to every name or message of the script before showing it (ADR-0205). The names in [parts] and the units in
+     * [parameters] are already cleaned; the names of [shapes] and [sketches] are not, because they are written to STEP.
+     * Experimental until 1.0.
+     */
+    val display: DisplayText = DisplayText.NONE,
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 

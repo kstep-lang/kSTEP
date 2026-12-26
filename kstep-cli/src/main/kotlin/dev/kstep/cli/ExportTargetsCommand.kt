@@ -18,6 +18,8 @@ import dev.kstep.script.KStepScriptOutcomeCodes
 import dev.kstep.script.ScriptExportFormat
 import dev.kstep.script.ScriptExportNames
 import dev.kstep.script.ScriptExportTarget
+import dev.kstep.script.StandardValueFiles
+import dev.kstep.script.StandardsException
 import dev.kstep.script.passedText
 import dev.kstep.shape.PlacedSketches
 import dev.kstep.shape.SketchDxfWriter
@@ -164,6 +166,20 @@ internal sealed interface StepProduction {
 }
 
 internal fun produceStepText(
+    model: KStepModel,
+    requireGeometry: Boolean,
+): StepProduction =
+    when (val step = produceUncleanedStepText(model, requireGeometry)) {
+        is StepProduction.Ok -> step
+        // ADR-0205: a failure text can quote a name or a string of the script.
+        is StepProduction.Failed ->
+            step.copy(
+                message = model.display.clean(step.message),
+                runtime = step.runtime?.let { it.copy(message = model.display.clean(it.message)) },
+            )
+    }
+
+private fun produceUncleanedStepText(
     model: KStepModel,
     requireGeometry: Boolean,
 ): StepProduction {
@@ -374,7 +390,7 @@ internal fun produceSketchTarget(
         } catch (e: SketchExportException) {
             return SketchProduction.Failed(
                 ExportTargetsErrorKind.SKETCH_EXPORT_FAILED,
-                "${shownName(target.fileName)}: ${e.message}",
+                "${shownName(target.fileName)}: ${model.display.clean(e.message.orEmpty())}",
             )
         }
     return SketchProduction.Ok(ProducedTarget(target, text.toByteArray(Charsets.UTF_8), null))
@@ -390,6 +406,7 @@ internal fun produceMeshTarget(
     command: CliCommand.ExportTargets,
     target: ScriptExportTarget,
     planned: List<ScriptExportTarget>,
+    standardValues: StandardValueFiles = StandardValueFiles.NONE,
 ): MeshProduction {
     val format = renderFormatOf(target.format)
     val request =
@@ -401,8 +418,10 @@ internal fun produceMeshTarget(
             withStep = false,
             outPathHint = null,
             meshToleranceMm = if (format.isMeshExport) command.toleranceMm else null,
-            // The second evaluation must see the same overrides as the planning one (ADR-0192).
+            // The second evaluation must see the same overrides as the planning one (ADR-0192) and the same values
+            // (ADR-0205).
             parameters = command.parameters,
+            standardValues = standardValues,
         )
     val outcome =
         try {
@@ -589,7 +608,15 @@ internal fun runExportSketch(command: CliCommand.ExportSketch) {
 /** Prints and exits 1 on any error; nothing is written before every selected target is checked and produced. */
 internal fun runExportTargets(command: CliCommand.ExportTargets) {
     val json = command.jsonOutput
-    val outcome = KStepScriptHost.eval(File(command.scriptPath), command.parameters)
+    // ADR-0205: read once; the planning evaluation and every mesh target see the same objects.
+    val standardValues =
+        try {
+            loadStandardValues(command.standardValuePaths)
+        } catch (e: StandardsException) {
+            printExportError(json, e.toLoadFailure(), "export")
+        }
+    projectWarnings(standardValues, command.scriptPath).forEach { errLine("kstep export: $it") }
+    val outcome = KStepScriptHost.eval(File(command.scriptPath), command.parameters, standardValues)
     val model =
         when (outcome) {
             is KStepScriptOutcome.Success -> outcome.model
@@ -698,12 +725,12 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
             }
             continue
         }
-        when (val mesh = produceMeshTarget(command, target, model.exportTargets)) {
+        when (val mesh = produceMeshTarget(command, target, model.exportTargets, standardValues)) {
             is MeshProduction.Ok -> {
-                mesh.warnings.forEach { errLine("kstep export: $it") }
+                mesh.warnings.forEach { errLine("kstep export: ${model.display.clean(it)}") }
                 produced += mesh.produced
             }
-            is MeshProduction.Failed -> report(json, mesh.kind, mesh.message)
+            is MeshProduction.Failed -> report(json, mesh.kind, model.display.clean(mesh.message))
             is MeshProduction.ScriptFailed -> printExportError(json, mesh.outcome, "export")
         }
     }

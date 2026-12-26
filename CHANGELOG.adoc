@@ -7,11 +7,22 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0205)
+
+* `use(...)` also loads a `rule-skeleton/0`; `kstep verify`, `export` and `render` take `--standard-values <file.json>`
+  (repeatable) for the numbers. Only verified cells are used, and no number of a values file is written into reports,
+  output or messages; this includes requirement limits and `expectShape` bounds that equal such a number. Measured
+  or derived numbers and exported files can still show it. MCP and the desktop load no values file. New codes `KSTEP-N-015` to `KSTEP-N-017`.
+* `verify` refuses a values file as an input file of a script (`KSTEP-R-001`), so that no hash of it is reported.
+* API: `StandardValueFiles`, `StandardValue.withheld` and `verification`, `standardValues` of `evalRecording` and
+  `PreviewRequest`; `RulePackageLoader.loadForScript` and `isValuesDocument`, `LoadedRuleFile`, `LoadedRuleSkeleton`,
+  `RulePackageHeader`.
+
 === Added (experimental, ADR-0204)
 
 * Two formats in `kstep-rules`: `rule-skeleton/0` (tables without any number, can be shared) and `rule-values/0` (the
   numbers with status and origin per cell, stays with the customer). JSON Schemas and examples; `*.kstep-values.json` is
-  ignored by Git in this repository. *No command, script or MCP tool uses the formats yet.*
+  ignored by Git in this repository. Scripts use them since ADR-0205.
 * Messages of both readers quote nothing from the input. New code `KSTEP-N-014` for values that do not belong to a
   skeleton.
 * API: `RuleSkeletonFormat`, `RuleValuesFormat`, `RuleSkeleton`, `RuleValues`, `ValueCell`, `CellStatus`,

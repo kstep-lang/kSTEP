@@ -28,7 +28,13 @@ internal fun standardValueJson(value: StandardValue): JsonObject =
         put("table", value.table)
         putJsonObject("row") { value.row.forEach { (key, cell) -> put(key, cell) } }
         put("column", value.column)
-        put("value", value.value)
+        // ADR-0205: a value of a values file is never written.
+        if (value.withheld) {
+            put("redacted", true)
+            put("verification", value.verification)
+        } else {
+            put("value", value.value)
+        }
         put("unit", value.unit)
         put("applies", value.applies)
         putJsonArray("openPoints") { value.openPoints.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
@@ -62,8 +68,12 @@ internal fun standardsJson(
         val entry =
             buildJsonObject {
                 put("key", parameter.key)
-                put("value", parameter.value.toDouble())
-                put("standardValue", standard.value)
+                if (standard.withheld) {
+                    put("redacted", true)
+                } else {
+                    put("value", parameter.value.toDouble())
+                    put("standardValue", standard.value)
+                }
                 put("unit", standard.unit)
                 put("source", standard.source())
             }
@@ -93,10 +103,8 @@ internal fun standardLines(
     values.take(MAX_TEXT_VALUES).forEach { value ->
         val row = value.row.entries.joinToString(", ") { "${it.key}=${it.value}" }
         val open = if (value.applies) "" else " (${value.openPoints.joinToString("; ")})"
-        lines +=
-            printable(
-                "Standard value ${value.source()} row $row column ${value.column}: ${value.value} ${value.unit}$open",
-            )
+        val number = if (value.withheld) "value withheld" else "${value.value} ${value.unit}"
+        lines += printable("Standard value ${value.source()} row $row column ${value.column}: $number$open")
     }
     if (values.size > MAX_TEXT_VALUES) lines += "... and ${values.size - MAX_TEXT_VALUES} more standard value(s)"
     val deviating = parameters.filter { it.deviates }
@@ -104,8 +112,13 @@ internal fun standardLines(
         val standard = checkNotNull(parameter.standard)
         lines +=
             printable(
-                "Deviation: ${parameter.key} = ${parameter.value.toDouble()} ${standard.unit}, " +
-                    "standard ${standard.value} ${standard.unit} from ${standard.source()}",
+                if (standard.withheld) {
+                    "Deviation: ${parameter.key} differs from the standard value from ${standard.source()} " +
+                        "(value withheld)"
+                } else {
+                    "Deviation: ${parameter.key} = ${parameter.value.toDouble()} ${standard.unit}, " +
+                        "standard ${standard.value} ${standard.unit} from ${standard.source()}"
+                },
             )
     }
     if (deviating.size > MAX_TEXT_DEVIATIONS) {

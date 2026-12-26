@@ -121,6 +121,7 @@ object KStepScriptCompilationConfiguration : ScriptCompilationConfiguration({
         // types (there `use` is only part of longer names).
         // ADR-0203 adds standard(...) (builder), StandardValue and StandardValueEvaluator (script); checked by grep:
         // none of these names exists in kstep-core, the generated AP242 types or any other default import.
+        // ADR-0205 adds StandardValueFiles (script); checked by grep: the name exists nowhere else.
         "dev.kstep.geometry.*",
         // ADR-0166: ProjectionMethod, DrawingView for `drawing { }`; checked by grep, no collision.
         "dev.kstep.geometry.drawing.*",

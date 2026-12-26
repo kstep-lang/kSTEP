@@ -887,4 +887,53 @@ class CliRenderIntegrationTest :
             (result.stdout + result.stderr) shouldContain "KSTEP-N-012"
             File(workDir, "lookup.txt").exists() shouldBe false
         }
+
+        // ADR-0205: render and export with a rule skeleton and a values file.
+        "render and export withhold the value of a values file".config(timeout = 180.seconds) {
+            File(workDir, SKELETON_FILE).writeText(skeletonJson())
+            val script = valuesScript("skeleton.kstep.kts", skeletonCall())
+            script.writeText(script.readText().replace(VALUES_USE, SKELETON_USE))
+            val values = tempValuesFile()
+            try {
+                val option = arrayOf("--standard-values", values.absolutePath)
+                val results =
+                    listOf(
+                        runner.run("render", script.name, "-o", "skeleton.txt", *option),
+                        runner.run("render", script.name, "-o", "skeleton.txt", "--output", "json", *option),
+                        runner.run("export", script.name, "--out", "skeleton.step", *option),
+                        runner.run("export", script.name, "--out", "skeleton.step", "--output", "json", *option),
+                    )
+                for (result in results) {
+                    result.exitCode shouldBe 0
+                    requireNoValueLeak(result.stdout + result.stderr)
+                    (result.stdout + result.stderr).contains(values.parentFile.name) shouldBe false
+                }
+                results[0].stderr shouldContain "value withheld"
+            } finally {
+                values.parentFile.deleteRecursively()
+            }
+        }
+
+        "a values file that cannot be loaded ends render and export with exit 1, no file".config(
+            timeout = 180.seconds,
+        ) {
+            val script = valuesScript("load.kstep.kts", "")
+            for (command in listOf(listOf("render", "-o", "load.txt"), listOf("export", "--out", "load.step"))) {
+                val result =
+                    runner.run(
+                        command[0],
+                        script.name,
+                        command[1],
+                        command[2],
+                        "--standard-values",
+                        "absent-values.json",
+                        "--output",
+                        "json",
+                    )
+                result.exitCode shouldBe 1
+                result.stdout shouldContain "KSTEP-N-002"
+                (result.stdout + result.stderr).contains("absent-values") shouldBe false
+                File(workDir, command[2]).exists() shouldBe false
+            }
+        }
     })

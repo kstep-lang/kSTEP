@@ -205,4 +205,20 @@ class McpVerifyIntegrationTest :
             answer.isError shouldBe null
             answer.string("verdict") shouldBe "incomplete"
         }
+
+        // ADR-0205: MCP never loads a values file, also not one that lies in the working folder.
+        "a skeleton without lookup is incomplete, a lookup is KSTEP-N-015".config(timeout = limit) {
+            File(workDir, SKELETON_FILE).writeText(skeletonJson())
+            File(workDir, "demo.kstep-values.json").writeText(valuesJson())
+            val loaded = verify(script(standards(SKELETON_USE)), asOf = "2026-03-31")
+            loaded.isError shouldBe null
+            loaded.string("verdict") shouldBe "incomplete"
+            val read = verify(script(standards(SKELETON_USE) + "\n" + skeletonCall()), asOf = "2026-03-31")
+            read.isError shouldBe true
+            read.string("errorKind") shouldBe "script_failed"
+            read.string("code") shouldBe "KSTEP-N-015"
+            read.everything() shouldContain "MCP and the desktop load none"
+            requireNoValueLeak(loaded.everything() + read.everything())
+            noHostPath(read)
+        }
     })

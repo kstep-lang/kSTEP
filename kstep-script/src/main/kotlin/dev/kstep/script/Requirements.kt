@@ -4,6 +4,7 @@ import dev.kstep.geometry.ShapeMeasurement
 import dev.kstep.rules.report.Measurement
 import dev.kstep.rules.report.ReportLimits
 import dev.kstep.rules.report.RequirementRef
+import dev.kstep.rules.report.RequirementText
 import dev.kstep.rules.report.RuleResult
 import dev.kstep.rules.report.RuleStatus
 import dev.kstep.rules.report.Subject
@@ -187,6 +188,9 @@ internal class RequirementRegistry {
     private val ids = HashSet<String>()
     private var declaring = false
 
+    // Taken where the builder is created, so that a declaration on another thread of the script reaches it too.
+    private val recorder = KStepScriptHost.currentRecorder()
+
     // Requirements of failed parts that were not declared again successfully.
     private val lost = LinkedHashMap<String, RequirementRef>()
 
@@ -264,6 +268,7 @@ internal class RequirementRegistry {
             )
         }
         ids += id
+        recorder?.recordRequirementText(ref.textHash, RequirementText.normalize(text))
         return PendingRequirement(ref, scope.conditions.toList())
     }
 

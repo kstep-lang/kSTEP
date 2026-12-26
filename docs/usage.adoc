@@ -1048,7 +1048,8 @@ attestations>> belong in the script.
 ----
 
 `violated` and `incomplete` are results, not tool errors: check `passed`. `passed` can rest on waivers or attestations
-of the script: read `statements`. It never means that a rule of a <<standards,rule package>> was checked; <<standard-values,values>> read from one are listed, not checked. If the answer would exceed 64 KiB, `report` is
+of the script: read `statements`. It never means that a rule of a <<standards,rule package>> was checked; <<standard-values,values>> read from one are listed, not checked. <<standard-value-files,Values files>> are never loaded
+over MCP. If the answer would exceed 64 KiB, `report` is
 left out as a whole (`reportOmitted`, `reportBytes`); use `kstep verify --out` then. A run without a verdict is a tool
 error with `errorKind`, sometimes `code` and `details`:
 
@@ -1268,6 +1269,52 @@ The package and its values are invented.
 | `KSTEP-N-013` | more than 256 different lookups in one script
 |===
 
+[[standard-value-files]]
+=== Skeletons and values files (experimental, ADR-0205)
+
+Some tables may not be passed on. Then the shape of the table is a `rule-skeleton/0` next to the script, and its numbers
+are a `rule-values/0` file that stays with you, outside the project (formats: ADR-0204).
+
+[source,kotlin]
+----
+stepFile(fileName = "plate.step") {
+    standards("DE", "machinery") { use("demo-works", "2026-03", "rules/demo.kstep-skeleton.json") }
+    part("P", "Plate") {
+        val d by param(default = standard("demo-works", "demo-holes", "size" to "A1", column = "diameter", unit = "mm"))
+        result(OcctKernel.makeBox(d, 10.0, 10.0))
+    }
+}
+----
+
+----
+kstep verify plate.kstep.kts --standard-values ~/licensed/demo.kstep-values.json
+----
+
+Skeleton, values and script are invented.
+
+* `--standard-values <file.json>` works for `verify`, `export` and `render`, is repeatable (at most 16) and takes the
+  file as the next argument. Nothing is searched for. The script never names the values file.
+* Only cells with the status `verified` are used. Output and reports say `value withheld` and the verification method;
+  they name the hash of the skeleton, never of the values file. A requirement limit or an `expectShape` bound that
+  equals such a value is redacted too. The `textHash` of a requirement text that contains such a number is taken over
+  the text with `(withheld)` in its place. A whole number written directly after letters (`M8`) is not recognized.
+  Names that are only shown (parts, materials, measured shapes, sketches) are cleaned the same way. Ids, the file names
+  of `export { }` targets, numbers passed on as plain data (a material density), measured numbers, numbers derived from a
+  value and exported files can still show it.
+* A values file in the folder of the script or in its Git work tree gives the warning `KSTEP-N-017`.
+* MCP tools and kSTEP Desktop load no values file: the skeleton is loaded, a lookup fails with `KSTEP-N-015`.
+* Withholding is no protection against a script: it is local code and can print or read anything. The geometry carries
+  the value, so exported files and measurements can show it.
+
+[cols="1,3",options="header"]
+|===
+| Code | Meaning
+| `KSTEP-N-014` | the values file does not belong to the skeleton
+| `KSTEP-N-015` | no values file for this skeleton and edition, or the cell is not `verified`
+| `KSTEP-N-016` | the same skeleton and edition twice, or more than 16 values files
+| `KSTEP-N-017` | warning: a values file lies in the project of the script
+|===
+
 [[kstep-verify]]
 == Verifying a script (experimental, ADR-0198)
 
@@ -1290,6 +1337,8 @@ result, the counts, the verdict and a notice. `--out` also writes the report as 
 |===
 
 * `--as-of` is the day the report is judged on; the default is today in the local time zone. There is no `--set`.
+* `--standard-values` gives the numbers of a rule skeleton, see <<standard-value-files>>. `--out` never overwrites such a
+  file, and a script cannot name it as an input file.
 * The report names the script file and every file read through `inputFile`/`readInput`, each with its SHA-256. It never
   overwrites one of them or a link, and it does not create folders.
 * A script with geometry needs OpenCascade; without it the exit code is 1.

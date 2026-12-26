@@ -133,7 +133,14 @@ class UsageErrorTest :
             // ADR-0198 adds the verify block, between the last old command and the footer.
             val verifyBlock = COMMAND_HELP.getValue("verify")
             USAGE_TEXT.split(verifyBlock).size shouldBe 2
-            val allLines = USAGE_TEXT.replace(verifyBlock, "").lines().filterNot { it == mcpLine }
+            // ADR-0205 adds the same two --standard-values lines to the export and the render block.
+            val valueLines =
+                listOf(
+                    "      --standard-values <file.json>        rule-values/0 file for a rule skeleton of standards { }; repeatable,",
+                    "                                            at most 16; read once, never searched for (experimental)",
+                )
+            valueLines.forEach { line -> USAGE_TEXT.replace(verifyBlock, "").lines().count { it == line } shouldBe 2 }
+            val allLines = USAGE_TEXT.replace(verifyBlock, "").lines().filterNot { it == mcpLine || it in valueLines }
             val at = allLines.indexOf(setLines.first())
             allLines.subList(at, at + setLines.size) shouldBe setLines
             val nowLines = allLines.take(at) + allLines.drop(at + setLines.size)

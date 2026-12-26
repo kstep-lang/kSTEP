@@ -35,6 +35,9 @@ sealed interface ExpectationValue {
     data class Unavailable(
         val reason: String,
     ) : ExpectationValue
+
+    /** The numbers are not shown: one of them is a number of a values file (ADR-0205). */
+    data object Withheld : ExpectationValue
 }
 
 /** One failed check (ADR-0188). [check] is `volume_between`, `area_between`, `bbox_within`, `centroid_near` or `valid`. */
@@ -309,4 +312,5 @@ private fun render(value: ExpectationValue): String =
         is ExpectationValue.Unavailable -> "not available (${value.reason.filter { !it.isISOControl() }.take(
             MAX_LABEL_CHARS,
         )})"
+        ExpectationValue.Withheld -> "(withheld)"
     }

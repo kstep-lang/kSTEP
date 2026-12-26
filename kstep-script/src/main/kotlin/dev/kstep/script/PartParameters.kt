@@ -29,6 +29,13 @@ data class ParamInfo(
 
     /** `true` if the parameter is bound to a standard value and the run used another one. Exact comparison. */
     val deviates: Boolean get() = standard != null && value.toDouble() != standard.value
+
+    /** Like the generated one, but without [value] and [default] for a value of a values file (ADR-0205). */
+    override fun toString(): String {
+        val numbers = if (standard?.withheld == true) "withheld" else "value=$value, default=$default"
+        return "ParamInfo(partId=$partId, name=$name, type=$type, $numbers, min=$min, max=$max, unit=$unit, " +
+            "overridden=$overridden, standard=${standard?.source()})"
+    }
 }
 
 /**

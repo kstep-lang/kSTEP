@@ -20,17 +20,39 @@ import java.util.HexFormat
 // Windows treats these names as devices, also with an extension.
 private val DEVICE = Regex("(CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|(COM|LPT)[0-9\u00b9\u00b2\u00b3])")
 
+/**
+ * What a script may name with `use(...)`: a package or a skeleton, together with the SHA-256 (lower-case hex) of the
+ * very bytes it was decoded from (ADR-0205).
+ */
+sealed interface LoadedRuleFile {
+    val header: RulePackageHeader
+    val sha256: String
+
+    /** The entry of `verify-report/1` for this file. */
+    fun ref(): RulePackageRef = RulePackageRef(header.id, header.edition, sha256, header.coverage)
+}
+
 /** A package together with the SHA-256 (lower-case hex) of the very bytes it was decoded from. */
 class LoadedRulePackage internal constructor(
     val rulePackage: RulePackage,
-    val sha256: String,
-) {
-    /** The entry of `verify-report/1` for this package. */
-    fun ref(): RulePackageRef = RulePackageRef(rulePackage.id, rulePackage.edition, sha256, rulePackage.coverage)
+    override val sha256: String,
+) : LoadedRuleFile {
+    override val header: RulePackageHeader get() = rulePackage
+}
+
+/** A skeleton together with the SHA-256 (lower-case hex) of the very bytes it was decoded from. */
+class LoadedRuleSkeleton internal constructor(
+    val skeleton: RuleSkeleton,
+    override val sha256: String,
+) : LoadedRuleFile {
+    override val header: RulePackageHeader get() = skeleton
 }
 
 /** Loads one rule package, skeleton or values file from a folder that the caller names. */
 object RulePackageLoader {
+    private const val SKELETON_PREFIX = "rule-skeleton/"
+    private const val VALUES_PREFIX = "rule-values/"
+
     /**
      * Reads exactly one file: [relativePath] (`/` as the separator) below [folder]. There is no default place and no
      * listing of the folder. The folder itself may be reached through links; below it, links and special files are
@@ -52,8 +74,88 @@ object RulePackageLoader {
         val bytes = readFile(folder, relativePath, PackageDocument.PACKAGE)
         // Decoding first: it refuses a document that is too large before anything is hashed.
         val rulePackage = RulePackageFormat.decode(bytes)
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-        return LoadedRulePackage(rulePackage, HexFormat.of().formatHex(digest))
+        return LoadedRulePackage(rulePackage, sha256(bytes))
+    }
+
+    /**
+     * The file a script names: a `rule-package/0` or a `rule-skeleton/0`, told apart by the field `schema` (ADR-0205).
+     * The file is read once and hashed after decoding. A `rule-values/0` file is refused without a hash: its location
+     * is only given by the user, never by a script. Messages about skeletons and values quote nothing of the input.
+     */
+    fun loadForScript(
+        folder: Path,
+        relativePath: String,
+    ): LoadedRuleFile {
+        val bytes = readFile(folder, relativePath, PackageDocument.PACKAGE)
+        val schema =
+            try {
+                openDocument(bytes, PackageDocument.SKELETON).string("schema")
+            } catch (e: RulePackageException) {
+                // The package reader may quote duplicate keys; it must not see a skeleton or values file.
+                if (contains(bytes, SKELETON_PREFIX) || contains(bytes, VALUES_PREFIX)) throw e
+                null
+            }
+        return when {
+            schema != null && schema.startsWith(VALUES_PREFIX) ->
+                throw RulePackageException(
+                    RulePackageErrorKind.UNSUPPORTED_SCHEMA,
+                    "/schema",
+                    "a values file cannot be named in a script",
+                    PackageDocument.VALUES,
+                )
+            schema != null && schema.startsWith(SKELETON_PREFIX) -> {
+                val skeleton = RuleSkeletonFormat.decode(bytes)
+                LoadedRuleSkeleton(skeleton, sha256(bytes))
+            }
+            else -> {
+                val rulePackage = RulePackageFormat.decode(bytes)
+                LoadedRulePackage(rulePackage, sha256(bytes))
+            }
+        }
+    }
+
+    /**
+     * Whether [file] looks like a `rule-values/0` document: a regular file (no link) within the size limit that names
+     * the schema. Used to keep values files out of the inputs of a report (ADR-0205). `false` if it cannot be read.
+     */
+    fun isValuesDocument(file: Path): Boolean =
+        try {
+            val attributes = Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            if (!attributes.isRegularFile || attributes.size() > RulePackageLimits.MAX_DOCUMENT_BYTES) {
+                false
+            } else {
+                val bytes = readBytes(file)
+                // Also the escaped spelling `rule-values\/0`, which the reader accepts.
+                contains(bytes, RuleValues.SCHEMA_ID) ||
+                    contains(bytes, RuleValues.SCHEMA_ID.replace("/", "\\/")) ||
+                    schemaOf(bytes) == RuleValues.SCHEMA_ID
+            }
+        } catch (_: IOException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+
+    private fun schemaOf(bytes: ByteArray): String? =
+        try {
+            openDocument(bytes, PackageDocument.VALUES).string("schema")
+        } catch (_: RulePackageException) {
+            null
+        }
+
+    private fun contains(
+        bytes: ByteArray,
+        text: String,
+    ): Boolean = String(bytes, Charsets.ISO_8859_1).contains(text)
+
+    private fun sha256(bytes: ByteArray): String =
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+    private fun readBytes(file: Path): ByteArray {
+        val options = setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+        return Files.newByteChannel(file, options).use {
+            Channels.newInputStream(it).readNBytes(RulePackageLimits.MAX_DOCUMENT_BYTES + 1)
+        }
     }
 
     /**
@@ -128,10 +230,7 @@ object RulePackageLoader {
             }
         }
         if (!target.toRealPath().startsWith(base)) refuse(document, PATH_REFUSED, "the path leaves the folder")
-        val options = setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
-        return Files.newByteChannel(target, options).use {
-            Channels.newInputStream(it).readNBytes(RulePackageLimits.MAX_DOCUMENT_BYTES + 1)
-        }
+        return readBytes(target)
     }
 
     private fun refuse(

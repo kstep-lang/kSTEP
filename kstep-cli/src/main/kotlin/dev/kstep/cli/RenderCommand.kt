@@ -17,6 +17,7 @@ import dev.kstep.render.export.MeshExportResult
 import dev.kstep.render.gltf.GlbWriteResult
 import dev.kstep.script.ModelValidationOutcome
 import dev.kstep.script.ScriptInputLimits
+import dev.kstep.script.StandardsException
 import dev.kstep.script.passedText
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -47,6 +48,14 @@ fun runRender(
         errLine("kstep render: an unsaved buffer needs an explicit --out")
         RenderExit.exit(2)
     }
+    // ADR-0205: the values files are read and checked before the script runs.
+    val standardValues =
+        try {
+            loadStandardValues(command.standardValuePaths)
+        } catch (e: StandardsException) {
+            printExportError(command.jsonOutput, e.toLoadFailure(), command = "render")
+        }
+    projectWarnings(standardValues, command.scriptPath).forEach { errLine("kstep render: $it") }
     val request =
         PreviewRequest(
             source = source ?: PreviewSource.ScriptFile(File(command.scriptPath)),
@@ -58,6 +67,7 @@ fun runRender(
             meshToleranceMm = command.toleranceMm,
             requireWatertight = command.requireWatertight,
             validateModel = command.validate,
+            standardValues = standardValues,
         )
     // ImageIO.write has no registered PNG writer on some stripped-down jlink runtime images (see
     // PreviewEncodingException's own KDoc) -- caught here so that failure mode degrades into the

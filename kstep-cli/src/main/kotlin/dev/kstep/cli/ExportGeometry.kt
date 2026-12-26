@@ -163,7 +163,7 @@ internal data class SketchSummary(
 internal fun sketchSummaries(model: KStepModel): List<SketchSummary> =
     model.sketches.map {
         SketchSummary(
-            it.shapeName,
+            model.display.clean(it.shapeName),
             SketchStatus.ofDegreesOfFreedom(it.degreesOfFreedom),
             it.degreesOfFreedom,
             it.curves.size,

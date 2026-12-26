@@ -305,7 +305,8 @@ class PartScope internal constructor(
             if (!min.isFinite() || !max.isFinite()) throw declarationError(name, "the bounds must be finite numbers")
             if (min > max) throw declarationError(name, "the range $min..$max is empty")
             if (default < min || default > max) {
-                throw declarationError(name, "the default $default is outside $min..$max")
+                val what = if (standard?.withheld == true) "the standard value" else "the default $default"
+                throw declarationError(name, "$what is outside $min..$max")
             }
         }
         if (unit.length > ParamRules.MAX_UNIT || unit.any { it.isISOControl() }) {

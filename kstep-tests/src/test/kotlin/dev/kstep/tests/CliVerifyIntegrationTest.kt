@@ -4,6 +4,7 @@ import dev.kstep.rules.report.RuleStatus
 import dev.kstep.rules.report.Verdict
 import dev.kstep.rules.report.VerifyReport
 import dev.kstep.rules.report.VerifyReportFormat
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
@@ -355,5 +356,99 @@ class CliVerifyIntegrationTest :
             val result = verify(script(OPEN), "--out", "dir.json")
             result.exitCode shouldBe 1
             result.stderr shouldContain "KSTEP-R-003"
+        }
+
+        // ADR-0205.
+        fun skeletonVerifyScript(extra: String = ""): String {
+            file(SKELETON_FILE, skeletonJson())
+            return script(standards(SKELETON_USE) + "\n" + skeletonCall() + "\n" + extra)
+        }
+
+        "a skeleton report names the skeleton hash and nothing of the values file".config(timeout = limit) {
+            val values = tempValuesFile()
+            try {
+                val result =
+                    verify(
+                        skeletonVerifyScript(),
+                        "--as-of",
+                        "2026-03-31",
+                        "--standard-values",
+                        values.absolutePath,
+                        "--out",
+                        "skeleton.json",
+                    )
+                result.exitCode shouldBe 4
+                result.stderr shouldNotContain "KSTEP-N-017"
+                val report = decode("skeleton.json")
+                val used = report.packages.single()
+                used.sha256 shouldBe sha256(File(workDir, SKELETON_FILE))
+                report.inputs.map { it.path } shouldBe listOf("v.kstep.kts", SKELETON_FILE)
+                val text = File(workDir, "skeleton.json").readText()
+                for (shown in listOf(text, result.stdout, result.stderr)) {
+                    requireNoValueLeak(shown)
+                    shown shouldNotContain sha256(values)
+                    shown shouldNotContain values.parentFile.name
+                    shown shouldNotContain values.name
+                }
+                result.stdout shouldContain "value withheld"
+
+                val before = values.readText()
+                val onto =
+                    verify(
+                        skeletonVerifyScript(),
+                        "--as-of",
+                        "2026-03-31",
+                        "--standard-values",
+                        values.absolutePath,
+                        "--out",
+                        values.absolutePath,
+                    )
+                onto.exitCode shouldBe 1
+                onto.stderr shouldContain "KSTEP-R-003"
+                values.readText() shouldBe before
+            } finally {
+                values.parentFile.deleteRecursively()
+            }
+        }
+
+        "a values file in the project is a warning, the exit code stays".config(timeout = limit) {
+            file("inside.json", valuesJson())
+            val result =
+                verify(skeletonVerifyScript(), "--as-of", "2026-03-31", "--standard-values", "inside.json")
+            result.exitCode shouldBe 4
+            result.stderr shouldContain "KSTEP-N-017 warning: values file 1"
+            result.stderr shouldNotContain "inside.json"
+            result.stderr shouldNotContain workDir.name
+        }
+
+        "a values file is never an input file of a report".config(timeout = limit) {
+            file("secret-values.kstep-values.json", valuesJson())
+            file("renamed.json", valuesJson())
+            val attempts =
+                listOf(
+                    "inputFile(\"secret-values.kstep-values.json\")",
+                    "inputFile(\"renamed.json\")",
+                    "readInput(\"renamed.json\")",
+                    "runCatching { standards(\"DE\", \"machinery\") { use(\"a\", \"1\", \"renamed.json\") } }",
+                )
+            for (attempt in attempts) {
+                File(workDir, "leak.json").delete()
+                val result = verify(script(OPEN + "\n" + attempt), "--out", "leak.json")
+                withClue(attempt) {
+                    result.exitCode shouldBe 1
+                    result.stderr shouldContain "KSTEP-R-001"
+                    result.stderr shouldContain "a values file must not be an input file"
+                    File(workDir, "leak.json").exists() shouldBe false
+                    requireNoValueLeak(result.stdout)
+                }
+            }
+        }
+
+        "an unusable values file ends verify with its code before the script runs".config(timeout = limit) {
+            val result = verify("error(\"ran\")\n", "--standard-values", "absent-values.json")
+            result.exitCode shouldBe 1
+            result.stderr shouldContain "KSTEP-N-002"
+            result.stderr shouldNotContain "absent-values"
+            result.stderr shouldNotContain "ran\n"
         }
     })

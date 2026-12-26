@@ -1,12 +1,20 @@
 package dev.kstep.script
 
+import dev.kstep.rules.pack.CellStatus
+import dev.kstep.rules.pack.FilledSkeleton
+import dev.kstep.rules.pack.LoadedRuleFile
 import dev.kstep.rules.pack.LoadedRulePackage
+import dev.kstep.rules.pack.LoadedRuleSkeleton
+import dev.kstep.rules.pack.RuleColumn
 import dev.kstep.rules.pack.RulePackage
 import dev.kstep.rules.pack.RulePackageException
+import dev.kstep.rules.pack.RulePackageHeader
 import dev.kstep.rules.pack.RulePackageLoader
 import dev.kstep.rules.pack.RulePackageScope
 import dev.kstep.rules.pack.RulePackageValidity
-import dev.kstep.rules.pack.RuleTable
+import dev.kstep.rules.pack.RuleSkeleton
+import dev.kstep.rules.pack.VerificationMethod
+import dev.kstep.rules.pack.fill
 import dev.kstep.rules.pack.validityOn
 import dev.kstep.rules.report.RulePackageRef
 import dev.kstep.rules.report.RuleResult
@@ -40,6 +48,15 @@ object KStepStandardsCodes {
 
     /** `standard(...)`: more than 256 different lookups in one script (ADR-0203). */
     const val LIMIT = "KSTEP-N-013"
+
+    /** `standard(...)` on a skeleton: no verified value for the cell (ADR-0205). */
+    const val NOT_VERIFIED = "KSTEP-N-015"
+
+    /** Two values files for the same skeleton and edition, or more than 16 (ADR-0205). */
+    const val VALUE_FILES = "KSTEP-N-016"
+
+    /** A warning, never an error: a values file lies in the project of the script (ADR-0205). */
+    const val VALUES_IN_PROJECT = "KSTEP-N-017"
 }
 
 /** A structured failure of `standards(...)` or `use(...)`; [code] is a `KSTEP-N-...` code. */
@@ -62,8 +79,9 @@ class StandardsScope internal constructor(
     private val registry: StandardsRegistry,
 ) {
     /**
-     * Loads the rule package [file] (relative to the script, rules of [inputFile]), which must have this [id] and
-     * [edition]. Nothing is searched or chosen automatically. No rule of the package is checked.
+     * Loads the rule package or skeleton [file] (relative to the script, rules of [inputFile]), which must have this
+     * [id] and [edition]. Nothing is searched or chosen automatically. No rule of the file is checked. The values of a
+     * skeleton only come from the values files the user gave to the run (ADR-0205).
      */
     fun use(
         id: String,
@@ -72,14 +90,133 @@ class StandardsScope internal constructor(
     ) = registry.use(id, edition, file)
 }
 
+/** What one cell of a loaded package or skeleton gives (ADR-0205). */
+internal sealed interface CellRead {
+    /** A cell of a `rule-package/0`: the number is open. */
+    class Open(
+        val number: Double,
+    ) : CellRead
+
+    /** A verified cell of a values file: the number is withheld from every output. */
+    class Verified(
+        val number: Double,
+        val method: VerificationMethod,
+    ) : CellRead
+
+    class Unusable(
+        val reason: String,
+    ) : CellRead
+}
+
+/** The shape of one table of a package or a skeleton. */
+internal interface SourceTable {
+    val id: String
+    val keys: List<String>
+    val columns: List<RuleColumn>
+
+    fun hasRow(cells: List<String>): Boolean
+
+    /** The cell of an existing row and column. */
+    fun cell(
+        row: List<String>,
+        column: String,
+    ): CellRead
+}
+
+/** What `use(...)` loaded. */
+internal sealed interface StandardsSource {
+    val header: RulePackageHeader
+    val sha256: String
+    val tableIds: List<String>
+
+    fun table(id: String): SourceTable?
+}
+
+internal class PackageSource(
+    val rulePackage: RulePackage,
+    override val sha256: String,
+) : StandardsSource {
+    override val header: RulePackageHeader get() = rulePackage
+    override val tableIds: List<String> get() = rulePackage.tables.map { it.id }
+
+    override fun table(id: String): SourceTable? {
+        val table = rulePackage.table(id) ?: return null
+        return object : SourceTable {
+            override val id = table.id
+            override val keys = table.keys
+            override val columns = table.columns
+
+            override fun hasRow(cells: List<String>): Boolean = table.find(cells) != null
+
+            override fun cell(
+                row: List<String>,
+                column: String,
+            ): CellRead = CellRead.Open(checkNotNull(table.find(row)?.value(column)).number)
+        }
+    }
+}
+
+/** A skeleton, with the values of the run if the user gave a file for it. */
+internal class SkeletonSource(
+    val skeleton: RuleSkeleton,
+    val filled: FilledSkeleton?,
+    override val sha256: String,
+) : StandardsSource {
+    override val header: RulePackageHeader get() = skeleton
+    override val tableIds: List<String> get() = skeleton.tables.map { it.id }
+
+    /** All cells of the skeleton. */
+    val cellCount: Long get() = skeleton.tables.sumOf { it.rows.size.toLong() * it.columns.size }
+
+    val verifiedCount: Long get() = filled?.count(CellStatus.VERIFIED) ?: 0L
+
+    override fun table(id: String): SourceTable? {
+        val table = skeleton.table(id) ?: return null
+        return object : SourceTable {
+            override val id = table.id
+            override val keys = table.keys
+            override val columns = table.columns
+
+            override fun hasRow(cells: List<String>): Boolean = table.hasRow(cells)
+
+            override fun cell(
+                row: List<String>,
+                column: String,
+            ): CellRead = read(table.id, row, column)
+        }
+    }
+
+    // `fill` only checks that the files belong together; the status is refused here.
+    private fun read(
+        table: String,
+        row: List<String>,
+        column: String,
+    ): CellRead {
+        val values =
+            filled?.values ?: return CellRead.Unusable(
+                "no values file was given for this skeleton and edition; kstep verify, export and render take " +
+                    "--standard-values, MCP and the desktop load none",
+            )
+        val cell = values.table(table)?.cell(row, column)
+        val status = cell?.status ?: CellStatus.EMPTY
+        if (!status.isVerified) {
+            return CellRead.Unusable("the cell is '${status.id}'; only verified values are used")
+        }
+        return CellRead.Verified(
+            checkNotNull(cell?.value).number,
+            checkNotNull(cell?.verification).method,
+        )
+    }
+}
+
 /** The `standards` declaration of one script. */
 internal class StandardsRegistry(
     private val onRejected: () -> Unit,
 ) {
     private class Entry(
-        val rulePackage: RulePackage,
+        val source: StandardsSource,
         val asOf: LocalDate?,
-        val sha256: String,
+        val recorder: InputRecorder,
     )
 
     private data class LookupKey(
@@ -160,38 +297,60 @@ internal class StandardsRegistry(
         val resolved = resolveAndRecordInput(file)
         // The same thread and run as in resolveAndRecordInput, which failed without a recorder.
         val recorder = checkNotNull(KStepScriptHost.currentRecorder())
-        val loaded: LoadedRulePackage =
+        val loaded: LoadedRuleFile =
             try {
-                RulePackageLoader.loadHashed(recorder.baseReal, resolved.relative)
+                RulePackageLoader.loadForScript(recorder.baseReal, resolved.relative)
             } catch (e: RulePackageException) {
                 // No cause: the loader message holds no path and no content, and nothing else is added.
                 throw StandardsException(e.code, "$shown: ${e.message}")
             }
-        val rulePackage = loaded.rulePackage
-        if (rulePackage.id != id || rulePackage.edition != edition) {
-            val what = if (rulePackage.id != id) "id" else "edition"
+        val header = loaded.header
+        if (header.id != id || header.edition != edition) {
+            val what = if (header.id != id) "id" else "edition"
             throw StandardsException(
                 KStepStandardsCodes.IDENTITY,
                 "$shown: the file holds another $what than the one named",
             )
         }
         val asOf = recorder.asOf
-        if (asOf != null) requireValid(rulePackage, asOf)
+        if (asOf != null) requireValid(header, asOf)
+        val source = sourceOf(loaded, recorder, shown)
         val project = checkNotNull(scope)
         ids += id
-        entries += Entry(rulePackage, asOf, loaded.ref().sha256)
+        entries += Entry(source, asOf, recorder)
+        // A skeleton without values was not used.
+        val usable = source !is SkeletonSource || source.filled != null
         recorder.recordPackage(
             UsedRulePackage(
                 resolved.relative,
                 loaded.ref(),
-                asOf != null && project.coversJurisdiction(rulePackage) && project.coversSector(rulePackage),
+                usable && asOf != null && project.coversJurisdiction(header) && project.coversSector(header),
             ),
         )
     }
 
+    private fun sourceOf(
+        loaded: LoadedRuleFile,
+        recorder: InputRecorder,
+        shown: String,
+    ): StandardsSource =
+        when (loaded) {
+            is LoadedRulePackage -> PackageSource(loaded.rulePackage, loaded.sha256)
+            is LoadedRuleSkeleton -> {
+                val skeleton = loaded.skeleton
+                val filled =
+                    try {
+                        recorder.standardValues.find(skeleton.id, skeleton.edition)?.let { skeleton.fill(it) }
+                    } catch (e: RulePackageException) {
+                        throw StandardsException(e.code, "$shown: ${e.message}")
+                    }
+                SkeletonSource(skeleton, filled, loaded.sha256)
+            }
+        }
+
     // Only validated fields of the package are quoted.
     private fun requireValid(
-        rulePackage: RulePackage,
+        rulePackage: RulePackageHeader,
         asOf: LocalDate,
     ) {
         val problem =
@@ -220,14 +379,15 @@ internal class StandardsRegistry(
     ): StandardValue {
         val shown = "standard '${PartRules.shown(packageId)}' table '${PartRules.shown(table)}'"
         val entry =
-            entries.firstOrNull { it.rulePackage.id == packageId }
+            entries.firstOrNull { it.source.header.id == packageId }
                 ?: throw lookupError(
                     "$shown: the package is not loaded; name it with standards { use(...) } before this call",
                 )
-        val rulePackage = entry.rulePackage
+        val source = entry.source
+        val header = source.header
         val ruleTable =
-            rulePackage.table(table)
-                ?: throw lookupError("$shown: no such table; tables: ${listed(rulePackage.tables.map { it.id })}")
+            source.table(table)
+                ?: throw lookupError("$shown: no such table; tables: ${listed(source.tableIds)}")
         val ruleColumn =
             ruleTable.columns.firstOrNull { it.id == column }
                 ?: throw lookupError(
@@ -242,7 +402,11 @@ internal class StandardsRegistry(
             )
         }
         val cells = keyCells(shown, ruleTable, row)
-        val found = ruleTable.find(cells) ?: throw lookupError("$shown: no row with these key values")
+        if (!ruleTable.hasRow(cells)) throw lookupError("$shown: no row with these key values")
+        val read = ruleTable.cell(cells, column)
+        if (read is CellRead.Unusable) {
+            throw StandardsException(KStepStandardsCodes.NOT_VERIFIED, "$shown: ${read.reason}")
+        }
         val key = LookupKey(packageId, table, cells, column)
         lookups[key]?.let { return it }
         if (lookups.size >= StandardLimits.MAX_LOOKUPS) {
@@ -252,17 +416,34 @@ internal class StandardsRegistry(
             )
         }
         val project = checkNotNull(scope)
+        val open = openPoints(header, project, entry.asOf).toMutableList()
+        val number: Double
+        var method: VerificationMethod? = null
+        when (read) {
+            is CellRead.Open -> number = read.number
+            is CellRead.Verified -> {
+                number = read.number
+                method = read.method
+                entry.recorder.recordWithheld(number)
+                if (method == VerificationMethod.DOUBLE_ENTRY_SAME_PERSON) {
+                    open += "the value was entered twice by the same person"
+                }
+            }
+            is CellRead.Unusable -> error("refused above")
+        }
         val value =
             StandardValue(
-                value = checkNotNull(found.value(column)).number,
+                value = number,
                 unit = ruleColumn.unit.id,
-                packageId = rulePackage.id,
-                edition = rulePackage.edition,
-                packageSha256 = entry.sha256,
+                packageId = header.id,
+                edition = header.edition,
+                packageSha256 = source.sha256,
                 table = ruleTable.id,
                 row = Collections.unmodifiableMap(LinkedHashMap(ruleTable.keys.zip(cells).toMap())),
                 column = ruleColumn.id,
-                openPoints = java.util.List.copyOf(openPoints(rulePackage, project, entry.asOf)),
+                openPoints = java.util.List.copyOf(open),
+                withheld = method != null,
+                verification = method?.id,
             )
         lookups[key] = value
         return value
@@ -274,7 +455,7 @@ internal class StandardsRegistry(
     // The key cells in the order of the table; every key exactly once and no other name.
     private fun keyCells(
         shown: String,
-        table: RuleTable,
+        table: SourceTable,
         row: List<Pair<String, String>>,
     ): List<String> {
         val names = row.map { it.first }
@@ -295,7 +476,12 @@ internal class StandardsRegistry(
     /** One result per loaded package, in declaration order. */
     fun results(): List<RuleResult> {
         val project = scope ?: return emptyList()
-        return entries.mapIndexed { index, entry -> packageResult(index + 1, entry.rulePackage, project, entry.asOf) }
+        return entries.mapIndexed { index, entry ->
+            when (val source = entry.source) {
+                is PackageSource -> packageResult(index + 1, source.header, project, entry.asOf)
+                is SkeletonSource -> skeletonResult(index + 1, source, project, entry.asOf)
+            }
+        }
     }
 }
 
@@ -305,30 +491,74 @@ internal class StandardsRegistry(
  */
 internal fun packageResult(
     number: Int,
-    rulePackage: RulePackage,
+    rulePackage: RulePackageHeader,
     scope: RulePackageScope,
     asOf: LocalDate?,
 ): RuleResult {
     val deviations = openPoints(rulePackage, scope, asOf)
-    return RuleResult(
-        rule = "kstep#rulePackage/$number",
-        domain = "model",
-        subject = Subject("rulePackage", "${rulePackage.id}@${rulePackage.edition}"),
-        status = if (deviations.isEmpty()) RuleStatus.NOT_APPLICABLE else RuleStatus.NOT_CHECKED,
+    return loadedResult(
+        number,
+        rulePackage,
+        notChecked = deviations.isNotEmpty(),
         reason =
-            ReportText.clean(
-                if (deviations.isEmpty()) {
-                    "the rule package was only loaded; it holds tables only, no rule from it was checked"
-                } else {
-                    deviations.joinToString("; ")
-                },
-            ),
+            if (deviations.isEmpty()) {
+                "the rule package was only loaded; it holds tables only, no rule from it was checked"
+            } else {
+                deviations.joinToString("; ")
+            },
     )
 }
 
+/**
+ * The result of one loaded skeleton (ADR-0205): `not_checked` without a values file, with rules named (none is
+ * checked) or with an open point; else `not_applicable`. No hash and no origin of a values file.
+ */
+internal fun skeletonResult(
+    number: Int,
+    source: SkeletonSource,
+    scope: RulePackageScope,
+    asOf: LocalDate?,
+): RuleResult {
+    val points =
+        buildList {
+            addAll(openPoints(source.header, scope, asOf))
+            if (source.filled == null) add("no values file was given")
+            val rules = source.skeleton.rules.size
+            if (rules == 1) add("1 rule named, it was not checked")
+            if (rules > 1) add("$rules rules named, none was checked")
+        }
+    val always =
+        listOf(
+            "${source.verifiedCount} of ${source.cellCount} cells verified",
+            "no hash of the values file is reported",
+        )
+    val lead =
+        if (points.isEmpty()) listOf("the skeleton was only loaded, no rule was checked") else points
+    return loadedResult(
+        number,
+        source.header,
+        notChecked = points.isNotEmpty(),
+        reason = (lead + always).joinToString("; "),
+    )
+}
+
+private fun loadedResult(
+    number: Int,
+    header: RulePackageHeader,
+    notChecked: Boolean,
+    reason: String,
+): RuleResult =
+    RuleResult(
+        rule = "kstep#rulePackage/$number",
+        domain = "model",
+        subject = Subject("rulePackage", "${header.id}@${header.edition}"),
+        status = if (notChecked) RuleStatus.NOT_CHECKED else RuleStatus.NOT_APPLICABLE,
+        reason = ReportText.clean(reason),
+    )
+
 /** Why [rulePackage] does not fit the project or could not be judged; empty if it fits and the day was checked. */
 internal fun openPoints(
-    rulePackage: RulePackage,
+    rulePackage: RulePackageHeader,
     scope: RulePackageScope,
     asOf: LocalDate?,
 ): List<String> =

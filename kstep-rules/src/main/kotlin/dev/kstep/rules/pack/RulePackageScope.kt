@@ -10,8 +10,8 @@ enum class RulePackageValidity {
     EXPIRED,
 }
 
-/** Both ends are inclusive: [RulePackage.validFrom] and [RulePackage.validUntil] are days of validity. */
-fun RulePackage.validityOn(day: LocalDate): RulePackageValidity {
+/** Both ends are inclusive: [RulePackageHeader.validFrom] and [RulePackageHeader.validUntil] are days of validity. */
+fun RulePackageHeader.validityOn(day: LocalDate): RulePackageValidity {
     requireDate("day", day)
     val until = validUntil
     return when {
@@ -34,9 +34,9 @@ data class RulePackageScope(
         requireId("sector", sector)
     }
 
-    fun coversJurisdiction(rulePackage: RulePackage): Boolean = covers(rulePackage.jurisdictions, jurisdiction)
+    fun coversJurisdiction(rulePackage: RulePackageHeader): Boolean = covers(rulePackage.jurisdictions, jurisdiction)
 
-    fun coversSector(rulePackage: RulePackage): Boolean = covers(rulePackage.sectors, sector)
+    fun coversSector(rulePackage: RulePackageHeader): Boolean = covers(rulePackage.sectors, sector)
 
     private fun covers(
         entries: List<String>,

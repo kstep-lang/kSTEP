@@ -227,8 +227,15 @@ private fun parameterJson(
     buildJsonObject {
         put("name", info.name)
         put("type", if (info.type == ParamType.INT) "int" else "double")
-        put("value", JsonPrimitive(info.value))
-        put("default", JsonPrimitive(info.default))
+        // ADR-0205: not reachable over MCP (values files are never loaded there), only a safeguard.
+        if (info.standard?.withheld == true) {
+            put("value", JsonNull)
+            put("default", JsonNull)
+            put("redacted", true)
+        } else {
+            put("value", JsonPrimitive(info.value))
+            put("default", JsonPrimitive(info.default))
+        }
         put("min", info.min?.let { JsonPrimitive(it) } ?: JsonNull)
         put("max", info.max?.let { JsonPrimitive(it) } ?: JsonNull)
         put("unit", info.unit)

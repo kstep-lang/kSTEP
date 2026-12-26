@@ -757,4 +757,38 @@ class CliMainTest :
         "the usage text documents --measure" {
             USAGE_TEXT shouldContain "--measure"
         }
+
+        // ADR-0205.
+        "--standard-values is repeatable for verify, export and render" {
+            val two = arrayOf("--standard-values", "a.json", "--standard-values", "b.json")
+            val expected = listOf("a.json", "b.json")
+            resolveCommand(arrayOf("verify", "v.kstep.kts", *two))
+                .shouldBeInstanceOf<CliCommand.Verify>()
+                .standardValuePaths shouldBe expected
+            resolveCommand(arrayOf("export", "v.kstep.kts", *two))
+                .shouldBeInstanceOf<CliCommand.Export>()
+                .standardValuePaths shouldBe expected
+            resolveCommand(arrayOf("export", "v.kstep.kts", "--all-targets", *two))
+                .shouldBeInstanceOf<CliCommand.ExportTargets>()
+                .standardValuePaths shouldBe expected
+            resolveCommand(arrayOf("render", "v.kstep.kts", *two))
+                .shouldBeInstanceOf<CliCommand.Render>()
+                .standardValuePaths shouldBe expected
+        }
+
+        "--standard-values without a value, with '=' or for mcp is a usage error without the path" {
+            for (command in listOf("verify", "export", "render")) {
+                resolveCommand(arrayOf(command, "v.kstep.kts", "--standard-values"))
+                    .shouldBeInstanceOf<CliCommand.UsageError>()
+                val joined = arrayOf(command, "v.kstep.kts", "--standard-values=SECRETPATH.json")
+                resolveCommand(joined).toString().contains("SECRETPATH") shouldBe false
+                resolveCommand(joined).shouldBeInstanceOf<CliCommand.UsageError>()
+            }
+            for (args in listOf(listOf("--standard-values", "SECRETPATH"), listOf("--standard-values=SECRETPATH"))) {
+                val error = resolveCommand(arrayOf("mcp", *args.toTypedArray()))
+                error.shouldBeInstanceOf<CliCommand.UsageError>()
+                error.toString() shouldContain "values files are never loaded over MCP"
+                error.toString().contains("SECRETPATH") shouldBe false
+            }
+        }
     })

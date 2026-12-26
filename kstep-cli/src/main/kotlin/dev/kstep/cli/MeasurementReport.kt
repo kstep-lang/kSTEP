@@ -49,7 +49,7 @@ internal fun measureModel(model: KStepModel): MeasurementReport {
     if (availability is OcctAvailability.Unavailable) return MeasurementReport.Unavailable(availability.reason)
     val lines =
         model.shapes.take(MAX_MEASURED_SHAPES).mapIndexed { index, assignment ->
-            val name = assignment.shapeName.ifBlank { "shape ${index + 1}" }
+            val name = model.display.clean(assignment.shapeName).ifBlank { "shape ${index + 1}" }
             val id =
                 try {
                     assignment.productDefinition.id
@@ -197,6 +197,7 @@ private fun valueJson(value: ExpectationValue): JsonElement =
             }
         is ExpectationValue.Flag -> buildJsonObject { put("value", value.value?.let { JsonPrimitive(it) } ?: JsonNull) }
         is ExpectationValue.Unavailable -> buildJsonObject { put("unavailable", cleanText(value.reason)) }
+        ExpectationValue.Withheld -> buildJsonObject { put("redacted", true) }
     }
 
 /** The `expectations` array of a `KSTEP-S-020` error document (ADR-0188). */

@@ -3,7 +3,7 @@
 
 == Status
 
-Implemented (unreleased), experimental. Amends ADR-0192, ADR-0201 and ADR-0202.
+Implemented (unreleased), experimental. Amends ADR-0192, ADR-0201 and ADR-0202. Amended by ADR-0205 (rule skeletons and values files).
 
 == Context
 

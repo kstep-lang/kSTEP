@@ -171,7 +171,8 @@ object DesktopWarmRenderWorker {
             resolveCommand(
                 arrayOf("render", request.script, "--format", "glb", "--out", request.out, "--output", "json"),
             )
-        if (command !is CliCommand.Render || !command.jsonOutput) {
+        // ADR-0205: the desktop never loads values files.
+        if (command !is CliCommand.Render || !command.jsonOutput || command.standardValuePaths.isNotEmpty()) {
             return reply(request, USAGE_EXIT, outCapture, errCapture, listOf("usage"))
         }
         // An unsaved buffer (ADR-0086) is validated first. A refusal names only the reason, never a path or content,

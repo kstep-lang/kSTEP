@@ -37,6 +37,7 @@ import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepScriptOutcomeCodes
 import dev.kstep.script.ModelValidationOutcome
 import dev.kstep.script.RecordedEvaluation
+import dev.kstep.script.StandardValueFiles
 import dev.kstep.script.UnavailableKind
 import dev.kstep.script.validateModel
 import dev.kstep.shape.AssemblyInstanceExpander
@@ -273,7 +274,7 @@ object PreviewRenderer {
             return PreviewOutcome.InvalidRequest("Error: --require-watertight is only valid with -f stl or -f 3mf")
         }
 
-        val evaluation = evalSource(request.source, request.parameters)
+        val evaluation = evalSource(request.source, request.parameters, request.standardValues)
         val dependencies = evaluation.dependencies
         return when (val outcome = evaluation.outcome) {
             is KStepScriptOutcome.Success -> renderSuccess(request, outcome.model, dependencies)
@@ -306,13 +307,20 @@ object PreviewRenderer {
     private fun evalSource(
         source: PreviewSource,
         parameters: Map<String, Double>,
+        standardValues: StandardValueFiles,
     ): RecordedEvaluation =
         when (source) {
-            is PreviewSource.ScriptFile -> KStepScriptHost.evalRecording(source.file, parameters)
+            is PreviewSource.ScriptFile -> KStepScriptHost.evalRecording(source.file, parameters, standardValues)
             is PreviewSource.InlineScript ->
                 RecordedEvaluation(KStepScriptHost.eval(source.code, source.displayName, parameters), emptyList())
             is PreviewSource.BufferScript ->
-                KStepScriptHost.evalRecording(source.code, source.displayName, source.scriptDir, parameters)
+                KStepScriptHost.evalRecording(
+                    source.code,
+                    source.displayName,
+                    source.scriptDir,
+                    parameters,
+                    standardValues = standardValues,
+                )
         }
 
     private fun renderSuccess(

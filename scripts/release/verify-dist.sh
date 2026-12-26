@@ -144,4 +144,28 @@ rc=0
 grep -q '"verify-report/1"' "$TMP/verify/report.json" || fail "verify report has no schema id"
 grep -q '"incomplete"' "$TMP/verify/report.json" || fail "verify report is not incomplete"
 
-echo "OK: $ZIP verified (layout, no natives, --help, export, export targets, import, convert incl. json, folder and recursive, verify smoke tests)"
+# Values file smoke test (ADR-0205): invented skeleton and values in separate folders; the value is used (no
+# KSTEP-N-015), the run is incomplete (no requirement) and the number is not in the report.
+mkdir -p "$TMP/skel" "$TMP/values"
+cat > "$TMP/skel/demo.kstep-skeleton.json" <<'JSON'
+{"schema":"rule-skeleton/0","id":"demo-skel","edition":"1","title":"invented","coverage":"invented","validFrom":"2026-01-01","jurisdictions":["DE"],"sectors":["machinery"],"tables":[{"id":"t","keys":["size"],"columns":[{"id":"d","unit":"mm"}],"rows":[["a"]]}]}
+JSON
+cat > "$TMP/values/demo.kstep-values.json" <<'JSON'
+{"schema":"rule-values/0","skeleton":{"id":"demo-skel","edition":"1"},"source":{"document":"invented"},"tables":[{"id":"t","keys":["size"],"columns":[{"id":"d","unit":"mm"}],"cells":[{"row":["a"],"column":"d","status":"verified","value":73.125,"origin":{"place":"p","by":"a","on":"2026-01-02","method":"typed"},"verification":{"by":"b","on":"2026-01-03","method":"double-entry"}}]}]}
+JSON
+cat > "$TMP/skel/v.kstep.kts" <<'KSTEP'
+stepFile(fileName = "v.step") {
+    standards("DE", "machinery") { use("demo-skel", "1", "demo.kstep-skeleton.json") }
+    standard("demo-skel", "t", "size" to "a", column = "d", unit = "mm")
+}
+KSTEP
+rc=0
+OUT="$("$BIN" verify "$TMP/skel/v.kstep.kts" --standard-values "$TMP/values/demo.kstep-values.json" \
+  --out "$TMP/skel/report.json" 2>&1)" || rc=$?
+[ "$rc" -eq 4 ] || fail "kstep-cli verify with a values file exited $rc, expected 4 (incomplete): $OUT"
+printf '%s' "$OUT" | grep -q 'KSTEP-N-015' && fail "the value of the values file was not used"
+[ -f "$TMP/skel/report.json" ] || fail "verify with a values file wrote no report"
+grep -q '73\.125' "$TMP/skel/report.json" && fail "the report contains a value of the values file"
+printf '%s' "$OUT" | grep -q '73\.125' && fail "the output contains a value of the values file"
+
+echo "OK: $ZIP verified (layout, no natives, --help, export, export targets, import, convert incl. json, folder and recursive, verify and values file smoke tests)"

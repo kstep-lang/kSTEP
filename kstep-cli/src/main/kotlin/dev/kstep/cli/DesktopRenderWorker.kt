@@ -29,7 +29,8 @@ object DesktopRenderWorker {
             exitProcess(USAGE_EXIT_CODE)
         }
         val command = resolveCommand(arrayOf("render") + unsaved.rest)
-        if (command !is CliCommand.Render || !command.jsonOutput) {
+        // ADR-0205: the desktop never loads values files.
+        if (command !is CliCommand.Render || !command.jsonOutput || command.standardValuePaths.isNotEmpty()) {
             errLine("kstep desktop render worker: invalid arguments")
             exitProcess(USAGE_EXIT_CODE)
         }

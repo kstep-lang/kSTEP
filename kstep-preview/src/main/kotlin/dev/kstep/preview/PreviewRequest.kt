@@ -1,5 +1,6 @@
 package dev.kstep.preview
 
+import dev.kstep.script.StandardValueFiles
 import java.io.File
 
 object PreviewDefaults {
@@ -67,4 +68,6 @@ data class PreviewRequest(
     val validateModel: Boolean = false,
     /** Part parameter overrides for the script evaluation (ADR-0192); used by `kstep export --target` mesh targets. */
     val parameters: Map<String, Double> = emptyMap(),
+    /** The values files of rule skeletons (ADR-0205); only for file and buffer sources, never for inline source. */
+    val standardValues: StandardValueFiles = StandardValueFiles.NONE,
 )
