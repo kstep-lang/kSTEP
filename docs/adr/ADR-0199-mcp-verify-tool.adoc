@@ -1,0 +1,71 @@
+= ADR-0199: MCP tool `verify`
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. Verified by local tests on macOS arm64 only; CI not run.
+
+== Context
+
+`kstep verify` (ADR-0198) judges a script and writes `verify-report/1`. An agent working through the MCP server needs the
+same verdict without a second implementation of the judging rules.
+
+== Decisions
+
+D1. The worker runs the *same* `runVerify` path as the CLI, with `--as-of` and `--out` into a private temporary folder.
+Only the output is replaced. The server reads the report file with the strict `VerifyReportFormat` reader and checks it
+against the exit code and the status line. Report, verdict, the refusal of several `stepFile` calls and the
+`not_checked` rules therefore have one source.
+
+----
+tool verify (kstep-mcp) -> VerifyRunner (interface) -> McpVerifyRunner (kstep-cli)
+  -> ImportWorkerSupervisor -> child JVM McpVerifyWorker -> runVerifyGuarded(command, WorkerVerifyOutput)
+----
+
+D2. No new flag. The tool exists only with `kstep mcp --allow-scripts` (same risk class as `run_script`).
+
+D3. No write target. The arguments are `path` (required) and `as_of` (optional, `YYYY-MM-DD`). Anything else, `out`
+included, is an error. A report file is only written by `kstep verify --out`.
+
+D4. `violated` and `incomplete` are results, not tool errors (`isError` stays unset, like exit 3 and 4 against exit 1).
+There is no `status: ok`; the answer carries `verdict` and the boolean `passed`, and the text of a failed run starts with
+`Verdict: <verdict> - NOT passed`.
+
+D5. `asOf` defaults to the local day of *each call*, not of the server start (the server runs for a long time).
+
+D6. The report is returned whole or not at all. The answer (structured content plus the JSON-encoded text) is at most
+64 KiB; above that `report` is replaced by `reportOmitted: true` and `reportBytes`, while verdict and counts stay those
+of the whole report.
+
+D7. One run at a time. The worker has the limits of the export worker: 120 s, 2 GiB heap, 1 MiB stdout; the report file
+is at most 8 MiB.
+
+D8. A verdict needs all of the following; anything else is an error without a verdict.
+
+[cols="2,3",options="header"]
+|===
+| End of the worker | Answer
+| time limit | `timeout`
+| too much output | `limit_exceeded`
+| cannot start, or output not complete | `worker_failed`
+| no readable status line, or another `command` | `worker_failed`
+| status `error` with exit 1 | `KSTEP-R-001` `input_error`; `KSTEP-R-002`/`-003` `report_error`; else `script_failed`
+| status `success`, exit 0, 3 or 4, readable report, exit code of its verdict equals the exit code, verdict of the status line equal, `asOf` equal | the result
+| every other combination | `invalid_result`
+|===
+
+Exit code 3 alone proves nothing: `-XX:+ExitOnOutOfMemoryError` ends the JVM with 3 too.
+
+D9. Paths of this computer do not leave the server. Error texts are cleared of absolute paths (POSIX paths with at least
+two segments, `file:` URLs, Windows drives, UNC) from the path start to the closing quote or the end of the line, and only
+then cut. A report is never changed: if one of its strings holds the working folder, the script folder, the home folder or
+the temporary folder, the call ends with `report_error` and the path is not shown. This is the only deliberate difference
+from the CLI result.
+
+== Limits
+
+* The script runs as local code without an OS sandbox. A malicious script could forge the private report file; scripts
+  are trusted input (SECURITY.adoc).
+* Without OpenCascade a script with geometry ends with `script_failed`.
+* Absolute paths in author text of a report that are not below one of the folders of D9 stay in the report.
+* The server logs only that a run started and the `errorKind`.

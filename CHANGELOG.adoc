@@ -7,6 +7,15 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0199)
+
+* MCP tool `verify`, offered with `kstep mcp --allow-scripts`: judges a script like `kstep verify` in a separate process
+  and returns verdict, `passed`, counts and the `verify-report/1` report. It writes no file. `violated` and
+  `incomplete` are results, not tool errors. A report above the answer limit is left out as a whole. Error texts carry
+  no paths of the server machine; a report holding such a path is refused.
+* API: `McpCapabilities.verifyRunner`, `VerifyRunner` and `registerVerifyTool` in `kstep-mcp`, which now exposes
+  `kstep-rules` (`api`); `parseReportDay` in `kstep-rules`.
+
 === Added (experimental, ADR-0198)
 
 * `kstep verify <script.kstep.kts> [--as-of YYYY-MM-DD] [--out report.json]` judges the requirements and `expectShape`

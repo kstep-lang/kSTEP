@@ -26,6 +26,7 @@ import dev.kstep.mcp.tools.registerReadPmiTool
 import dev.kstep.mcp.tools.registerRenderTool
 import dev.kstep.mcp.tools.registerRunScriptTool
 import dev.kstep.mcp.tools.registerValidateModelTool
+import dev.kstep.mcp.tools.registerVerifyTool
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
@@ -60,6 +61,7 @@ private const val BASE_TOOL_COUNT = 20
  * [ScriptRunner] is given, ADR-0133 and ADR-0193, and
  * `read_pmi` plus the `include_pmi` argument of `run_script` when a [PmiReader] is given, ADR-0164 wave 6h) —
  * `drawing` when a [DrawingRunner] is given, ADR-0168) —
+ * and `verify` when a [VerifyRunner] is given (ADR-0199) —
  * all sharing one [EntityStore], scoped to
  * this [Server] instance for its process lifetime (one store per server, reset only on restart;
  * see [EntityStore]'s own KDoc for why that's the right session boundary given what the
@@ -95,6 +97,8 @@ data class McpCapabilities(
     val measureReader: MeasureReader? = null,
     /** `render` (`--allow-render`), ADR-0188: runs scripts as local code. */
     val renderRunner: RenderRunner? = null,
+    /** `verify` (ADR-0199), with `--allow-scripts`: runs scripts as local code. */
+    val verifyRunner: VerifyRunner? = null,
 )
 
 /** The server with exactly the tool families of [capabilities] (ADR-0188). */
@@ -168,6 +172,13 @@ fun buildServer(
         toolCount++
     } else {
         logger.info { "render disabled; start with 'kstep mcp --allow-render' to enable" }
+    }
+    val verifyRunner = capabilities.verifyRunner
+    if (verifyRunner != null) {
+        registerVerifyTool(server, SerializingVerifyRunner(verifyRunner))
+        toolCount++
+    } else {
+        logger.info { "verify disabled; start with 'kstep mcp --allow-scripts' to enable" }
     }
     logger.info { "kSTEP MCP server assembled: $toolCount tools registered" }
     return server

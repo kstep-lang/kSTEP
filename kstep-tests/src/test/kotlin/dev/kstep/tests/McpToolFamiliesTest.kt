@@ -10,6 +10,9 @@ import dev.kstep.mcp.PmiReader
 import dev.kstep.mcp.RenderRunResponse
 import dev.kstep.mcp.ScriptRunResponse
 import dev.kstep.mcp.ScriptRunner
+import dev.kstep.mcp.VerifyFailureKind
+import dev.kstep.mcp.VerifyRunResponse
+import dev.kstep.mcp.VerifyRunner
 import dev.kstep.mcp.buildServer
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContain
@@ -29,6 +32,7 @@ class McpToolFamiliesTest :
         val scripts = ScriptRunner { ScriptRunResponse(null) }
         val pmi = PmiReader { PmiReadResponse(null) }
         val drawing = DrawingRunner { DrawingRunResponse(null, null) }
+        val verify = VerifyRunner { VerifyRunResponse.Failed(VerifyFailureKind.WORKER_FAILED, "unused") }
 
         suspend fun toolsOf(server: Server) =
             run {
@@ -111,5 +115,32 @@ class McpToolFamiliesTest :
                 names shouldContain n
             }
             names.size shouldBe 27
+        }
+
+        "only the verify runner: just verify" {
+            val names = toolsOf(buildServer(EntityStore(), McpCapabilities(verifyRunner = verify))).map { it.name }
+            names shouldContain "verify"
+            names shouldNotContain "run_script"
+            names.size shouldBe 21
+        }
+
+        "scripts alone give no verify" {
+            val names = toolsOf(buildServer(EntityStore(), McpCapabilities(scriptRunner = scripts))).map { it.name }
+            names shouldNotContain "verify"
+        }
+
+        "all six capabilities give all six families" {
+            val caps =
+                McpCapabilities(
+                    scripts,
+                    pmi,
+                    drawing,
+                    { MeasureResponse(null) },
+                    { RenderRunResponse(null, null) },
+                    verify,
+                )
+            val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
+            names shouldContain "verify"
+            names.size shouldBe 28
         }
     })

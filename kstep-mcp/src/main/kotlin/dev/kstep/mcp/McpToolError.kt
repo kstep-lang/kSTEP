@@ -1,6 +1,7 @@
 package dev.kstep.mcp
 
 import dev.kstep.core.DslViolation
+import dev.kstep.mcp.tools.HostPaths
 import dev.kstep.mcp.tools.MAX_PARAMETER_KEY_CHARS
 import dev.kstep.mcp.tools.plainText
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -15,6 +16,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import java.nio.file.Path
 
 const val MAX_STRING_FIELD_LENGTH = 4096
 const val MAX_LIST_ITEMS = 64
@@ -623,6 +625,42 @@ fun renderFailedError(
                 put("errorKind", errorKind)
                 put("message", cleanMessage)
                 if (expectations != null) put("expectations", expectations)
+                if (cleanLines.isNotEmpty()) putJsonArray("details") { cleanLines.forEach { add(JsonPrimitive(it)) } }
+            },
+    )
+}
+
+private val KSTEP_CODE = Regex("""KSTEP-[A-Z]-\d{3}""")
+
+/**
+ * A `verify` run without a verdict (ADR-0199). Every text is first cleared of paths of this computer ([roots] plus any
+ * absolute path) and only then cut, so that a cut can never leave a part of a path behind. [code] only goes out when it
+ * has the form of a kSTEP code.
+ */
+fun verifyFailedError(
+    errorKind: String,
+    message: String,
+    code: String? = null,
+    details: List<String> = emptyList(),
+    roots: List<Path> = emptyList(),
+): CallToolResult {
+    fun clean(text: String) = runErrorText(HostPaths.redact(text, roots))
+    val cleanMessage = clean(message)
+    val cleanCode = code?.takeIf { KSTEP_CODE.matches(it) }
+    val cleanLines = details.take(RUN_ERROR_LINES_MAX).map { clean(it) }
+    return CallToolResult(
+        content =
+            listOf(
+                TextContent(
+                    text = "verify failed ($errorKind): $cleanMessage" + cleanLines.joinToString("") { "\n- $it" },
+                ),
+            ),
+        isError = true,
+        structuredContent =
+            buildJsonObject {
+                put("errorKind", errorKind)
+                put("message", cleanMessage)
+                if (cleanCode != null) put("code", cleanCode)
                 if (cleanLines.isNotEmpty()) putJsonArray("details") { cleanLines.forEach { add(JsonPrimitive(it)) } }
             },
     )

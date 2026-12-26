@@ -128,7 +128,7 @@ class UsageErrorTest :
                 )
             // ADR-0193 adds one line to the mcp block.
             val mcpLine =
-                "                                            (experimental: --allow-scripts also adds list_parameters, set_parameters)"
+                "                                            (experimental: --allow-scripts also adds list_parameters, set_parameters, verify)"
             USAGE_TEXT.lines().count { it == mcpLine } shouldBe 1
             // ADR-0198 adds the verify block, between the last old command and the footer.
             val verifyBlock = COMMAND_HELP.getValue("verify")

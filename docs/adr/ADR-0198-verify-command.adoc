@@ -14,7 +14,7 @@ command that judges and writes them.
 == Decisions
 
 D1. `kstep verify <script.kstep.kts> [--as-of YYYY-MM-DD] [--out <report.json>]`. No MCP tool, no `waive` or `attest`,
-no rule packages.
+no rule packages. _Amended by ADR-0199_: the MCP tool `verify` exists.
 
 D2. `asOf` defaults to today in the local time zone, like the title block date keyword `today` (ADR-0179). The report
 always states the day; `kstep-rules` reads no clock. `--as-of` makes a run reproducible.

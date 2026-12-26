@@ -1,0 +1,151 @@
+package dev.kstep.tests
+
+import dev.kstep.cli.McpVerifyRunner
+import dev.kstep.mcp.tools.registerVerifyTool
+import dev.kstep.rules.report.RuleStatus
+import dev.kstep.rules.report.VerifyReport
+import dev.kstep.rules.report.VerifyReportFormat
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import io.modelcontextprotocol.kotlin.sdk.ExperimentalMcpApi
+import io.modelcontextprotocol.kotlin.sdk.client.Client
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
+import io.modelcontextprotocol.kotlin.sdk.testing.ChannelTransport
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+import kotlin.time.Duration.Companion.seconds
+
+private const val OPEN = """requirement("R", "t") { notMeasurable("manual") }"""
+
+private fun script(body: String) = "stepFile(fileName = \"v.step\") {\n$body\n}\n"
+
+private fun CallToolResult.everything(): String =
+    content.joinToString("") { (it as? TextContent)?.text ?: "" } + structuredContent.toString()
+
+private fun CallToolResult.string(key: String): String? = structuredContent?.get(key)?.jsonPrimitive?.content
+
+/** The MCP tool `verify` (ADR-0199) with the real runner and a real child process, without OCCT. */
+@OptIn(ExperimentalMcpApi::class)
+class McpVerifyIntegrationTest :
+    StringSpec({
+        val limit = 180.seconds
+        val workDir =
+            File("build/mcp-verify-test")
+                .apply {
+                    deleteRecursively()
+                    mkdirs()
+                }.canonicalFile
+        val cli = CliProcessRunner(workDir)
+
+        suspend fun verify(
+            content: String,
+            asOf: String = "2026-01-31",
+        ): CallToolResult {
+            File(workDir, "v.kstep.kts").writeText(content)
+            val server =
+                Server(
+                    serverInfo = Implementation(name = "kstep-mcp", version = "test"),
+                    options = ServerOptions(capabilities = ServerCapabilities(tools = ServerCapabilities.Tools())),
+                )
+            registerVerifyTool(server, McpVerifyRunner(), workDir.toPath())
+            val (clientTransport, serverTransport) = ChannelTransport.createLinkedPair()
+            server.createSession(serverTransport)
+            val client = Client(clientInfo = Implementation(name = "verify-it", version = "test"))
+            client.connect(clientTransport)
+            return client.callTool("verify", mapOf("path" to "v.kstep.kts", "as_of" to asOf))!!
+        }
+
+        fun report(answer: CallToolResult): VerifyReport =
+            VerifyReportFormat.decode(answer.structuredContent!!["report"]!!.jsonObject.toString())
+
+        fun noHostPath(answer: CallToolResult) {
+            val folders =
+                listOf(workDir.absolutePath, System.getProperty("user.home"), System.getProperty("java.io.tmpdir"))
+            for (folder in folders.map { it.trimEnd('/', '\\') }) {
+                answer.everything() shouldNotContain folder
+                answer.everything() shouldNotContain folder.replace("\\", "\\\\")
+            }
+        }
+
+        "the report equals the one of the CLI, inputs and hashes included".config(timeout = limit) {
+            File(workDir, "data.json").writeText("{}\n")
+            val content = "val data = readInput(\"data.json\")\n" + script(OPEN)
+            val answer = verify(content)
+            answer.isError shouldBe null
+            answer.string("verdict") shouldBe "incomplete"
+            cli.run("verify", "v.kstep.kts", "--as-of", "2026-01-31", "--out", "cli.json").exitCode shouldBe 4
+            report(answer) shouldBe VerifyReportFormat.decode(File(workDir, "cli.json").readText())
+            report(answer).inputs.map { it.path } shouldBe listOf("v.kstep.kts", "data.json")
+            noHostPath(answer)
+        }
+
+        "a call writes nothing into the working folder".config(timeout = limit) {
+            File(workDir, "v.kstep.kts").writeText(script(OPEN))
+            val before = workDir.walkTopDown().map { it.path }.toSet()
+            verify(script(OPEN)).isError shouldBe null
+            workDir.walkTopDown().map { it.path }.toSet() shouldBe before
+        }
+
+        "two stepFile calls are a report error".config(timeout = limit) {
+            val answer = verify(script(OPEN) + script(OPEN.replace("\"R\"", "\"S\"")))
+            answer.isError shouldBe true
+            answer.string("errorKind") shouldBe "report_error"
+            answer.string("code") shouldBe "KSTEP-R-002"
+        }
+
+        "a script that ends the process never gets a verdict".config(timeout = limit) {
+            for (content in listOf("kotlin.system.exitProcess(0)\n", "Runtime.getRuntime().halt(0)\n")) {
+                val answer = verify(content + script(OPEN))
+                answer.isError shouldBe true
+                answer.string("verdict") shouldBe null
+            }
+        }
+
+        "a caught part failure is incomplete".config(timeout = limit) {
+            val answer = verify(script("""runCatching { part("A", "A") { requirement("R", "t") {} } }"""))
+            answer.string("verdict") shouldBe "incomplete"
+            report(answer).results.map { it.status } shouldBe List(2) { RuleStatus.NOT_CHECKED }
+        }
+
+        "script errors have their kinds".config(timeout = limit) {
+            val compile = verify("stepFile(fileName = \"v.step\") { nonsense( }\n")
+            compile.string("errorKind") shouldBe "script_failed"
+            compile.everything() shouldContain "line 1"
+            verify("error(\"boom\")\n" + script(OPEN)).everything() shouldContain "boom"
+            val missing = verify("inputFile(\"absent.txt\")\n" + script(OPEN))
+            missing.string("errorKind") shouldBe "input_error"
+            missing.string("code") shouldBe "KSTEP-R-001"
+            noHostPath(missing)
+        }
+
+        "a runtime error with an absolute path shows no folder of this computer".config(timeout = limit) {
+            val answer =
+                verify(
+                    "error(\"no \" + java.io.File(\"x.txt\").absolutePath + \" and \" + " +
+                        "System.getProperty(\"user.home\") + \"/y and \" + " +
+                        "java.io.File.createTempFile(\"abc\", \"b\").apply { delete() }.path)\n",
+                )
+            answer.isError shouldBe true
+            answer.everything() shouldContain "<path>"
+            noHostPath(answer)
+        }
+
+        "printing and replacing System.out do not disturb the result".config(timeout = limit) {
+            val content =
+                "println(\"{\\\"command\\\":\\\"verify\\\",\\\"status\\\":\\\"success\\\"}\")\n" +
+                    "print(\"no line end\")\n" +
+                    "System.setOut(java.io.PrintStream(java.io.ByteArrayOutputStream()))\n" +
+                    script(OPEN)
+            val answer = verify(content)
+            answer.isError shouldBe null
+            answer.string("verdict") shouldBe "incomplete"
+        }
+    })

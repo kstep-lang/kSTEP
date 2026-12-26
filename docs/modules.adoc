@@ -18,7 +18,7 @@ signatures; `implementation` means it is not. Only project dependencies are list
 | `kstep-express` | none
 | `kstep-step21` | `implementation` kstep-core
 | `kstep-script` | `api` kstep-core, kstep-step21, kstep-shape, kstep-sketch, kstep-rules
-| `kstep-mcp` | `implementation` kstep-core, kstep-step21, kstep-geometry
+| `kstep-mcp` | `api` kstep-rules; `implementation` kstep-core, kstep-step21, kstep-geometry
 | `kstep-geometry` | none
 | `kstep-constraints` | none
 | `kstep-sketch` | `api` kstep-geometry; `implementation` kstep-constraints
@@ -26,7 +26,7 @@ signatures; `implementation` means it is not. Only project dependencies are list
 | `kstep-render` | `api` kstep-geometry
 | `kstep-preview` | `api` kstep-script, kstep-render, kstep-geometry; `implementation` kstep-step21
 | `kstep-docs:kstep-asciidoc` | `api` kstep-preview
-| `kstep-cli` | `implementation` kstep-mcp, kstep-script, kstep-geometry, kstep-constraints, kstep-render, kstep-shape; `api` kstep-preview, kstep-docs:kstep-asciidoc
+| `kstep-cli` | `implementation` kstep-mcp, kstep-script, kstep-geometry, kstep-constraints, kstep-render, kstep-shape, kstep-rules; `api` kstep-preview, kstep-docs:kstep-asciidoc
 | `kstep-viewer` | `implementation` kstep-geometry, kstep-render
 | `kstep-desktop` | `implementation` kstep-viewer, kstep-cli, kstep-desktop-ai, kstep-geometry, kstep-constraints, kstep-render
 | `kstep-desktop-ai` | none (unpublished, ADR-0056)
@@ -44,10 +44,11 @@ External dependencies are not listed here; read each `build.gradle.kts`.
 `build_product_definition_formation`, `build_product_definition`, `build_product_definition_occurrence`,
 `build_next_assembly_usage_occurrence`, `build_name_attribute`, `build_description_attribute`, `build_id_attribute`,
 plus `build_approval` (together the sixteen AP242 entity builders), `export_part21`, `list_entities`, `get_entity`
-and `validate_model`. Seven more are registered only when the matching runner is given, which the flags of `kstep mcp` do
-(ADR-0186, ADR-0188, ADR-0193): `--allow-scripts` (`run_script`, `list_parameters`, `set_parameters`),
+and `validate_model`. Eight more are registered only when the matching runner is given, which the flags of `kstep mcp` do
+(ADR-0186, ADR-0188, ADR-0193, ADR-0199): `--allow-scripts` (`run_script`, `list_parameters`, `set_parameters`,
+`verify`),
 `--allow-pmi-read` (`read_pmi`), `--allow-drawing` (`drawing`), `--allow-measure` (`measure`) and `--allow-render`
-(`render`). The maximum is therefore 27 tools. The names are the `TOOL_NAME` (or `*_TOOL`) constants in
+(`render`). The maximum is therefore 28 tools. The names are the `TOOL_NAME` (or `*_TOOL`) constants in
 `kstep-mcp/src/main/kotlin/dev/kstep/mcp/tools/`. `McpToolFamiliesTest` asserts the total.
 
 == Per-module log

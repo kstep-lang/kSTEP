@@ -57,21 +57,22 @@ class McpScriptRunner(
             }
         }
 
-    private fun lastJsonLine(stdout: ByteArray): JsonObject? {
-        val line =
-            String(stdout, ImportWorkerLaunch.stdoutCharset())
-                .lineSequence()
-                .filter { it.isNotBlank() }
-                .lastOrNull() ?: return null
-        return try {
-            Json.parseToJsonElement(line) as? JsonObject
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     companion object {
         /** What the child may print: one JSON line, so 1 MiB is generous. */
         const val MAX_STDOUT_BYTES: Int = 1024 * 1024
+    }
+}
+
+/** The last non-blank line of a worker's stdout as a JSON object, or `null`. */
+internal fun lastJsonLine(stdout: ByteArray): JsonObject? {
+    val line =
+        String(stdout, ImportWorkerLaunch.stdoutCharset())
+            .lineSequence()
+            .filter { it.isNotBlank() }
+            .lastOrNull() ?: return null
+    return try {
+        Json.parseToJsonElement(line) as? JsonObject
+    } catch (_: Exception) {
+        null
     }
 }

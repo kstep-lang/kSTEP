@@ -48,7 +48,7 @@ val COMMAND_HELP: Map<String, String> =
                                             --allow-drawing the drawing tool (runs scripts as local code),
                                             --allow-measure the measure tool (reads a STEP file, runs no code),
                                             --allow-render the render tool (runs scripts as local code)
-                                            (experimental: --allow-scripts also adds list_parameters, set_parameters)
+                                            (experimental: --allow-scripts also adds list_parameters, set_parameters, verify)
 """,
         "export" to
             """  kstep export <script.kstep.kts> [opts]   Export a *.kstep.kts script to a STEP Part 21 file
@@ -1246,7 +1246,7 @@ fun main(args: Array<String>) {
             runBlocking {
                 if (command.allowScripts || command.allowDrawing || command.allowRender) {
                     errLine(
-                        "run_script/list_parameters/set_parameters/drawing/render run scripts in a supervised " +
+                        "run_script/list_parameters/set_parameters/verify/drawing/render run scripts in a supervised " +
                             "subprocess without OS sandbox.",
                     )
                 }
@@ -1257,6 +1257,7 @@ fun main(args: Array<String>) {
                         drawingRunner = if (command.allowDrawing) McpDrawingRunner() else null,
                         measureReader = if (command.allowMeasure) McpMeasureReader() else null,
                         renderRunner = if (command.allowRender) McpRenderRunner() else null,
+                        verifyRunner = if (command.allowScripts) McpVerifyRunner() else null,
                     ),
                 )
             }

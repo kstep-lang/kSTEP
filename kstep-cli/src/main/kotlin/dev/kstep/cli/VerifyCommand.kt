@@ -10,6 +10,7 @@ import dev.kstep.rules.report.Verdict
 import dev.kstep.rules.report.VerifyReport
 import dev.kstep.rules.report.VerifyReportFormat
 import dev.kstep.rules.report.VerifyReportFormatException
+import dev.kstep.rules.report.parseReportDay
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepScriptOutcomeCodes
@@ -26,7 +27,6 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Clock
 import java.time.LocalDate
-import java.time.format.DateTimeParseException
 import java.util.concurrent.atomic.AtomicBoolean
 
 // `kstep verify <script.kstep.kts>` (ADR-0198, experimental): evaluates the requirement(...) and expectShape checks of
@@ -53,13 +53,12 @@ internal object VerifyExit {
 }
 
 private const val MAX_SCRIPT_BYTES = 8 * 1024 * 1024
-private const val MAX_YEAR = 9999
 private const val DIGEST_BUFFER = 64 * 1024
 private const val STATUS_WIDTH = 13
 private const val SCRIPT_ROLE = "script"
 private const val INPUT_ROLE = "input"
 private const val NO_REPORT_NOTE = "no report was written; an existing report file was left unchanged"
-private val DATE = Regex("""\d{4}-\d{2}-\d{2}""")
+private const val MAX_DETAILS = 5
 
 internal fun exitCodeOf(verdict: Verdict): Int =
     when (verdict) {
@@ -82,7 +81,7 @@ internal fun resolveVerifyCommand(
             "--as-of" -> {
                 if (asOf != null) return givenTwice("verify", "--as-of")
                 val text = rest.getOrNull(i + 1) ?: return missingValue("verify", "--as-of")
-                asOf = parseDay(text) ?: return invalidValue("verify", "--as-of", text)
+                asOf = parseReportDay(text) ?: return invalidValue("verify", "--as-of", text)
                 i += 2
             }
             "--out" -> {
@@ -108,28 +107,76 @@ internal fun resolveVerifyCommand(
     )
 }
 
-private fun parseDay(text: String): LocalDate? {
-    if (!DATE.matches(text)) return null
-    val day =
-        try {
-            LocalDate.parse(text)
-        } catch (_: DateTimeParseException) {
-            return null
-        }
-    return day.takeIf { it.year in 1..MAX_YEAR }
+/** A failure that ends `verify` with exit 1; [message] is the whole stderr text. */
+internal class VerifyFailure(
+    val code: String?,
+    message: String,
+    val details: List<String> = emptyList(),
+) : RuntimeException(message)
+
+/**
+ * Where a run of `verify` reports to. The run itself is the same for every output, so the report, the verdict and the
+ * refusals come from one place (the CLI and the MCP worker, ADR-0199).
+ */
+internal interface VerifyOutput {
+    /** A failed `expectShape` ended the script; the results collected until then are still judged. */
+    fun expectationFailed(message: String)
+
+    /** The run ended without a verdict. */
+    fun failed(
+        failure: VerifyFailure,
+        reportRequested: Boolean,
+    )
+
+    /** The process is being ended before the run finished (shutdown hook). */
+    fun aborted(reportRequested: Boolean)
+
+    /** The run ended with a report. */
+    fun judged(
+        report: VerifyReport,
+        reportPath: String?,
+    )
+}
+
+/** The text output of `kstep verify`. */
+internal object CliVerifyOutput : VerifyOutput {
+    override fun expectationFailed(message: String) = errLine(printable(message))
+
+    override fun failed(
+        failure: VerifyFailure,
+        reportRequested: Boolean,
+    ) {
+        errLine(printable(failure.message.orEmpty()))
+        if (reportRequested) errLine("kstep verify: $NO_REPORT_NOTE")
+    }
+
+    override fun aborted(reportRequested: Boolean) {
+        errLine("kstep verify: the process was ended before the verification finished")
+        if (reportRequested) errLine("kstep verify: $NO_REPORT_NOTE")
+    }
+
+    override fun judged(
+        report: VerifyReport,
+        reportPath: String?,
+    ) {
+        outLine(verifyText(report))
+        reportPath?.let { outLine("Report written: ${printable(it, keepBreaks = false)}") }
+    }
 }
 
 /**
  * [runVerify], guarded against a script that ends the process itself: without the shutdown hook an `exitProcess(0)` in
  * a script would report success without any check. `Runtime.halt` in a script stays unguarded (ADR-0198).
  */
-internal fun runVerifyGuarded(command: CliCommand.Verify): Int {
+internal fun runVerifyGuarded(
+    command: CliCommand.Verify,
+    output: VerifyOutput = CliVerifyOutput,
+): Int {
     val finished = AtomicBoolean(false)
     Runtime.getRuntime().addShutdownHook(
         Thread {
             if (!finished.get()) {
-                errLine("kstep verify: the process was ended before the verification finished")
-                if (command.reportPath != null) errLine("kstep verify: $NO_REPORT_NOTE")
+                output.aborted(command.reportPath != null)
                 System.out.flush()
                 System.err.flush()
                 Runtime.getRuntime().halt(VerifyExit.ERROR)
@@ -137,7 +184,7 @@ internal fun runVerifyGuarded(command: CliCommand.Verify): Int {
         },
     )
     try {
-        return runVerify(command)
+        return runVerify(command, output)
     } finally {
         System.out.flush()
         System.err.flush()
@@ -145,22 +192,19 @@ internal fun runVerifyGuarded(command: CliCommand.Verify): Int {
     }
 }
 
-/** A failure that ends `verify` with exit 1; [message] is the whole stderr text. */
-private class VerifyFailure(
-    message: String,
-) : RuntimeException(message)
-
 private fun fail(
     code: String,
     problem: String,
-): Nothing = throw VerifyFailure("kstep verify: $code: $problem")
+): Nothing = throw VerifyFailure(code, "kstep verify: $code: $problem")
 
-internal fun runVerify(command: CliCommand.Verify): Int =
+internal fun runVerify(
+    command: CliCommand.Verify,
+    output: VerifyOutput = CliVerifyOutput,
+): Int =
     try {
-        verify(command)
+        verify(command, output)
     } catch (e: VerifyFailure) {
-        errLine(printable(e.message.orEmpty()))
-        if (command.reportPath != null) errLine("kstep verify: $NO_REPORT_NOTE")
+        output.failed(e, command.reportPath != null)
         VerifyExit.ERROR
     }
 
@@ -171,7 +215,10 @@ private class ScriptSource(
     val sha256: String,
 )
 
-private fun verify(command: CliCommand.Verify): Int {
+private fun verify(
+    command: CliCommand.Verify,
+    output: VerifyOutput,
+): Int {
     val script = readScript(command.scriptPath)
     val scriptPath = script.file.toPath()
     val reportTarget = command.reportPath?.let { reportTargetOf(it) }
@@ -193,10 +240,10 @@ private fun verify(command: CliCommand.Verify): Int {
                 outcome.code == KStepScriptOutcomeCodes.EXPECTATION_FAILED &&
                 outcome.ruleResults != null -> {
                 expectationFailed = true
-                errLine(printable(outcome.message))
+                output.expectationFailed(outcome.message)
                 outcome.ruleResults!!
             }
-            else -> throw VerifyFailure(failureText(outcome))
+            else -> throw scriptFailure(outcome)
         }
 
     // Results are collected per stepFile call and only the returned model is read: the rest would be lost silently.
@@ -224,17 +271,26 @@ private fun verify(command: CliCommand.Verify): Int {
     }
     if (reportTarget != null) writeReport(report, reportTarget, listOf(scriptPath) + dependencies.map { it.second })
 
-    outLine(verifyText(report))
-    command.reportPath?.let { outLine("Report written: ${printable(it, keepBreaks = false)}") }
+    output.judged(report, command.reportPath)
     return exitCodeOf(report.verdict)
 }
 
-private fun failureText(outcome: KStepScriptOutcome): String =
+private fun scriptFailure(outcome: KStepScriptOutcome): VerifyFailure =
     when (outcome) {
-        is KStepScriptOutcome.NoModelProduced -> "Script produced no model to verify"
+        is KStepScriptOutcome.NoModelProduced ->
+            VerifyFailure(KStepScriptOutcomeCodes.NO_MODEL_PRODUCED, "Script produced no model to verify")
         is KStepScriptOutcome.RuntimeError ->
-            "Script verify failed (${outcome.exceptionClass}): ${outcome.message}"
-        else -> errorText(outcome)
+            VerifyFailure(outcome.code, "Script verify failed (${outcome.exceptionClass}): ${outcome.message}")
+        is KStepScriptOutcome.CompilationError ->
+            VerifyFailure(
+                KStepScriptOutcomeCodes.COMPILATION_ERROR,
+                errorText(outcome),
+                outcome.diagnostics
+                    .filter { it.severity == "ERROR" }
+                    .take(MAX_DETAILS)
+                    .map { d -> (d.line?.let { "line $it: " } ?: "") + d.message },
+            )
+        else -> VerifyFailure(null, errorText(outcome))
     }
 
 /** The script bytes, read once: the hash covers exactly what is evaluated. */
