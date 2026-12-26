@@ -1,6 +1,5 @@
 package dev.kstep.cli
 
-import dev.kstep.core.io.AtomicFileWriter
 import dev.kstep.rules.pack.RulePackageLoader
 import dev.kstep.rules.report.Measurement
 import dev.kstep.rules.report.ReportInput
@@ -28,13 +27,11 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
-import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Clock
 import java.time.LocalDate
-import java.util.concurrent.atomic.AtomicBoolean
 
 // `kstep verify <script.kstep.kts>` (ADR-0198, experimental): evaluates the requirement(...) and expectShape checks of
 // a script and reports them as verify-report/1. Every failure path ends with exit 1, never with a verdict code.
@@ -63,6 +60,7 @@ private const val MAX_SCRIPT_BYTES = 8 * 1024 * 1024
 private const val DIGEST_BUFFER = 64 * 1024
 private const val STATUS_WIDTH = 13
 private const val SCRIPT_ROLE = "script"
+private const val REPORT_WHAT = "report"
 private const val INPUT_ROLE = "input"
 private const val NO_REPORT_NOTE = "no report was written; an existing report file was left unchanged"
 private const val MAX_DETAILS = 5
@@ -182,33 +180,11 @@ internal object CliVerifyOutput : VerifyOutput {
     }
 }
 
-/**
- * [runVerify], guarded against a script that ends the process itself: without the shutdown hook an `exitProcess(0)` in
- * a script would report success without any check. `Runtime.halt` in a script stays unguarded (ADR-0198).
- */
+/** [runVerify], guarded against a script that ends the process itself, see [guardAgainstScriptExit]. */
 internal fun runVerifyGuarded(
     command: CliCommand.Verify,
     output: VerifyOutput = CliVerifyOutput,
-): Int {
-    val finished = AtomicBoolean(false)
-    Runtime.getRuntime().addShutdownHook(
-        Thread {
-            if (!finished.get()) {
-                output.aborted(command.reportPath != null)
-                System.out.flush()
-                System.err.flush()
-                Runtime.getRuntime().halt(VerifyExit.ERROR)
-            }
-        },
-    )
-    try {
-        return runVerify(command, output)
-    } finally {
-        System.out.flush()
-        System.err.flush()
-        finished.set(true)
-    }
-}
+): Int = guardAgainstScriptExit({ output.aborted(command.reportPath != null) }) { runVerify(command, output) }
 
 private fun fail(
     code: String,
@@ -458,12 +434,11 @@ private fun hex(bytes: ByteArray): String =
         .of()
         .formatHex(bytes)
 
-// Normalised here, so that the check and AtomicFileWriter (which normalises lexically) see the same file:
-// "link/../x" is otherwise checked behind the link and written next to it.
+// The message of reportTargetOf predates OutputFile and stays as it was.
 private fun reportTargetOf(path: String): Path =
     try {
-        Path.of(path).toAbsolutePath().normalize()
-    } catch (_: InvalidPathException) {
+        OutputFile.target(path, REPORT_WHAT)
+    } catch (_: OutputFileException) {
         fail(VerifyCodes.OUTPUT, "'${shown(path)}' is not a valid path")
     }
 
@@ -472,18 +447,11 @@ private fun checkReportTarget(
     target: Path,
     protected: List<Path>,
 ) {
-    if (Files.isSymbolicLink(target)) fail(VerifyCodes.OUTPUT, "the report path is a symbolic link")
-    if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return
-    if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
-        fail(VerifyCodes.OUTPUT, "the report path is not a regular file")
+    try {
+        OutputFile.check(target, protected, REPORT_WHAT)
+    } catch (e: OutputFileException) {
+        fail(VerifyCodes.OUTPUT, e.message.orEmpty())
     }
-    val isInput =
-        try {
-            protected.any { Files.exists(it) && Files.isSameFile(target, it) }
-        } catch (e: IOException) {
-            fail(VerifyCodes.OUTPUT, "the report path cannot be checked (${e::class.simpleName})")
-        }
-    if (isInput) fail(VerifyCodes.OUTPUT, "the report would overwrite the script or one of its input files")
 }
 
 private fun writeReport(
@@ -497,17 +465,15 @@ private fun writeReport(
         } catch (e: VerifyReportFormatException) {
             fail(VerifyCodes.REPORT, "the report cannot be written: ${e.message}")
         }
-    // Again: the script ran in between.
-    checkReportTarget(target, protected)
     try {
-        AtomicFileWriter.writeString(target, text, createParentDirectories = false)
-    } catch (e: IOException) {
-        fail(VerifyCodes.OUTPUT, "the report file was not written (${e::class.simpleName})")
+        OutputFile.write(target, text, protected, REPORT_WHAT)
+    } catch (e: OutputFileException) {
+        fail(VerifyCodes.OUTPUT, e.message.orEmpty())
     }
 }
 
 /** No terminal control or format characters; with [keepBreaks] line breaks and tabs stay. */
-private fun printableReport(
+internal fun printableReport(
     text: String,
     keepBreaks: Boolean = true,
 ): String =

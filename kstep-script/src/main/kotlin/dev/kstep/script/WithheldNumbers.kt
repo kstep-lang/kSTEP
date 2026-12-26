@@ -16,6 +16,9 @@ class DisplayText internal constructor(
 ) {
     fun clean(text: String): String = withheld.clean(text)
 
+    // For the bill of materials (ADR-0212). Internal on purpose: no public oracle for the numbers.
+    internal fun holds(value: Double): Boolean = withheld.contains(value)
+
     // Never shows the numbers, also not through the toString of a model.
     override fun toString(): String = "DisplayText"
 
@@ -37,6 +40,8 @@ internal class WithheldNumbers(
     val isEmpty: Boolean get() = numbers.isEmpty()
 
     override fun toString(): String = "WithheldNumbers"
+
+    fun contains(value: Double): Boolean = holds(value)
 
     fun clean(text: String): String {
         if (numbers.isEmpty()) return text

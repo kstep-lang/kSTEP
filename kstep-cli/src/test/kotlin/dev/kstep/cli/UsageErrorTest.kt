@@ -26,6 +26,7 @@ class UsageErrorTest :
                     "desktop",
                     "verify",
                     "standards",
+                    "bom",
                 )
             for (cmd in COMMAND_HELP.keys) {
                 for (flag in listOf("--help", "-h")) {
@@ -156,7 +157,11 @@ class UsageErrorTest :
             // ADR-0207 adds the standards block, taken out like the verify block.
             val standardsBlock = COMMAND_HELP.getValue("standards")
             USAGE_TEXT.split(standardsBlock).size shouldBe 2
-            val old = USAGE_TEXT.replace(verifyBlock, "").replace(standardsBlock, "")
+            // ADR-0212 adds the bom block, taken out first: it has the --standard-values lines too.
+            val bomBlock = COMMAND_HELP.getValue("bom")
+            USAGE_TEXT.split(bomBlock).size shouldBe 2
+            val old =
+                USAGE_TEXT.replace(bomBlock, "").replace(verifyBlock, "").replace(standardsBlock, "")
             val valueLines =
                 listOf(
                     "      --standard-values <file.json>        rule-values/0 file for a rule skeleton of standards { }; repeatable,",

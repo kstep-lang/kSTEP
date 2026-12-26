@@ -17,6 +17,12 @@ internal fun outLine(text: Any? = "") = System.out.printLine(text)
 
 internal fun errLine(text: Any? = "") = System.err.printLine(text)
 
+/** [text] as it is, always UTF-8: a result document must not depend on the console code page. */
+internal fun outBytes(text: String) {
+    System.out.write(text.toByteArray(Charsets.UTF_8))
+    System.out.flush()
+}
+
 /** A JSON number, or `null` for a missing or non-finite value: NaN and Infinity are never valid JSON literals. */
 internal fun jsonNum(value: Double?): JsonElement =
     if (value == null || !value.isFinite()) JsonNull else JsonPrimitive(value)

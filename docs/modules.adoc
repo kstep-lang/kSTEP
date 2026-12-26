@@ -143,6 +143,7 @@ and `validate_model`. Nine more are registered only when the matching capability
   [--output json]` compiles and runs a `*.kstep.kts` script via
   `kstep-script`'s `KStepScriptHost` and writes the resulting Part 21
   file via `kstep-step21`'s `Part21Writer` — see xref:status.adoc#status[Status] and xref:usage.adoc[Usage]. Depends on more modules than `kstep-mcp` and `kstep-script`; see the module list above.
+  `kstep bom` (experimental, ADR-0212) writes the parts list computed by `billOfMaterials` in `kstep-script`.
 
 | `kstep-mcp`
 | MCP server exposing the sixteen AP242 entity builders, Part-21

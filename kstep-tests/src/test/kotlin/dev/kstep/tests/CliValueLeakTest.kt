@@ -83,6 +83,35 @@ class CliValueLeakTest :
             missing.stderr shouldContain "KSTEP-N-015"
         }
 
+        // ADR-0212: a name and a part block mass that could show the value.
+        "bom as CSV and JSON".config(timeout = limit) {
+            write(
+                "b.kstep.kts",
+                delivered +
+                    "val ctx = applicationContext { application = \"config control\" }.getOrThrow()\n" +
+                    "val pctx = productContext { name = \"e\"; frameOfReference = ctx; " +
+                    "disciplineType = \"mechanical\" }.getOrThrow()\n" +
+                    "val dctx = productDefinitionContext { name = \"e\"; frameOfReference = ctx; " +
+                    "lifeCycleStage = \"design\" }.getOrThrow()\n" +
+                    "fun pd(number: String) = productDefinition(number + \"-D\") {\n" +
+                    "  formation = productDefinitionFormation(number + \"-F\") { ofProduct = " +
+                    "product(number) { name = \"plate \$d\"; frameOfReference = setOf(pctx) }.getOrThrow() " +
+                    "}.getOrThrow()\n" +
+                    "  frameOfReference = dctx\n}.getOrThrow()\n" +
+                    "root(nextAssemblyUsageOccurrence(\"u\") { name = \"u\"; " +
+                    "relatingProductDefinition = pd(\"A\"); relatedProductDefinition = pd(\"B\") }" +
+                    ".getOrThrow())\n",
+            )
+            val csv = run("bom", "b.kstep.kts")
+            csv.exitCode shouldBe 0
+            csv.stdout shouldContain "plate (withheld)"
+            val json = run("bom", "b.kstep.kts", "--out", "l.json")
+            json.exitCode shouldBe 0
+            val text = File(workDir, "l.json").readText()
+            text shouldContain "plate (withheld)"
+            requireNoValueLeak(text)
+        }
+
         "export and export --validate".config(timeout = limit) {
             write("v.kstep.kts", delivered)
             val exported = run("export", "v.kstep.kts", "--out", "v.step")

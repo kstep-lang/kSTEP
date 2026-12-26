@@ -7,6 +7,14 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0212)
+
+* `kstep bom <script>` writes the parts list of the script's assemblies as CSV (default) or `bill-of-materials/0` JSON,
+  to stdout or `--out <file>`; `--totals` lists every single part once per top assembly. Quantities multiply down the
+  levels; an assembly mass is given only when it is complete. Codes `KSTEP-B-001` to `KSTEP-B-006`; exit 0, 1 and 2.
+* CSV texts are protected against being read as formulas. Masses that show a number of a values file are withheld.
+* API: `billOfMaterials(model)`, `BillOfMaterials`, `BomException`, `KStepBomCodes`.
+
 === Added (experimental, ADR-0211)
 
 * `kstep mcp --allow-standards-list` adds the tool `standards_list`: it lists the rule packages and skeletons of the

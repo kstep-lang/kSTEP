@@ -2406,6 +2406,65 @@ including AI key variables, is not passed on to an app started this way; an unsi
 (ADR-0082 D7). Recent (File > Open Recent) also keeps a note that was opened on its own, with its workspace folder, but not the
 notes you click in the sidebar of an open workspace.
 
+== Parts list of an assembly (experimental, ADR-0212)
+
+`kstep bom <script.kstep.kts>` lists the parts of the assemblies a script describes with
+`next_assembly_usage_occurrence`. It runs the script as local code.
+
+----
+kstep bom <script.kstep.kts> [--format csv|json] [--out <file.csv|file.json>] [--totals]
+          [--standard-values <file.json>]...
+----
+
+A script that uses one flat bar twice in a frame:
+
+[source,kotlin]
+----
+stepFile(fileName = "frame.step") {
+    val bar = part("BAR-100", "Flat bar") {
+        material("Steel S235", 7850.0)
+        result(dev.kstep.geometry.OcctKernel.makeBox(100.0, 50.0, 10.0))
+    }
+    for (i in 1..2) {
+        root(
+            nextAssemblyUsageOccurrence("BAR-$i") {
+                name = "frame bar $i"
+                relatingProductDefinition = frame // a product definition FRM-001, "Frame"
+                relatedProductDefinition = bar.productDefinition
+            }.getOrThrow(),
+        )
+    }
+}
+----
+
+gives
+
+----
+assembly,position,level,kind,part_number,name,quantity,quantity_total,material,mass_each_kg,mass_total_kg,mass_status,mass_reason,mass_known_total_kg
+"FRM-001","0",0,"assembly","FRM-001","Frame",1,1,,0.785,0.785,"complete",,
+"FRM-001","1",1,"part","BAR-100","Flat bar",2,2,"Steel S235",0.3925,0.785,"complete",,
+----
+
+[cols="1,3",options="header"]
+|===
+| Column | Meaning
+| `assembly` | Part number of the top assembly of the line.
+| `position`, `level` | `0` is the top assembly, then `1`, `2`, `2.1`.
+| `kind` | `assembly` (has components) or `part`.
+| `quantity`, `quantity_total` | Pieces in the direct parent, and in the top assembly.
+| `material` | Of the part block; empty if none.
+| `mass_each_kg`, `mass_total_kg` | Per piece and for all pieces; empty unless `mass_status` is `complete`.
+| `mass_status` | `complete`, `incomplete` (an assembly with a missing mass), `missing` or `withheld`.
+| `mass_reason` | Why a part has no mass, for example `no_material` or `no_part_block`.
+| `mass_known_total_kg` | The known part of an incomplete assembly mass.
+|===
+
+`--totals` writes one line per single part and top assembly instead. JSON (`--format json` or `--out x.json`) holds the
+lines, the totals and the unused registered parts, with the texts as written. A missing mass is a hint on stderr and does
+not change the exit code 0. A script without a usage, a cycle, two definitions with one part number or a refused output
+file end with exit 1 and the code `KSTEP-B-001` to `KSTEP-B-006`, and nothing is written. A spreadsheet program may still
+reinterpret values such as `007` when it opens the CSV.
+
 == Exit codes and help
 
 Every command except `kstep verify` ends with one of three exit codes (ADR-0189 D1); `verify` adds 3 and 4 (see

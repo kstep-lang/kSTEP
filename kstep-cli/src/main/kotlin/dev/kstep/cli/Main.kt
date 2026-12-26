@@ -236,6 +236,16 @@ val COMMAND_HELP: Map<String, String> =
                                             verifies nothing. Exit 0 no finding and everything checked, 1 error,
                                             2 usage, 3 finding, 4 no finding but incomplete.
 """,
+        "bom" to
+            """  kstep bom <script.kstep.kts> [opts]      Write the parts list (bill of materials) of the assemblies
+      --format <csv|json>                  Default: by the --out extension, else csv
+      --out <file.csv|file.json>           Write a file instead of stdout
+      --totals                             csv only: one line per single part of every top assembly
+      --standard-values <file.json>        rule-values/0 file for a rule skeleton of standards { }; repeatable,
+                                            at most 16; read once, never searched for (experimental)
+                                            Exit 0 written (also with incomplete mass), 1 error (nothing written),
+                                            2 usage. Runs the script as local code. Experimental.
+""",
     )
 
 const val USAGE_FOOTER: String =
@@ -427,6 +437,16 @@ sealed interface CliCommand {
         val standardValuePaths: List<String> = emptyList(),
     ) : CliCommand
 
+    /** `kstep bom <script>` (ADR-0212): the parts list of the script's assemblies. */
+    data class Bom(
+        val scriptPath: String,
+        val format: BomFormat,
+        val outPath: String?,
+        val totals: Boolean,
+        /** See [Export.standardValuePaths]. */
+        val standardValuePaths: List<String> = emptyList(),
+    ) : CliCommand
+
     /** `kstep standards ...` (ADR-0207): captures the values of a rule skeleton. */
     sealed interface Standards : CliCommand
 
@@ -560,6 +580,7 @@ fun resolveCommand(
         "desktop" -> resolveDesktopCommand(rest)
         "verify" -> resolveVerifyCommand(rest, clock)
         "standards" -> resolveStandardsCommand(rest, clock)
+        "bom" -> resolveBomCommand(rest)
         else -> CliCommand.UsageError(null, "unknown command '${shown(command)}'")
     }
 }
@@ -1373,7 +1394,8 @@ fun main(args: Array<String>) {
                 command is CliCommand.Render ||
                 command is CliCommand.Drawing ||
                 command is CliCommand.Import ||
-                command is CliCommand.Verify
+                command is CliCommand.Verify ||
+                command is CliCommand.Bom
         )
     ) {
         NativeDist.occtHintOrNull()?.let { errLine(it) }
@@ -1408,6 +1430,7 @@ fun main(args: Array<String>) {
         is CliCommand.Asciidoc -> runAsciidoc(command)
         is CliCommand.Import -> runImport(command)
         is CliCommand.Verify -> exitProcess(runVerifyGuarded(command))
+        is CliCommand.Bom -> exitProcess(runBomGuarded(command))
         is CliCommand.Standards -> {
             val code = runStandards(command)
             if (code != 0) exitProcess(code)

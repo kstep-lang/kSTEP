@@ -1,0 +1,111 @@
+= ADR-0212: Bill of materials (parts list) from the command line
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. Verified by local tests on macOS arm64 only; CI not run.
+
+== Context
+
+A script describes an assembly with `next_assembly_usage_occurrence` entities and its parts with `part { }` blocks that
+may have a material and hence a mass (ADR-0194). There was no way to get the parts list: which part, how many, how heavy.
+
+== Decisions
+
+D1. `billOfMaterials(model)` in `kstep-script` is a pure computation: no OCCT, no input or output. It reads the usages
+registered with `root(...)`, deduplicated by identity, in script order. The command `kstep bom` only formats and writes.
+
+D2. It never guesses a quantity. A script without a usage is an error (`KSTEP-B-001`), not a flat list with quantity 1.
+Loose registered parts are listed separately as `unusedParts`.
+
+D3. Two product definitions with the same non-empty part number are an error (`KSTEP-B-004`), so a line and its part
+block are matched without doubt. Entities are compared by identity, never by `equals`.
+
+D4. A component given as `product_definition_occurrence` counts as its definition. An occurrence as the parent is refused
+(`KSTEP-B-003`): its components would otherwise count for every occurrence of that definition. A usage that is placed or
+styled but not registered with `root(...)` is refused too.
+
+D5. Cycles (`KSTEP-B-002`) and depth are checked without recursion before the tree is expanded. Limits (`KSTEP-B-005`):
+16 384 usages, 4 096 lines, 64 levels, quantities up to 1 000 000 000, 8 MiB output. Nothing is ever cut silently.
+
+D6. One line per component and parent, with the quantity in the parent and the total in the top assembly. Totals per top
+assembly list every single part (no components) once. Several top assemblies are allowed.
+
+D7. Mass: a part block's computed mass; an assembly is the sum of its components plus its own body, when it has one (a
+part block or a `shape(...)`), marked `includesOwnBody`. If anything is missing, the assembly is `incomplete` and only the
+known sum is given, never as the mass. Sums use decimal arithmetic and are rounded to six significant digits at the end.
+
+D8. Values files (ADR-0205): names and materials are cleaned, ids are not. A definition whose mass per piece, total,
+rounded or unrounded, or own body equals a number of a values file is withheld everywhere and enters no sum, so that the
+difference does not give it away. Quantities are not withheld: they follow from the structure.
+
+D9. CSV (`bill-of-materials/0` JSON is the second form): UTF-8 without byte order mark, comma, CRLF, decimal point, no
+exponent. Text fields are quoted; invisible characters become U+FFFD; a text that a spreadsheet could take as a formula
+gets a `'`, at its start and after every `;`, `,` or `"` (a file opened with another separator). JSON carries the texts
+as written, ASCII escaped. No time stamp and no script path, so two runs give the same bytes.
+
+D10. The output never replaces a link, a non-regular file, the script, a values file or an input file of the script
+(`KSTEP-B-006`), is checked before the script runs and again before writing, and is written atomically. A script that ends
+the process itself does not report success. The checks are shared with `verify` (`OutputFile`).
+
+== Command line
+
+----
+kstep bom <script.kstep.kts> [--format csv|json] [--out <file.csv|file.json>] [--totals]
+          [--standard-values <file.json>]...
+----
+
+Exit 0: written, also when a mass is incomplete (a hint goes to stderr). Exit 1: error, nothing written. Exit 2: usage.
+
+== Codes
+
+[cols="1,3",options="header"]
+|===
+| Code | Meaning
+| `KSTEP-B-001` | No assembly usage.
+| `KSTEP-B-002` | Cycle in the assembly structure.
+| `KSTEP-B-003` | A usage cannot be used (occurrence as parent or without a definition, not registered).
+| `KSTEP-B-004` | Two product definitions with one part number.
+| `KSTEP-B-005` | A limit is exceeded.
+| `KSTEP-B-006` | The output file was refused or not written.
+|===
+
+== Known limits
+
+* Spreadsheet programs reinterpret texts such as `007` or `1-2` when they open a CSV.
+* Without `--out`, `println` in the script goes to the same stdout as the list.
+* The last digits of a mass can differ between platforms and OCCT versions.
+* Ids and derived numbers are not withheld (ADR-0205). `mass_total_kg` is rounded once, so it can differ in the last digit
+  from quantity times the rounded mass per piece.
+* Only the model of the returned `stepFile` is listed.
+* The script runs as local code, without a sandbox.
+
+== Verification
+
+`BillOfMaterialsTest`, `BomWithheldValuesTest`, `BomReportTest`, `BomCommandTest`, `CliBomIntegrationTest` (real
+processes), `CliValueLeakTest` (debug logging) and `OcctBomTest` (real geometry).
+
+== Not tested
+
+Linux, Windows and CI. A CSV opened in a real spreadsheet program. A Windows junction.
+
+== Follow-up steps
+
+* An MCP tool `bill_of_materials` (F1b): only with `--allow-scripts`, read only, one run at a time, no values files. The
+  answer of the worker is hostile and has to be rebuilt completely (`bomJson` is a pure function for that), paths removed,
+  a list whole or not at all (`itemsOmitted`) within the 64 KiB limit, never silently cut.
+* A `bom` target in `export { }` (touches `ScriptExportFormat`, the desktop export and the DSL names).
+* `--set` parameters, a choice of separator and decimal sign.
+
+== Open decisions
+
+For the owner; until then the proposal stands:
+
+. MCP in the next wave (F1b).
+. Exit 0 with a hint for an incomplete mass, or an own code like the 4 of `verify`.
+. CSV with comma and decimal point; `--separator` and `--decimal` for German spreadsheets later.
+. One part number on two definitions is an error, not two lines.
+. A script without an assembly is an error, not a flat list.
+. An assembly with its own body counts it and marks it.
+. A mass that happens to equal a value of a values file is withheld, quantities are not. `kstep export` still shows
+  masses unchecked; aligning it is not part of this wave.
