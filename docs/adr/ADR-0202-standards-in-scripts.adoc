@@ -108,7 +108,8 @@ tests, 112 skipped, no failure.
 
 == Open decisions
 
-For the owner; the proposal is built and applies until answered.
+The first two were decided by the owner on 2026-12-26: confirmed as built, as was the hash over the raw bytes. The
+others are still open; the proposal is built and applies until answered.
 
 . A matching package without evaluable rules: `not_applicable`, so `passed` stays possible, with a visible line. The
   stricter `not_checked` would make every script with `standards` `incomplete` until rules are evaluated.

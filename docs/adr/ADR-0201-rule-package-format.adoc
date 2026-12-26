@@ -130,7 +130,8 @@ older reader refuses new fields loudly.
 
 == Open decisions
 
-The first five are for the owner; the proposal applies until answered.
+The first five were decided by the owner on 2026-12-26: confirmed as built. The raw bytes hash (see below) was
+confirmed too.
 
 . JSON or TOML? Proposed and built: JSON. Drawback: no comments, more typing.
 . Refuse unknown fields? Proposed and built: yes.

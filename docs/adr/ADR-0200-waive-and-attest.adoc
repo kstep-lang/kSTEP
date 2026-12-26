@@ -74,6 +74,11 @@ D9. There is no signature. Both are statements of the script author, not proof o
 D10. A `waive` in a `part` block that failed and is repeated is a duplicate (`KSTEP-Q-001`). The id is not freed; this
 is the safe side.
 
+== Decisions by the owner (2026-12-26)
+
+Confirmed as built: an attestation gives the overall verdict `passed` with a visible line (no own verdict word), a
+waiver without an end date is allowed, and a waiver that is not needed does not change the verdict.
+
 == Consequences
 
 * The report format and its JSON Schema are unchanged: the fields and their conditions were already there.
