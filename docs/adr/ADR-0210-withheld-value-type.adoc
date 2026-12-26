@@ -75,7 +75,7 @@ as the other warnings). `render` with geometry in a child process.
 
 == Open decisions
 
-For the owner:
+All four were decided by the owner on 2026-12-26: confirmed as built.
 
 . `--redact-limits` is not built (D6).
 . The replacement text stays `(withheld)`.
