@@ -7,6 +7,16 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0207)
+
+* `kstep standards new`, `export-template` and `import` write a values file of a skeleton and take over a filled CSV
+  template, all or nothing. Imported cells are `entered`, never `verified`. Separator and decimal sign are always given.
+  New codes `KSTEP-N-018` to `KSTEP-N-020`. New files are readable by the owner only.
+* `verify` also refuses a `*.kstep-values.csv` as an input file of a script; Git ignores it in this repository.
+* API: `RuleValuesFormat.write`, `ValueSource.of`, `RuleSkeleton.emptyValues`, `EmptyValues`,
+  `MAX_LISTED_EMPTY_CELLS`, `RuleValuesCsv`, `CsvSeparator`, `CsvDecimal`, `CsvTable`, `CsvEntry`, `CsvProblem`,
+  `RuleValuesCsvException`, `FilledSkeleton.importCsv`, `ValuesImport`.
+
 === Added (experimental, ADR-0206)
 
 * `kstep verify` and the MCP tool `verify` report a value of a skeleton that is not delivered (`KSTEP-N-015`) as

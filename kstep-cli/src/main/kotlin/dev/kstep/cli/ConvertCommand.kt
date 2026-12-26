@@ -426,7 +426,9 @@ private fun executeConvert(
             when (r.kind) {
                 ConvertFiles.ReadFailure.MISSING -> ConvertErrorKind.INVALID_PATH
                 ConvertFiles.ReadFailure.TOO_LARGE -> ConvertErrorKind.INPUT_TOO_LARGE
-                ConvertFiles.ReadFailure.UNREADABLE -> ConvertErrorKind.INPUT_UNREADABLE
+                ConvertFiles.ReadFailure.UNREADABLE,
+                ConvertFiles.ReadFailure.NOT_UTF8,
+                -> ConvertErrorKind.INPUT_UNREADABLE
             },
             "$shown: ${r.message}",
             shown,

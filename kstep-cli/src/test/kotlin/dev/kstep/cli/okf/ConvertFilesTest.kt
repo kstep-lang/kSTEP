@@ -111,6 +111,32 @@ class ConvertFilesTest :
             Files.readString(d.resolve("t.md")) shouldBe "new"
         }
 
+        "writeAtomic: exclusive does not replace a target that appears at the last moment" {
+            val d = tmp()
+            val r =
+                ConvertFiles.writeAtomic(d, "t.md", "mine".toByteArray(), replace = false, exclusive = true) {
+                    Files.writeString(d.resolve("t.md"), "foreign")
+                }
+            r shouldBe ConvertFiles.WriteResult.AlreadyExists
+            Files.readString(d.resolve("t.md")) shouldBe "foreign"
+            ConvertFiles.writeAtomic(d, "u.md", "mine".toByteArray(), replace = false, exclusive = true) shouldBe
+                ConvertFiles.WriteResult.Written
+            Files.readString(d.resolve("u.md")) shouldBe "mine"
+            Files.list(d).use { s -> s.count() } shouldBe 2L
+        }
+
+        "writeAtomic: permissions are set where the file system has them" {
+            val d = tmp()
+            val wanted =
+                java.nio.file.attribute.PosixFilePermissions
+                    .fromString("rw-rw-rw-")
+            ConvertFiles.writeAtomic(d, "p.md", "x".toByteArray(), replace = false, permissions = wanted) shouldBe
+                ConvertFiles.WriteResult.Written
+            if ("posix" in d.fileSystem.supportedFileAttributeViews()) {
+                Files.getPosixFilePermissions(d.resolve("p.md")) shouldBe wanted
+            }
+        }
+
         "checkTarget with several inputs: a hard link to an input is invalid, the single-input variant is unchanged" {
             val d = tmp()
             val a = Files.writeString(d.resolve("a.kstep.kts"), "x")

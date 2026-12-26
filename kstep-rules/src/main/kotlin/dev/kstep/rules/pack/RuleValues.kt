@@ -1,5 +1,7 @@
 package dev.kstep.rules.pack
 
+import dev.kstep.rules.report.InvalidFieldException
+import dev.kstep.rules.report.requireLine
 import java.time.LocalDate
 
 // No class here may be a data class: a generated toString() would print values and their origin (ADR-0204).
@@ -90,7 +92,40 @@ class ValueSource internal constructor(
     val document: String,
     val licensee: String?,
     val acquired: LocalDate?,
-)
+) {
+    companion object {
+        /**
+         * The source of a new values file (ADR-0207). The texts follow the rules of the reader.
+         *
+         * @throws RulePackageException (`KSTEP-N-006`) if a text is not one accepted line; the message quotes nothing.
+         */
+        fun of(
+            document: String,
+            licensee: String? = null,
+            acquired: LocalDate? = null,
+        ): ValueSource {
+            requireSourceLine("document", document)
+            licensee?.let { requireSourceLine("licensee", it) }
+            return ValueSource(document, licensee, acquired)
+        }
+
+        private fun requireSourceLine(
+            field: String,
+            value: String,
+        ) {
+            try {
+                requireLine(field, value, RulePackageLimits.MAX_TITLE_CHARS)
+            } catch (e: InvalidFieldException) {
+                throw RulePackageException(
+                    RulePackageErrorKind.INVALID_VALUE,
+                    "/source/$field",
+                    e.message.orEmpty(),
+                    PackageDocument.VALUES,
+                )
+            }
+        }
+    }
+}
 
 /**
  * A values file of `rule-values/0` (ADR-0204): the numbers for one skeleton, with status and origin per cell. It stays

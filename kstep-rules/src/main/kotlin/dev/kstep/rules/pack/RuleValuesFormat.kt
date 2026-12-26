@@ -3,12 +3,17 @@ package dev.kstep.rules.pack
 import dev.kstep.rules.pack.RulePackageErrorKind.DUPLICATE
 import dev.kstep.rules.pack.RulePackageErrorKind.INVALID_VALUE
 import dev.kstep.rules.report.requireLine
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.io.InputStream
 
 /**
- * Hand-written reader of `rule-values/0` (ADR-0204). Unknown fields are refused. There is no writer. [read] throws
- * [RulePackageException] for a bad document; its message quotes nothing from the input, neither values nor names. I/O
- * errors of the stream pass through.
+ * Hand-written reader and writer of `rule-values/0` (ADR-0204, writer: ADR-0207). Unknown fields are refused. [read]
+ * and [write] throw [RulePackageException] for a bad document; its message quotes nothing from the input, neither
+ * values nor names. I/O errors of the stream pass through.
  */
 object RuleValuesFormat {
     /** Class path resource of the JSON Schema. The schema is looser than this reader (see ADR-0204). */
@@ -28,6 +33,101 @@ object RuleValuesFormat {
 
     /** Reads at most one byte more than the size limit. Does not close [input]. */
     fun read(input: InputStream): RuleValues = decode(input.readNBytes(RulePackageLimits.MAX_DOCUMENT_BYTES + 1))
+
+    /**
+     * UTF-8, one cell per line, '\n' line ends; the same values give the same bytes. The result is read back before it
+     * is returned, so the limits of the reader (size, number of values and cells) hold for every file written here.
+     */
+    fun write(values: RuleValues): ByteArray {
+        val text = StringBuilder()
+        text.append("{\n  \"schema\": ").append(JsonPrimitive(RuleValues.SCHEMA_ID))
+        text.append(",\n  \"skeleton\": ").append(
+            buildJsonObject {
+                put("id", values.skeletonId)
+                put("edition", values.skeletonEdition)
+            },
+        )
+        text.append(",\n  \"source\": ").append(
+            buildJsonObject {
+                put("document", values.source.document)
+                values.source.licensee?.let { put("licensee", it) }
+                values.source.acquired?.let { put("acquired", it.toString()) }
+            },
+        )
+        text.append(",\n  \"tables\": [")
+        values.tables.forEachIndexed { i, table ->
+            if (i > 0) text.append(',')
+            writeTable(text, table)
+        }
+        text.append("\n  ]\n}\n")
+        val bytes = text.toString().toByteArray(Charsets.UTF_8)
+        decode(bytes)
+        return bytes
+    }
+
+    private fun writeTable(
+        text: StringBuilder,
+        table: ValueTable,
+    ) {
+        text.append("\n    {\n      \"id\": ").append(JsonPrimitive(table.id))
+        text.append(",\n      \"keys\": ").append(buildJsonArray { table.keys.forEach { add(JsonPrimitive(it)) } })
+        text.append(",\n      \"columns\": ").append(
+            buildJsonArray {
+                table.columns.forEach { column ->
+                    add(
+                        buildJsonObject {
+                            put("id", column.id)
+                            put("unit", column.unit.id)
+                        },
+                    )
+                }
+            },
+        )
+        text.append(",\n      \"cells\": [")
+        table.cells.forEachIndexed { i, cell ->
+            if (i > 0) text.append(',')
+            text.append("\n        ").append(cellJson(cell))
+            // Stop early: the reader refuses a larger document anyway.
+            if (text.length > RulePackageLimits.MAX_DOCUMENT_BYTES) {
+                throw RulePackageException(
+                    RulePackageErrorKind.TOO_LARGE,
+                    "",
+                    "document has more than ${RulePackageLimits.MAX_DOCUMENT_BYTES} bytes",
+                    PackageDocument.VALUES,
+                )
+            }
+        }
+        text.append("\n      ]\n    }")
+    }
+
+    private fun cellJson(cell: ValueCell): JsonObject =
+        buildJsonObject {
+            put("row", buildJsonArray { cell.row.forEach { add(JsonPrimitive(it)) } })
+            put("column", cell.column)
+            put("status", cell.status.id)
+            cell.value?.let { put("value", it.number) }
+            cell.origin?.let { origin ->
+                put(
+                    "origin",
+                    buildJsonObject {
+                        put("place", origin.place)
+                        put("by", origin.by)
+                        put("on", origin.on.toString())
+                        put("method", origin.method.id)
+                    },
+                )
+            }
+            cell.verification?.let { verification ->
+                put(
+                    "verification",
+                    buildJsonObject {
+                        put("by", verification.by)
+                        put("on", verification.on.toString())
+                        put("method", verification.method.id)
+                    },
+                )
+            }
+        }
 
     internal fun decode(bytes: ByteArray): RuleValues = document(openDocument(bytes, PackageDocument.VALUES))
 

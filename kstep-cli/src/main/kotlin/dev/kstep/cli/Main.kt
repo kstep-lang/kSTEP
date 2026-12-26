@@ -5,6 +5,8 @@ import dev.kstep.core.io.AtomicFileWriter
 import dev.kstep.mcp.McpCapabilities
 import dev.kstep.mcp.runStdioServerWith
 import dev.kstep.preview.RenderFormat
+import dev.kstep.rules.pack.CsvDecimal
+import dev.kstep.rules.pack.CsvSeparator
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepScriptOutcomeCodes
@@ -202,6 +204,22 @@ val COMMAND_HELP: Map<String, String> =
                                             Rule packages of standards { } are loaded and listed, but no rule of
                                             a package is evaluated yet.
 """,
+        "standards" to
+            """  kstep standards new|export-template|import
+                                            Capture the numbers of a rule skeleton in a rule-values/0 file of your
+                                            own (experimental). Only the named files are read and written
+      new --skeleton <file.json> --out <file.kstep-values.json> --document <text>
+          [--licensee <text>] [--acquired <YYYY-MM-DD>]
+                                            Write the empty values file (never over an existing file)
+      export-template --skeleton <file.json> --table <id> --separator <comma|semicolon>
+          --out <file.kstep-values.csv>     Write the CSV template of one table
+      import <file.csv> --skeleton <file.json> --values <file.json> --table <id>
+          --separator <comma|semicolon> --decimal <point|comma> --place <text> --by <text> [--replace]
+                                            Take the filled template over into the values file, all or nothing;
+                                            cells become 'entered', never 'verified'. --replace overwrites draft
+                                            and entered cells, never verified ones
+                                            Exit 0 done, 1 error (nothing written), 2 usage.
+""",
     )
 
 const val USAGE_FOOTER: String =
@@ -391,6 +409,38 @@ sealed interface CliCommand {
         val standardValuePaths: List<String> = emptyList(),
     ) : CliCommand
 
+    /** `kstep standards ...` (ADR-0207): captures the values of a rule skeleton. */
+    sealed interface Standards : CliCommand
+
+    data class StandardsNew(
+        val skeletonPath: String,
+        val outPath: String,
+        val document: String,
+        val licensee: String? = null,
+        val acquired: java.time.LocalDate? = null,
+    ) : Standards
+
+    data class StandardsTemplate(
+        val skeletonPath: String,
+        val tableId: String,
+        val separator: CsvSeparator,
+        val outPath: String,
+    ) : Standards
+
+    data class StandardsImport(
+        val csvPath: String,
+        val skeletonPath: String,
+        val valuesPath: String,
+        val tableId: String,
+        val separator: CsvSeparator,
+        val decimal: CsvDecimal,
+        val place: String,
+        val by: String,
+        val replace: Boolean,
+        /** The day of the import, the `origin.on` of every captured cell. */
+        val on: java.time.LocalDate,
+    ) : Standards
+
     /** `kstep desktop [path]` (ADR-0083): starts the packaged macOS app. */
     data class Desktop(
         val path: String?,
@@ -472,6 +522,7 @@ fun resolveCommand(
         "convert" -> resolveConvertCommand(rest)
         "desktop" -> resolveDesktopCommand(rest)
         "verify" -> resolveVerifyCommand(rest, clock)
+        "standards" -> resolveStandardsCommand(rest, clock)
         else -> CliCommand.UsageError(null, "unknown command '${shown(command)}'")
     }
 }
@@ -1310,6 +1361,10 @@ fun main(args: Array<String>) {
         is CliCommand.Asciidoc -> runAsciidoc(command)
         is CliCommand.Import -> runImport(command)
         is CliCommand.Verify -> exitProcess(runVerifyGuarded(command))
+        is CliCommand.Standards -> {
+            val code = runStandards(command)
+            if (code != 0) exitProcess(code)
+        }
         is CliCommand.Convert -> {
             val code = runConvert(command)
             if (code != 0) exitProcess(code)

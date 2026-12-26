@@ -409,11 +409,15 @@ private fun dependencyInputs(
 
 private const val VALUES_SUFFIX = ".kstep-values.json"
 
+// ADR-0207: the filled CSV template holds the same numbers.
+private const val VALUES_CSV_SUFFIX = ".kstep-values.csv"
+
 private fun isValuesFile(
     file: Path,
     standardValues: StandardValueFiles,
 ): Boolean =
     file.fileName.toString().endsWith(VALUES_SUFFIX, ignoreCase = true) ||
+        file.fileName.toString().endsWith(VALUES_CSV_SUFFIX, ignoreCase = true) ||
         standardValues.contains(file) ||
         RulePackageLoader.isValuesDocument(file)
 

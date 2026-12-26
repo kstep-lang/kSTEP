@@ -15,7 +15,18 @@ class UsageErrorTest :
 
         "every command answers --help and -h with its own help block" {
             COMMAND_HELP.keys.toList() shouldBe
-                listOf("mcp", "export", "render", "import", "asciidoc", "convert", "drawing", "desktop", "verify")
+                listOf(
+                    "mcp",
+                    "export",
+                    "render",
+                    "import",
+                    "asciidoc",
+                    "convert",
+                    "drawing",
+                    "desktop",
+                    "verify",
+                    "standards",
+                )
             for (cmd in COMMAND_HELP.keys) {
                 for (flag in listOf("--help", "-h")) {
                     resolve(cmd, flag) shouldBe CliCommand.ShowCommandHelp(cmd)
@@ -134,13 +145,17 @@ class UsageErrorTest :
             val verifyBlock = COMMAND_HELP.getValue("verify")
             USAGE_TEXT.split(verifyBlock).size shouldBe 2
             // ADR-0205 adds the same two --standard-values lines to the export and the render block.
+            // ADR-0207 adds the standards block, taken out like the verify block.
+            val standardsBlock = COMMAND_HELP.getValue("standards")
+            USAGE_TEXT.split(standardsBlock).size shouldBe 2
+            val old = USAGE_TEXT.replace(verifyBlock, "").replace(standardsBlock, "")
             val valueLines =
                 listOf(
                     "      --standard-values <file.json>        rule-values/0 file for a rule skeleton of standards { }; repeatable,",
                     "                                            at most 16; read once, never searched for (experimental)",
                 )
-            valueLines.forEach { line -> USAGE_TEXT.replace(verifyBlock, "").lines().count { it == line } shouldBe 2 }
-            val allLines = USAGE_TEXT.replace(verifyBlock, "").lines().filterNot { it == mcpLine || it in valueLines }
+            valueLines.forEach { line -> old.lines().count { it == line } shouldBe 2 }
+            val allLines = old.lines().filterNot { it == mcpLine || it in valueLines }
             val at = allLines.indexOf(setLines.first())
             allLines.subList(at, at + setLines.size) shouldBe setLines
             val nowLines = allLines.take(at) + allLines.drop(at + setLines.size)

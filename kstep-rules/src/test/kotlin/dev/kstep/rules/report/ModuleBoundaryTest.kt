@@ -36,8 +36,17 @@ class ModuleBoundaryTest :
             val readers = sources.filter { it.parentFile.name == "pack" || it.parentFile.name == "json" }
             val output = Regex("println|KotlinLogging|Files\\.(write|newOutputStream|newBufferedWriter)")
             readers.filter { output.containsMatchIn(it.readText()) }.map { it.name }.shouldBeEmpty()
-            val models = readers.filter { it.name in setOf("RuleValues.kt", "RuleSkeleton.kt", "FilledSkeleton.kt") }
-            models.size shouldBe 3
+            val names =
+                setOf(
+                    "RuleValues.kt",
+                    "RuleSkeleton.kt",
+                    "FilledSkeleton.kt",
+                    "EmptyValues.kt",
+                    "RuleValuesCsv.kt",
+                    "ValuesImport.kt",
+                )
+            val models = readers.filter { it.name in names }
+            models.size shouldBe names.size
             val dataClass = Regex("(?m)^\\s*(\\w+\\s+)*data\\s+class\\b")
             models.filter { dataClass.containsMatchIn(it.readText()) }.map { it.name }.shouldBeEmpty()
         }

@@ -177,4 +177,26 @@ grep -q 'kstep#missingStandardValue/1' "$TMP/skel/missing.json" || fail "the rep
 grep -q '73\.125' "$TMP/skel/missing.json" && fail "the report contains a value of the values file"
 printf '%s' "$OUT" | grep -q '73\.125' && fail "the output contains a value of the values file"
 
-echo "OK: $ZIP verified (layout, no natives, --help, export, export targets, import, convert incl. json, folder and recursive, verify, values file and missing value smoke tests)"
+# Capture smoke test (ADR-0207): new, export-template, a filled CSV (CRLF), import; the value is only 'entered', so
+# verify does not deliver it and the number stays out of output and report.
+rm "$TMP/values/demo.kstep-values.json"
+"$BIN" standards new --skeleton "$TMP/skel/demo.kstep-skeleton.json" --out "$TMP/values/demo.kstep-values.json" \
+  --document invented >/dev/null || fail "kstep-cli standards new failed"
+"$BIN" standards export-template --skeleton "$TMP/skel/demo.kstep-skeleton.json" --table t --separator semicolon \
+  --out "$TMP/values/demo.kstep-values.csv" >/dev/null || fail "kstep-cli standards export-template failed"
+printf 'size;d [mm]\r\na;73.125\r\n' > "$TMP/values/demo.kstep-values.csv"
+OUT="$("$BIN" standards import "$TMP/values/demo.kstep-values.csv" --skeleton "$TMP/skel/demo.kstep-skeleton.json" \
+  --values "$TMP/values/demo.kstep-values.json" --table t --separator semicolon --decimal point --place p --by a 2>&1)" \
+  || fail "kstep-cli standards import failed: $OUT"
+printf '%s' "$OUT" | grep -q '1 captured' || fail "standards import captured nothing: $OUT"
+printf '%s' "$OUT" | grep -q '73\.125' && fail "the output of the import contains a value"
+rc=0
+OUT="$("$BIN" verify "$TMP/skel/v.kstep.kts" --standard-values "$TMP/values/demo.kstep-values.json" \
+  --out "$TMP/skel/entered.json" 2>&1)" || rc=$?
+[ "$rc" -eq 4 ] || fail "kstep-cli verify with an imported value exited $rc, expected 4 (incomplete): $OUT"
+printf '%s' "$OUT" | grep -q 'KSTEP-N-015' || fail "an entered value was delivered"
+grep -q 'kstep#missingStandardValue/1' "$TMP/skel/entered.json" || fail "the report names no missing value"
+grep -q '73\.125' "$TMP/skel/entered.json" && fail "the report contains a value of the values file"
+printf '%s' "$OUT" | grep -q '73\.125' && fail "the output contains a value of the values file"
+
+echo "OK: $ZIP verified (layout, no natives, --help, export, export targets, import, convert incl. json, folder and recursive, verify, values file, missing value and value capture smoke tests)"

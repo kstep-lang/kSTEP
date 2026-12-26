@@ -14,6 +14,9 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileAttribute
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
 
 /**
@@ -32,7 +35,7 @@ internal object ConvertFiles {
         ) : ReadResult
     }
 
-    enum class ReadFailure { MISSING, UNREADABLE, TOO_LARGE }
+    enum class ReadFailure { MISSING, UNREADABLE, TOO_LARGE, NOT_UTF8 }
 
     sealed interface DirResult {
         data class Ok(
@@ -112,7 +115,7 @@ internal object ConvertFiles {
                     .toString()
             return ReadResult.Ok(text)
         } catch (_: CharacterCodingException) {
-            return ReadResult.Failed("the input is not valid UTF-8")
+            return ReadResult.Failed("the input is not valid UTF-8", ReadFailure.NOT_UTF8)
         } catch (_: IOException) {
             return ReadResult.Failed("the input cannot be read")
         } catch (_: UnsupportedOperationException) {
@@ -296,25 +299,41 @@ internal object ConvertFiles {
         return key == null && inputReals.any { Files.isSameFile(target, it) }
     }
 
+    /**
+     * [permissions] (POSIX only, ignored elsewhere) are set before the file appears under its name. [exclusive], for
+     * [replace] = false, takes the name with a hard link, which fails for a target that appeared after the last check;
+     * an atomic move would replace it silently on POSIX. Without hard links it falls back to the move.
+     */
     fun writeAtomic(
         outReal: Path,
         fileName: String,
         bytes: ByteArray,
         replace: Boolean,
         tempPrefix: String = ".kstep-convert-",
+        permissions: Set<PosixFilePermission>? = null,
+        exclusive: Boolean = false,
         beforeMove: () -> Unit = {},
     ): WriteResult {
         var temp: Path? = null
         try {
             val target = outReal.resolve(fileName)
             temp = outReal.resolve("$tempPrefix${randomHex()}.tmp")
+            val posix = permissions != null && "posix" in outReal.fileSystem.supportedFileAttributeViews()
+            val wanted = if (posix) permissions else null
+            val attributes: Array<FileAttribute<*>> =
+                if (wanted != null) arrayOf(PosixFilePermissions.asFileAttribute(wanted)) else emptyArray()
             FileChannel
-                .open(temp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
-                .use { ch ->
+                .open(
+                    temp,
+                    setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS),
+                    *attributes,
+                ).use { ch ->
                     val buf = ByteBuffer.wrap(bytes)
                     while (buf.hasRemaining()) ch.write(buf)
                     ch.force(true)
                 }
+            // The umask may have taken bits away at creation.
+            if (wanted != null) Files.setPosixFilePermissions(temp, wanted)
             beforeMove()
             val existing = attributes(target)
             if (existing != null) {
@@ -325,6 +344,9 @@ internal object ConvertFiles {
             }
             if (replace) {
                 Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } else if (exclusive && link(target, temp)) {
+                // The temp name is removed below.
+                return WriteResult.Written
             } else {
                 Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE)
             }
@@ -336,6 +358,8 @@ internal object ConvertFiles {
             return WriteResult.AlreadyExists
         } catch (_: IOException) {
             return WriteResult.Failed("the file cannot be written")
+        } catch (_: UnsupportedOperationException) {
+            return WriteResult.Failed("the file cannot be written")
         } finally {
             if (temp != null) {
                 try {
@@ -346,6 +370,22 @@ internal object ConvertFiles {
             }
         }
     }
+
+    /** False if this file system has no hard links. A target that exists is a [java.nio.file.FileAlreadyExistsException]. */
+    private fun link(
+        target: Path,
+        existing: Path,
+    ): Boolean =
+        try {
+            Files.createLink(target, existing)
+            true
+        } catch (e: java.nio.file.FileAlreadyExistsException) {
+            throw e
+        } catch (_: IOException) {
+            false
+        } catch (_: UnsupportedOperationException) {
+            false
+        }
 
     private fun randomHex(): String {
         val b = ByteArray(8)

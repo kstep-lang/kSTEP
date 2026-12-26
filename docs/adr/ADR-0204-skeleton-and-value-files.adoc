@@ -4,7 +4,7 @@
 == Status
 
 Implemented (unreleased), experimental. `/0` may break until 1.0. Amends ADR-0201. Amended by ADR-0205, which loads
-both files in scripts. Verified by local tests on macOS
+both files in scripts. Amended by ADR-0207 (writer, CSV import). Verified by local tests on macOS
 arm64 only; CI not run.
 
 == Context
@@ -150,7 +150,7 @@ Package `dev.kstep.rules.pack`: `RuleSkeleton`, `SkeletonTable`, `SkeletonRule`,
 `SCHEMA_RESOURCE`), `RuleValues`, `ValueTable`, `ValueCell`, `CellOrigin`, `CellVerification`, `ValueSource`,
 `CellStatus`, `EntryMethod`, `VerificationMethod`, `RuleValuesFormat` (`read`, `SCHEMA_RESOURCE`), `FilledSkeleton`
 (`status`, `count`), `RuleSkeleton.fill`, `RulePackageLoader.loadSkeleton` and `loadValues` (the path rules of
-ADR-0201; no default place). There is no writer.
+ADR-0201; no default place). There is no writer. _Amended by ADR-0207: `RuleValuesFormat.write` exists._
 
 == Limits
 
@@ -206,5 +206,6 @@ Proposed and built, to be confirmed:
 
 . Does a second entry by the same person count as verified? The format only records the method; decided later.
 . Which status does a CSV import set, `draft` or `entered`? The format allows both; decided with the import.
+  _Amended by ADR-0207: `entered`._
 . Rules of a skeleton stay references without content that a machine reads. A rule language needs its own ADR.
 . The values file repeats the units (D5): a little more to write, but a changed unit is noticed.

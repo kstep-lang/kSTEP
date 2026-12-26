@@ -1,0 +1,134 @@
+= ADR-0207: Capturing the values of a skeleton with `kstep standards`
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. Amends ADR-0204 (there is now a writer; an import sets `entered`) and ADR-0205
+(CSV ending). Verified by local tests on macOS arm64 only; CI not run.
+
+== Context
+
+ADR-0204 defines `rule-values/0` and ADR-0205 loads it, but a values file had to be written by hand. Numbers of a
+licensed table are usually typed into a spreadsheet program. They have to get into the values file without a wrong
+reading of a number and without anything becoming `verified` on the way.
+
+== Decisions
+
+D1. Three subcommands of `kstep standards`; only the named files are read or written, nothing is searched for.
+
+----
+kstep standards new --skeleton <file.json> --out <file.kstep-values.json> --document <text>
+                    [--licensee <text>] [--acquired <YYYY-MM-DD>]
+kstep standards export-template --skeleton <file.json> --table <id> --separator <comma|semicolon>
+                    --out <file.kstep-values.csv>
+kstep standards import <file.csv> --skeleton <file.json> --values <file.json> --table <id>
+                    --separator <comma|semicolon> --decimal <point|comma> --place <text> --by <text> [--replace]
+----
+
+D2. `new` writes the empty values file: up to 10 000 cells every cell as `empty`, in the order of the skeleton. Above
+that only the first cell of each table is listed (a table must not be empty), and the command says so. An existing
+target is an error; there is no `--force`.
+
+D3. One CSV file holds one table. Header: the key names, then `column [unit]`. UTF-8 without a byte order mark, CRLF,
+ASCII only.
+
+D4. The import guesses nothing. `--separator` and `--decimal` are mandatory; comma with comma is a usage error. The text
+must be strict UTF-8 (one byte order mark is allowed), lines end with CRLF or LF, a line break inside quotes is refused,
+so the line number is the record number. The header must be exactly that of the template, so an added column such as
+`status` or `verification` and a `sep=;` line fail. A number is `-?(0|[1-9][0-9]*)([.,][0-9]+)?` with the chosen
+decimal sign and at most 15 significant digits: no exponent (spreadsheets cut digits there), no thousands separator,
+plus sign, leading zero, space or unit.
+
+D5. An empty value field changes nothing; nothing is ever deleted. Rows may be missing; unknown and repeated rows are
+errors. A captured cell gets `status: entered`, `origin.method: imported`, `place` and `by` from the arguments and `on`
+from the day of the import. No `verification` is ever set.
+
+D6. Cells that already have a value (the import is all or nothing):
+
+[cols="1,1,1,1"]
+|===
+| Cell | Same value | Other value | With `--replace`
+
+| `empty` or missing | - | becomes `entered` | as without
+| `draft` | conflict | conflict | becomes `entered`
+| `entered` | unchanged, origin kept | conflict | replaced if the value differs
+| `verified` | unchanged | conflict | a different value is still a conflict
+|===
+
+A second import of the same value never makes a cell `verified`. If nothing changes, the file is not written.
+
+D7. Formulas. In the template a key cell that starts with `=`, `+`, `-`, `@` or `'` gets one `'` in front, and the
+import removes exactly one. A key cell that could become a formula when the file is opened with the other separator
+(`[;,"]\s*"*[=+\-@]` inside it) makes the export fail. The import refuses an unmasked key cell that starts like a
+formula; values are numbers only.
+
+D8. Limits: CSV 4 MiB, 10 001 lines, as many fields as the header, 80 characters per field, 64 per number. At most 20
+findings are listed, then the number of the rest.
+
+D9. No message holds a path, a cell, a value, `place`, `by` or `document`; this includes usage errors, which name the
+position of a wrong argument only. Findings name line, column and a fixed reason.
+
+D10. Files: a new file is readable by its owner only (POSIX) and is taken with a hard link, so that a file that appears
+at the last moment is not replaced. `import` reads the values file again just before replacing it and writes nothing if
+it changed; the permissions are kept. A link as the file is neither read nor written. `verify` refuses a
+`*.kstep-values.csv` as input of a script, as it does the JSON file. Both endings are enforced for `--out` and ignored by
+Git in this repository.
+
+D11. A values file, a CSV input or a template in the folder of the skeleton (or below it) or in a Git work tree gives the
+warning `KSTEP-N-017` without the path. The working folder does not count. The exit code does not change.
+
+[cols="1,3"]
+|===
+| Code | Meaning
+
+| `KSTEP-N-018` | the CSV file (or the table for a template) is not acceptable
+| `KSTEP-N-019` | a cell is already captured
+| `KSTEP-N-020` | the target exists or cannot be written safely
+|===
+
+Reused: `KSTEP-N-001` to `006`, `014`, `017`. Exit 0, 1 (error) and 2 (usage).
+
+== API
+
+`dev.kstep.rules.pack`: `RuleValuesFormat.write`, `ValueSource.of`, `RuleSkeleton.emptyValues`, `EmptyValues`,
+`MAX_LISTED_EMPTY_CELLS`, `RuleValuesCsv` (`template`, `read`, `MAX_BYTES`), `CsvSeparator`, `CsvDecimal`, `CsvTable`,
+`CsvEntry`, `CsvProblem`, `RuleValuesCsvException`, `FilledSkeleton.importCsv`, `ValuesImport`.
+
+== Known limits
+
+* The files are plain text. On Windows the permissions of the folder apply.
+* A short time remains between the last check and the replacing of the values file. On a file system without hard links
+  there is a small window when a file is created.
+* A replaced file that had other hard links leaves them with the old content.
+* A spreadsheet program may export the *displayed*, rounded values; the import cannot see this. It may also turn keys such
+  as `1-2` into dates, which the import then refuses as an unknown row.
+* If the process is killed while writing, a `.kstep-standards-*.tmp` file with the content can stay behind.
+* A skeleton with very many rows and long keys can give a template or a values file above the limits; then the command
+  fails.
+* MCP and the desktop offer none of this.
+
+== Verification
+
+Local tests on macOS arm64: writer, template and reader with hostile and seeded mutated input, the table of D6, files and
+usage errors of the command, one chain of real CLI processes up to `verify`, and `scripts/release/verify-dist.sh`
+against a locally built JVM zip.
+
+== Not tested
+
+* Linux and Windows, CI.
+* A real Excel or LibreOffice.
+* No real table from a standard or a company was used.
+
+== Open decisions
+
+Proposed and built, to be confirmed:
+
+. `new` creates no sample skeleton; that would be a small wave of its own.
+. `--replace` overwrites `draft` and `entered`, never `verified`; verified cells are changed by hand in the file only.
+  For a verified cell the same value is "unchanged", also with `--replace`.
+. `--place` applies to the whole import; the row is identified by its keys.
+. Separator and decimal sign are always given, without a default.
+. A warning is enough for files in a project, also for CSV files.
+. The day of the import is `origin.on`, even if the CSV file was typed earlier.
+
+Decided before: an import sets `entered`, not `draft`.

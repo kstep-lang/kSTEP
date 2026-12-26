@@ -45,7 +45,7 @@ D5. The report names the hash of the skeleton only (`inputs`, `packages`). Of th
 numbers could be guessed from it), name, path, `by`, `place`, `licensee` or `document`. A values file that the script
 declares as input (`inputFile`, `readInput`, `attest`) ends `verify` with `KSTEP-R-001` before it is hashed. A values
 file named in `use` ends the run with `KSTEP-N-005`; only if the script catches that error, `verify` ends with
-`KSTEP-R-001`. For `verify`, a values file is recognized by the suffix `.kstep-values.json`, by being one of the loaded files or by its content.
+`KSTEP-R-001`. For `verify`, a values file is recognized by the suffix `.kstep-values.json`, by being one of the loaded files or by its content. _Amended by ADR-0207: also by the suffix `.kstep-values.csv`._
 
 D6. _Amended by ADR-0206: over MCP `verify` the lookup no longer is a tool error._ MCP, the desktop, `drawing`, `asciidoc` and `run_script` load no values file. A skeleton is loaded; a lookup ends
 with `KSTEP-N-015`, which says so. `kstep mcp --standard-values` is a usage error (exit 2).

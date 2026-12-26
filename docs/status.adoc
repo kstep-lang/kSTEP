@@ -1199,6 +1199,9 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
 * Koog removed (ADR-0195): the desktop AI panel has its own client for the Anthropic Messages API, without streaming and
   tools. Tested with fakes and local loopback servers, never against the real API; checked locally on macOS arm64 only;
   CI not run.
+* Capturing values with CSV (ADR-0207, experimental): `kstep standards new`, `export-template` and `import`; imported
+  cells are `entered`, never `verified`. Checked by local tests on macOS arm64 only; CI not run, Linux, Windows and real
+  spreadsheet programs not checked.
 * Values that are not delivered in `verify` (ADR-0206, experimental): they are `not_checked` results with the place of
   the cell instead of an error without a report. Checked by local tests on macOS arm64 only; CI not run, Linux and
   Windows not checked.

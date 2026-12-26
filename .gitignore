@@ -17,3 +17,6 @@ __pycache__/
 
 # Values files of rule skeletons (ADR-0204) hold a customer's numbers from a licensed source and stay local.
 *.kstep-values.json
+*.kstep-values.csv
+# Left over only if the process was killed while writing such a file (ADR-0207).
+.kstep-standards-*.tmp

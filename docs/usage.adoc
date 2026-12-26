@@ -1335,6 +1335,39 @@ requirement("WALL", "volume within the limit") {
   there. The report holds what was judged until then and `kstep#scriptEnded`; the exit code is 4, or 3 with an earlier
   violation.
 
+[[standard-value-capture]]
+=== Capturing values with CSV (experimental, ADR-0207)
+
+----
+kstep standards new --skeleton demo.kstep-skeleton.json --out ~/licensed/demo.kstep-values.json --document "Sheet 7"
+kstep standards export-template --skeleton demo.kstep-skeleton.json --table demo-holes --separator semicolon \
+    --out ~/licensed/demo-holes.kstep-values.csv
+kstep standards import ~/licensed/demo-holes.kstep-values.csv --skeleton demo.kstep-skeleton.json \
+    --values ~/licensed/demo.kstep-values.json --table demo-holes --separator semicolon --decimal comma \
+    --place "Sheet 7, table 2" --by AB
+----
+
+Fill in the value fields of the template and import it. The commands read and write only the named files.
+
+* Imported cells are `entered` with the method `imported`. Scripts use only `verified` cells: checking them is a
+  separate step, by hand in the file for now.
+* Separator and decimal sign are always given. Numbers have no exponent, thousands separator, plus sign, leading zero,
+  space or unit and at most 15 significant digits. Save the file as "CSV UTF-8".
+* The header must stay as it is; no column may be added. An empty field changes nothing.
+* A cell with another value is a conflict and nothing is written. `--replace` overwrites `draft` and `entered` cells,
+  never `verified` ones.
+* Spreadsheet programs export the *displayed* values, which may be rounded: format the columns so that all digits show.
+  Keys such as `1-2` can be turned into dates.
+* Keep the files outside the project; otherwise the warning `KSTEP-N-017` appears.
+
+[cols="1,3",options="header"]
+|===
+| Code | Meaning
+| `KSTEP-N-018` | the CSV file (or the table for a template) is not acceptable
+| `KSTEP-N-019` | a cell is already captured
+| `KSTEP-N-020` | the target exists or cannot be written safely
+|===
+
 [[kstep-verify]]
 == Verifying a script (experimental, ADR-0198)
 
