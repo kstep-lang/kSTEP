@@ -1,0 +1,126 @@
+= ADR-0209: Second entry of captured values (`kstep standards verify-entry`)
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. Amends ADR-0207 (a fifth subcommand, the first that sets `verified`) and uses the
+verification methods of ADR-0204. Verified by local tests on macOS arm64 only; CI not run.
+
+== Context
+
+ADR-0207 imports numbers as `entered`, and scripts use only `verified` cells (ADR-0205). Until now a cell could only be
+made `verified` by editing the values file by hand. ADR-0204 already knows the methods `double-entry` and
+`double-entry-same-person`; ADR-0208 finds some typing mistakes but verifies nothing. A second entry of the same table
+from the source, compared with the first one, is the missing step.
+
+== Decisions
+
+D1. One subcommand, all options required:
+
+----
+kstep standards verify-entry <second.csv> --skeleton <file.json> --values <file.json> --table <id>
+        --separator <comma|semicolon> --decimal <point|comma> --by <text>
+----
+
+The second file is a filled template of `export-template`, read like the file of `import`. There is no `--replace`,
+`--place`, `--on` or `--method`: the day comes from the clock, the method from the names, and the captured value and its
+origin are never changed.
+
+D2. Per filled field of the second file:
+
+[cols="2,2,2",options="header"]
+|===
+| Cell in the values file | Same number | Another number
+
+| missing, `empty` or `draft` | no first entry, unchanged | the same (no hint whether the numbers are equal)
+| `entered` | becomes `verified`; value and `origin` stay | difference, stays `entered`
+| `verified` | already verified, `verification` untouched | difference, stays `verified`
+|===
+
+An empty field changes nothing. `entered` and `draft` cells of the table without a second field are counted. A `draft`
+cell is not a first entry.
+
+D3. Matching cells are written even if other cells differ. This differs from `import`, which is all or nothing. Errors
+of a file or a format write nothing.
+
+D4. Numbers are compared exactly, without tolerance: `12.50` equals `12.5`. With at most 15 significant digits a
+`double` is unambiguous.
+
+D5. The method is chosen per cell, because `origin.by` can differ per cell: `double-entry-same-person` if the normalized
+names are equal, else `double-entry`. The names are normalized with NFKC, lower case, letters and digits only, so `AB`,
+`ab` and `A. B.` are one person. In doubt the weaker method is chosen. The reader rule of ADR-0204 (`double-entry` needs
+another text in `by`) is unchanged and always met. Results that use a cell of the same person stay `not_checked`
+(ADR-0205).
+
+D6. Exit codes:
+
+[cols="1,4",options="header"]
+|===
+| Code | Meaning
+
+| 0 | Every filled field equals its cell, and no `entered` or `draft` cell of the table is left without a second entry.
+| 1 | Error, nothing written.
+| 2 | Usage error.
+| 3 | At least one difference (before 4). *Matching cells have been written.*
+| 4 | No difference, but incomplete: no field filled in, a field without a first entry, or an `entered` or `draft` cell
+      not entered again.
+|===
+
+Cells that are empty in both do not make a run incomplete.
+
+D7. `KSTEP-N-022` names both listed cases (difference, no first entry) with table, row number of the skeleton (from 1,
+CSV line minus 1) and column only: no key cell, value, direction or person. At most 50 lines, then `and N more`.
+
+D8. A day before `origin.on` of a compared `entered` cell is refused (`KSTEP-N-006`, nothing written), whether the
+numbers match or not. The cells keep their position in the file. The file is replaced only if it still holds what was
+read, and nothing is printed to standard output before that succeeded.
+
+D9. The text lines of `export` and `render` now name the verification method of a withheld value, as `verify` and the
+JSON outputs already did. `by` and `on` are never shown.
+
+New code: `KSTEP-N-022`, a second entry that was not taken. Reused: `KSTEP-N-001` to `006`, `014`, `017`, `018`, `020`.
+
+== API
+
+`dev.kstep.rules.pack`: `FilledSkeleton.verifyEntry`, `SecondEntryResult`, `SecondEntryProblem`,
+`SecondEntryProblemKind`, `ENTRY_MISMATCH_CODE`.
+
+== Alternatives
+
+* All or nothing, as `import`: one differing cell of a large table would block all others.
+* A method chosen by the user: it could claim a second person that did not exist.
+* Comparing two CSV files without the values file: the values file, which scripts read, is what has to be verified.
+
+== Known limits
+
+* `by` is a statement without a signature. Whoever can edit the values file can write `verified` into it.
+* Independence cannot be enforced: the first CSV file can be copied, the values file can be open while typing, and after
+  a difference another number can be tried until it matches.
+* Two equal mistakes stay unnoticed, for example a spreadsheet that rounded both times, a wrong print of the source or
+  the same wrong row.
+* The normalization of names finds only variants of spelling (case, spaces, punctuation), not two different names of one
+  person. Marks that are no letters are dropped, which can only make the method weaker.
+* A `verified` cell of one person cannot be raised to `double-entry` by the command.
+* MCP and the desktop offer none of this.
+
+== Verification
+
+Local tests on macOS arm64: every status with the same and another number, names, numbers, rows in another order, a table
+of 10 000 rows, the command with its exit codes and no leak of values, keys, persons or paths, one chain of real CLI
+processes, the release scripts' self-test.
+
+== Not tested
+
+* Linux and Windows, CI.
+* No real table from a standard, and no real spreadsheet program.
+
+== Open decisions
+
+Proposed and built, to be confirmed:
+
+. Matching cells are taken despite differences (exit 3), not all or nothing.
+. A `double-entry-same-person` cell is not raised to `double-entry` by a second person, because verified cells are
+  protected. Whoever first entered a table twice alone can raise it only by hand in the file.
+. Variants of spelling count as the same person. The reader still accepts hand-written variants as `double-entry`.
+. `entered` and `draft` cells that were not entered again give exit 4, as `check` does for gaps.
+. `draft` cells are no first entry and are never verified.

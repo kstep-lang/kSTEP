@@ -1349,8 +1349,8 @@ kstep standards import ~/licensed/demo-holes.kstep-values.csv --skeleton demo.ks
 
 Fill in the value fields of the template and import it. The commands read and write only the named files.
 
-* Imported cells are `entered` with the method `imported`. Scripts use only `verified` cells: checking them is a
-  separate step, by hand in the file for now.
+* Imported cells are `entered` with the method `imported`. Scripts use only `verified` cells: a
+  <<standard-value-double-entry,second entry>> makes them so.
 * Separator and decimal sign are always given. Numbers have no exponent, thousands separator, plus sign, leading zero,
   space or unit and at most 15 significant digits. Save the file as "CSV UTF-8".
 * The header must stay as it is; no column may be added. An empty field changes nothing.
@@ -1427,6 +1427,47 @@ No status was changed. A value without a finding is not verified.
   both compared cells; the mistake can be in either.
 * At most 50 findings are listed. A rounded table may not add up exactly: then do not declare `sum`.
 * Sample calculations are not supported.
+
+[[standard-value-double-entry]]
+=== Verifying captured values by a second entry (experimental, ADR-0209)
+
+----
+kstep standards export-template --skeleton demo.kstep-skeleton.json --table demo-holes --separator semicolon \
+    --out ~/licensed/demo-holes-second.kstep-values.csv
+kstep standards verify-entry ~/licensed/demo-holes-second.kstep-values.csv --skeleton demo.kstep-skeleton.json \
+    --values ~/licensed/demo.kstep-values.json --table demo-holes --separator semicolon --decimal comma --by CD
+----
+
+Recommended: a new empty template, filled in by a second person from the source, while the first CSV file and the values
+file stay closed.
+
+* An `entered` cell with exactly the same number becomes `verified`; its value and origin stay. `12.50` equals `12.5`.
+* The method is `double-entry`, or `double-entry-same-person` if `--by` and the person of the first entry differ only in
+  case, spaces or punctuation. Results that use a cell of the same person stay `not_checked`.
+* *Matching cells are written even if others differ.* A `verified` cell is never changed; `draft` and `empty` cells are
+  no first entry.
+* A finding names the row number of the skeleton (line number + 1 in the CSV template) and the column, never a key, a
+  value or a person. At most 50 are listed.
+
+----
+Compared with demo-works 2026-03, table demo-holes: 1 verified (0 double-entry, 1 double-entry-same-person), 0 already verified, 1 differing, 0 without a first entry, 0 not entered again, 0 left empty.
+KSTEP-N-022 table demo-holes, row 2, column diameter: the two entries differ; the cell stays 'entered'
+Results that use a cell entered twice by the same person stay not_checked.
+Persons are statements, not signatures; kSTEP cannot tell whether the second entry was independent.
+----
+
+[cols="1,3",options="header"]
+|===
+| Exit code | Meaning
+| 0 | Every filled field equals its cell and no `entered` or `draft` cell of the table is left out.
+| 1 | Error (file, format, values of another skeleton); nothing written.
+| 2 | Usage error.
+| 3 | At least one difference (`KSTEP-N-022`); the matching cells are written.
+| 4 | No difference, but incomplete: no field filled in, a field without a first entry, or a cell not entered again.
+|===
+
+The names are statements, not signatures, and kSTEP cannot tell whether the second entry was independent. Two equal
+mistakes stay unnoticed.
 
 [[kstep-verify]]
 == Verifying a script (experimental, ADR-0198)

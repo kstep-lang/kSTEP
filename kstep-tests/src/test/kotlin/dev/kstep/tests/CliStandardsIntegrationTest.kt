@@ -85,6 +85,82 @@ class CliStandardsIntegrationTest :
             root.deleteRecursively()
         }
 
+        // ADR-0209. Only top-level standard(...) calls, so that the script needs no geometry kernel.
+        "import, a second entry, verify: only a second entry verifies".config(timeout = limit) {
+            val root = Files.createTempDirectory("kstep-standards-second").toFile().canonicalFile
+            val workDir = File(root, "project").apply { mkdirs() }
+            val licensed = File(root, "licensed").apply { mkdirs() }
+            val runner = CliProcessRunner(workDir)
+            File(workDir, SKELETON_FILE).writeText(skeletonJson())
+            File(workDir, "v.kstep.kts").writeText(
+                "stepFile(fileName = \"v.step\") {\n" +
+                    "    standards(\"DE\", \"machinery\") { $SKELETON_USE }\n" +
+                    "    ${skeletonCall()}\n" +
+                    "    ${skeletonCall(column = "angle", unit = "deg")}\n" +
+                    "}\n",
+            )
+            val values = File(licensed, "secret-values.kstep-values.json")
+            val csv = File(licensed, "secret-values.kstep-values.csv")
+            val common =
+                arrayOf(
+                    "--skeleton",
+                    SKELETON_FILE,
+                    "--values",
+                    values.path,
+                    "--table",
+                    "demo-holes",
+                    "--separator",
+                    "semicolon",
+                    "--decimal",
+                    "comma",
+                )
+            val outputs = ArrayList<String>()
+
+            fun run(vararg args: String) =
+                runner.run(*args).also {
+                    outputs += it.stdout
+                    outputs += it.stderr
+                }
+            run("standards", "new", "--skeleton", SKELETON_FILE, "--out", values.path, "--document", "SECRETDOC")
+                .exitCode shouldBe 0
+            csv.writeText("size;fit;diameter [mm];angle [deg]\r\nA1;loose;73,125;73,125\r\n")
+            run("standards", "import", csv.path, *common, "--place", "SECRETPLACE", "--by", "SECRETBY")
+                .exitCode shouldBe 0
+
+            csv.writeText("size;fit;diameter [mm];angle [deg]\r\nA1;loose;73,125;\r\n")
+            val other = run("standards", "verify-entry", csv.path, *common, "--by", "SECRETOTHER")
+            other.exitCode shouldBe 4
+            other.stdout shouldContain "1 verified (1 double-entry, 0 double-entry-same-person)"
+            csv.writeText("size;fit;diameter [mm];angle [deg]\r\nA1;loose;;73,125\r\n")
+            val same = run("standards", "verify-entry", csv.path, *common, "--by", "secret by")
+            same.exitCode shouldBe 0
+            same.stdout shouldContain "1 verified (0 double-entry, 1 double-entry-same-person)"
+
+            val verified =
+                run(
+                    "verify",
+                    "v.kstep.kts",
+                    "--as-of",
+                    "2026-03-31",
+                    "--standard-values",
+                    values.path,
+                    "--out",
+                    "report.json",
+                )
+            verified.exitCode shouldBe 4
+            val report = File(workDir, "report.json").readText()
+            report shouldNotContain "kstep#missingStandardValue/1"
+            report shouldContain "verified by double-entry;"
+            report shouldContain "not_checked"
+            report shouldContain "entered twice by the same person"
+            for (shown in outputs + report) {
+                requireNoValueLeak(shown)
+                shown shouldNotContain licensed.path
+                shown shouldNotContain "SECRETOTHER"
+            }
+            root.deleteRecursively()
+        }
+
         "new, export-template, fill in, import, verify: entered values are not passed".config(timeout = limit) {
             val root = Files.createTempDirectory("kstep-standards-it").toFile().canonicalFile
             val workDir = File(root, "project").apply { mkdirs() }

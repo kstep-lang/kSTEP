@@ -205,7 +205,7 @@ val COMMAND_HELP: Map<String, String> =
                                             a package is evaluated yet.
 """,
         "standards" to
-            """  kstep standards new|export-template|import|check
+            """  kstep standards new|export-template|import|verify-entry|check
                                             Capture the numbers of a rule skeleton in a rule-values/0 file of your
                                             own and check them (experimental). Only the named files are read and
                                             written
@@ -221,6 +221,13 @@ val COMMAND_HELP: Map<String, String> =
                                             and entered cells, never verified ones
                                             new, export-template and import: exit 0 done, 1 error (nothing written),
                                             2 usage.
+      verify-entry <second.csv> --skeleton <file.json> --values <file.json> --table <id>
+          --separator <comma|semicolon> --decimal <point|comma> --by <text>
+                                            Compare a second filled template with the 'entered' cells; a cell with
+                                            the same number becomes 'verified' (by the same person: results stay
+                                            not_checked). Matching cells are written even if others differ.
+                                            Exit 0 all compared and equal, 1 error (nothing written), 2 usage,
+                                            3 a difference, 4 no difference but incomplete.
       check --skeleton <file.json> --values <file.json>
                                             Run the checks the skeleton declares on the captured values. Reads only,
                                             verifies nothing. Exit 0 no finding and everything checked, 1 error,
@@ -444,6 +451,19 @@ sealed interface CliCommand {
         val by: String,
         val replace: Boolean,
         /** The day of the import, the `origin.on` of every captured cell. */
+        val on: java.time.LocalDate,
+    ) : Standards
+
+    /** `kstep standards verify-entry` (ADR-0209): compares a second entry with the captured values. */
+    data class StandardsVerifyEntry(
+        val csvPath: String,
+        val skeletonPath: String,
+        val valuesPath: String,
+        val tableId: String,
+        val separator: CsvSeparator,
+        val decimal: CsvDecimal,
+        val by: String,
+        /** The day of the second entry, the `verification.on` of every verified cell. */
         val on: java.time.LocalDate,
     ) : Standards
 

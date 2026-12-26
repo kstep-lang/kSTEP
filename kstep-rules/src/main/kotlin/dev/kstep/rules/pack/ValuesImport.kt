@@ -33,8 +33,8 @@ fun FilledSkeleton.importCsv(
     on: LocalDate,
     replace: Boolean,
 ): ValuesImport {
-    requireOriginLine("place", place, RulePackageLimits.MAX_TITLE_CHARS)
-    requireOriginLine("by", by, RulePackageLimits.MAX_ID_CHARS)
+    requireCellLine("origin", "place", place, RulePackageLimits.MAX_TITLE_CHARS)
+    requireCellLine("origin", "by", by, RulePackageLimits.MAX_ID_CHARS)
     val shape = requireNotNull(skeleton.table(csv.tableId)) { "the CSV table belongs to another skeleton" }
     val units = shape.columns.associate { it.id to it.unit }
     val columnIndex = HashMap<String, Int>()
@@ -101,7 +101,9 @@ fun FilledSkeleton.importCsv(
     return ValuesImport(result, captured, replaced, unchanged)
 }
 
-private fun requireOriginLine(
+/** One accepted line for a field of a cell; [part] is `origin` or `verification`. */
+internal fun requireCellLine(
+    part: String,
     field: String,
     value: String,
     max: Int,
@@ -111,7 +113,7 @@ private fun requireOriginLine(
     } catch (e: InvalidFieldException) {
         throw RulePackageException(
             RulePackageErrorKind.INVALID_VALUE,
-            "/origin/$field",
+            "/$part/$field",
             e.message.orEmpty(),
             PackageDocument.VALUES,
         )

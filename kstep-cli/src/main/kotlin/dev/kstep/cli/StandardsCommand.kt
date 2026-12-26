@@ -16,6 +16,7 @@ import dev.kstep.rules.pack.checkPlausibility
 import dev.kstep.rules.pack.emptyValues
 import dev.kstep.rules.pack.fill
 import dev.kstep.rules.pack.importCsv
+import dev.kstep.rules.pack.verifyEntry
 import dev.kstep.rules.report.parseReportDay
 import java.io.IOError
 import java.io.IOException
@@ -26,8 +27,9 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.LocalDate
 
-// `kstep standards new|export-template|import` (ADR-0207) and `check` (ADR-0208). No message holds a path, a value or a text of the input,
-// also no usage error: unexpectedArgument and unknownOption echo the argument and are not used here.
+// `kstep standards new|export-template|import` (ADR-0207), `verify-entry` (ADR-0209) and `check` (ADR-0208). No message
+// holds a path, a value or a text of the input, also no usage error: unexpectedArgument and unknownOption echo the
+// argument and are not used here.
 
 private const val COMMAND = "standards"
 private const val SKELETON = "--skeleton"
@@ -58,9 +60,10 @@ internal fun resolveStandardsCommand(
         "new" -> resolveNew(options)
         "export-template" -> resolveTemplate(options)
         "import" -> resolveImport(options, clock)
+        "verify-entry" -> resolveVerifyEntry(options, clock)
         "check" -> resolveCheck(options)
-        null -> usageError(COMMAND, "missing subcommand: new, export-template, import or check")
-        else -> usageError(COMMAND, "unknown subcommand: expected new, export-template, import or check")
+        null -> usageError(COMMAND, "missing subcommand: new, export-template, import, verify-entry or check")
+        else -> usageError(COMMAND, "unknown subcommand: expected new, export-template, import, verify-entry or check")
     }
 }
 
@@ -157,23 +160,38 @@ private fun resolveImport(
     val read = readOptions(args, all.toSet(), all, flags = setOf(REPLACE), positionals = 1)
     val options = if (read is Read.Ok) read.options else return (read as Read.Wrong).command
     val csv = options.positional.firstOrNull() ?: return usageError(COMMAND, "missing <file.csv>")
-    val separator = separatorOf(options) ?: return usageError(COMMAND, "$SEPARATOR must be comma or semicolon")
-    val decimal =
-        CsvDecimal.entries.firstOrNull { it.id == options.values[DECIMAL] }
-            ?: return usageError(COMMAND, "$DECIMAL must be point or comma")
-    if (separator.char == decimal.char) {
-        return usageError(COMMAND, "$SEPARATOR comma cannot be combined with $DECIMAL comma")
-    }
+    csvFormError(options)?.let { return usageError(COMMAND, it) }
     return CliCommand.StandardsImport(
         csvPath = csv,
         skeletonPath = options.values.getValue(SKELETON),
         valuesPath = options.values.getValue(VALUES),
         tableId = options.values.getValue(TABLE),
-        separator = separator,
-        decimal = decimal,
+        separator = checkNotNull(separatorOf(options)),
+        decimal = checkNotNull(decimalOf(options)),
         place = options.values.getValue(PLACE),
         by = options.values.getValue(BY),
         replace = REPLACE in options.flags,
+        on = LocalDate.now(clock),
+    )
+}
+
+private fun resolveVerifyEntry(
+    args: List<String>,
+    clock: Clock,
+): CliCommand {
+    val all = listOf(SKELETON, VALUES, TABLE, SEPARATOR, DECIMAL, BY)
+    val read = readOptions(args, all.toSet(), all, positionals = 1)
+    val options = if (read is Read.Ok) read.options else return (read as Read.Wrong).command
+    val csv = options.positional.firstOrNull() ?: return usageError(COMMAND, "missing <second.csv>")
+    csvFormError(options)?.let { return usageError(COMMAND, it) }
+    return CliCommand.StandardsVerifyEntry(
+        csvPath = csv,
+        skeletonPath = options.values.getValue(SKELETON),
+        valuesPath = options.values.getValue(VALUES),
+        tableId = options.values.getValue(TABLE),
+        separator = checkNotNull(separatorOf(options)),
+        decimal = checkNotNull(decimalOf(options)),
+        by = options.values.getValue(BY),
         on = LocalDate.now(clock),
     )
 }
@@ -191,9 +209,22 @@ private fun resolveCheck(args: List<String>): CliCommand {
 private fun separatorOf(options: Options): CsvSeparator? =
     CsvSeparator.entries.firstOrNull { it.id == options.values[SEPARATOR] }
 
+private fun decimalOf(options: Options): CsvDecimal? =
+    CsvDecimal.entries.firstOrNull {
+        it.id == options.values[DECIMAL]
+    }
+
+/** What is wrong with `--separator` and `--decimal`, or null. */
+private fun csvFormError(options: Options): String? {
+    val separator = separatorOf(options) ?: return "$SEPARATOR must be comma or semicolon"
+    val decimal = decimalOf(options) ?: return "$DECIMAL must be point or comma"
+    return if (separator.char == decimal.char) "$SEPARATOR comma cannot be combined with $DECIMAL comma" else null
+}
+
 /**
  * Exit 0 done, 1 error; nothing is written on an error. `check` writes nothing at all and also exits with 3 (finding)
- * and 4 (incomplete).
+ * and 4 (incomplete). `verify-entry` exits with 3 (a difference) and 4 (incomplete) too, and has then written the
+ * matching cells.
  */
 internal fun runStandards(
     command: CliCommand.Standards,
@@ -214,6 +245,7 @@ internal fun runStandards(
                 runImportValues(command, out, err)
                 0
             }
+            is CliCommand.StandardsVerifyEntry -> runVerifyEntry(command, out, err)
             is CliCommand.StandardsCheck -> runCheck(command, out, err)
         }
     } catch (e: StandardsFileException) {
@@ -332,6 +364,48 @@ private fun runImportValues(
         "Imported into ${skeleton.id} ${skeleton.edition}, table ${table.id}: ${result.captured} captured " +
             "(entered, not verified), $replaced${result.unchanged} unchanged, ${csv.emptyFields} left empty.",
     )
+}
+
+// Fixed wording only: no value, key cell, place, person, document or path (ADR-0209). Nothing is printed before the
+// values file is written.
+private fun runVerifyEntry(
+    command: CliCommand.StandardsVerifyEntry,
+    out: PrintStream,
+    err: PrintStream,
+): Int {
+    val (skeleton, folder) = readSkeleton(command.skeletonPath)
+    val valuesPath = StandardsFiles.path(command.valuesPath, "values file")
+    val valuesText = readValues(valuesPath)
+    val filled = skeleton.fill(RuleValuesFormat.read(valuesText.toByteArray().inputStream()))
+    val table = tableOf(skeleton, command.tableId)
+    val csvPath = StandardsFiles.path(command.csvPath, "CSV file")
+    val csvText = StandardsFiles.readText(csvPath, "CSV file", RuleValuesCsv.MAX_BYTES, "KSTEP-N-018")
+    val csv = RuleValuesCsv.read(csvText, table, command.separator, command.decimal)
+    val result = filled.verifyEntry(csv, command.by, command.on)
+    if (result.verified > 0) {
+        StandardsFiles.replace(valuesPath, RuleValuesFormat.write(result.values), valuesText)
+    }
+    warnIfInProject(valuesPath, folder, "the values file", err)
+    warnIfInProject(csvPath, folder, "the CSV file", err)
+
+    out.printLine(
+        "Compared with ${skeleton.id} ${skeleton.edition}, table ${table.id}: ${result.verified} verified " +
+            "(${result.verifiedByOther} double-entry, ${result.verifiedBySamePerson} double-entry-same-person), " +
+            "${result.alreadyVerified} already verified, ${result.differing} differing, " +
+            "${result.withoutFirstEntry} without a first entry, ${result.withoutSecondEntry} not entered again, " +
+            "${csv.emptyFields} left empty.",
+    )
+    result.problems.forEach { out.printLine(it.text()) }
+    if (result.more > 0) out.printLine("and ${result.more} more")
+    if (result.verifiedBySamePerson > 0) {
+        out.printLine("Results that use a cell entered twice by the same person stay not_checked.")
+    }
+    out.printLine("Persons are statements, not signatures; kSTEP cannot tell whether the second entry was independent.")
+    return when {
+        result.differing > 0 -> FINDING_EXIT_CODE
+        !result.complete -> INCOMPLETE_EXIT_CODE
+        else -> 0
+    }
 }
 
 /** The text of an existing values file: bounded in size and never through a link. */

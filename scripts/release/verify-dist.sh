@@ -219,4 +219,35 @@ printf '%s' "$OUT" | grep -q 'not performed' || fail "standards check does not s
 printf '%s' "$OUT" | grep -q '73\.125' && fail "the output of the check contains a value"
 cmp -s "$TMP/values/demo.kstep-values.json" "$TMP/values/before-check.json" || fail "standards check changed the values file"
 
-echo "OK: $ZIP verified (layout, no natives, --help, export, export targets, import, convert incl. json, folder and recursive, verify, values file, missing value, value capture and value check smoke tests)"
+# Second entry smoke test (ADR-0209): another number is a difference (exit 3) and leaves the values file alone; the same
+# number from another person makes the imported cell 'verified', and verify then delivers it without showing it.
+printf 'size;d [mm]\r\na;73.152\r\n' > "$TMP/values/second-wrong.kstep-values.csv"
+printf 'size;d [mm]\r\na;73.125\r\n' > "$TMP/values/second.kstep-values.csv"
+cp "$TMP/values/demo.kstep-values.json" "$TMP/values/before-second.json"
+second_entry() {
+  "$BIN" standards verify-entry "$1" --skeleton "$TMP/skel/demo.kstep-skeleton.json" \
+    --values "$TMP/values/demo.kstep-values.json" --table t --separator semicolon --decimal point --by b 2>&1
+}
+rc=0
+OUT="$(second_entry "$TMP/values/second-wrong.kstep-values.csv")" || rc=$?
+[ "$rc" -eq 3 ] || fail "kstep-cli standards verify-entry with another number exited $rc, expected 3 (difference): $OUT"
+printf '%s' "$OUT" | grep -q 'KSTEP-N-022' || fail "standards verify-entry names no difference: $OUT"
+cmp -s "$TMP/values/demo.kstep-values.json" "$TMP/values/before-second.json" \
+  || fail "standards verify-entry changed the values file despite the difference"
+printf '%s' "$OUT" | grep -qE '73\.125|73\.152' && fail "the output of the second entry contains a value"
+rc=0
+OUT="$(second_entry "$TMP/values/second.kstep-values.csv")" || rc=$?
+[ "$rc" -eq 0 ] || fail "kstep-cli standards verify-entry exited $rc, expected 0: $OUT"
+printf '%s' "$OUT" | grep -q '1 verified' || fail "standards verify-entry verified nothing: $OUT"
+printf '%s' "$OUT" | grep -q '73\.125' && fail "the output of the second entry contains a value"
+rc=0
+OUT="$("$BIN" verify "$TMP/skel/v.kstep.kts" --standard-values "$TMP/values/demo.kstep-values.json" \
+  --out "$TMP/skel/second.json" 2>&1)" || rc=$?
+[ "$rc" -eq 4 ] || fail "kstep-cli verify after the second entry exited $rc, expected 4 (incomplete): $OUT"
+printf '%s' "$OUT" | grep -q 'KSTEP-N-015' && fail "a value entered twice was not delivered"
+grep -q 'kstep#missingStandardValue/1' "$TMP/skel/second.json" && fail "a value entered twice is reported as missing"
+grep -q 'verified by double-entry' "$TMP/skel/second.json" || fail "the report does not name the double entry"
+grep -q '73\.125' "$TMP/skel/second.json" && fail "the report contains a value of the values file"
+printf '%s' "$OUT" | grep -q '73\.125' && fail "the output contains a value of the values file"
+
+echo "OK: $ZIP verified (layout, no natives, --help, export, export targets, import, convert incl. json, folder and recursive, verify, values file, missing value, value capture, value check and second entry smoke tests)"

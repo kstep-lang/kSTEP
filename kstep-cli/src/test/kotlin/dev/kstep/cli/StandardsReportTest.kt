@@ -171,7 +171,7 @@ class StandardsReportTest :
                     .parameters()
                     .single()["redacted"]!!
                     .jsonPrimitive.content shouldBe "true"
-                text shouldContain "value withheld"
+                text shouldContain "value withheld, verified by double-entry"
             } finally {
                 folder.deleteRecursively()
             }

@@ -5,7 +5,7 @@
 
 Implemented (unreleased), experimental. Amends ADR-0204 (there is now a writer; an import sets `entered`) and ADR-0205
 (CSV ending). Amended by ADR-0208
-(`kstep standards check`). Verified by local tests on macOS arm64 only; CI not run.
+(`kstep standards check`). Amended by ADR-0209 (`kstep standards verify-entry` sets `verified`). Verified by local tests on macOS arm64 only; CI not run.
 
 == Context
 

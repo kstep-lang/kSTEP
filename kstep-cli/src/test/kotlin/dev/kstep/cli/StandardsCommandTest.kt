@@ -87,6 +87,35 @@ class StandardsCommandTest :
                     "A",
                     *extra,
                 )
+
+            val second = File(licensed, "second.kstep-values.csv")
+
+            fun verifyEntry(
+                by: String,
+                vararg extra: String,
+            ) = run(
+                "verify-entry",
+                second.path,
+                "--skeleton",
+                skeleton.path,
+                "--values",
+                values.path,
+                "--table",
+                "demo-holes",
+                "--separator",
+                "semicolon",
+                "--decimal",
+                "point",
+                "--by",
+                by,
+                *extra,
+            )
+
+            fun rows(
+                first: String,
+                other: String,
+                file: File = second,
+            ) = file.writeText("size;d [mm]\r\nSECRETKEY;$first\r\nb;$other\r\n")
         }
 
         fun message(vararg args: String): String {
@@ -294,6 +323,207 @@ class StandardsCommandTest :
                 ),
                 "KSTEP-N-014",
             )
+        }
+
+        val verifyArgs =
+            arrayOf(
+                "verify-entry",
+                "/abs/SECRETPATH.csv",
+                "--skeleton",
+                "/abs/s",
+                "--values",
+                "/abs/v",
+                "--table",
+                "t",
+                "--separator",
+                "semicolon",
+                "--decimal",
+                "comma",
+                "--by",
+                "b",
+            )
+
+        test("verify-entry: usage errors never echo an argument and the day comes from the clock") {
+            val cases =
+                listOf(
+                    arrayOf("verify-entry") to "missing --skeleton",
+                    verifyArgs.dropLast(2).toTypedArray() to "missing --by",
+                    arrayOf("verify-entry", *verifyArgs.drop(2).toTypedArray()) to "missing <second.csv>",
+                    arrayOf(*verifyArgs, "/abs/SECRETPATH2") to "unexpected argument",
+                    arrayOf(*verifyArgs, "--replace") to "unknown option",
+                    arrayOf(*verifyArgs, "--place", "p") to "unknown option",
+                    arrayOf(*verifyArgs, "--status=/abs/SECRETPATH") to "unknown option",
+                    arrayOf(*verifyArgs, "--by", "c") to "--by given twice",
+                )
+            for ((args, expected) in cases) {
+                withClue(args.toList()) {
+                    val text = message(*args)
+                    text shouldContain expected
+                    text shouldNotContain "SECRETPATH"
+                    text shouldNotContain "/abs"
+                }
+            }
+            val both = verifyArgs.copyOf()
+            both[both.indexOf("semicolon")] = "comma"
+            message(*both) shouldContain "--separator comma cannot be combined with --decimal comma"
+            resolve(*verifyArgs)
+                .shouldBeInstanceOf<CliCommand.StandardsVerifyEntry>()
+                .on
+                .toString() shouldBe "2026-04-05"
+        }
+
+        test("verify-entry: exit 0, 3 and 4, partial writes and protected cells").config(timeout = 60.seconds) {
+            val f = Folder()
+            f.create().code shouldBe 0
+            f.template().code shouldBe 0
+            val template = f.csv.readText()
+            f.rows(VALUE, "8", f.csv)
+            f.import().out shouldContain "2 captured"
+            val template2 = File(f.licensed, "again.kstep-values.csv")
+            run(
+                "export-template",
+                "--skeleton",
+                f.skeleton.path,
+                "--table",
+                "demo-holes",
+                "--separator",
+                "semicolon",
+                "--out",
+                template2.path,
+            ).code shouldBe 0
+            // The empty template shows nothing of the first entry.
+            template2.readText() shouldBe template
+
+            fun shown(run: Run) {
+                for (text in listOf(run.out, run.err)) {
+                    text shouldNotContain "\r"
+                    text shouldNotContain f.root.name
+                    text shouldNotContain VALUE
+                    text shouldNotContain "999.5"
+                    text shouldNotContain "SECRETKEY"
+                    text shouldNotContain "sheet 7"
+                    text shouldNotContain "SECRETPERSON"
+                }
+            }
+            val statements =
+                "Persons are statements, not signatures; kSTEP cannot tell whether the second entry was independent.\n"
+            val head = "Compared with demo-works 2026-03, table demo-holes: "
+
+            val before = f.values.readText()
+            f.rows("", "")
+            val none = f.verifyEntry("SECRETPERSON")
+            none.code shouldBe 4
+            none.out shouldBe
+                head + "0 verified (0 double-entry, 0 double-entry-same-person), 0 already verified, 0 differing, " +
+                "0 without a first entry, 2 not entered again, 2 left empty.\n" + statements
+            f.values.readText() shouldBe before
+            shown(none)
+
+            f.rows(VALUE, "999.5")
+            val partial = f.verifyEntry("A")
+            partial.code shouldBe 3
+            partial.out shouldBe
+                head + "1 verified (0 double-entry, 1 double-entry-same-person), 0 already verified, 1 differing, " +
+                "0 without a first entry, 0 not entered again, 0 left empty.\n" +
+                "KSTEP-N-022 table demo-holes, row 2, column d: the two entries differ; the cell stays 'entered'\n" +
+                "Results that use a cell entered twice by the same person stay not_checked.\n" + statements
+            val written = f.values.readText()
+            written shouldContain "\"method\":\"double-entry-same-person\""
+            written.lines().single { "\"b\"]" in it } shouldBe before.lines().single { "\"b\"]" in it }
+            shown(partial)
+
+            f.rows(VALUE, "8")
+            val rest = f.verifyEntry("SECRETPERSON")
+            rest.code shouldBe 0
+            rest.out shouldBe
+                head + "1 verified (1 double-entry, 0 double-entry-same-person), 1 already verified, 0 differing, " +
+                "0 without a first entry, 0 not entered again, 0 left empty.\n" + statements
+            shown(rest)
+
+            val full = f.values.readBytes()
+            val again = f.verifyEntry("SECRETPERSON")
+            again.code shouldBe 0
+            again.out shouldContain "0 verified (0 double-entry, 0 double-entry-same-person), 2 already verified"
+            f.values.readBytes().toList() shouldBe full.toList()
+            shown(again)
+
+            // A verified cell is never replaced by an import.
+            f.rows("999.5", "", f.csv)
+            val replaced = f.import("--replace")
+            replaced.code shouldBe 1
+            replaced.err shouldContain "KSTEP-N-019"
+            f.values.readBytes().toList() shouldBe full.toList()
+        }
+
+        test("verify-entry: errors are exit 1 and write nothing").config(timeout = 60.seconds) {
+            val f = Folder()
+
+            fun failed(
+                run: Run,
+                code: String,
+            ) {
+                withClue(run.err) {
+                    run.code shouldBe 1
+                    run.out shouldBe ""
+                    run.err shouldContain code
+                    run.err shouldNotContain f.root.name
+                    run.err shouldNotContain VALUE
+                    run.err shouldNotContain "SECRETKEY"
+                }
+            }
+            failed(f.verifyEntry("B"), "KSTEP-N-002")
+            f.create().code shouldBe 0
+            f.rows(VALUE, "", f.csv)
+            f.import().code shouldBe 0
+            val before = f.values.readText()
+            failed(f.verifyEntry("B"), "KSTEP-N-002")
+            f.second.writeText("size;d [mm]\r\nSECRETKEY;1,5\r\n")
+            failed(f.verifyEntry("B"), "KSTEP-N-018")
+            f.rows(VALUE, "")
+            failed(f.verifyEntry("x".repeat(65)), "KSTEP-N-006")
+            val other = File(f.project, "other.kstep-skeleton.json")
+            other.writeText(SKELETON.replace("demo-works", "other-works"))
+            failed(
+                run(
+                    *arrayOf("verify-entry", f.second.path, "--skeleton", other.path, "--values", f.values.path),
+                    "--table",
+                    "demo-holes",
+                    "--separator",
+                    "semicolon",
+                    "--decimal",
+                    "point",
+                    "--by",
+                    "B",
+                ),
+                "KSTEP-N-014",
+            )
+            f.values.readText() shouldBe before
+
+            val inside = File(f.project, "second.kstep-values.csv")
+            f.second.copyTo(inside)
+            val warned =
+                run(
+                    "verify-entry",
+                    inside.path,
+                    "--skeleton",
+                    f.skeleton.path,
+                    "--values",
+                    f.values.path,
+                    "--table",
+                    "demo-holes",
+                    "--separator",
+                    "semicolon",
+                    "--decimal",
+                    "point",
+                    "--by",
+                    "B",
+                )
+            warned.code shouldBe 0
+            warned.err shouldContain "KSTEP-N-017"
+            warned.err shouldNotContain f.root.name
+
+            f.values.writeText("{}")
+            failed(f.verifyEntry("B"), "KSTEP-N-006")
         }
 
         test("check: usage errors never echo an argument") {

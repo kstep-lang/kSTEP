@@ -7,6 +7,17 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0209)
+
+* `kstep standards verify-entry` compares a second filled CSV template with the captured values. An `entered` cell with
+  exactly the same number becomes `verified` with `double-entry`, or with `double-entry-same-person` if the two names
+  differ only in spelling; results of the latter stay `not_checked`. Matching cells are written even if others differ.
+  `verified` cells are never changed. Exit 0, 3 (difference), 4 (incomplete), 1 and 2. New code `KSTEP-N-022`; findings
+  name table, row number and column, never a value, key or person.
+* The text of `export` and `render` names the verification method of a withheld value.
+* API: `FilledSkeleton.verifyEntry`, `SecondEntryResult`, `SecondEntryProblem`, `SecondEntryProblemKind`,
+  `ENTRY_MISMATCH_CODE`.
+
 === Added (experimental, ADR-0208)
 
 * `kstep standards check` runs the plausibility checks a skeleton declares (`row-order`, `column-order`, `grid`,

@@ -103,7 +103,8 @@ internal fun standardLines(
     values.take(MAX_TEXT_VALUES).forEach { value ->
         val row = value.row.entries.joinToString(", ") { "${it.key}=${it.value}" }
         val open = if (value.applies) "" else " (${value.openPoints.joinToString("; ")})"
-        val number = if (value.withheld) "value withheld" else "${value.value} ${value.unit}"
+        val method = value.verification?.let { ", verified by $it" }.orEmpty()
+        val number = if (value.withheld) "value withheld$method" else "${value.value} ${value.unit}"
         lines += printable("Standard value ${value.source()} row $row column ${value.column}: $number$open")
     }
     if (values.size > MAX_TEXT_VALUES) lines += "... and ${values.size - MAX_TEXT_VALUES} more standard value(s)"
