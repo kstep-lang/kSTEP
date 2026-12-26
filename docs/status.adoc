@@ -1199,10 +1199,12 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
 * Koog removed (ADR-0195): the desktop AI panel has its own client for the Anthropic Messages API, without streaming and
   tools. Tested with fakes and local loopback servers, never against the real API; checked locally on macOS arm64 only;
   CI not run.
-* Requirements in scripts (ADR-0197, experimental): `requirement(...)` and rule results for `expectShape`. No command
-  shows the results. Checked locally on macOS arm64 only; CI not run.
+* Requirements in scripts (ADR-0197, experimental): `requirement(...)` and rule results for `expectShape`. Checked
+  locally on macOS arm64 only; CI not run.
+* `kstep verify` (ADR-0198, experimental): judges a script and writes `verify-report/1`. Checked locally on macOS arm64
+  only; CI not run, Linux and Windows not checked.
 * Verification report model (ADR-0196, experimental): module `kstep-rules` with `verify-report/1`, its JSON Schema and
-  examples. No command writes or reads a report and no rule is executed. Checked locally on macOS arm64 only; CI not run,
+  examples. `kstep verify` (ADR-0198) writes reports; nothing reads them back and no rule package is executed. Checked locally on macOS arm64 only; CI not run,
   Linux and Windows not checked. The schema was checked with a small evaluator in the tests only, not with an
   independent validator.
 

@@ -256,6 +256,21 @@ case "$1" in
       fi
     fi
     exit 0 ;;
+  verify)
+    # kstep-cli verify <script> [--out f]: writes an incomplete report and exits 4. STUB_VERIFY=passes exits 0,
+    # noreport writes no file.
+    out=""; shift 2
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --out) out="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    if [ "${STUB_VERIFY:-}" != "noreport" ] && [ -n "$out" ]; then
+      printf '{"schema": "verify-report/1", "verdict": "incomplete"}\n' > "$out"
+    fi
+    [ "${STUB_VERIFY:-}" = "passes" ] && exit 0
+    exit 4 ;;
 esac
 exit 3
 STUB
@@ -289,6 +304,12 @@ STUB
   STUB_IMPORT=unavailable expect_rc "verify-dist rejects a missing targets fixture" 1 \
     bash "$D" "$WORK/ok.zip" 1.0.0 "$WORK/fixture.kts" "$WORK/missing-targets.kts"
   contains "$WORK/err" "targets fixture"; check "reports missing targets fixture" $?
+  STUB_IMPORT=unavailable STUB_VERIFY=passes expect_rc "verify-dist rejects a verify that passes an open requirement" 1 \
+    bash "$D" "$WORK/ok.zip" 1.0.0 "$WORK/fixture.kts"
+  contains "$WORK/err" "expected 4 (incomplete)"; check "reports the verify exit code" $?
+  STUB_IMPORT=unavailable STUB_VERIFY=noreport expect_rc "verify-dist rejects a verify without a report" 1 \
+    bash "$D" "$WORK/ok.zip" 1.0.0 "$WORK/fixture.kts"
+  contains "$WORK/err" "verify wrote no report"; check "reports the missing verify report" $?
 else
   echo "note: zip/unzip missing, skipping verify-dist negative tests" >&2
 fi

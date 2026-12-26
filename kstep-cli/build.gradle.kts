@@ -38,6 +38,8 @@ dependencies {
     // runtimeClasspath (and so into installDist's lib/) -- expected, not a regression, see
     // kstep-script's own KDoc and the wave's plan for why.
     implementation(project(":kstep-script"))
+    // `kstep verify` (ADR-0198) builds and writes the verify-report/1 itself.
+    implementation(project(":kstep-rules"))
     // `kstep render` (headless-preview-rendering wave, see
     // docs/adr/ADR-0011-headless-preview-rendering.adoc): RenderCommand.kt calls
     // OcctKernel.availability() directly (not just transitively) for its `--output json`

@@ -130,4 +130,18 @@ rc=0
 "$BIN" export "$TARGETS_FIXTURE" --all-targets --out-dir "$TMP/targets" >/dev/null 2>&1 || rc=$?
 [ "$rc" -eq 1 ] || fail "export --all-targets over an existing file exited $rc, expected 1 (no --force)"
 
-echo "OK: $ZIP verified (layout, no natives, --help, export, export targets, import, convert incl. json, folder and recursive smoke tests)"
+# Verify smoke test (ADR-0198): an open requirement needs no native bridge and must end incomplete (exit 4).
+mkdir -p "$TMP/verify"
+cat > "$TMP/verify/v.kstep.kts" <<'KSTEP'
+stepFile(fileName = "v.step") {
+    requirement("R", "t") { notMeasurable("manual") }
+}
+KSTEP
+rc=0
+"$BIN" verify "$TMP/verify/v.kstep.kts" --out "$TMP/verify/report.json" >/dev/null || rc=$?
+[ "$rc" -eq 4 ] || fail "kstep-cli verify exited $rc, expected 4 (incomplete)"
+[ -f "$TMP/verify/report.json" ] || fail "verify wrote no report"
+grep -q '"verify-report/1"' "$TMP/verify/report.json" || fail "verify report has no schema id"
+grep -q '"incomplete"' "$TMP/verify/report.json" || fail "verify report is not incomplete"
+
+echo "OK: $ZIP verified (layout, no natives, --help, export, export targets, import, convert incl. json, folder and recursive, verify smoke tests)"

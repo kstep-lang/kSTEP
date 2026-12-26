@@ -8,13 +8,15 @@ Implemented (unreleased), experimental. Verified by local tests on macOS arm64 o
 == Context
 
 ADR-0196 defines rule results and the report format. This wave lets a script declare requirements and turns the checks
-of `expectShape` (ADR-0188) into rule results. There is still no command that shows or writes them.
+of `expectShape` (ADR-0188) into rule results. The command that shows and writes them, `kstep verify`, was added later
+(ADR-0198).
 
 == Decisions
 
 D1. `requirement(id, text, source) { }` exists on the builder (with an optional `shape =`, evaluated at once) and in
 `part` blocks (evaluated after the block, so `result` and `material` may follow). A failed part drops its requirements
-and frees their ids.
+and frees their ids; since ADR-0198 the dropped requirements and the failed part show up as `not_checked` results unless
+repeated successfully. A requirement with `shape =` inside a `part` block belongs to the outer builder.
 
 D2. One requirement gives exactly one `RuleResult`. Order of the status: `violated`, then `not_checked`, then
 `satisfied`. `satisfied` needs at least one condition and all of them fulfilled. The domain is `geometry`, or
@@ -29,7 +31,8 @@ D4. `measurement` is set only when the requirement has exactly one limit conditi
 the bound (for `between` the nearer one) and the margin.
 
 D5. Rule ids, experimental: `local#<id>` for a requirement and `local#expectShape/<n>/<check>` for a check, where `<n>`
-counts the `expectShape` calls of the script from 1. Two checks of the same kind in one block share a rule id.
+counts the `expectShape` calls of the script from 1. Two checks of the same kind in one block share a rule id. The id
+prefix `expectShape/` is reserved for them (ADR-0198).
 
 D6. `expectShape` behaves as before (`KSTEP-S-020`, messages, limits). In addition every check gives a result: a failure
 without a usable value is `not_checked`, any other failure `violated`; a passing check on something that cannot be judged
@@ -51,5 +54,5 @@ D10. `kstep-script` depends on `kstep-rules` with `api`, so `kstep-rules` is now
 
 == Open
 
-No command (`kstep verify`), no MCP access, no output in `kstep export`, no `waive` or `attest`. Whether rule ids and the
-non-aborting behaviour stay is to be decided before the first release that ships `kstep verify`.
+No MCP access, no output in `kstep export`, no `waive` or `attest`. `kstep verify` is ADR-0198, which keeps the rule ids
+and the non-aborting behaviour as experimental.

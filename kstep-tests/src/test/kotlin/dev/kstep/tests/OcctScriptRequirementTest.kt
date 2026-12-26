@@ -99,6 +99,54 @@ class OcctScriptRequirementTest :
             model.ruleResults.size shouldBe 1
         }
 
+        "a caught second part with the same id stays not_checked".config(enabled = available, timeout = limit) {
+            val model =
+                success(
+                    """
+                    part("A", "A") { requirement("R", "t", shape = box) { valid() }; result(box) }
+                    runCatching { part("A", "again") { result(box) } }
+                    """,
+                )
+            model.ruleResults.map { it.rule } shouldBe listOf("local#R", "kstep#failedPart/1")
+            model.ruleResults.last().status shouldBe RuleStatus.NOT_CHECKED
+        }
+
+        "a successful repetition with fewer requirements keeps the lost one".config(
+            enabled = available,
+            timeout = limit,
+        ) {
+            val model =
+                success(
+                    """
+                    runCatching { part("A", "A") { requirement("R", "t") {}; requirement("S", "t") {} } }
+                    part("A", "A") { requirement("R", "t") { valid() }; result(box) }
+                    """,
+                )
+            model.ruleResults.map { it.rule to it.status } shouldBe
+                listOf("local#R" to RuleStatus.SATISFIED, "local#S" to RuleStatus.NOT_CHECKED)
+        }
+
+        "a requirement with a shape inside a part has no mass".config(enabled = available, timeout = limit) {
+            val model =
+                success(
+                    """
+                    part("A", "A") {
+                        material("steel", 7850.0)
+                        requirement("R", "t", shape = box) { mass() lessOrEqual 2.0 }
+                        result(box)
+                    }
+                    """,
+                )
+            model.ruleResults.single().reason shouldBe
+                "mass() is only known inside part { }, for a requirement without shape ="
+        }
+
+        "a caught expectShape argument error is a rejected declaration".config(enabled = available, timeout = limit) {
+            val model = success("runCatching { expectShape(box, \"x\") { centroidNear(0.0, 0.0, 0.0, -1.0) } }")
+            model.ruleResults.single().rule shouldBe "kstep#rejectedDeclaration"
+            model.ruleResults.single().status shouldBe RuleStatus.NOT_CHECKED
+        }
+
         "passing expectations give one satisfied result per check".config(enabled = available, timeout = limit) {
             val model =
                 success(

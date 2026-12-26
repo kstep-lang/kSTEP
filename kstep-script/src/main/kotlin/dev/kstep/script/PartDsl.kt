@@ -243,7 +243,12 @@ class PartScope internal constructor(
         source: String? = null,
         block: RequirementScope.() -> Unit,
     ) {
-        requireOpen()
+        try {
+            requireOpen()
+        } catch (e: PartException) {
+            requirements.markRejected()
+            throw e
+        }
         pendingRequirements += requirements.declare(id, text, source, block)
     }
 

@@ -15,7 +15,7 @@ class UsageErrorTest :
 
         "every command answers --help and -h with its own help block" {
             COMMAND_HELP.keys.toList() shouldBe
-                listOf("mcp", "export", "render", "import", "asciidoc", "convert", "drawing", "desktop")
+                listOf("mcp", "export", "render", "import", "asciidoc", "convert", "drawing", "desktop", "verify")
             for (cmd in COMMAND_HELP.keys) {
                 for (flag in listOf("--help", "-h")) {
                     resolve(cmd, flag) shouldBe CliCommand.ShowCommandHelp(cmd)
@@ -130,7 +130,10 @@ class UsageErrorTest :
             val mcpLine =
                 "                                            (experimental: --allow-scripts also adds list_parameters, set_parameters)"
             USAGE_TEXT.lines().count { it == mcpLine } shouldBe 1
-            val allLines = USAGE_TEXT.lines().filterNot { it == mcpLine }
+            // ADR-0198 adds the verify block, between the last old command and the footer.
+            val verifyBlock = COMMAND_HELP.getValue("verify")
+            USAGE_TEXT.split(verifyBlock).size shouldBe 2
+            val allLines = USAGE_TEXT.replace(verifyBlock, "").lines().filterNot { it == mcpLine }
             val at = allLines.indexOf(setLines.first())
             allLines.subList(at, at + setLines.size) shouldBe setLines
             val nowLines = allLines.take(at) + allLines.drop(at + setLines.size)

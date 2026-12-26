@@ -61,6 +61,8 @@ class RequirementScriptTest :
             val bad: List<KStepModelBuilder.() -> Unit> =
                 listOf(
                     { requirement("x".repeat(201), "t") {} },
+                    { requirement("expectShape/x", "t") {} },
+                    { requirement("expectShape/1/valid", "t") {} },
                     { requirement(" ", "t") {} },
                     { requirement("R", "x".repeat(4097)) {} },
                     { requirement("R", "t", source = "x".repeat(1025)) {} },
@@ -76,6 +78,68 @@ class RequirementScriptTest :
                     },
                 )
             for (block in bad) code(block) shouldBe KStepRequirementCodes.INVALID
+        }
+
+        test("only the exact prefix expectShape/ is reserved") {
+            model { requirement("expectShapeX", "t") {} }.ruleResults.single().rule shouldBe "local#expectShapeX"
+        }
+
+        // ADR-0198: what a caught error left unevaluated shows up as not_checked. A part without result(...) fails
+        // without OCCT.
+        test("a caught part failure leaves its requirement and a marker as not_checked") {
+            val results =
+                model { runCatching { part("A", "A") { requirement("R", "t") {} } } }.ruleResults
+            results.map { it.rule } shouldBe listOf("local#R", "kstep#failedPart/1")
+            results.map { it.status } shouldBe List(2) { RuleStatus.NOT_CHECKED }
+            results[0].subject.id shouldBe "R"
+            results[0].requirement!!.id shouldBe "R"
+            results[1].subject.kind shouldBe "part"
+            results[1].subject.id shouldBe "A"
+        }
+
+        test("a caught part failure without a requirement leaves one marker") {
+            val results = model { runCatching { part("A", "A") {} } }.ruleResults
+            results.map { it.rule } shouldBe listOf("kstep#failedPart/1")
+            results.single().status shouldBe RuleStatus.NOT_CHECKED
+        }
+
+        test("a caught invalid part call and a nested part call are markers") {
+            model { runCatching { part(" ", "A") {} } }.ruleResults.map { it.rule } shouldBe
+                listOf("kstep#failedPart/1")
+            val nested =
+                model {
+                    val builder = this
+                    runCatching {
+                        part("A", "A") { runCatching { builder.part("B", "B") {} } }
+                    }
+                }.ruleResults
+            nested.map { it.subject.id } shouldBe listOf("B", "A")
+        }
+
+        test("a caught invalid or duplicate declaration is a rejected declaration") {
+            val invalid = model { runCatching { requirement(" ", "t") {} } }.ruleResults
+            invalid.map { it.rule } shouldBe listOf("kstep#rejectedDeclaration")
+            invalid.single().status shouldBe RuleStatus.NOT_CHECKED
+            val duplicate =
+                model {
+                    requirement("R", "a") {}
+                    runCatching { requirement("R", "b") {} }
+                }.ruleResults
+            duplicate.map { it.rule } shouldBe listOf("local#R", "kstep#rejectedDeclaration")
+        }
+
+        test("a success never clears the marker of another part number that only looks alike") {
+            val pairs = listOf(" " to "part", "A\n" to "A", "A\u200b" to "A")
+            for ((failed, succeeding) in pairs) {
+                val results =
+                    model {
+                        runCatching { part(failed, "x") { requirement("R", "t") {} } }
+                        runCatching { part(succeeding, "") {} }
+                        runCatching { part(failed, "x") {} }
+                    }.ruleResults
+                results.map { it.rule }.filter { it.startsWith("kstep#failedPart/") }.size shouldBe 2
+                results.all { it.status == RuleStatus.NOT_CHECKED } shouldBe true
+            }
         }
 
         test("messages do not quote the text") {

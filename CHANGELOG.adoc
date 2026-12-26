@@ -7,11 +7,21 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0198)
+
+* `kstep verify <script.kstep.kts> [--as-of YYYY-MM-DD] [--out report.json]` judges the requirements and `expectShape`
+  checks of a script and writes `verify-report/1`. Exit codes: 0 passed, 1 error (no report), 2 usage, 3 violated,
+  4 incomplete. New codes `KSTEP-R-001` to `KSTEP-R-003`. A script that calls `stepFile` more than once is refused.
+* What a script catches no longer disappears: lost requirements, failed `part` calls and failed declarations appear as
+  `not_checked` results in `KStepModel.ruleResults`.
+* Requirement ids must not start with `expectShape/` (`KSTEP-Q-002`).
+
 === Added (experimental, ADR-0197)
 
 * `requirement(id, text, source)` in scripts and in `part` blocks: volume, area, mass, bounding box, centroid and
   validity conditions, or `notMeasurable(reason)`. The results are in `KStepModel.ruleResults`, one per requirement and
-  one per check of `expectShape`. A violated requirement does not end the script, and no command shows the results yet.
+  one per check of `expectShape`. A violated requirement does not end the script; `kstep verify` shows the results
+  (ADR-0198).
 * New codes `KSTEP-Q-001` to `KSTEP-Q-003`.
 * `kstep-rules` is now a published module, because `kstep-script` depends on it (not yet released).
 
@@ -20,7 +30,8 @@ minor versions may contain breaking changes.
 * New module `kstep-rules`: the status words, the overall verdict and the report format
   `verify-report/1` with a JSON Schema and example files. A violation stays `violated` under a waiver, a rule that was
   not checked never gives a passing verdict, and a stored verdict that does not follow from the results is refused.
-* This is only the data model and its reader and writer: there is no command, and no rule is executed.
+* The module is only the data model and its reader and writer; the command is `kstep verify` (ADR-0198). No rule
+  package is executed.
 
 === Changed (ADR-0195)
 

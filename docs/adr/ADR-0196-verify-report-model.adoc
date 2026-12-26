@@ -43,7 +43,8 @@ it depends on `kstep-rules`, this module must move to `publishedModules` and `sc
 Done with ADR-0197.
 
 D10. No `KSTEP-...` error code in this wave. The `KSTEP-V-` prefix, proposed for verification, is already used by the
-desktop error parser (`KSTEP-V-000`). Open for the wave that adds the command.
+desktop error parser (`KSTEP-V-000`). Open for the wave that adds the command. (Added later: `kstep verify` uses the prefix
+`KSTEP-R-`, see ADR-0198.)
 
 === Status words
 

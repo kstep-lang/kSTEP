@@ -185,6 +185,13 @@ val COMMAND_HELP: Map<String, String> =
                                             Start the packaged kSTEP Desktop app (macOS) and open the path;
                                             exit 1 if the app is not found
 """,
+        "verify" to
+            """  kstep verify <script.kstep.kts> [opts]   Evaluate the requirement(...) and expectShape checks of a script
+      --as-of <YYYY-MM-DD>                 Day the report is judged on (default: today, local time)
+      --out <report.json>                  Also write the report as verify-report/1 JSON
+                                            Exit 0 passed, 1 error (no report), 2 usage, 3 violated, 4 incomplete.
+                                            Runs the script as local code. Experimental.
+""",
     )
 
 const val USAGE_FOOTER: String =
@@ -359,6 +366,13 @@ sealed interface CliCommand {
         val recursive: Boolean = false,
     ) : CliCommand
 
+    /** `kstep verify <script>` (ADR-0198): evaluates the requirements of a script and judges them on [asOf]. */
+    data class Verify(
+        val scriptPath: String,
+        val asOf: java.time.LocalDate,
+        val reportPath: String?,
+    ) : CliCommand
+
     /** `kstep desktop [path]` (ADR-0083): starts the packaged macOS app. */
     data class Desktop(
         val path: String?,
@@ -439,6 +453,7 @@ fun resolveCommand(
         "import" -> resolveImportCommand(rest)
         "convert" -> resolveConvertCommand(rest)
         "desktop" -> resolveDesktopCommand(rest)
+        "verify" -> resolveVerifyCommand(rest, clock)
         else -> CliCommand.UsageError(null, "unknown command '${shown(command)}'")
     }
 }
@@ -1220,7 +1235,8 @@ fun main(args: Array<String>) {
                 command is CliCommand.ExportTargets ||
                 command is CliCommand.Render ||
                 command is CliCommand.Drawing ||
-                command is CliCommand.Import
+                command is CliCommand.Import ||
+                command is CliCommand.Verify
         )
     ) {
         NativeDist.occtHintOrNull()?.let { errLine(it) }
@@ -1252,6 +1268,7 @@ fun main(args: Array<String>) {
         is CliCommand.Drawing -> runDrawing(command)
         is CliCommand.Asciidoc -> runAsciidoc(command)
         is CliCommand.Import -> runImport(command)
+        is CliCommand.Verify -> exitProcess(runVerifyGuarded(command))
         is CliCommand.Convert -> {
             val code = runConvert(command)
             if (code != 0) exitProcess(code)
@@ -1443,7 +1460,7 @@ internal fun printExportError(
     RenderExit.exit(1)
 }
 
-private fun errorText(outcome: KStepScriptOutcome): String =
+internal fun errorText(outcome: KStepScriptOutcome): String =
     when (outcome) {
         is KStepScriptOutcome.CompilationError ->
             "Script failed to compile:\n" +

@@ -71,7 +71,10 @@ class RequirementScope internal constructor(
     /** The surface area in mm2. */
     fun area(): RequirementQuantity = RequirementQuantity(RequirementValue.AREA)
 
-    /** The mass in kg; only known inside `part { }` with a material. */
+    /**
+     * The mass in kg; only known inside `part { }` with a material, for a requirement without `shape =`. A requirement
+     * with `shape =` belongs to the outer builder and never has a mass.
+     */
     fun mass(): RequirementQuantity = RequirementQuantity(RequirementValue.MASS)
 
     infix fun RequirementQuantity.lessOrEqual(limit: Double) = addLimit(value, null, limit)
@@ -153,6 +156,9 @@ internal object RequirementLimits {
     const val MAX_TEXT_CHARS = ReportLimits.MAX_TEXT_CHARS
     const val MAX_SOURCE_CHARS = ReportLimits.MAX_PATH_CHARS
     const val MAX_REASON_CHARS = ReportLimits.MAX_TEXT_CHARS
+
+    /** Requirement ids must not start with this: it names the rules of the checks of `expectShape { }`. */
+    const val RESERVED_ID_PREFIX = "expectShape/"
 }
 
 /** A declared requirement that is not evaluated yet. */
@@ -169,7 +175,35 @@ internal class RequirementRegistry {
     private val ids = HashSet<String>()
     private var declaring = false
 
+    // Requirements of failed parts that were not declared again successfully.
+    private val lost = LinkedHashMap<String, RequirementRef>()
+
+    /** `true` once a declaration failed (or one could not be remembered): something was not evaluated. */
+    var rejected = false
+        private set
+
+    fun markRejected() {
+        rejected = true
+    }
+
+    fun lost(): List<RequirementRef> = lost.values.toList()
+
     fun declare(
+        id: String,
+        text: String,
+        source: String?,
+        block: RequirementScope.() -> Unit,
+    ): PendingRequirement {
+        try {
+            return declareChecked(id, text, source, block).also { lost.remove(id) }
+        } catch (e: Throwable) {
+            // Also when the script catches the error: the requirement is missing from the results.
+            markRejected()
+            throw e
+        }
+    }
+
+    private fun declareChecked(
         id: String,
         text: String,
         source: String?,
@@ -191,6 +225,9 @@ internal class RequirementRegistry {
         }
         val problem =
             when {
+                id.startsWith(RequirementLimits.RESERVED_ID_PREFIX) ->
+                    "id must not start with '${RequirementLimits.RESERVED_ID_PREFIX}', " +
+                        "it is reserved for the checks of expectShape"
                 id.length > RequirementLimits.MAX_ID_CHARS ->
                     "id must have at most ${RequirementLimits.MAX_ID_CHARS} characters"
                 text.length > 2 * RequirementLimits.MAX_TEXT_CHARS ->
@@ -220,7 +257,14 @@ internal class RequirementRegistry {
 
     /** Frees the ids of requirements whose part failed. */
     fun release(pending: List<PendingRequirement>) {
-        pending.forEach { ids.remove(it.ref.id) }
+        pending.forEach {
+            ids.remove(it.ref.id)
+            if (it.ref.id !in lost && lost.size >= RequirementLimits.MAX_REQUIREMENTS) {
+                markRejected()
+            } else {
+                lost[it.ref.id] = it.ref
+            }
+        }
     }
 
     private fun invalid(
@@ -324,7 +368,7 @@ object RequirementEvaluator {
         mass: PartMass?,
     ): Outcome =
         when (mass) {
-            null -> notChecked("mass() is only known inside part { }")
+            null -> notChecked("mass() is only known inside part { }, for a requirement without shape =")
             is PartMass.NotSpecified -> notChecked("the mass is not specified: ${mass.reason.id}")
             is PartMass.Computed -> limitOutcome("mass", "kg", mass.kg, condition)
         }

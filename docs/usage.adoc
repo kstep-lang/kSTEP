@@ -1083,14 +1083,46 @@ stepFile(fileName = "bracket.step") {
   `boundingBoxWithin`, `centroidNear`, `valid()` and `notMeasurable(reason)`. Limits are `Double` values: write `2.0`,
   `2` does not compile.
 * Outside a `part` block pass the shape as `requirement(..., shape = box) { }`. `mass()` is only known inside a part with
-  a material.
+  a material, for a requirement without `shape =`. With `shape =` inside a `part` block the requirement belongs to the
+  outer builder: its subject is the shape, it is evaluated at once, it has no mass, and its id is not freed if the part
+  fails.
 * The result is `satisfied`, `violated` or `not_checked`. A block without a condition is `not_checked`.
-* *A violated requirement does not end the script.* `kstep export` runs through without a word. No command shows the
-  results yet; they are in `KStepModel.ruleResults` of the library. Use `expectShape` when a script has to fail.
-* A requirement id is unique per script. Codes: `KSTEP-Q-001` (duplicate id), `KSTEP-Q-002` (invalid value),
-  `KSTEP-Q-003` (limit).
+* *A violated requirement does not end the script.* `kstep export` runs through without a word; <<kstep-verify>> shows the
+  results (in the library: `KStepModel.ruleResults`). Use `expectShape` when a script has to fail.
+* A requirement id is unique per script and must not start with `expectShape/`. Codes: `KSTEP-Q-001` (duplicate id),
+  `KSTEP-Q-002` (invalid value), `KSTEP-Q-003` (limit).
+* An error that a script catches (a failed `part`, `requirement` or `expectShape`) stays visible: the results contain a
+  `not_checked` entry for what was not evaluated.
 
 A result is a statement about the listed conditions only, not a declaration of conformity.
+
+[[kstep-verify]]
+== Verifying a script (experimental, ADR-0198)
+
+----
+kstep verify bracket.kstep.kts
+kstep verify bracket.kstep.kts --as-of 2026-12-31 --out report.json
+----
+
+`kstep verify` runs the script (as local code), judges all requirements and `expectShape` checks and prints one line per
+result, the counts, the verdict and a notice. `--out` also writes the report as `verify-report/1` JSON (ADR-0196).
+
+[cols="1,3",options="header"]
+|===
+| Exit code | Meaning
+| 0 | `passed` (or `passed_with_waivers`).
+| 1 | Error, no report: the script fails, a file cannot be read, or the report cannot be written.
+| 2 | Usage error.
+| 3 | `violated`.
+| 4 | `incomplete`: something was not checked, or nothing was declared.
+|===
+
+* `--as-of` is the day the report is judged on; the default is today in the local time zone. There is no `--set`.
+* The report names the script file and every file read through `inputFile`/`readInput`, each with its SHA-256. It never
+  overwrites one of them or a link, and it does not create folders.
+* A script with geometry needs OpenCascade; without it the exit code is 1.
+* A script can end the process itself with `Runtime.halt`; a CI job should require the report file, not only exit 0.
+* The report is not a declaration of conformity.
 
 [[colours-layers]]
 == Colours and layers in the export
@@ -1973,7 +2005,8 @@ notes you click in the sidebar of an open workspace.
 
 == Exit codes and help
 
-Every command ends with one of three exit codes (ADR-0189 D1):
+Every command except `kstep verify` ends with one of three exit codes (ADR-0189 D1); `verify` adds 3 and 4 (see
+<<kstep-verify>>):
 
 [cols="1,3",options="header"]
 |===

@@ -13,6 +13,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.script.experimental.api.EvaluationResult
 import kotlin.script.experimental.api.ResultValue
 import kotlin.script.experimental.api.ResultWithDiagnostics
@@ -35,6 +36,8 @@ private const val VALIDATION_FAILURE_MARKER = "kSTEP DSL validation failed:"
 data class RecordedEvaluation(
     val outcome: KStepScriptOutcome,
     val dependencies: List<String>,
+    /** How often the run called [stepFile]; results are collected per call, only the returned model is handed out. */
+    val stepFileCalls: Int = 0,
 )
 
 /** Collects the relative input paths of one evaluation; owned by exactly one thread. */
@@ -104,6 +107,14 @@ object KStepScriptHost {
     /** The parameter overrides of the running evaluation on this thread; empty outside the host. */
     internal fun currentParameters(): Map<String, Double> = parameterValues.get().orEmpty()
 
+    // Counts the stepFile calls of the running evaluation (ADR-0198). Inheritable, so that a thread the script starts
+    // counts into the same evaluation; restored in a finally block.
+    private val stepFileCounter = InheritableThreadLocal<AtomicInteger?>()
+
+    internal fun recordStepFileCall() {
+        stepFileCounter.get()?.incrementAndGet()
+    }
+
     /**
      * Evaluates a `*.kstep.kts` file. [parameters] override `by param(...)` values of the script's parts, keyed
      * `"<partId>.<name>"` (split at the last dot); they are data only and never become source text (ADR-0192). An
@@ -149,6 +160,9 @@ object KStepScriptHost {
         val previous = context.get()
         val previousName = sourceName.get()
         val previousParameters = parameterValues.get()
+        val previousCounter = stepFileCounter.get()
+        val calls = AtomicInteger()
+        stepFileCounter.set(calls)
         context.set(recorder)
         sourceName.set(scriptSourceName)
         parameterValues.set(overrides)
@@ -157,8 +171,9 @@ object KStepScriptHost {
                 requireUsedParameters(evalToOutcome { host.eval(source(), compilationConfig, null) }, overrides)
             val dependencies =
                 if (outcome is KStepScriptOutcome.CompilationError) emptyList() else recorder?.sorted().orEmpty()
-            return RecordedEvaluation(outcome, dependencies)
+            return RecordedEvaluation(outcome, dependencies, calls.get())
         } finally {
+            if (previousCounter == null) stepFileCounter.remove() else stepFileCounter.set(previousCounter)
             if (previous == null) context.remove() else context.set(previous)
             if (previousName == null) sourceName.remove() else sourceName.set(previousName)
             if (previousParameters == null) parameterValues.remove() else parameterValues.set(previousParameters)

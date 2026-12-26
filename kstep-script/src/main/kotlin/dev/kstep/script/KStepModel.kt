@@ -29,7 +29,9 @@ import dev.kstep.geometry.style.ShapeStyle
 import dev.kstep.geometry.style.StepColour
 import dev.kstep.geometry.style.StyleErrorKind
 import dev.kstep.geometry.style.StyleException
+import dev.kstep.rules.report.RequirementRef
 import dev.kstep.rules.report.RuleResult
+import dev.kstep.rules.report.RuleStatus
 import dev.kstep.rules.report.Subject
 import dev.kstep.shape.RigidPlacement
 import dev.kstep.shape.Rotation
@@ -121,7 +123,8 @@ data class KStepModel(
      */
     val parts: List<PartSummary> = emptyList(),
     /**
-     * One result per `requirement(...)` and per check of `expectShape { }`, in the order they were evaluated (ADR-0197).
+     * One result per `requirement(...)` and per check of `expectShape { }`, in the order they were evaluated (ADR-0197),
+     * followed by `not_checked` results for what a caught error left unevaluated (ADR-0198).
      * Experimental until 1.0.
      */
     val ruleResults: List<RuleResult> = emptyList(),
@@ -141,6 +144,8 @@ data class KStepModel(
     /** `true` iff the script registered a sketch via [KStepModelBuilder.sketchShape]; deliberately not part of [hasGeometry]. */
     val hasSketch: Boolean get() = sketches.isNotEmpty()
 }
+
+private const val MAX_FAILED_PARTS = 256
 
 /**
  * Builder receiver for [stepFile]. Two ways to register a root, both supported deliberately
@@ -174,6 +179,12 @@ class KStepModelBuilder internal constructor(
     private var expectationBlocks = 0
     private val ruleResults = mutableListOf<RuleResult>()
     private val requirements = RequirementRegistry()
+
+    // Raw ids of part(...) calls that failed and were not repeated successfully (ADR-0198).
+    private val failedParts = LinkedHashSet<String>()
+
+    // A failed nested call is never cleared: the outer part succeeding says nothing about the inner block.
+    private val nestedFailedParts = HashSet<String>()
 
     // Read once at construction, inside the host's evaluation on the calling thread (ADR-0091); null elsewhere.
     private val scriptSourceName: String? = KStepScriptHost.currentSourceName()
@@ -229,27 +240,100 @@ class KStepModelBuilder internal constructor(
     ): PartHandle {
         // Before the block runs: the line of the part(...) call itself.
         val line = ScriptCallSite.line(scriptSourceName)
-        if (partRunning) {
-            throw PartException(KStepPartCodes.NESTED_PART, "part(...) cannot be called inside a part block")
-        }
-        PartRules.requireText("part id", id, PartRules.MAX_PART_ID)
-        PartRules.requireText("part name", name, PartRules.MAX_PART_NAME)
-        requireFreePartId(id)
-        val scope =
-            PartScope(
-                id,
-                overrides[id].orEmpty(),
-                partsWithParameters < ParamRules.MAX_PARTS_WITH_PARAMS,
-                requirements,
-            )
+        val nested = partRunning
+        var scope: PartScope? = null
         var finished = false
         try {
-            return runPart(id, name, line, scope, block).also { finished = true }
+            if (nested) {
+                throw PartException(KStepPartCodes.NESTED_PART, "part(...) cannot be called inside a part block")
+            }
+            PartRules.requireText("part id", id, PartRules.MAX_PART_ID)
+            PartRules.requireText("part name", name, PartRules.MAX_PART_NAME)
+            requireFreePartId(id)
+            val created =
+                PartScope(
+                    id,
+                    overrides[id].orEmpty(),
+                    partsWithParameters < ParamRules.MAX_PARTS_WITH_PARAMS,
+                    requirements,
+                )
+            scope = created
+            return runPart(id, name, line, created, block).also { finished = true }
         } finally {
+            recordPartOutcome(id, finished, nested)
             // A failed part leaves no requirement behind and frees its requirement ids (ADR-0197).
-            if (!finished) requirements.release(scope.pendingRequirements)
+            if (!finished) scope?.let { requirements.release(it.pendingRequirements) }
         }
     }
+
+    private fun recordPartOutcome(
+        id: String,
+        finished: Boolean,
+        nested: Boolean,
+    ) {
+        // Keyed by the raw id: cleaned ids would let different part numbers clear each other's marker.
+        if (finished) {
+            if (id !in nestedFailedParts) failedParts.remove(id)
+        } else if (id !in failedParts && failedParts.size >= MAX_FAILED_PARTS) {
+            requirements.markRejected()
+        } else {
+            failedParts += id
+            if (nested) nestedFailedParts += id
+        }
+    }
+
+    // The evaluated results plus one not_checked result for everything a caught error left unevaluated, so that such a
+    // script can never pass. "kstep#" cannot collide with the "local#" rules.
+    private fun finalRuleResults(): List<RuleResult> =
+        buildList {
+            addAll(ruleResults)
+            requirements.lost().forEach { ref ->
+                add(
+                    notEvaluated(
+                        "local#${ref.id}",
+                        "requirement",
+                        Subject("model", ref.id),
+                        "its part block failed, the requirement was not evaluated",
+                        ref,
+                    ),
+                )
+            }
+            failedParts.forEachIndexed { index, id ->
+                add(
+                    notEvaluated(
+                        "kstep#failedPart/${index + 1}",
+                        "model",
+                        Subject("part", ReportText.line(id) ?: "part"),
+                        "a part(...) call failed; what its block would have declared is unknown",
+                    ),
+                )
+            }
+            if (requirements.rejected) {
+                add(
+                    notEvaluated(
+                        "kstep#rejectedDeclaration",
+                        "model",
+                        Subject("model", "script"),
+                        "a requirement or expectShape declaration failed and was not evaluated",
+                    ),
+                )
+            }
+        }
+
+    private fun notEvaluated(
+        rule: String,
+        domain: String,
+        subject: Subject,
+        reason: String,
+        requirement: RequirementRef? = null,
+    ) = RuleResult(
+        rule = rule,
+        domain = domain,
+        subject = subject,
+        status = RuleStatus.NOT_CHECKED,
+        reason = reason,
+        requirement = requirement,
+    )
 
     private fun runPart(
         id: String,
@@ -431,6 +515,20 @@ class KStepModelBuilder internal constructor(
         label: String = "",
         block: ShapeExpectationsBuilder.() -> Unit,
     ) {
+        try {
+            evaluateExpectations(shape, label, block)
+        } catch (e: Throwable) {
+            // Also when the script catches the error: these checks are missing from the results (ADR-0198).
+            requirements.markRejected()
+            throw e
+        }
+    }
+
+    private fun evaluateExpectations(
+        shape: OcctShape,
+        label: String,
+        block: ShapeExpectationsBuilder.() -> Unit,
+    ) {
         val checks = ShapeExpectationsBuilder().apply(block).checks.toList()
         // Numbered per call, also for an empty block, so that the rule ids follow the source (ADR-0197).
         val blockNumber = ++expectationBlocks
@@ -465,6 +563,9 @@ class KStepModelBuilder internal constructor(
      * Declares a requirement and evaluates it at once against [shape] (ADR-0197). A violated or not measurable
      * requirement does not end the script; it is recorded in [KStepModel.ruleResults]. Inside a `part` block without
      * `shape =` the requirement of the part applies instead. Experimental until 1.0.
+     *
+     * With `shape =` inside a `part` block this is a requirement of the outer builder: its subject is the shape, it is
+     * evaluated at once, it has no mass, and its id is not freed when the part fails.
      */
     fun requirement(
         id: String,
@@ -845,7 +946,7 @@ class KStepModelBuilder internal constructor(
                 expectationsEvaluated,
                 expectationFailuresTruncated,
                 scriptSourceName,
-                ruleResults.toList(),
+                finalRuleResults(),
             )
         }
         if (partIds.isNotEmpty()) requireUniquePartNumbers()
@@ -870,7 +971,7 @@ class KStepModelBuilder internal constructor(
             pmi = registeredPmi.toList(),
             drawing = declaredDrawing,
             expectationsChecked = expectationsEvaluated,
-            ruleResults = ruleResults.toList(),
+            ruleResults = finalRuleResults(),
             parameters = declaredParameters.toList(),
             parts = finishedParts.toList(),
         )
@@ -900,6 +1001,7 @@ fun stepFile(
     clock: Clock = Clock.systemDefaultZone(),
     block: KStepModelBuilder.() -> Unit,
 ): KStepModel {
+    KStepScriptHost.recordStepFileCall()
     val builder = KStepModelBuilder(clock).apply(block)
     val header =
         Part21Header(
