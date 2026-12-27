@@ -372,6 +372,15 @@ object OcctKernel {
      */
     const val BOOLEAN_VOLUME_TOLERANCE: Double = 1e-9
 
+    /** Mean thickness up to which an intersection counts as touching (ADR-0216, experimental). */
+    const val CONTACT_TOLERANCE_MM: Double = 1e-4
+
+    /** Faces per body that [bodyRelation] accepts. */
+    const val MAX_RELATION_FACES: Int = 1000
+
+    /** Pairs of solids that [bodyRelation] accepts for one pair of shapes. */
+    const val MAX_RELATION_SOLID_PAIRS: Int = 256
+
     /**
      * Whether the native bridge is available on this JVM, and diagnostic detail either way.
      * Resolved once per process and cached -- see [OcctNativeLibrary.availability].
@@ -876,6 +885,61 @@ object OcctKernel {
                 }
             }
         return OcctShape(handle)
+    }
+
+    /**
+     * The bounding box of [shape] enlarged by its tolerances (`BRepBndLib::Add`): never smaller than the shape, so the
+     * distance of two such boxes is a safe lower bound for the distance of the shapes. `null` for an empty or open box.
+     *
+     * @throws IllegalStateException if [shape] is closed.
+     * @throws OcctUnavailableException if the native bridge is not available.
+     * @throws OcctGeometryException if OCCT fails.
+     */
+    fun outerBox(shape: OcctShape): BoundingBox? {
+        requireAvailable()
+        val raw =
+            shape.withHandle { h ->
+                try {
+                    OcctBridge.nativeShapeOuterBox(h)
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to compute the bounding box", e)
+                }
+            }
+        return if (raw.size == 6) BoundingBox(raw[0], raw[1], raw[2], raw[3], raw[4], raw[5]) else null
+    }
+
+    /**
+     * Whether two bodies penetrate, touch or keep a distance (ADR-0216, experimental until 1.0). Neither shape is
+     * modified. A relation that cannot be judged is [BodyRelation.Undetermined], never [BodyRelation.Separate].
+     *
+     * @throws IllegalArgumentException if [a] and [b] are the same object.
+     * @throws IllegalStateException if a shape is closed.
+     * @throws OcctUnavailableException if the native bridge is not available.
+     * @throws OcctGeometryException if OCCT fails.
+     */
+    fun bodyRelation(
+        a: OcctShape,
+        b: OcctShape,
+    ): BodyRelation {
+        require(a !== b) { "a body cannot be related to itself" }
+        requireAvailable()
+        return a.withHandle { left ->
+            b.withHandle { right ->
+                try {
+                    decodeBodyRelation(
+                        OcctBridge.nativeBodyRelation(
+                            left,
+                            right,
+                            MAX_RELATION_FACES,
+                            MAX_RELATION_SOLID_PAIRS,
+                            CONTACT_TOLERANCE_MM,
+                        ),
+                    )
+                } catch (e: RuntimeException) {
+                    throw OcctGeometryException("OCCT failed to relate two bodies", e)
+                }
+            }
+        }
     }
 
     /**

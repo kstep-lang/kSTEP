@@ -248,6 +248,13 @@ val COMMAND_HELP: Map<String, String> =
                                             Exit 0 written (also with incomplete mass), 1 error (nothing written),
                                             2 usage. Runs the script as local code. Experimental.
 """,
+        "interference" to
+            """  kstep interference <script.kstep.kts>    Check the placed bodies of an assembly for penetration and clearance
+      --clearance <mm>                     Also report pairs closer than this, contacts included; default 0
+      --format <text|json>                 Default: text; the report goes to stdout
+                                            Exit 0 no interference found, 1 error (no report), 2 usage, 3 finding,
+                                            4 no finding, but incomplete. Runs the script as local code. Experimental.
+""",
     )
 
 const val USAGE_FOOTER: String =
@@ -256,6 +263,7 @@ const val USAGE_FOOTER: String =
   kstep <command> --help                   Show the options of one command
 
 Exit codes: 0 success, 1 error while running, 2 usage error (message on stderr).
+kstep verify and kstep interference also use 3 (finding) and 4 (incomplete).
 """
 
 val USAGE_TEXT: String = USAGE_HEADER + COMMAND_HELP.values.joinToString("") + USAGE_FOOTER
@@ -443,6 +451,13 @@ sealed interface CliCommand {
         val standardValuePaths: List<String> = emptyList(),
     ) : CliCommand
 
+    /** `kstep interference <script>` (ADR-0216): interference and clearance check of an assembly. */
+    data class Interference(
+        val scriptPath: String,
+        val clearanceMm: Double,
+        val json: Boolean,
+    ) : CliCommand
+
     /** `kstep bom <script>` (ADR-0212): the parts list of the script's assemblies. */
     data class Bom(
         val scriptPath: String,
@@ -587,6 +602,7 @@ fun resolveCommand(
         "verify" -> resolveVerifyCommand(rest, clock)
         "standards" -> resolveStandardsCommand(rest, clock)
         "bom" -> resolveBomCommand(rest)
+        "interference" -> resolveInterferenceCommand(rest)
         else -> CliCommand.UsageError(null, "unknown command '${shown(command)}'")
     }
 }
@@ -1408,7 +1424,8 @@ fun main(args: Array<String>) {
                 command is CliCommand.Drawing ||
                 command is CliCommand.Import ||
                 command is CliCommand.Verify ||
-                command is CliCommand.Bom
+                command is CliCommand.Bom ||
+                command is CliCommand.Interference
         )
     ) {
         NativeDist.occtHintOrNull()?.let { errLine(it) }
@@ -1445,6 +1462,7 @@ fun main(args: Array<String>) {
         is CliCommand.Import -> runImport(command)
         is CliCommand.Verify -> exitProcess(runVerifyGuarded(command))
         is CliCommand.Bom -> exitProcess(runBomGuarded(command))
+        is CliCommand.Interference -> exitProcess(runInterference(command))
         is CliCommand.Standards -> {
             val code = runStandards(command)
             if (code != 0) exitProcess(code)

@@ -7162,8 +7162,8 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeRevolutionAxes(JNIEnv* env, j
     return result;
 }
 
-JNIEXPORT jdoubleArray JNICALL
-Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeBoundingBox(JNIEnv* env, jobject /*self*/, jlong handle) {
+// Shared by nativeShapeBoundingBox (exact box) and nativeShapeOuterBox (never too small, ADR-0216).
+static jdoubleArray shapeBox(JNIEnv* env, jlong handle, bool outer) {
     bool found = false;
     bool isVoid = true;
     double box[6] = {0, 0, 0, 0, 0, 0};
@@ -7173,10 +7173,16 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeBoundingBox(JNIEnv* env, jobj
         if (shape != nullptr) {
             found = true;
             Bnd_Box b;
-            b.SetGap(0.0);
-            // AddOptimal without triangulation and without tolerance inflation: the exact box.
-            BRepBndLib::AddOptimal(*shape, b, Standard_False, Standard_False);
-            if (!b.IsVoid()) {
+            if (outer) {
+                // Enlarged by the shape tolerances: never too small, so a safe lower bound for a distance.
+                BRepBndLib::Add(*shape, b, Standard_False);
+            } else {
+                b.SetGap(0.0);
+                // AddOptimal without triangulation and without tolerance inflation: the exact box.
+                BRepBndLib::AddOptimal(*shape, b, Standard_False, Standard_False);
+            }
+            // An open (infinite) outer box is treated like an empty one.
+            if (!b.IsVoid() && !(outer && b.IsOpen())) {
                 isVoid = false;
                 b.Get(box[0], box[1], box[2], box[3], box[4], box[5]);
             }
@@ -7199,6 +7205,16 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeBoundingBox(JNIEnv* env, jobj
     if (result == nullptr) return nullptr;
     if (!isVoid) env->SetDoubleArrayRegion(result, 0, 6, box);
     return result;
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeBoundingBox(JNIEnv* env, jobject /*self*/, jlong handle) {
+    return shapeBox(env, handle, false);
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeOuterBox(JNIEnv* env, jobject /*self*/, jlong handle) {
+    return shapeBox(env, handle, true);
 }
 
 // ------------------------------------------------------------------------------------------
@@ -11308,6 +11324,261 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeRecessShapeTracked(
     JNIEnv* env, jobject /*self*/, jlong handle, jintArray faces, jdouble depth, jobjectArray outHistory) {
     if (!checkHistoryHolder(env, outHistory, "nativeRecessShapeTracked")) return 0;
     return offsetFacesImpl(env, handle, faces, depth, true, "nativeRecessShapeTracked", outHistory);
+}
+
+// ---- ADR-0216: relation of two bodies (interference and clearance check) ----
+// Result codes of nativeBodyRelation, mirrored by dev.kstep.geometry.decodeBodyRelation.
+constexpr int kRelationSeparate = 0;
+constexpr int kRelationContact = 1;
+constexpr int kRelationOverlap = 2;
+constexpr int kRelationUndetermined = 3;
+
+constexpr int kReasonNone = 0;
+constexpr int kReasonIntersectionFailed = 1;
+constexpr int kReasonDistanceFailed = 2;
+constexpr int kReasonContradiction = 3;
+constexpr int kReasonTooManyFaces = 4;
+constexpr int kReasonTooManySolids = 5;
+constexpr int kReasonNoSolid = 6;
+constexpr int kReasonLooseGeometry = 7;
+constexpr int kReasonGeometryError = 8;
+
+constexpr int kRelationSampleGrid = 5;  // 5 x 5 x 5 sample points in the common part of both boxes
+
+struct BodyRelationResult {
+    int state = kRelationUndetermined;
+    double volume = std::numeric_limits<double>::quiet_NaN();
+    double distance = std::numeric_limits<double>::quiet_NaN();
+    int reason = kReasonGeometryError;
+};
+
+static BodyRelationResult undeterminedRelation(int reason) {
+    BodyRelationResult r;
+    r.reason = reason;
+    return r;
+}
+
+// Solids of one side with their volume; returns a reason code when the side cannot be judged.
+static int relationSide(const TopoDS_Shape& s, jint maxFaces, std::vector<TopoDS_Shape>& solids) {
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(s, TopAbs_FACE, faces);
+    if (faces.Extent() > maxFaces) return kReasonTooManyFaces;
+    for (TopExp_Explorer ex(s, TopAbs_SOLID); ex.More(); ex.Next()) solids.push_back(ex.Current());
+    if (solids.empty()) return kReasonNoSolid;
+    if (TopExp_Explorer(s, TopAbs_FACE, TopAbs_SOLID).More() || TopExp_Explorer(s, TopAbs_EDGE, TopAbs_FACE).More()) {
+        return kReasonLooseGeometry;
+    }
+    return kReasonNone;
+}
+
+static bool solidVolume(const TopoDS_Shape& solid, double& volume) {
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(solid, props);
+    volume = props.Mass();
+    return std::isfinite(volume) && volume > 0.0;
+}
+
+// Lower bound of the distance of what two boxes contain; Get() includes the tolerance gap.
+static double outerBoxGap(const Bnd_Box& a, const Bnd_Box& b) {
+    double ax0, ay0, az0, ax1, ay1, az1, bx0, by0, bz0, bx1, by1, bz1;
+    a.Get(ax0, ay0, az0, ax1, ay1, az1);
+    b.Get(bx0, by0, bz0, bx1, by1, bz1);
+    const double x = std::max({0.0, ax0 - bx1, bx0 - ax1});
+    const double y = std::max({0.0, ay0 - by1, by0 - ay1});
+    const double z = std::max({0.0, az0 - bz1, bz0 - az1});
+    return std::sqrt(x * x + y * y + z * z);
+}
+
+// The relation of one pair of solids. MUST run while g_mutex is held; may throw Standard_Failure.
+static BodyRelationResult relateSolids(
+    const TopoDS_Shape& a, const TopoDS_Shape& b, const Bnd_Box& boxA, const Bnd_Box& boxB, double volumeA,
+    double volumeB, double tol, double skipBeyond, bool& skipped) {
+    skipped = false;
+    double volume = 0.0;
+    double area = 0.0;
+    const bool boxesMeet = !boxA.IsOut(boxB);
+    if (boxesMeet) {
+        TopTools_ListOfShape arguments, tools;
+        arguments.Append(a);
+        tools.Append(b);
+        BRepAlgoAPI_Common common;
+        common.SetArguments(arguments);
+        common.SetTools(tools);
+        common.SetRunParallel(Standard_False);
+        common.SetNonDestructive(Standard_True);  // the operands must not change: the order of pairs must not matter
+        common.Build();
+        if (!common.IsDone() || common.HasErrors()) return undeterminedRelation(kReasonIntersectionFailed);
+        bool thick = false;
+        for (TopExp_Explorer ex(common.Shape(), TopAbs_SOLID); ex.More(); ex.Next()) {
+            GProp_GProps vp, sp;
+            BRepGProp::VolumeProperties(ex.Current(), vp);
+            BRepGProp::SurfaceProperties(ex.Current(), sp);
+            const double v = vp.Mass();
+            const double s = sp.Mass();
+            if (!std::isfinite(v) || !std::isfinite(s) || v < 0.0 || (v > 0.0 && !(s > 0.0))) {
+                return undeterminedRelation(kReasonIntersectionFailed);
+            }
+            volume += v;
+            area += s;
+            // Per result body, so that large thin slivers cannot dilute a thick part.
+            if (v > 0.0 && 2.0 * v / s > tol) thick = true;
+        }
+        if (volume > std::min(volumeA, volumeB) * (1.0 + 1e-6)) return undeterminedRelation(kReasonContradiction);
+        if (thick || (volume > 0.0 && 2.0 * volume / area > tol)) {
+            if (!BRepCheck_Analyzer(common.Shape()).IsValid()) return undeterminedRelation(kReasonIntersectionFailed);
+            BodyRelationResult r;
+            r.state = kRelationOverlap;
+            r.volume = volume;
+            r.reason = kReasonNone;
+            return r;
+        }
+    }
+    if (!boxesMeet && skipBeyond < std::numeric_limits<double>::infinity()) {
+        const double gap = outerBoxGap(boxA, boxB);
+        if (gap > skipBeyond) {
+            skipped = true;
+            return BodyRelationResult{};
+        }
+    }
+    BRepExtrema_DistShapeShape dist(a, b);
+    if (!dist.IsDone()) return undeterminedRelation(kReasonDistanceFailed);
+    const double d = dist.Value();
+    if (!std::isfinite(d) || d < 0.0) return undeterminedRelation(kReasonDistanceFailed);
+    BodyRelationResult r;
+    r.distance = d;
+    r.reason = kReasonNone;
+    if (d > tol) {
+        if (volume > 0.0) return undeterminedRelation(kReasonContradiction);
+        r.state = kRelationSeparate;
+        return r;
+    }
+    if (volume == 0.0) {
+        // A distance of 0 does not tell touching from penetrating: an empty intersection must be confirmed.
+        if (dist.InnerSolution()) return undeterminedRelation(kReasonContradiction);
+        if (boxesMeet) {
+            double ax0, ay0, az0, ax1, ay1, az1, bx0, by0, bz0, bx1, by1, bz1;
+            boxA.Get(ax0, ay0, az0, ax1, ay1, az1);
+            boxB.Get(bx0, by0, bz0, bx1, by1, bz1);
+            const double lo[3] = {std::max(ax0, bx0), std::max(ay0, by0), std::max(az0, bz0)};
+            const double hi[3] = {std::min(ax1, bx1), std::min(ay1, by1), std::min(az1, bz1)};
+            const int n = kRelationSampleGrid;
+            for (int i = 0; i < n; ++i) {
+                for (int j = 0; j < n; ++j) {
+                    for (int k = 0; k < n; ++k) {
+                        const gp_Pnt p(
+                            lo[0] + (hi[0] - lo[0]) * (i + 0.5) / n, lo[1] + (hi[1] - lo[1]) * (j + 0.5) / n,
+                            lo[2] + (hi[2] - lo[2]) * (k + 0.5) / n);
+                        if (classifyPointInShape(a, p) == TopAbs_IN && classifyPointInShape(b, p) == TopAbs_IN) {
+                            return undeterminedRelation(kReasonContradiction);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    r.state = kRelationContact;
+    return r;
+}
+
+// MUST run while g_mutex is held; may throw Standard_Failure.
+static BodyRelationResult relateShapes(
+    const TopoDS_Shape& left, const TopoDS_Shape& right, jint maxFaces, jint maxSolidPairs, double tol) {
+    std::vector<TopoDS_Shape> as, bs;
+    int reason = relationSide(left, maxFaces, as);
+    if (reason == kReasonNone) reason = relationSide(right, maxFaces, bs);
+    if (reason != kReasonNone) return undeterminedRelation(reason);
+    if (static_cast<long long>(as.size()) * static_cast<long long>(bs.size()) > maxSolidPairs) {
+        return undeterminedRelation(kReasonTooManySolids);
+    }
+    std::vector<Bnd_Box> boxA(as.size()), boxB(bs.size());
+    std::vector<double> volumeA(as.size()), volumeB(bs.size());
+    for (size_t i = 0; i < as.size(); ++i) {
+        BRepBndLib::Add(as[i], boxA[i], Standard_False);
+        if (boxA[i].IsVoid() || boxA[i].IsOpen() || !solidVolume(as[i], volumeA[i])) {
+            return undeterminedRelation(kReasonGeometryError);
+        }
+    }
+    for (size_t j = 0; j < bs.size(); ++j) {
+        BRepBndLib::Add(bs[j], boxB[j], Standard_False);
+        if (boxB[j].IsVoid() || boxB[j].IsOpen() || !solidVolume(bs[j], volumeB[j])) {
+            return undeterminedRelation(kReasonGeometryError);
+        }
+    }
+    bool overlap = false;
+    bool volumeComplete = true;
+    double volume = 0.0;
+    int firstReason = kReasonNone;
+    double best = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < as.size(); ++i) {
+        for (size_t j = 0; j < bs.size(); ++j) {
+            bool skipped = false;
+            BodyRelationResult r;
+            try {
+                r = relateSolids(as[i], bs[j], boxA[i], boxB[j], volumeA[i], volumeB[j], tol, best, skipped);
+            } catch (const Standard_Failure&) {
+                r = undeterminedRelation(kReasonGeometryError);
+            }
+            if (skipped) continue;
+            if (r.state == kRelationOverlap) {
+                overlap = true;
+                volume += r.volume;
+            } else if (r.state == kRelationUndetermined) {
+                volumeComplete = false;
+                if (firstReason == kReasonNone) firstReason = r.reason;
+            } else {
+                best = std::min(best, r.distance);
+            }
+        }
+    }
+    BodyRelationResult result;
+    result.reason = kReasonNone;
+    if (overlap) {
+        result.state = kRelationOverlap;
+        if (volumeComplete) result.volume = volume;
+    } else if (firstReason != kReasonNone) {
+        return undeterminedRelation(firstReason);
+    } else if (std::isfinite(best)) {
+        result.state = best <= tol ? kRelationContact : kRelationSeparate;
+        result.distance = best;
+    } else {
+        return undeterminedRelation(kReasonDistanceFailed);
+    }
+    return result;
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_dev_kstep_geometry_occt_OcctBridge_nativeBodyRelation(
+    JNIEnv* env, jobject /*self*/, jlong left, jlong right, jint maxFaces, jint maxSolidPairs, jdouble contactTol) {
+    bool foundLeft = false;
+    bool foundRight = false;
+    BodyRelationResult relation;
+    try {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        TopoDS_Shape* a = findShapeLocked(left);
+        TopoDS_Shape* b = findShapeLocked(right);
+        foundLeft = a != nullptr;
+        foundRight = b != nullptr;
+        if (foundLeft && foundRight) relation = relateShapes(*a, *b, maxFaces, maxSolidPairs, contactTol);
+    } catch (const Standard_Failure& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("OCCT error relating two bodies: ") + e.GetMessageString());
+        return nullptr;
+    } catch (const std::exception& e) {
+        throwJava(env, "java/lang/IllegalStateException", std::string("Native error relating two bodies: ") + e.what());
+        return nullptr;
+    } catch (...) {
+        throwJava(env, "java/lang/IllegalStateException", "Unknown native error relating two bodies");
+        return nullptr;
+    }
+    if (!foundLeft || !foundRight) {
+        throwUnknownHandle(env, foundLeft ? right : left);
+        return nullptr;
+    }
+    const jdouble values[4] = {
+        static_cast<jdouble>(relation.state), relation.volume, relation.distance, static_cast<jdouble>(relation.reason)};
+    jdoubleArray result = env->NewDoubleArray(4);
+    if (result == nullptr) return nullptr;
+    env->SetDoubleArrayRegion(result, 0, 4, values);
+    return result;
 }
 
 }  // extern "C"

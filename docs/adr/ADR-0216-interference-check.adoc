@@ -1,0 +1,143 @@
+= ADR-0216: Interference and clearance check (`kstep interference`)
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; local tests on macOS arm64 only; CI not run.
+
+Uses the assembly expansion of <<ADR-0035-headless-assembly-preview.adoc#,ADR-0035>> and the worker pattern of
+<<ADR-0212-bill-of-materials.adoc#,ADR-0212>>.
+
+== Context
+
+kSTEP could place the bodies of an assembly but could not say whether they penetrate each other. `OcctKernel.common`
+is not suited for it: it demands exactly one result body, accepts at most 200 faces and fails on an empty result. The
+distance of two shapes was not reachable through the JNI bridge.
+
+A preliminary experiment (standalone C++ outside the repository, OCCT 8.0.2, macOS arm64; not repeated on OCCT 7.9)
+showed: touching faces, edges and points give an empty `Common` and a distance of about 0; penetrations from 1e-6 mm
+give a correct `Common`, penetrations of 1e-7 mm or less a silently empty one; a body inside another one gives a
+correct `Common` and `InnerSolution()`; a distance of 0 alone does not tell touching from penetrating. For separate
+prisms with 200, 500 and 1000 faces the distance took 1.0, 3.2 and 8.5 s, `Common` 9, 24 and 49 ms.
+
+== Decisions
+
+D1. `kstep interference <script.kstep.kts> [--clearance <mm>] [--format text|json]`. There is no `--out`; stdout can be
+redirected. Errors go to stderr and leave stdout empty.
+
+D2. Each pair of instances has one state: `overlap` (an intersection body with a mean thickness `2V/S` above 1e-4 mm),
+`contact` (distance at most 1e-4 mm and no thicker intersection), `separate` (exact distance above 1e-4 mm) or
+`not_checked` with a `reason`. The thickness is judged per intersection body (and for their sum), so large thin slivers
+cannot dilute a thick part. Pairs whose outer bounding boxes (`BRepBndLib::Add`, never too small) are more than
+`max(10 mm, clearance)` apart are only counted (`boxSeparatedPairs`); `boxSeparatedMinimumMm` is that threshold, a
+guaranteed lower bound of their distance.
+
+D3. The tolerance of 1e-4 mm is a mean thickness. At corners and tips the local depth can be a multiple of it (a corner
+1e-4 mm deep gives 3.3e-5 mm).
+
+D4. Fail closed. If `Common` and the distance contradict each other, or a sample point lies inside both bodies of an
+empty intersection, the pair is `not_checked`. A native error concerns only its pair. A crash or timeout of the worker
+gives no report.
+
+D5. Exit codes as for `verify`: 0 checked completely without finding, 1 error (no report), 2 usage, 3 finding
+(penetration, or a distance below `--clearance`), 4 no finding but incomplete. With findings and gaps the exit code is 3
+and `complete` is `false`. With the default clearance 0 a contact is not a finding; with a clearance above 0 it is. The
+report never calls anything "free"; "no interference found" is written only with exit code 0.
+
+D6. What is not checked makes the report incomplete (`uncheckedParts`): `no_shape` (a leaf component without a shape,
+also a product with only a sketch), `unsupported_usage` (a usage with an occurrence instead of a definition),
+`no_solid`, `invalid_shape`, `geometry_error` (the placed copy could not be made) and `not_in_assembly`.
+A cycle in any usage, also one without a body, and a shape and a sketch on one definition are refused
+(`KSTEP-X-002`). The placement of a component is ignored only if it carries no body, itself or below, but a sketch.
+
+D7. Several top assemblies are refused: they have no common coordinate system.
+
+D8. There is no `--standard-values`, as for `drawing` (<<ADR-0205-local-standard-values.adoc#,ADR-0205>> D6): volumes
+and distances would reveal the values. A script that needs such a value ends with exit code 1.
+
+D9. The check runs in a supervised child JVM. The worker writes the report into a private folder and prints one status
+line; the report is accepted only if exit code, status line and file agree. Without the native bridge the script is not
+run. The report has no time stamp and no script path, so two runs give the same bytes. Numbers have six significant
+digits; a distance below the demanded clearance is shown in full if rounding would hide it. The verdict is formed from
+the unrounded numbers.
+
+D10. The MCP tool is a follow-up step (F5b). The worker can be used by an MCP runner with `--format json`.
+
+== Report
+
+`interference-report/0` (`--format json`):
+
+[source,json]
+----
+{"schema":"interference-report/0","verdict":"findings","complete":false,
+ "clearanceMm":0.0,"contactToleranceMm":0.0001,"instanceCount":13,"pairCount":78,
+ "instances":[{"index":1,"path":"U-BODY","partNumber":"VIS-100"}],
+ "pairs":[{"first":11,"second":12,"state":"overlap","finding":true,"volumeMm3":64.0,"distanceMm":null,"reason":null}],
+ "boxSeparatedPairs":50,"boxSeparatedMinimumMm":10.0,
+ "uncheckedParts":[{"label":"U-GREASE","partNumber":"VIS-900","reason":"no_shape"}]}
+----
+
+== Codes
+
+[cols="1,4",options="header"]
+|===
+| Code | Meaning
+| `KSTEP-X-001` | No assembly with placed bodies.
+| `KSTEP-X-002` | The structure cannot be used (placements, usage cycle, two shapes or shape and sketch on one definition).
+| `KSTEP-X-003` | Several top assemblies.
+| `KSTEP-X-004` | OCCT is not available.
+| `KSTEP-X-005` | A limit is exceeded.
+| `KSTEP-X-006` | The worker was stopped, timed out or returned an invalid result.
+|===
+
+A script that fails keeps its own code (`KSTEP-S-nnn` and others).
+
+== Limits
+
+[cols="2,1,2",options="header"]
+|===
+| Limit | Value | Beyond it
+| Instances | 256 | error
+| Pairs to check exactly | 2000 | error
+| Faces per instance | 1000 | `not_checked` (`too_many_faces`)
+| Pairs of solids per pair of instances | 256 | `not_checked` (`too_many_solids`)
+| Report | 8 MiB | error, never cut
+| Worker | 120 s, 2 GiB | error
+| Time for starting new pairs | 90 s from the worker start | rest `not_checked` (`time_budget`)
+|===
+
+A single native call cannot be interrupted; this is why the budget ends before the timeout.
+
+The script runs as local code and could forge the status line of the worker, as with `kstep bom`.
+
+== Verification
+
+Local run on macOS arm64 with Homebrew's OCCT 8.0.2: bodies with known results (overlap, contacts, gaps, containment,
+thin overlaps also rotated, pin and bore, rod through a fork, compound, hollow body) and the vice of the parts list
+tests (13 instances, 78 pairs, 13 contacts, no penetration; knob and jaw moved into their neighbours).
+
+== Not tested
+
+* OCCT 7.9 and Linux (only CI can show it), Windows, Intel Macs.
+* Imported or very complex geometry, and the run time near the limits.
+* The time budget and the reasons `intersection_failed` and `distance_failed` with real geometry.
+
+== Follow-up steps
+
+MCP tool (F5b), a `requirement` condition for clearance and interference, exceptions per pair, a STEP file as input,
+display in the desktop, joints and motion.
+
+== Open decisions
+
+These are decisions of the project owner; the stated choice holds until then.
+
+. A part without a shape (the grease of the vice) makes the result incomplete (exit 4). Alternative: mark it in the
+  script as having no body (new syntax).
+. A contact is not a finding without `--clearance`.
+. `--clearance` applies to all pairs, also to intended supports.
+. The tolerance is 1e-4 mm of mean thickness.
+. Exact distances only up to 10 mm between the boxes, beyond that only the lower bound.
+. Exit codes 3 and 4 as for `verify`.
+. Several top assemblies are refused instead of checked one by one.
+. No `--standard-values`.
+. MCP only in F5b.

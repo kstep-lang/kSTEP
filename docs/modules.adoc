@@ -144,6 +144,8 @@ and `validate_model`. Ten more are registered only when the matching capability 
   `kstep-script`'s `KStepScriptHost` and writes the resulting Part 21
   file via `kstep-step21`'s `Part21Writer` — see xref:status.adoc#status[Status] and xref:usage.adoc[Usage]. Depends on more modules than `kstep-mcp` and `kstep-script`; see the module list above.
   `kstep bom` (experimental, ADR-0212) writes the parts list computed by `billOfMaterials` in `kstep-script`.
+  `kstep interference` (experimental, ADR-0216) checks the placed bodies of an assembly with `AssemblyInterference`
+  in `kstep-shape` and `OcctKernel.bodyRelation`.
 
 | `kstep-mcp`
 | MCP server exposing the sixteen AP242 entity builders, Part-21

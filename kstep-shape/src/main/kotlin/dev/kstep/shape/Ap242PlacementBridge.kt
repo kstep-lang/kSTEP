@@ -128,7 +128,7 @@ internal object AssemblyGeometryGraph {
     }
 
     // Iterative three-colour DFS over the geometric usage graph (parent -> child).
-    private fun rejectCycles(usages: List<NextAssemblyUsageOccurrence>) {
+    internal fun rejectCycles(usages: List<NextAssemblyUsageOccurrence>) {
         val children = IdentityHashMap<ProductDefinition, MutableList<ProductDefinition>>()
         for (u in usages) children.getOrPut(u.relating()) { mutableListOf() } += u.related()
         val state = IdentityHashMap<ProductDefinition, Int>() // 1 = on stack, 2 = done

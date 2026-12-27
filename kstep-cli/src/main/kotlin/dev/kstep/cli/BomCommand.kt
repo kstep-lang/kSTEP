@@ -181,7 +181,7 @@ private fun writeBom(
 
     val recorded = KStepScriptHost.evalRecording(script, standardValues = standardValues)
     val outcome = recorded.outcome
-    if (outcome !is KStepScriptOutcome.Success) return output.report(scriptFailure(outcome))
+    if (outcome !is KStepScriptOutcome.Success) return output.report(bomScriptFailure(outcome))
     val bom =
         try {
             billOfMaterials(outcome.model)
@@ -202,7 +202,7 @@ private fun writeBom(
     return 0
 }
 
-private fun scriptFailure(outcome: KStepScriptOutcome): BomFailure {
+internal fun bomScriptFailure(outcome: KStepScriptOutcome): BomFailure {
     val text =
         if (outcome is KStepScriptOutcome.RuntimeError) {
             "script failed (${outcome.exceptionClass}): ${outcome.message}"

@@ -27,6 +27,7 @@ class UsageErrorTest :
                     "verify",
                     "standards",
                     "bom",
+                    "interference",
                 )
             for (cmd in COMMAND_HELP.keys) {
                 for (flag in listOf("--help", "-h")) {
@@ -167,8 +168,15 @@ class UsageErrorTest :
             // ADR-0212 adds the bom block, taken out first: it has the --standard-values lines too.
             val bomBlock = COMMAND_HELP.getValue("bom")
             USAGE_TEXT.split(bomBlock).size shouldBe 2
+            // ADR-0216 adds the interference block and one footer line about the exit codes 3 and 4.
+            val interferenceBlock = COMMAND_HELP.getValue("interference")
+            USAGE_TEXT.split(interferenceBlock).size shouldBe 2
             val old =
-                USAGE_TEXT.replace(bomBlock, "").replace(verifyBlock, "").replace(standardsBlock, "")
+                USAGE_TEXT
+                    .replace(interferenceBlock, "")
+                    .replace(bomBlock, "")
+                    .replace(verifyBlock, "")
+                    .replace(standardsBlock, "")
             val valueLines =
                 listOf(
                     "      --standard-values <file.json>        rule-values/0 file for a rule skeleton of standards { }; repeatable,",
@@ -192,6 +200,7 @@ class UsageErrorTest :
                     "  kstep <command> --help                   Show the options of one command",
                     "",
                     "Exit codes: 0 success, 1 error while running, 2 usage error (message on stderr).",
+                    "kstep verify and kstep interference also use 3 (finding) and 4 (incomplete).",
                     "",
                 )
         }

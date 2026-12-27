@@ -7,6 +7,15 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0216)
+
+* `kstep interference <script.kstep.kts> [--clearance <mm>] [--format text|json]` checks the placed bodies of an assembly
+  for penetration and clearance and writes text or `interference-report/0`. Exit codes 0, 1, 2, 3 (finding) and
+  4 (incomplete); what cannot be checked is named and is never reported as clear.
+* Codes `KSTEP-X-001` to `KSTEP-X-006`.
+* API: `OcctKernel.bodyRelation`, `OcctKernel.outerBox`, `BodyRelation`, `UndeterminedReason`, `AssemblyInterference`,
+  `PairCheck`, `CheckedPair`, `PairRelation`, `UncheckedPart`, `InterferenceLimitException`.
+
 === Added (experimental, ADR-0215)
 
 * A parts list on assembly drawings: `kstep drawing ... --parts-list`, `partsList()` in `drawing { }`, MCP `drawing`

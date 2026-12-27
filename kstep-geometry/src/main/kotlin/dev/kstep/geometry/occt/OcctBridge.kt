@@ -488,6 +488,18 @@ object OcctBridge {
     /** `[minX, minY, minZ, maxX, maxY, maxZ]`, or an empty array if the shape has no extent. */
     external fun nativeShapeBoundingBox(handle: Long): DoubleArray
 
+    /** Like [nativeShapeBoundingBox], but enlarged by the shape tolerances: never too small (ADR-0216). */
+    external fun nativeShapeOuterBox(handle: Long): DoubleArray
+
+    /** `[state, volume, distance, reason]` of two bodies (ADR-0216), see `dev.kstep.geometry.decodeBodyRelation`. */
+    external fun nativeBodyRelation(
+        left: Long,
+        right: Long,
+        maxFaces: Int,
+        maxSolidPairs: Int,
+        contactTolerance: Double,
+    ): DoubleArray
+
     // ---------------------------------------------------------------------------------------
     // Welle L: edge/face queries, edge-history-tracking variants, sketch regions
     // (docs/adr/ADR-0031-sketch-dsl-and-edge-selection.adoc)

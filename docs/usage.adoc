@@ -2589,10 +2589,38 @@ not change the exit code 0. A script without a usage, a cycle, a component in a 
 file end with exit 1 and the code `KSTEP-B-001` to `KSTEP-B-006`, and nothing is written. A spreadsheet program may still
 reinterpret values such as `007` when it opens the CSV. MCP clients get the same list, see <<mcp-bom>>.
 
+[#interference]
+== Interference and clearance check (experimental, ADR-0216)
+
+`kstep interference <script.kstep.kts>` checks whether the placed bodies of an assembly penetrate each other or come too
+close. It needs OCCT and runs the script as local code in a supervised subprocess.
+
+----
+kstep interference <script.kstep.kts> [--clearance <mm>] [--format text|json]
+----
+
+Each pair of instances is `overlap`, `contact`, `separate` or `not_checked`. A penetration is always a finding. With
+`--clearance` above 0 a contact and a smaller distance are findings too. Intersections with a mean thickness up to
+1e-4 mm count as contact. Pairs whose bounding boxes are more than 10 mm (or the clearance, if larger) apart are only
+counted.
+
+[cols="1,3",options="header"]
+|===
+| Exit | Meaning
+| 0 | Everything checked, no interference found.
+| 1 | Error, no report (`KSTEP-X-001` to `KSTEP-X-006`, or the code of the script).
+| 2 | Usage error.
+| 3 | Finding.
+| 4 | No finding, but not everything could be checked (for example a part without a shape).
+|===
+
+The report goes to stdout (redirect it to keep it); `--format json` writes `interference-report/0`. See
+link:adr/ADR-0216-interference-check.adoc[ADR-0216] for the limits and what is not tested.
+
 == Exit codes and help
 
-Every command except `kstep verify` ends with one of three exit codes (ADR-0189 D1); `verify` adds 3 and 4 (see
-<<kstep-verify>>):
+Every command ends with one of the exit codes 0, 1 and 2 (ADR-0189 D1); `kstep verify` (see <<kstep-verify>>) and
+`kstep interference` (see <<interference>>) also use 3 and 4:
 
 [cols="1,3",options="header"]
 |===
