@@ -4,7 +4,8 @@
 == Status
 
 Implemented (unreleased), experimental: the command and the MCP tool `interference`; local tests on macOS arm64 only;
-CI not run.
+CI not run. Amended by <<ADR-0218-joints-and-position.adoc#,ADR-0218>>: `--at` checks one position of a mechanism and
+the report then has the key `position`.
 
 Uses the assembly expansion of <<ADR-0035-headless-assembly-preview.adoc#,ADR-0035>> and the worker pattern of
 <<ADR-0212-bill-of-materials.adoc#,ADR-0212>>.

@@ -439,6 +439,9 @@ internal fun produceMeshTarget(
         // Unreachable: this request never sets validateModel (validation runs earlier, on the model).
         is PreviewOutcome.ModelValidationFailed ->
             MeshProduction.Failed(ExportTargetsErrorKind.INVALID_REQUEST, "model validation failed")
+        // Unreachable: this request never sets a position (export has no --at, ADR-0218).
+        is PreviewOutcome.PositionFailed ->
+            MeshProduction.Failed(ExportTargetsErrorKind.INVALID_REQUEST, outcome.message)
         is PreviewOutcome.Rendered -> {
             val unavailable =
                 outcome.contentKind != PreviewContentKind.GEOMETRY ||
@@ -696,6 +699,9 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
     val shapeCount = model.shapes.size
     val validation =
         if (command.validate) validateForExport(model, json) { closeShapes(model) } else null
+
+    // ADR-0218: once per run, for every kind of target; none of them carries kinematics.
+    kinematicsNote(model)?.let { errLine(it) }
 
     val stepTarget = targets.firstOrNull { it.format == ScriptExportFormat.STEP }
     var stepProduction: StepProduction.Ok? = null

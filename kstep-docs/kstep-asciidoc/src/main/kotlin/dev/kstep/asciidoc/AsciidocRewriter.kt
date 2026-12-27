@@ -204,6 +204,8 @@ class AsciidocRewriter(
                     }
                     bytes = encodeCard(scriptFailureCardLines(outcome.outcome), format, width, height)
                 }
+                // Unreachable: a block never asks for a position (ADR-0218).
+                is PreviewOutcome.PositionFailed -> return BlockResult.Failure(outcome.message)
                 is PreviewOutcome.Rendered -> {
                     if (outcome.contentKind == PreviewContentKind.NOTICE && options.requireGeometry) {
                         return BlockResult.Failure(

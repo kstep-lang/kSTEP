@@ -9,6 +9,7 @@ import dev.kstep.preview.PreviewRenderer
 import dev.kstep.preview.PreviewRequest
 import dev.kstep.preview.PreviewSource
 import dev.kstep.preview.PreviewWriter
+import dev.kstep.preview.RenderFormat
 import dev.kstep.preview.RenderedAssemblyTree
 import dev.kstep.preview.RenderedPart
 import dev.kstep.preview.RenderedTreeNode
@@ -68,6 +69,7 @@ fun runRender(
             requireWatertight = command.requireWatertight,
             validateModel = command.validate,
             standardValues = standardValues,
+            at = command.at,
         )
     // ImageIO.write has no registered PNG writer on some stripped-down jlink runtime images (see
     // PreviewEncodingException's own KDoc) -- caught here so that failure mode degrades into the
@@ -107,6 +109,7 @@ fun runRender(
                     printModelValidationUnavailable(command.jsonOutput, verdict, "render", RenderExit::exit)
             }
         }
+        is PreviewOutcome.PositionFailed -> reportPositionFailure(command, outcome)
         is PreviewOutcome.Rendered -> handleRendered(command, outcome, includeParts)
     }
 }
@@ -127,6 +130,14 @@ private fun handleRendered(
         outcome.noticeLines.forEach { line -> errLine(line) }
     } else {
         outcome.warnings.forEach { errLine(it) }
+    }
+
+    // ADR-0218: a text card or a text container would silently ignore the position; nothing is written.
+    if (command.at != null &&
+        (outcome.contentKind != PreviewContentKind.GEOMETRY || outcome.format == RenderFormat.TEXT)
+    ) {
+        reportFailure(command, outcome.occt, outcome.fallbackReason ?: "position_needs_geometry")
+        return
     }
 
     if (outcome.format.isMeshExport && outcome.meshExport == null) {
@@ -173,6 +184,7 @@ private fun reportSuccess(
         outLine(if (!includeParts && outcome.standardValues.isNotEmpty()) asciiJson(document) else document)
     } else {
         outLine("Wrote $outPath")
+        outcome.position?.let { outLine("Position: ${positionValuesText(it)}") }
         outcome.validation?.let { outLine(it.passedText()) }
     }
 }
@@ -196,7 +208,31 @@ private fun reportFailure(
         // The notice text itself already went to stderr (see handleRendered's unconditional
         // Notice print, which runs before this function is ever reached) -- this is just the
         // --require-geometry-specific verdict on top of it.
-        errLine("kstep render: --require-geometry set, geometry could not be rendered ($fallbackReason).")
+        val option = if (command.at != null) "--at" else "--require-geometry"
+        errLine("kstep render: $option set, geometry could not be rendered ($fallbackReason).")
+    }
+    RenderExit.exit(1)
+}
+
+// ADR-0218: nothing was rendered, nothing is written.
+private fun reportPositionFailure(
+    command: CliCommand.Render,
+    failure: PreviewOutcome.PositionFailed,
+) {
+    if (command.jsonOutput) {
+        outLine(
+            asciiJson(
+                buildJsonObject {
+                    put("status", "error")
+                    put("errorKind", "position_failed")
+                    put("code", failure.code)
+                    put("message", failure.message)
+                    put("command", "render")
+                }.toString(),
+            ),
+        )
+    } else {
+        errLine(printableReport("kstep render: ${failure.code}: ${failure.message}"))
     }
     RenderExit.exit(1)
 }
@@ -307,6 +343,7 @@ internal fun successJson(
         put("rootCount", outcome.model?.rootCount ?: 0)
         put("sketchCount", outcome.model?.sketchCount ?: 0)
         outcome.validation?.let { put("validation", validationSummaryJson(it)) }
+        outcome.position?.let { put("position", positionJson(it, outcome.positionMechanism.orEmpty())) }
         outcome.glb?.let { glbResult -> putGlb(glbResult) }
         if (!includeParts) standardsJson(outcome.standardValues, emptyList())?.let { put("standards", it) }
         if (includeParts) {

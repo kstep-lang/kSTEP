@@ -7,6 +7,22 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0218)
+
+* `mechanism(of = ..., name = ...) { }` in scripts: links of assembly components, `ground`, `prismatic`, `revolute`
+  and `screw` joints, `drive` (stored, no effect yet). A positive `pitchMm` is a right-hand thread (kSTEP's own sign
+  rule). Trees and the collinear loop of a screw drive are solved exactly.
+* `kstep render --at <joint>=<value>` and `kstep interference --at <joint>=<value>` show and check one position.
+  `interference-report/0` gets the key `position`, only with `--at`. `kstep export` notes on stderr that the output
+  contains no kinematics.
+* Codes `KSTEP-K-001` to `KSTEP-K-013`.
+* API: `Mechanism`, `Link`, `Joint`, `JointKind`, `MechanismSolver`, `JointPosition`, `SolvedPosition`,
+  `MechanismPlacements`, `MechanismStructure`, `KinematicsException`, `KStepKinematicsCodes`, `KinematicsLimits`,
+  `MechanismBuilder`, `KStepModel.mechanisms`, `KStepModel.at`, `PositionedModel`, `PreviewRequest.at`,
+  `PreviewOutcome.PositionFailed`, `PreviewOutcome.Rendered.position` and `positionMechanism`.
+* Not included: STEP kinematics, `--at` for `export` and `drawing`, motion over time. Local tests on macOS arm64 only;
+  CI not run.
+
 === Added (experimental, ADR-0217)
 
 * Experimental CI probe (manual workflow `occt-windows-probe.yml`) that tries to build the OCCT and PlaneGCS bridges

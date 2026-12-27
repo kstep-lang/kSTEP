@@ -177,6 +177,14 @@ class UsageErrorTest :
                     .replace(bomBlock, "")
                     .replace(verifyBlock, "")
                     .replace(standardsBlock, "")
+            // ADR-0218 adds the --at lines to the render block (those of interference leave with its block).
+            val atLines =
+                listOf(
+                    "          --at <joint>=<value>             Show one position of a mechanism { } (experimental): mm for a",
+                    "                                            prismatic joint, else degrees, the other independent joints at 0;",
+                    "                                            needs rendered geometry; not with --with-step or -f text",
+                )
+            atLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
             val valueLines =
                 listOf(
                     "      --standard-values <file.json>        rule-values/0 file for a rule skeleton of standards { }; repeatable,",
@@ -188,6 +196,7 @@ class UsageErrorTest :
                     it == mcpLine ||
                         it in standardsListLines ||
                         it in valueLines ||
+                        it in atLines ||
                         it in partsListLines
                 }
             val at = allLines.indexOf(setLines.first())

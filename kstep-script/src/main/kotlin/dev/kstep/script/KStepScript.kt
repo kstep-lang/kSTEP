@@ -64,6 +64,8 @@ object KStepScriptCompilationConfiguration : ScriptCompilationConfiguration({
     jvm {
         dependenciesFromCurrentContext(wholeClasspath = true)
     }
+    // No default import for dev.kstep.shape.kinematics (ADR-0218): a script that only declares a mechanism needs
+    // none, because the types of its block are inferred, and Link and Joint take no names in scripts.
     defaultImports(
         // ValidationResult, getOrThrow, isValid, DslViolation, DslViolationCodes
         "dev.kstep.core.*",

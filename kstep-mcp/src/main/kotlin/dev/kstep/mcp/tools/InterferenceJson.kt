@@ -127,6 +127,8 @@ private class InterferenceRebuild(
 
     fun document(o: JsonObject): CleanInterference {
         if (string(o["schema"]) != SCHEMA) bad()
+        // ADR-0218: the tool never asks for a position, so a report of one does not belong to this call.
+        if ("position" in o) bad()
         val verdict = string(o["verdict"])
         val complete = boolean(o["complete"])
         // The report belongs to this call only with the clearance that was asked for.

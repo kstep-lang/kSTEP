@@ -8,6 +8,8 @@ import dev.kstep.geometry.OcctShape
 import dev.kstep.script.KStepModel
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
+import dev.kstep.script.PositionedModel
+import dev.kstep.script.at
 import dev.kstep.shape.AssemblyInstanceExpander
 import dev.kstep.shape.AssemblyInterference
 import dev.kstep.shape.InterferenceLimitException
@@ -15,6 +17,9 @@ import dev.kstep.shape.PlacedInstance
 import dev.kstep.shape.ShapeAssignment
 import dev.kstep.shape.ShapeExportException
 import dev.kstep.shape.UncheckedPart
+import dev.kstep.shape.kinematics.JointPosition
+import dev.kstep.shape.kinematics.KinematicsException
+import dev.kstep.shape.kinematics.SolvedPosition
 import dev.kstep.shape.toGeometryPlacement
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
 import kotlinx.serialization.json.JsonArray
@@ -77,11 +82,16 @@ object InterferenceWorker {
         )
     }
 
-    /** Exactly `<script> --clearance <mm> --format <f> --out <file>`; `null` for everything else. */
+    /** Exactly `<script> --clearance <mm> --format <f> --out <file> [--at <joint>=<value>]`; else `null`. */
     internal fun parse(args: List<String>): Pair<CliCommand.Interference, Path>? {
-        if (args.size != ARG_COUNT) return null
+        if (args.size != ARG_COUNT && args.size != ARG_COUNT_AT) return null
         val script = args[0]
         val report = args[ARG_COUNT - 1]
+        var at: JointPosition? = null
+        if (args.size == ARG_COUNT_AT) {
+            if (args[ARG_COUNT] != AT) return null
+            at = parseJointPosition(args[ARG_COUNT + 1]) ?: return null
+        }
         if (script.startsWith("-") || script.isBlank() || report.startsWith("-") || report.isBlank()) return null
         if (args[1] != "--clearance" || args[3] != "--format" || args[5] != "--out") return null
         val clearance = parseClearance(args[2]) ?: return null
@@ -91,10 +101,11 @@ object InterferenceWorker {
                 "text" -> false
                 else -> return null
             }
-        return CliCommand.Interference(script, clearance, json) to Path.of(report)
+        return CliCommand.Interference(script, clearance, json, at) to Path.of(report)
     }
 
     private const val ARG_COUNT = 7
+    private const val ARG_COUNT_AT = 9
 }
 
 private fun writeInterferenceError(
@@ -156,6 +167,7 @@ internal fun runInterferenceWork(
                 put("command", "interference")
                 put("status", "success")
                 put("verdict", result.verdict.id)
+                command.at?.let { put("position", positionArgument(it)) }
             },
         )
         result.verdict.exitCode
@@ -197,17 +209,35 @@ private fun check(
         throw InterferenceFailure(failure.code, failure.problem, failure.details)
     }
     return try {
-        checkModel(outcome.model, command.clearanceMm, start, clock)
+        val at = command.at
+        if (at == null) {
+            checkModel(outcome.model, command.clearanceMm, start, clock)
+        } else {
+            val positioned = positionedModel(outcome.model, at)
+            checkModel(positioned.model, command.clearanceMm, start, clock, positioned.position)
+        }
     } finally {
         closeShapes(outcome.model)
     }
 }
+
+// ADR-0218: a refused position ends the check without a report.
+private fun positionedModel(
+    model: KStepModel,
+    at: JointPosition,
+): PositionedModel =
+    try {
+        model.at(at)
+    } catch (e: KinematicsException) {
+        throw InterferenceFailure(e.code, model.display.clean(e.message.orEmpty()))
+    }
 
 private fun checkModel(
     model: KStepModel,
     clearanceMm: Double,
     start: Long,
     clock: () -> Long,
+    position: SolvedPosition? = null,
 ): InterferenceResult {
     val shapeOf = IdentityHashMap<ProductDefinition, ShapeAssignment>()
     for (assignment in model.shapes) {
@@ -233,9 +263,11 @@ private fun checkModel(
         ArrayList(AssemblyInterference.uncheckedUsages(model.roots, model.shapes.map { it.productDefinition }))
     val usable = usableDefinitions(instances, shapeOf, unchecked)
     addNotInAssembly(model, instances, unchecked)
-    return relateInstances(instances, shapeOf, usable, unchecked, clearanceMm) {
-        clock() - start < TIME_BUDGET_NANOS
-    }
+    val result =
+        relateInstances(instances, shapeOf, usable, unchecked, clearanceMm) {
+            clock() - start < TIME_BUDGET_NANOS
+        }
+    return if (position == null) result else result.at(position, model.display.clean(position.mechanism.name))
 }
 
 private fun expandedInstances(model: KStepModel): List<PlacedInstance> {

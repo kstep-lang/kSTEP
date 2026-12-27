@@ -1,5 +1,6 @@
 package dev.kstep.cli
 
+import dev.kstep.shape.kinematics.JointPosition
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -42,11 +43,17 @@ internal enum class InterferenceVerdict(
     INCOMPLETE("incomplete", 4),
 }
 
-// `interference <script> [--clearance <mm>] [--format text|json]`
+internal const val AT = "--at"
+
+/** The `<joint>=<value>` form of a position, as the worker gets and echoes it (ADR-0218). */
+internal fun positionArgument(position: JointPosition): String = "${position.jointId}=${position.value}"
+
+// `interference <script> [--clearance <mm>] [--format text|json] [--at <joint>=<value>]`
 internal fun resolveInterferenceCommand(rest: List<String>): CliCommand {
     var scriptPath: String? = null
     var clearance: Double? = null
     var json: Boolean? = null
+    var at: JointPosition? = null
     var i = 0
     while (i < rest.size) {
         when (val arg = rest[i]) {
@@ -54,6 +61,12 @@ internal fun resolveInterferenceCommand(rest: List<String>): CliCommand {
                 if (clearance != null) return givenTwice(COMMAND, CLEARANCE)
                 val text = rest.getOrNull(i + 1) ?: return missingValue(COMMAND, CLEARANCE)
                 clearance = parseClearance(text) ?: return invalidValue(COMMAND, CLEARANCE, text)
+                i += 2
+            }
+            AT -> {
+                if (at != null) return givenTwice(COMMAND, AT)
+                val text = rest.getOrNull(i + 1) ?: return missingValue(COMMAND, AT)
+                at = parseJointPosition(text) ?: return invalidValue(COMMAND, AT, text)
                 i += 2
             }
             FORMAT -> {
@@ -76,7 +89,7 @@ internal fun resolveInterferenceCommand(rest: List<String>): CliCommand {
         }
     }
     val script = scriptPath ?: return missingArg(COMMAND, "<script.kstep.kts>")
-    return CliCommand.Interference(script, clearance ?: 0.0, json ?: false)
+    return CliCommand.Interference(script, clearance ?: 0.0, json ?: false, at)
 }
 
 /** A finite number from 0 to [MAX_CLEARANCE_MM], or `null`. */
@@ -127,14 +140,14 @@ internal class InterferenceRunner(
                             if (command.json) "json" else "text",
                             "--out",
                             report.toString(),
-                        ),
+                        ) + command.at?.let { listOf(AT, positionArgument(it)) }.orEmpty(),
                         timeoutMillis,
                         mainClass = InterferenceWorker.MAIN_CLASS,
                         tmpDir = workerTmp,
                         extraJvmOptions = listOf("-Djava.awt.headless=true"),
                     )
                 }
-            return judgeInterferenceOutcome(outcome, report, command.json)
+            return judgeInterferenceOutcome(outcome, report, command.json, command.at)
         } finally {
             deleteTreeQuietly(folder)
         }
@@ -184,18 +197,21 @@ internal fun InterferenceOutcome.toEnd(): InterferenceEnd =
 
 /**
  * Judges the end of [InterferenceWorker]. Fail closed: a report needs a `success` status line whose verdict fits the
- * exit code, and a readable bounded file (in the JSON format with the same schema and verdict).
+ * exit code, and a readable bounded file (in the JSON format with the same schema and verdict). With a requested position
+ * [at] the status line and the JSON report must name it; without one neither may name a position (ADR-0218).
  */
 internal fun judgeInterferenceWorker(
     outcome: WorkerOutcome,
     report: Path,
     json: Boolean,
-): InterferenceEnd = judgeInterferenceOutcome(outcome, report, json).toEnd()
+    at: JointPosition? = null,
+): InterferenceEnd = judgeInterferenceOutcome(outcome, report, json, at).toEnd()
 
 internal fun judgeInterferenceOutcome(
     outcome: WorkerOutcome,
     report: Path,
     json: Boolean,
+    at: JointPosition? = null,
 ): InterferenceOutcome =
     when (outcome) {
         is WorkerOutcome.TimedOut ->
@@ -204,13 +220,14 @@ internal fun judgeInterferenceOutcome(
             noReport(NoReportProblem.OUTPUT_LIMIT, "the script printed more than the limit and was stopped")
         is WorkerOutcome.StartFailed -> noReport(NoReportProblem.WORKER, "the worker could not be started")
         is WorkerOutcome.IncompleteOutput -> noReport(NoReportProblem.WORKER, "the worker did not end cleanly")
-        is WorkerOutcome.Exited -> judgeExitedInterference(outcome, report, json)
+        is WorkerOutcome.Exited -> judgeExitedInterference(outcome, report, json, at)
     }
 
 private fun judgeExitedInterference(
     outcome: WorkerOutcome.Exited,
     report: Path,
     json: Boolean,
+    at: JointPosition?,
 ): InterferenceOutcome {
     val line = lastJsonLine(outcome.stdout)
     if (line == null || line.text("command") != COMMAND) {
@@ -222,8 +239,11 @@ private fun judgeExitedInterference(
     if (status != "success" || verdict == null || verdict.exitCode != outcome.exitCode) {
         return noReport(NoReportProblem.INVALID, "the worker returned a contradictory result")
     }
+    val positionAgrees =
+        if (at == null) "position" !in line else line.text("position") == positionArgument(at)
+    if (!positionAgrees) return noReport(NoReportProblem.INVALID, "the worker did not check the requested position")
     val read = readBoundedRegularFile(report, MAX_INTERFERENCE_REPORT_BYTES) as? BoundedRead.Ok
-    val document = if (read != null && json) agreeingReport(read.bytes, verdict) else null
+    val document = if (read != null && json) agreeingReport(read.bytes, verdict, at) else null
     if (read == null || (json && document == null)) {
         return noReport(NoReportProblem.INVALID, "the worker left no readable report")
     }
@@ -243,6 +263,7 @@ private fun workerError(line: JsonObject): InterferenceOutcome {
 private fun agreeingReport(
     bytes: ByteArray,
     verdict: InterferenceVerdict,
+    at: JointPosition?,
 ): JsonObject? {
     val document =
         try {
@@ -252,7 +273,20 @@ private fun agreeingReport(
         } catch (_: StackOverflowError) {
             null
         }
-    return document?.takeIf { it.text("schema") == INTERFERENCE_SCHEMA && it.text("verdict") == verdict.id }
+    return document?.takeIf {
+        it.text("schema") == INTERFERENCE_SCHEMA && it.text("verdict") == verdict.id && samePosition(it, at)
+    }
+}
+
+private fun samePosition(
+    document: JsonObject,
+    at: JointPosition?,
+): Boolean {
+    if (at == null) return "position" !in document
+    val position = document["position"] as? JsonObject ?: return false
+    val value = (position["value"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toDoubleOrNull()
+    // Primitive comparison: -0.0 asked for is reported as 0.0.
+    return position.text("joint") == at.jointId && value != null && value == at.value + 0.0
 }
 
 /** `kstep interference`: the report on stdout, everything else on stderr. */

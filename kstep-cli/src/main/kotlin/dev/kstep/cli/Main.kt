@@ -15,6 +15,7 @@ import dev.kstep.script.SketchFailure
 import dev.kstep.script.StandardsException
 import dev.kstep.script.passedText
 import dev.kstep.shape.SectionViewException
+import dev.kstep.shape.kinematics.JointPosition
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -97,6 +98,9 @@ val COMMAND_HELP: Map<String, String> =
                                             never finer than bounding-box diagonal / 2000)
           --require-watertight             stl/3mf only: fail (exit 1), writing nothing, if a part mesh is
                                             not closed and consistently oriented
+          --at <joint>=<value>             Show one position of a mechanism { } (experimental): mm for a
+                                            prismatic joint, else degrees, the other independent joints at 0;
+                                            needs rendered geometry; not with --with-step or -f text
           --validate                       Run model-level validation (USEDIN/INVERSE/UNIQUE, acyclic
                                             assemblies); exit 1 on violations, nothing is written
           --output json                    Emit the result as a JSON document instead of text
@@ -252,6 +256,8 @@ val COMMAND_HELP: Map<String, String> =
             """  kstep interference <script.kstep.kts>    Check the placed bodies of an assembly for penetration and clearance
       --clearance <mm>                     Also report pairs closer than this, contacts included; default 0
       --format <text|json>                 Default: text; the report goes to stdout
+      --at <joint>=<value>                 Check one position of a mechanism { } (experimental): mm for a
+                                            prismatic joint, else degrees, the other independent joints at 0
                                             Exit 0 no interference found, 1 error (no report), 2 usage, 3 finding,
                                             4 no finding, but incomplete. Runs the script as local code. Experimental.
 """,
@@ -374,6 +380,8 @@ sealed interface CliCommand {
         val validate: Boolean = false,
         /** See [Export.standardValuePaths]. */
         val standardValuePaths: List<String> = emptyList(),
+        /** `--at <joint>=<value>`: one position of a mechanism of the script (ADR-0218). */
+        val at: JointPosition? = null,
     ) : CliCommand
 
     /**
@@ -456,6 +464,8 @@ sealed interface CliCommand {
         val scriptPath: String,
         val clearanceMm: Double,
         val json: Boolean,
+        /** `--at <joint>=<value>`: the position to check (ADR-0218). */
+        val at: JointPosition? = null,
     ) : CliCommand
 
     /** `kstep bom <script>` (ADR-0212): the parts list of the script's assemblies. */
@@ -866,6 +876,20 @@ private const val MAX_NUMBER_CHARS = 32
 // quantifiers, and the length is checked first.
 private val PARAMETER_NUMBER = Regex("""[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d{1,3})?""")
 
+private val JOINT_POSITION_ID = Regex("[A-Za-z][A-Za-z0-9_-]{0,63}")
+
+// `<joint>=<number>` of `--at` (ADR-0218), split at the last `=`.
+internal fun parseJointPosition(text: String): JointPosition? {
+    val split = text.lastIndexOf('=')
+    if (split <= 0) return null
+    val id = text.substring(0, split)
+    val number = text.substring(split + 1)
+    if (!JOINT_POSITION_ID.matches(id)) return null
+    if (number.length > MAX_NUMBER_CHARS || !PARAMETER_NUMBER.matches(number)) return null
+    val value = number.toDouble()
+    return if (value.isFinite()) JointPosition(id, value) else null
+}
+
 // `<partId>.<name>=<number>`, split at the last `=` (a part id may contain one). The host checks the key itself.
 private fun parseParameterOption(text: String): Pair<String, Double>? {
     val split = text.lastIndexOf('=')
@@ -1197,9 +1221,16 @@ private fun resolveRenderCommand(rest: List<String>): CliCommand {
     var requireWatertight = false
     var validate = false
     val standardValuePaths = ArrayList<String>()
+    var at: JointPosition? = null
     var i = 0
     while (i < rest.size) {
         when (rest[i]) {
+            "--at" -> {
+                if (at != null) return givenTwice("render", "--at")
+                val value = rest.getOrNull(i + 1) ?: return missingValue("render", "--at")
+                at = parseJointPosition(value) ?: return invalidValue("render", "--at", value)
+                i += 2
+            }
             STANDARD_VALUES -> {
                 standardValuePaths += rest.getOrNull(i + 1) ?: return missingValue("render", STANDARD_VALUES)
                 i += 2
@@ -1262,6 +1293,9 @@ private fun resolveRenderCommand(rest: List<String>): CliCommand {
         }
     }
     val resolvedScriptPath = scriptPath ?: return missingArg("render", "<script.kstep.kts>")
+    // ADR-0218: neither the Part-21 text nor a text card shows a position; refused instead of ignored.
+    if (at != null && withStep) return notWith("render", "--at", "--with-step")
+    if (at != null && format == RenderFormat.TEXT) return notWith("render", "--at", "-f text")
     return CliCommand.Render(
         scriptPath = resolvedScriptPath,
         format = format,
@@ -1275,6 +1309,7 @@ private fun resolveRenderCommand(rest: List<String>): CliCommand {
         requireWatertight = requireWatertight,
         validate = validate,
         standardValuePaths = standardValuePaths,
+        at = at,
     )
 }
 
@@ -1566,6 +1601,7 @@ private fun exportModel(
         }
     val geometry = produced.geometry
     produced.stderrNotes.forEach { errLine(it) }
+    kinematicsNote(model)?.let { errLine(it) }
     // Without merged geometry the caller reports the missing native bridge and discards the file.
     val view = command.sectionView?.takeIf { shapeCount == 0 || geometry?.merged == true }
     val text =

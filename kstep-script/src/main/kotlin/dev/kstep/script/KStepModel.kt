@@ -40,6 +40,11 @@ import dev.kstep.shape.SketchAssignment
 import dev.kstep.shape.UsagePlacement
 import dev.kstep.shape.UsageStyle
 import dev.kstep.shape.Vec3
+import dev.kstep.shape.kinematics.KStepKinematicsCodes
+import dev.kstep.shape.kinematics.KinematicsException
+import dev.kstep.shape.kinematics.KinematicsLimits
+import dev.kstep.shape.kinematics.Mechanism
+import dev.kstep.shape.kinematics.MechanismStructure
 import dev.kstep.shape.pmi.PartPmi
 import dev.kstep.shape.pmi.PmiErrorKind
 import dev.kstep.shape.pmi.PmiException
@@ -144,6 +149,11 @@ data class KStepModel(
      * Experimental until 1.0.
      */
     val display: DisplayText = DisplayText.NONE,
+    /**
+     * The mechanisms declared with [KStepModelBuilder.mechanism] (ADR-0218): another additive channel, consulted only
+     * for a position (`--at`); the STEP export writes the `place(...)` position. Experimental until 1.0.
+     */
+    val mechanisms: List<Mechanism> = emptyList(),
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -185,6 +195,7 @@ class KStepModelBuilder internal constructor(
     private val registeredPlacements = mutableListOf<UsagePlacement>()
     private val registeredUsageStyles = mutableListOf<UsageStyle>()
     private val registeredPmi = mutableListOf<PartPmi>()
+    private val registeredMechanisms = mutableListOf<Mechanism>()
     private val shapeLines = mutableListOf<Int?>()
     private val registeredSketches = mutableListOf<SketchAssignment>()
     private val sketchLines = mutableListOf<Int?>()
@@ -1086,6 +1097,32 @@ class KStepModelBuilder internal constructor(
         declaredDrawing = DrawingBlockBuilder(clock).apply(block).build(of)
     }
 
+    /**
+     * Experimental until 1.0. Declares how the components of the assembly [of] move against each other (ADR-0218): links,
+     * joints and, optionally, driven joints. Every registered component of [of] belongs to exactly one link; the check
+     * runs at the end of the `stepFile` block, so `root(...)` may follow. The mechanism changes nothing by itself:
+     * `kstep render --at` and `kstep interference --at` show one position of it.
+     */
+    fun mechanism(
+        of: ProductDefinition,
+        name: String,
+        block: MechanismBuilder.() -> Unit,
+    ) {
+        if (registeredMechanisms.size >= KinematicsLimits.MAX_MECHANISMS) {
+            throw KinematicsException(
+                KStepKinematicsCodes.LIMIT,
+                "more than ${KinematicsLimits.MAX_MECHANISMS} mechanisms",
+            )
+        }
+        val builder = MechanismBuilder(of, name)
+        try {
+            builder.block()
+            registeredMechanisms += builder.close()
+        } finally {
+            builder.lock()
+        }
+    }
+
     private fun styledShapes(): List<ShapeAssignment> {
         for (productDefinition in styles.keys) {
             if (registeredShapes.none { it.productDefinition === productDefinition }) {
@@ -1126,6 +1163,8 @@ class KStepModelBuilder internal constructor(
                 "drawing(of = ...) names a product definition that has no shape"
             }
         }
+        // Only without violations: a missing component would hide the errors that caused it.
+        if (collectedViolations.isEmpty()) MechanismStructure.validate(registeredMechanisms, validRoots)
         return KStepModel(
             header = header,
             roots = validRoots.toList(),
@@ -1145,6 +1184,7 @@ class KStepModelBuilder internal constructor(
             standardValues = standards.values(),
             parameters = declaredParameters.toList(),
             parts = finishedParts.toList(),
+            mechanisms = registeredMechanisms.toList(),
         )
     }
 }

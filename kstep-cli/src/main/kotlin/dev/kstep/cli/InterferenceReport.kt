@@ -4,6 +4,7 @@ import dev.kstep.geometry.OcctKernel
 import dev.kstep.shape.CheckedPair
 import dev.kstep.shape.PairRelation
 import dev.kstep.shape.UncheckedPart
+import dev.kstep.shape.kinematics.SolvedPosition
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -38,6 +39,10 @@ internal class InterferenceResult(
     val boxSeparatedPairs: Int,
     val boxSeparatedMinimumMm: Double,
     val unchecked: List<UncheckedPart>,
+    /** The checked position (ADR-0218); `null` = the `place(...)` position. */
+    val position: SolvedPosition? = null,
+    /** The mechanism name of [position], cleaned for display. */
+    val mechanismName: String = position?.mechanism?.name.orEmpty(),
 ) {
     val findings: Int = pairs.count { it.finding }
     val notCheckedPairs: Int = pairs.count { it.relation is PairRelation.NotChecked }
@@ -49,6 +54,22 @@ internal class InterferenceResult(
             else -> InterferenceVerdict.CLEAR
         }
 }
+
+/** This result as the check of [position]. */
+internal fun InterferenceResult.at(
+    position: SolvedPosition,
+    mechanismName: String,
+): InterferenceResult =
+    InterferenceResult(
+        clearanceMm,
+        instances,
+        pairs,
+        boxSeparatedPairs,
+        boxSeparatedMinimumMm,
+        unchecked,
+        position,
+        mechanismName,
+    )
 
 private fun PairRelation.state(): String =
     when (this) {
@@ -89,6 +110,7 @@ internal fun interferenceJson(result: InterferenceResult): String {
             put("complete", result.complete)
             put("clearanceMm", number(full(result.clearanceMm)))
             put("contactToleranceMm", number(full(OcctKernel.CONTACT_TOLERANCE_MM)))
+            result.position?.let { put("position", positionJson(it, result.mechanismName)) }
             put("instanceCount", result.instances.size)
             put("pairCount", result.pairs.size + result.boxSeparatedPairs)
             putJsonArray("instances") {
@@ -148,6 +170,10 @@ internal fun estimatedReportLength(
     val labels = result.instances.map { (it.path.length + it.partNumber.length + LINE_OVERHEAD).toLong() }
     var length = labels.sum()
     length += result.unchecked.sumOf { (it.label.length + (it.partNumber?.length ?: 0) + LINE_OVERHEAD).toLong() }
+    result.position?.let { position ->
+        length += result.mechanismName.length + LINE_OVERHEAD
+        length += position.values.keys.sumOf { (it.length + PAIR_OVERHEAD).toLong() }
+    }
     // The JSON names an instance once, the text repeats its label on every pair.
     length += result.pairs.sumOf { PAIR_OVERHEAD + if (json) 0L else labels[it.first] + labels[it.second] }
     return length
@@ -158,6 +184,9 @@ internal fun interferenceText(result: InterferenceResult): String {
     lines +=
         "kstep interference: clearance ${full(result.clearanceMm)} mm, contact tolerance " +
         "${full(OcctKernel.CONTACT_TOLERANCE_MM)} mm (mean thickness)"
+    result.position?.let {
+        lines += "Position (mechanism '${clean(result.mechanismName)}'): ${positionValuesText(it)}"
+    }
     lines += "Instances: ${result.instances.size}, pairs: ${result.pairs.size + result.boxSeparatedPairs}"
     result.instances.indices.forEach { lines += "  ${result.label(it)}" }
     lines += "Pairs checked exactly: ${result.pairs.size}"

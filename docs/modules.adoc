@@ -146,6 +146,8 @@ and `validate_model`. Eleven more are registered only when the matching capabili
   `kstep bom` (experimental, ADR-0212) writes the parts list computed by `billOfMaterials` in `kstep-script`.
   `kstep interference` (experimental, ADR-0216) checks the placed bodies of an assembly with `AssemblyInterference`
   in `kstep-shape` and `OcctKernel.bodyRelation`.
+  `--at` of `render` and `interference` (experimental, ADR-0218) shows one position of a mechanism, solved by
+  `dev.kstep.shape.kinematics` in `kstep-shape`.
 
 | `kstep-mcp`
 | MCP server exposing the sixteen AP242 entity builders, Part-21

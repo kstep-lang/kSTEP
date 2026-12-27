@@ -40,11 +40,14 @@ import dev.kstep.script.ModelValidationOutcome
 import dev.kstep.script.RecordedEvaluation
 import dev.kstep.script.StandardValueFiles
 import dev.kstep.script.UnavailableKind
+import dev.kstep.script.at
 import dev.kstep.script.validateModel
 import dev.kstep.shape.AssemblyInstanceExpander
 import dev.kstep.shape.PlacedInstance
 import dev.kstep.shape.ShapeAssignment
 import dev.kstep.shape.ShapeExportException
+import dev.kstep.shape.kinematics.KinematicsException
+import dev.kstep.shape.kinematics.SolvedPosition
 import dev.kstep.shape.toGeometryPlacement
 import java.io.ByteArrayOutputStream
 import java.util.IdentityHashMap
@@ -343,17 +346,33 @@ object PreviewRenderer {
                         return PreviewOutcome.ModelValidationFailed(verdict, dependencies)
                 }
             }
+            // ADR-0218: the positioned model shares the shapes, which are closed once below.
+            var positioned = model
+            var position: SolvedPosition? = null
+            request.at?.let { at ->
+                try {
+                    val result = model.at(at)
+                    positioned = result.model
+                    position = result.position
+                } catch (e: KinematicsException) {
+                    return PreviewOutcome.PositionFailed(
+                        e.code,
+                        model.display.clean(e.message.orEmpty()),
+                        dependencies,
+                    )
+                }
+            }
             val occt = OcctKernel.availability()
             val (content, warnings) =
                 resolveContent(
-                    model,
+                    positioned,
                     occt,
                     request.width,
                     request.height,
                     request.meshToleranceMm,
                     wantsPreviewMesh(request),
                 )
-            return finishRender(request, content, model, occt, warnings, dependencies, validation)
+            return finishRender(request, content, positioned, occt, warnings, dependencies, validation, position)
         } catch (e: IllegalArgumentException) {
             // ADR-0210: a refused mesh export names a part. Without a cause, which holds the text as it was.
             val message = e.message.orEmpty()
@@ -402,6 +421,7 @@ object PreviewRenderer {
         warnings: List<String>,
         dependencies: List<String>,
         validation: ModelValidationResult? = null,
+        position: SolvedPosition? = null,
     ): PreviewOutcome {
         val scriptName = request.source.displayName
         val format = resolveFormat(request, content)
@@ -462,6 +482,8 @@ object PreviewRenderer {
             dependencies = dependencies,
             validation = validation,
             standardValues = model?.standardValues.orEmpty(),
+            position = position,
+            positionMechanism = position?.let { display.clean(it.mechanism.name) },
         )
     }
 

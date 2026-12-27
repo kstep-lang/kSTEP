@@ -333,3 +333,10 @@ internal fun printGeometryExportError(
     }
     exitProcess(1)
 }
+
+/** The stderr note of `kstep export` for a model with mechanisms (ADR-0218), `null` without one. */
+internal fun kinematicsNote(model: KStepModel): String? =
+    model.mechanisms.size.takeIf { it > 0 }?.let {
+        "kstep export: the model declares $it mechanism(s); the output shows the place(...) position only " +
+            "and contains no kinematics."
+    }

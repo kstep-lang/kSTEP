@@ -2634,8 +2634,10 @@ reinterpret values such as `007` when it opens the CSV. MCP clients get the same
 close. It needs OCCT and runs the script as local code in a supervised subprocess.
 
 ----
-kstep interference <script.kstep.kts> [--clearance <mm>] [--format text|json]
+kstep interference <script.kstep.kts> [--clearance <mm>] [--format text|json] [--at <joint>=<value>]
 ----
+
+`--at` checks one position of a mechanism, see <<joints>>.
 
 Each pair of instances is `overlap`, `contact`, `separate` or `not_checked`. A penetration is always a finding. With
 `--clearance` above 0 a contact and a smaller distance are findings too. Intersections with a mean thickness up to
@@ -2655,6 +2657,39 @@ counted.
 The report goes to stdout (redirect it to keep it); `--format json` writes `interference-report/0`. MCP clients get the
 same check, see <<mcp-interference>>. See
 link:adr/ADR-0216-interference-check.adoc[ADR-0216] for the limits and what is not tested.
+
+[#joints]
+== Joints and one position (experimental, ADR-0218)
+
+A script can declare how the components of an assembly move against each other. Every registered component is in exactly
+one link; `ground` does not move. At the `place(...)` position every joint has the value 0.
+
+[source,kotlin]
+----
+mechanism(of = axis, name = "X axis") {
+    val frame = ground(uBed, uBlock)
+    val rod = link("spindle", uSpindle)
+    val sled = link("carriage", uCarriage)
+    val onAxis = vec(10.0, 40.0, 40.0)
+    prismatic("slide", frame, sled, at = onAxis, axis = Vec3.X, rangeMm = 0.0..250.0)
+    val motor = revolute("spindle", frame, rod, at = onAxis, axis = Vec3.X, rangeDeg = -18000.0..0.0)
+    screw("nut", rod, sled, at = onAxis, axis = Vec3.X, pitchMm = 5.0)
+    drive(motor)
+}
+----
+
+A positive `pitchMm` is a right-hand thread (kSTEP's own rule): if `to` turns positive about `axis` relative to `from`,
+it advances along `axis`. `drive` is stored and has no effect yet.
+
+----
+kstep render axis.kstep.kts --at slide=250 -o axis.glb
+kstep interference axis.kstep.kts --at spindle=-18000
+----
+
+`--at` takes millimetres for a prismatic joint and degrees otherwise; the other independent joints are 0. `render --at`
+needs real geometry and cannot be combined with `--with-step` or `-f text`. `export` has no `--at`: the STEP file holds
+the `place(...)` position and no kinematics. Codes `KSTEP-K-001` to `KSTEP-K-013`, limits and what is not tested:
+link:adr/ADR-0218-joints-and-position.adoc[ADR-0218].
 
 == Exit codes and help
 

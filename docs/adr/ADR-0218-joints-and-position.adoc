@@ -1,0 +1,162 @@
+= ADR-0218: Joints and one position (`mechanism { }`, `--at`)
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run.
+
+Builds on the placements of <<ADR-0035-headless-assembly-preview.adoc#,ADR-0035>> and amends
+<<ADR-0216-interference-check.adoc#,ADR-0216>> (`--at`, the key `position` of `interference-report/0`).
+
+== Context
+
+A script could place the bodies of an assembly once. It could not say how they move against each other, so a
+collision at the end of a travel could only be found by editing the `place(...)` values by hand.
+
+== Decisions
+
+D1. A script declares joints in `mechanism(of = <assembly>, name = ...) { }`. The mechanism changes nothing by itself.
+`render --at` and `interference --at` show one position of it.
+
+D2. The reference position is the one of `place(...)`: there every joint has the value 0, and `at` and `axis` are given
+in the coordinates of the assembly in that position.
+
+D3. A *link* is a group of components (assembly usages) that move together. Every registered component of the
+assembly is in exactly one link, and exactly one link is `ground`. One part may be used twice; links bind usages.
+
+D4. Three joints: `prismatic` (mm), `revolute` (degrees, right-hand rule about the line through `at`) and `screw`
+(degrees). The value of a joint is the motion of `to` relative to `from`.
+
+D5. *Sign rule of a screw.* This is kSTEP's own definition; it is not taken from a standard. `pitchMm > 0` is a
+right-hand thread: if `to` rotates positive about `axis` relative to `from` (right-hand rule), `to` advances by the
+pitch per revolution in the direction of `axis`. Swapping `from` and `to`, or reversing `axis`, does not change the
+handedness.
++
+Example: pitch 5, an axially fixed spindle turns +360 degrees about +X: the nut moves -5 mm. A carriage moved by
++100 mm therefore means a spindle of -7200 degrees. With pitch -5 the signs are reversed.
+
+D6. Besides trees, one closed loop can be solved: a screw between the carriage of a prismatic joint and the spindle of
+a revolute joint that share a third link, with parallel axes (`|a x b| <= 1e-9`) and the screw on the axis of the
+revolute joint (at most 1e-6 mm). The loop is solved in closed form, without iteration. The coupling assumes a
+backlash-free, rigid drive and an axially fixed spindle. Every other loop is refused (`KSTEP-K-008`). A screw without
+such a loop is an ordinary tree joint. Several serial axes are possible; the common link need not be `ground`.
+
+D7. `--at <joint>=<value>` sets one joint; every other *independent* joint stays 0, coupled joints follow. The ranges
+of all joints are checked, the requested value exactly, converted values with a tolerance of 1e-9 (relative).
+
+D8. A position changes only the placements of the model: the new pose is `motion . oldPose`. A component without a body
+gets no new placement. A mechanism that moves nothing with a body is refused (`KSTEP-K-013`). Position 0 leaves the
+placements as they are.
+
+D9. The assembly of a mechanism, and every assembly above it, is used at most once (`KSTEP-K-011`); otherwise one
+value would have to move several copies at once.
+
+D10. `drive(joint)` is optional, several are allowed. It is checked and stored and has *no effect* on `--at` in this
+version.
+
+D11. `render --at` always needs rendered geometry. A text card, `-f text`, `--with-step` or a machine without OCCT would
+silently ignore the position, so nothing is written.
+
+D12. `kstep export` has no `--at`. The STEP file holds the `place(...)` position and no kinematics; a note on stderr
+says so when the script declares a mechanism. STEP bytes, stdout and JSON are unchanged.
+
+D13. `interference-report/0` is not yet released; it gets the optional key `position`, present only with `--at`. The
+worker names the position in its status line, and a result that does not name the requested position (or names one that
+was not requested) is no report. The MCP tool has no position and refuses a report with one.
+
+D14. Withholding (<<ADR-0205-loading-skeleton-and-values.adoc#,ADR-0205>>). Once a value of a values file was delivered
+in the run, `render --at` shows the value of the requested joint only: every other joint reads `(withheld)` in text and
+`"redacted": true` (without `value`) in JSON, because a converted value can be such a number or a multiple of it (a
+screw of one revolution gives the pitch). A `KSTEP-K-010` message about a converted value does not show it either. The
+price: joints that have nothing to do with a values file are hidden too. The geometry, the exit code and whether a
+position is in range can still tell something about a value.
+
+== API
+
+Experimental until 1.0.
+
+* `kstep-shape`, package `dev.kstep.shape.kinematics` (no OCCT): `Mechanism`, `Link`, `Joint`, `JointKind`,
+  `MechanismSolver`, `JointPosition`, `SolvedPosition`, `MechanismPlacements`, `MechanismStructure`,
+  `KinematicsException`, `KStepKinematicsCodes`, `KinematicsLimits`.
+* `kstep-script`: `mechanism { }` (`MechanismBuilder`), `KStepModel.mechanisms`, `KStepModel.at(position)`
+  (`PositionedModel`).
+* `kstep-preview`: `PreviewRequest.at`, `PreviewOutcome.PositionFailed`, `PreviewOutcome.Rendered.position` and
+  `positionMechanism`.
+
+----
+kstep render <script> --at <joint>=<value> [...]
+kstep interference <script> --at <joint>=<value> [...]
+----
+
+The example `kstep-tests/src/test/resources/linear-axis.kstep.kts` is a linear axis with a screw: at `slide=0` it is
+clear, at `slide=250` the carriage runs 1900 mm3 into a stop block.
+
+== Codes
+
+[cols="1,4",options="header"]
+|===
+| Code | Meaning
+| `KSTEP-K-001` | A name or joint id is not usable.
+| `KSTEP-K-002` | Duplicate link name, joint id (unique in the model) or second mechanism of an assembly.
+| `KSTEP-K-003` | A component is not of the assembly, twice, in no link or not registered; a link is empty.
+| `KSTEP-K-004` | No ground link or more than one.
+| `KSTEP-K-005` | Unusable joint (same link twice, foreign link, `at` or `axis` not finite, zero axis, pitch) or `drive`.
+| `KSTEP-K-006` | Range empty, not finite, too large or without 0.
+| `KSTEP-K-007` | A link is not connected with ground.
+| `KSTEP-K-008` | The structure cannot be solved.
+| `KSTEP-K-009` | Unknown joint; also a model without a mechanism.
+| `KSTEP-K-010` | A value out of range, also after conversion through the coupling.
+| `KSTEP-K-011` | The assembly of the mechanism is used more than once or in a cycle.
+| `KSTEP-K-012` | A size limit.
+| `KSTEP-K-013` | The position moves no component with a body.
+|===
+
+A refused position of `render` has `errorKind` `position_failed` in JSON and exit code 1; of `interference` it is exit 1
+without a report.
+
+== Limits
+
+[cols="2,1",options="header"]
+|===
+| Limit | Value
+| Mechanisms per model | 8
+| Links, joints per mechanism | 64 each
+| Components per mechanism | 4096
+| Travel, angle | 1e6 mm, 1e9 degrees (also without a declared range)
+| Pitch magnitude | 1e-6 to 1e6 mm
+| Joint id | ASCII, `[A-Za-z][A-Za-z0-9_-]{0,63}`
+| Link and mechanism name | 200 characters, no control characters
+|===
+
+== Consequences
+
+* One new field of `KStepModel` at the end, with a default; no new default import in scripts.
+* The words of the block are highlighted by the desktop editor.
+* No migration.
+
+== Verification
+
+Local tests on macOS arm64 with Homebrew's OCCT: declaration and solver rules without OCCT (every reversal of `from`,
+`to` and `axis`, skew axes, the loop checked independently through the screw joint); the example with real geometry
+(carriage position in the GLB, equal SVG at 0, interference at 0 and 250 and through `spindle=-18000`, identical STEP
+bytes with and without the mechanism).
+
+== Not tested
+
+* CI, Linux, OCCT 7.9, Windows, Intel Macs.
+* The pictures were not inspected by eye; PNG, STL and 3MF with `--at` have no own test.
+* No standard text and no schema was read for this wave; the kinematics of STEP were not checked, and nothing of it is
+  written.
+
+== Open decisions
+
+These are decisions of the project owner; the stated choice holds until then.
+
+. The exit code of `interference` when pairs are only sampled (a later travel sampling): strict or not.
+. Expected contacts, for example a nut on its spindle.
+. The control target.
+. STEP export of kinematics, including the schema check.
+
+Assumptions of this version: one `--at` per call, the other independent joints at 0; `drive` is optional and without
+effect; each joint is in at most one screw coupling (a spindle with a right- and a left-hand thread is
+`KSTEP-K-008`); joint ids are ASCII; `render --at` always needs real geometry.

@@ -140,7 +140,7 @@ object AssemblyInterference {
     }
 
     // [start] and every definition above one of them (worklist, no recursion).
-    private fun withAncestors(
+    internal fun withAncestors(
         usages: List<NextAssemblyUsageOccurrence>,
         start: Collection<ProductDefinition>,
     ): IdentityHashMap<Any, Boolean> {

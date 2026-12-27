@@ -7,6 +7,7 @@ import dev.kstep.render.gltf.GlbWriteResult
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.ModelValidationOutcome
 import dev.kstep.script.StandardValue
+import dev.kstep.shape.kinematics.SolvedPosition
 
 enum class PreviewContentKind { GEOMETRY, SUMMARY, NOTICE }
 
@@ -114,6 +115,17 @@ sealed interface PreviewOutcome {
         val validation: ModelValidationResult? = null,
         /** The values the script read with `standard(...)` (ADR-0203). */
         val standardValues: List<StandardValue> = emptyList(),
+        /** The solved position (ADR-0218); non-null only when the request asked for one and a model was positioned. */
+        val position: SolvedPosition? = null,
+        /** The mechanism name of [position], cleaned for display (ADR-0205). */
+        val positionMechanism: String? = null,
+    ) : PreviewOutcome
+
+    /** The requested position was refused (ADR-0218); nothing was rendered. [message] is cleaned for display. */
+    class PositionFailed(
+        val code: String,
+        val message: String,
+        val dependencies: List<String> = emptyList(),
     ) : PreviewOutcome
 
     /**

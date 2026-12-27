@@ -37,7 +37,13 @@ class KStepDslNamesTest :
 
         "every script name is complete against the kstep-script sources" {
             val members =
-                listOf("KStepModelBuilder", "PartScope", "ExportBlockBuilder", "StandardsScope").flatMap { cls ->
+                listOf(
+                    "KStepModelBuilder",
+                    "PartScope",
+                    "ExportBlockBuilder",
+                    "StandardsScope",
+                    "MechanismBuilder",
+                ).flatMap { cls ->
                     memberFun.findAll(classBody(cls)).map { it.groupValues[1] }.toList()
                 }
             val topLevel = scriptSources.flatMap { src -> topLevelFun.findAll(src).map { it.groupValues[1] }.toList() }

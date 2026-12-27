@@ -6,7 +6,7 @@ package dev.kstep.desktop.edit
  * `kstep-script` sources and [libraryNames] for existence.
  */
 object KStepDslNames {
-    /** Top-level functions of kstep-script plus the members of `KStepModelBuilder`, `PartScope`, `ExportBlockBuilder`, `StandardsScope`. */
+    /** Top-level functions of kstep-script plus the members of `KStepModelBuilder`, `PartScope`, `ExportBlockBuilder`, `StandardsScope`, `MechanismBuilder`. */
     val scriptNames: Set<String> =
         setOf(
             "stepFile",
@@ -40,6 +40,13 @@ object KStepDslNames {
             "export",
             "drawing",
             "partsList",
+            "mechanism",
+            "ground",
+            "link",
+            "prismatic",
+            "revolute",
+            "screw",
+            "drive",
             "step",
             "glb",
             "stl",

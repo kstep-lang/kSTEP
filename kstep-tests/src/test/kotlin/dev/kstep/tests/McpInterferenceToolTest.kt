@@ -394,6 +394,15 @@ class McpInterferenceToolTest :
             rejected(base.first("instances") { it.without("partNumber") })
         }
 
+        "a report of a position does not belong to a call of the tool and is refused" {
+            val position =
+                buildJsonObject {
+                    put("joint", "slide")
+                    put("value", 250.0)
+                }
+            rejected(report().with("position" to position))
+        }
+
         "a pair that is not in the documented form is refused" {
             fun one(p: JsonObject) = report(pairs = listOf(p))
             rejected(one(pair(2, 2, "contact")))

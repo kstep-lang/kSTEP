@@ -1,6 +1,7 @@
 package dev.kstep.preview
 
 import dev.kstep.script.StandardValueFiles
+import dev.kstep.shape.kinematics.JointPosition
 import java.io.File
 
 object PreviewDefaults {
@@ -70,4 +71,6 @@ data class PreviewRequest(
     val parameters: Map<String, Double> = emptyMap(),
     /** The values files of rule skeletons (ADR-0205); only for file and buffer sources, never for inline source. */
     val standardValues: StandardValueFiles = StandardValueFiles.NONE,
+    /** One position of a mechanism of the script (ADR-0218); `null` = the `place(...)` position. */
+    val at: JointPosition? = null,
 )

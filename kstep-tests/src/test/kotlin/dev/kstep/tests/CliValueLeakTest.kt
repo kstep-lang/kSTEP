@@ -1,5 +1,7 @@
 package dev.kstep.tests
 
+import dev.kstep.geometry.OcctAvailability
+import dev.kstep.geometry.OcctKernel
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -132,4 +134,49 @@ class CliValueLeakTest :
             json.exitCode shouldBe 0
             json.stdout shouldContain "\"redacted\":true"
         }
+
+        // ADR-0218 D14: a pitch from a values file must not come back as the value of a coupled joint.
+        val axis = CliValueLeakTest::class.java.getResource("/linear-axis.kstep.kts")!!.readText()
+        val opening = "stepFile(fileName = \"linear-axis.step\", timestamp = \"2026-01-01T00:00:00\") {\n"
+        val secretPitch =
+            axis
+                .replace(opening, opening + standards(SKELETON_USE) + "\nval d = ${skeletonCall()}.value\n")
+                .replace("pitchMm = 5.0", "pitchMm = d")
+
+        // Without geometry: the range check comes before anything needs OCCT.
+        "render --at: a range message does not show a converted value".config(timeout = limit) {
+            val script =
+                secretPitch
+                    .lines()
+                    .filterNot { line ->
+                        val code = line.trim()
+                        listOf("shape(", "val body", "val bore", "body.close", "bore.close", "place(")
+                            .any { code.startsWith(it) }
+                    }.joinToString("\n")
+            File(workDir, "k.kstep.kts").writeText(script)
+            for (output in listOf(emptyList(), listOf("--output", "json"))) {
+                val args = listOf("render", "k.kstep.kts", "--at", "spindle=-1800", "--out", "k.glb") + output
+                val result = run(*args.toTypedArray())
+                result.exitCode shouldBe 1
+                val shown = result.stdout + result.stderr
+                shown shouldContain "KSTEP-K-010"
+                shown shouldContain "would be at (withheld) mm (from spindle = -1800.0 deg)"
+                shown shouldNotContain "365.625"
+            }
+        }
+
+        "render --at: coupled joint values are withheld in text and JSON"
+            .config(enabled = OcctKernel.availability() is OcctAvailability.Available, timeout = limit) {
+                File(workDir, "a.kstep.kts").writeText(secretPitch)
+                val text = run("render", "a.kstep.kts", "--at", "spindle=-720", "--out", "a.glb")
+                text.exitCode shouldBe 0
+                text.stdout shouldContain
+                    "Position: slide = (withheld) mm, spindle = -720.0 deg, nut = (withheld) deg"
+                text.stdout shouldNotContain "146.25"
+                val json =
+                    run("render", "a.kstep.kts", "--at", "spindle=-360", "--out", "b.glb", "--output", "json")
+                json.exitCode shouldBe 0
+                json.stdout shouldContain "{\"id\":\"slide\",\"redacted\":true,\"unit\":\"mm\"}"
+                json.stdout shouldContain "{\"id\":\"spindle\",\"value\":-360.0,\"unit\":\"deg\"}"
+            }
     })
