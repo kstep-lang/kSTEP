@@ -1222,6 +1222,61 @@ stepFile(fileName = "bracket.step") {
 
 A result is a statement about the listed conditions only, not a declaration of conformity.
 
+[[fits]]
+=== Fits (experimental, ADR-0214)
+
+`fit(...)` states which kind of fit a hole and a shaft of one nominal size must form. All numbers and symbols below are
+invented.
+
+[source,kotlin]
+----
+stepFile(fileName = "spindle.step") {
+    requirement("FIT-1", "The spindle turns freely in the guide.") {
+        fit(
+            nominal = 20.0,
+            hole = deviations("demo-A", lower = 0.010, upper = 0.030),
+            shaft = deviations("demo-b", lower = -0.040, upper = -0.020),
+            required = FitKind.CLEARANCE,
+        )
+    }
+}
+----
+
+`kstep verify` shows `satisfied` with the text `clearance fit, clearance 0.03 to 0.07 mm; hole 'demo-A', shaft 'demo-b'
+as stated, not checked against a standard`.
+
+* All numbers are in mm. There is no micrometre unit: write `12.0 / 1000` for 12 micrometres.
+* Minimum clearance = lower deviation of the hole - upper deviation of the shaft. Maximum clearance = upper deviation of
+  the hole - lower deviation of the shaft. A negative value is interference.
+* `CLEARANCE`: the minimum is zero or positive. `INTERFERENCE`: the maximum is zero or negative. `TRANSITION`: else.
+* The symbol is one line of at most 64 characters. It is shown as written and never interpreted.
+* Refused with `KSTEP-Q-002`: a number that is not finite, a nominal size that is not positive, a lower deviation that is
+  not below the upper one, a deviation that is not smaller than the nominal size, an unusable symbol.
+* A measurement (the deciding clearance) is given for `CLEARANCE` and `INTERFERENCE` if the requirement has exactly one
+  limit or fit condition; a transition fit has two exclusive bounds and gets none.
+
+Values of a rule package or a values file are passed as `.value`:
+
+[source,kotlin]
+----
+requirement("FIT-2", "The pin sits firmly.") {
+    val upper = standard("demo-skel", "demo-holes", "size" to "A1", "fit" to "loose", column = "diameter", unit = "mm")
+    fit(
+        nominal = 100.0,
+        hole = deviations("demo-C", lower = 0.0, upper = upper.value / 1000),
+        shaft = deviations("demo-d", lower = 0.1, upper = 0.2),
+        required = FitKind.INTERFERENCE,
+    )
+}
+----
+
+Once any value of a values file was delivered in the run, every later `fit(...)` shows its kind and status but no number
+(`clearance fit, numbers withheld`), because a clearance together with the other side would give the value away. A value
+that was not delivered makes the requirement `not_checked`.
+
+A satisfied fit only says that the stated numbers form this kind of fit. It does not say that the numbers match a
+standard, a symbol, the geometry or the parts.
+
 [[waive-attest]]
 == Waivers and attestations (experimental, ADR-0200)
 

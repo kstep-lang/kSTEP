@@ -265,4 +265,20 @@ class MissingStandardValueTest :
             results.map { it.rule } shouldContain "kstep#rejectedDeclaration"
             report(results).verdict shouldBe Verdict.INCOMPLETE
         }
+
+        // ADR-0214: a deviation that was not delivered never leads to a fulfilled fit.
+        "a fit with a value that was not delivered is not_checked".config(timeout = limit) {
+            val body =
+                "requirement(\"R\", \"t\") { fit(1000.0, deviations(\"demo-A\", 0.0, ${skeletonCall(
+                    size = "B2",
+                )}.value), " +
+                    "deviations(\"demo-b\", -0.04, -0.02), FitKind.CLEARANCE) }"
+            val results = results(script(body))
+            val own = results.single { it.rule == "local#R" }
+            own.status shouldBe RuleStatus.NOT_CHECKED
+            own.measurement.shouldBeNull()
+            own.reason!! shouldContain "was not delivered"
+            missingRules(results) shouldBe listOf("kstep#missingStandardValue/1")
+            report(results).verdict shouldBe Verdict.INCOMPLETE
+        }
     })

@@ -83,6 +83,7 @@ the command line, never by its path.
 * The geometry carries the value: measured numbers and exported STEP files can show it. Numbers derived from a value
   (for example its double) or rounded ones are not recognized. A parameter that gets the number as a plain default or
   bound (`param(default = standard(...).value)`) is not bound to the standard value and is reported with its numbers.
+  A fit (<<ADR-0214-fits.adoc#,ADR-0214>>) therefore shows no number at all once a value was delivered in the run.
 * Ids are reported as written: of rules, requirements, parts and parameters, also where a script builds one from a
   value (`requirement("R/$d", ...)`), because replacing parts of an id could make two ids equal. The same holds for the
   path of an evidence file. Only the rule id that a `waive` or `attest` without effect names is withheld.

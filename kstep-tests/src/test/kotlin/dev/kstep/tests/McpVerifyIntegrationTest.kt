@@ -224,4 +224,30 @@ class McpVerifyIntegrationTest :
             requireNoValueLeak(loaded.everything() + read.everything())
             noHostPath(read)
         }
+
+        // ADR-0214.
+        "a report with a fit equals the one of the CLI".config(timeout = limit) {
+            val body =
+                """requirement("FIT-1", "t") {
+                    fit(20.0, deviations("demo-A", 0.010, 0.030), deviations("demo-b", -0.040, -0.020), FitKind.CLEARANCE)
+                }"""
+            val answer = verify(script(body))
+            answer.string("verdict") shouldBe "passed"
+            cli.run("verify", "v.kstep.kts", "--as-of", "2026-01-31", "--out", "fit.json").exitCode shouldBe 0
+            report(answer) shouldBe VerifyReportFormat.decode(File(workDir, "fit.json").readText())
+            report(answer).results.single().reason!! shouldContain "clearance 0.03 to 0.07 mm"
+        }
+
+        "a fit with a skeleton value is not_checked over MCP".config(timeout = limit) {
+            File(workDir, SKELETON_FILE).writeText(skeletonJson())
+            val body =
+                "requirement(\"FIT-1\", \"t\") { fit(1000.0, deviations(\"demo-A\", 0.0, ${skeletonCall()}.value), " +
+                    "deviations(\"demo-b\", -0.04, -0.02), FitKind.CLEARANCE) }"
+            val answer = verify(script(standards(SKELETON_USE) + "\n" + body), asOf = "2026-03-31")
+            answer.isError shouldBe null
+            answer.string("passed") shouldBe "false"
+            report(answer).results.single { it.rule == "local#FIT-1" }.status shouldBe RuleStatus.NOT_CHECKED
+            requireNoValueLeak(answer.everything())
+            noHostPath(answer)
+        }
     })

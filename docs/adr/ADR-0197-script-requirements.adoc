@@ -20,7 +20,8 @@ repeated successfully. A requirement with `shape =` inside a `part` block belong
 
 D2. One requirement gives exactly one `RuleResult`. Order of the status: `violated`, then `not_checked`, then
 `satisfied`. `satisfied` needs at least one condition and all of them fulfilled. The domain is `geometry`, or
-`requirement` for an empty block or only `notMeasurable`.
+`requirement` for an empty block or only `notMeasurable`. (Extended by <<ADR-0214-fits.adoc#,ADR-0214>>: a fit needs no
+geometry, and a `satisfied` result of a fit has a reason.)
 
 D3. `not_checked`, never `satisfied`, in these cases: no condition or `notMeasurable`; no shape, or it cannot be measured
 (closed); an invalid shape (except for `valid()`, which is then `violated`); volume of a shape without a solid; a value
@@ -28,7 +29,8 @@ that is not finite, no or no finite bounding box, no centroid; `mass()` outside 
 reason names the `MassReason`).
 
 D4. `measurement` is set only when the requirement has exactly one limit condition that could be evaluated: the value,
-the bound (for `between` the nearer one) and the margin.
+the bound (for `between` the nearer one) and the margin. (Extended by <<ADR-0214-fits.adoc#,ADR-0214>>: a fit counts
+like a limit condition.)
 
 D5. Rule ids, experimental: `local#<id>` for a requirement and `local#expectShape/<n>/<check>` for a check, where `<n>`
 counts the `expectShape` calls of the script from 1. Two checks of the same kind in one block share a rule id. The id

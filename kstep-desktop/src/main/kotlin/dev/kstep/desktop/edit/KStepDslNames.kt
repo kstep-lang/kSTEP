@@ -23,6 +23,8 @@ object KStepDslNames {
             "shape",
             "expectShape",
             "requirement",
+            "fit",
+            "deviations",
             "waive",
             "attest",
             "standards",

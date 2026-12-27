@@ -7,6 +7,17 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0214)
+
+* `fit(nominal, hole, shaft, required)` in a `requirement` block states that a hole and a shaft, given by their limit
+  deviations in mm (`deviations(symbol, lower, upper)`), form a clearance, transition or interference fit. Only the stated
+  numbers are computed with; symbols are not interpreted and no standard contents are included. Inconsistent statements
+  are `KSTEP-Q-002`.
+* A `satisfied` requirement with a fit has a `reason` with the clearances. Once a value of a values file was delivered in
+  the run, a later fit shows its kind but no number.
+* API: `FitKind`, `FitDeviations`, `RequirementScope.fit`, `RequirementScope.deviations`, `RequirementCondition.Fit`
+  (an exhaustive `when` over `RequirementCondition` needs a new branch).
+
 === Added (experimental, ADR-0213)
 
 * `purchased(designation, supplier = null, orderNumber = null)` in a `part` block marks a bought part. Codes

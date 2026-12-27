@@ -1,0 +1,107 @@
+= ADR-0214: Fits as a requirement condition
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; local tests on macOS arm64 only; CI not run.
+
+Extends <<ADR-0197-script-requirements.adoc#,ADR-0197>>.
+
+== Context
+
+A design states how a shaft sits in a hole: with clearance, with interference, or either. kSTEP had `plus` and `minus` on
+single dimensions in the PMI and the drawing, but no statement about two sides together. The owner of the values of a
+standard may not pass them on, so kSTEP includes no standard contents (ADR-0201 to ADR-0211).
+
+== Decisions
+
+D1. A fit is a condition of a requirement (form A):
+`fit(nominal, hole, shaft, required)` with `deviations(symbol, lower, upper)` for each side. Id, text, source, waivers,
+the report, `kstep verify`, the MCP tool, `not_checked` and the limits exist already; neither the CLI nor the MCP tool
+changed, and the schema `verify-report/1` is unchanged.
+
+D2. `required` is mandatory: without a statement there is nothing to check.
+
+D3. Minimum clearance = hole lower - shaft upper, maximum clearance = hole upper - shaft lower; negative is interference.
+`CLEARANCE` if the minimum is at least 0, `INTERFERENCE` if the maximum is at most 0, else `TRANSITION`. Both sides need
+`lower < upper`, so the minimum is below the maximum. These are the general definitions of the terms; no table of any
+standard is used. The differences are computed as decimals, so that `0.1 - (-0.2)` is shown as `0.3`.
+
+D4. All numbers are in mm. A statement is refused with `KSTEP-Q-002` (no new code) if a number is not finite, the nominal
+size is not positive, `lower >= upper`, a deviation is not smaller in magnitude than the nominal size (this catches some
+mix-ups of micrometres and millimetres), or the symbol is not one visible line of at most 64 characters. The message
+names the side, the symbol (as printable ASCII) and the problem, never a number.
+
+D5. The symbol is shown as written. It is *not interpreted*: the deviations are not derived from it and not compared with
+it. Every reason says `as stated, not checked against a standard`.
+
+D6. The reason starts with the kind and the clearances, the symbols come last, because the MCP text cuts long lines. A
+`satisfied` result has a reason only for a fit; the reasons of a failed result name only the conditions that were not
+fulfilled.
+
+D7. Measurement: for a required clearance fit the minimum clearance (limit 0, margin = value), for a required
+interference fit the maximum (limit 0, margin = -value), none for a required transition fit, which has two exclusive
+bounds. As for limits, only if the requirement has exactly one limit or fit condition.
+
+D8. Withholding (ADR-0205). If any value of a values file was delivered in the run before `fit(...)` is called, that fit
+shows no number: the reason says `numbers withheld` and the measurement is redacted (or absent). The kind and the status
+stay visible. Clearances are differences: with one side open, the withheld deviation follows from them by a
+subtraction, and the existing withholding compares only equal numbers, so it recognises neither a clearance nor
+`.value / 1000`. The price: an unrelated fit of the same script with open numbers loses them too. The decision is taken at
+the call, because the conditions of a part are evaluated later.
+
+D9. `RequirementCondition.Fit` and `FitDeviations` are no data classes; their `toString` shows no number.
+
+== Alternatives
+
+Form B, rejected: a `fit(...)` on the top level with its own registry, codes and output. It would duplicate ids, texts,
+waivers, the report, both front ends and the limits.
+
+Overloads of `deviations` or `fit` for `StandardValue` are not built. `.value` is the usual pattern
+(`lessOrEqual standard(...).value`), `standard(...)` requires the unit anyway, and because of D8 overloads would protect
+nothing more.
+
+== Limits
+
+* `satisfied` only says that the stated numbers form the stated kind of fit. Geometry, PMI, drawing and STEP are not
+  compared or changed.
+* The kind of a fit with withheld numbers tells the signs of the two clearances, like the status of a limit tells on
+  which side of a bound a number lies.
+* A script is trusted local code (ADR-0205): it can print a value, or probe one with many fits against chosen numbers.
+  Over MCP no values file is loaded.
+* A value that is read after `fit(...)` does not trigger D8; it cannot have entered that fit.
+* Numbers a script took from elsewhere (a literal copy of a value without reading it in the run) are not recognised.
+* A `standard(...)` value with open points still leaves the run `incomplete` through `kstep#standardValue/<n>`, also if
+  the fit is `satisfied`.
+* A `.value` of an open package is shown in the numbers of a fit; D8 concerns values files only.
+
+== Verification
+
+`FitRequirementTest`, `SkeletonValuesScriptTest`, `MissingStandardValueTest`, `CliVerifyIntegrationTest`,
+`McpVerifyIntegrationTest`.
+
+== Not tested
+
+A fit inside `part { }` (a part needs a shape, hence OCCT); the condition is declared and evaluated by the same code.
+Linux, Windows and CI.
+
+== Follow-up steps
+
+* A fit shown in the drawing (needs a link from the fit to a dimension and its own withholding in the SVG).
+* A required range of minimum and maximum clearance.
+* The nominal size compared with the geometry.
+* Micrometres as a unit of skeletons and values files.
+* Handover to PMI and STEP.
+
+== Open decisions
+
+Until the owner decides otherwise, the proposal stands:
+
+. The kind of a fit with withheld numbers is shown. The alternative is the status only.
+. Once a value was delivered, all later fits of the run are withheld. The alternative, only for an equal number, would
+  leave `.value / 1000` open.
+. `required` is mandatory. The alternative is optional, then `not_checked` with the computation shown.
+. An inconsistent statement ends the script with `KSTEP-Q-002`, like an empty range. The alternative is a `violated`
+  result.
+. A micrometre unit in skeletons and values files as its own wave.
+. The next step: a clearance range, the drawing, or the comparison with the geometry.

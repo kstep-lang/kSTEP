@@ -74,12 +74,28 @@ sealed interface RequirementCondition {
     data class MissingValue(
         val reason: String,
     ) : RequirementCondition
+
+    /**
+     * A fit of a hole and a shaft (ADR-0214). Created only by `fit(...)`. Deliberately not a data class: its `toString`
+     * never shows a number.
+     */
+    class Fit internal constructor(
+        internal val required: FitKind,
+        internal val hole: String,
+        internal val shaft: String,
+        internal val clearance: FitClearance,
+        /** A value of a values file was delivered before `fit(...)`: no number of this fit is shown. */
+        internal val withheld: Boolean,
+    ) : RequirementCondition {
+        override fun toString(): String = "Fit(required=$required)"
+    }
 }
 
 /** Receiver of a `requirement(...)` block: declares what must hold. Experimental until 1.0. */
 @KStepDsl
 class RequirementScope internal constructor(
     private val id: String,
+    private val valuesDelivered: () -> Boolean,
 ) {
     internal val conditions = mutableListOf<RequirementCondition>()
 
@@ -123,6 +139,40 @@ class RequirementScope internal constructor(
 
     /** The shape is valid according to the OCCT shape checker. */
     fun valid() = addShape { valid() }
+
+    /**
+     * The limit deviations of one side of a fit in mm (ADR-0214). [symbol] is shown as written and not interpreted.
+     * `fit(...)` checks the arguments. Experimental until 1.0.
+     */
+    fun deviations(
+        symbol: String,
+        lower: Double,
+        upper: Double,
+    ): FitDeviations = FitDeviations(symbol, lower, upper)
+
+    /**
+     * The fit of [hole] and [shaft] of the nominal size [nominal] (mm) must be of the kind [required] (ADR-0214). Only
+     * the stated numbers are computed with; nothing is looked up in or checked against a standard. If a value of a
+     * values file was delivered in this run before this call, no number of the fit is shown. Experimental until 1.0.
+     */
+    fun fit(
+        nominal: Double,
+        hole: FitDeviations,
+        shaft: FitDeviations,
+        required: FitKind,
+    ) {
+        FitRules.problem(nominal, hole, shaft)?.let { throw invalid(it) }
+        add(
+            RequirementCondition.Fit(
+                required = required,
+                hole = hole.symbol,
+                shaft = shaft.symbol,
+                clearance = FitClearance.of(hole, shaft),
+                // Decided now: the conditions of a part are evaluated later.
+                withheld = valuesDelivered(),
+            ),
+        )
+    }
 
     /** Not measurable: the requirement becomes `not_checked` with this reason. */
     fun notMeasurable(reason: String) {
@@ -243,7 +293,7 @@ internal class RequirementRegistry {
                 "requirement '$shown': requirement(...) cannot be called inside a requirement block",
             )
         }
-        val scope = RequirementScope(id)
+        val scope = RequirementScope(id) { recorder?.withheldNumbers()?.isEmpty == false }
         declaring = true
         var missing: MissingStandardValue? = null
         try {
@@ -320,12 +370,14 @@ internal fun RequirementCondition.needsMeasurement(): Boolean =
         is RequirementCondition.Shape -> true
         is RequirementCondition.Manual -> false
         is RequirementCondition.MissingValue -> false
+        is RequirementCondition.Fit -> false
     }
 
 /**
  * Evaluates one requirement; pure and testable without OCCT, like [ShapeExpectationEvaluator]. The result is `violated`
  * if any condition is violated, else `not_checked` if any condition could not be checked, else `satisfied`. Without a
- * condition it is `not_checked`, never `satisfied`.
+ * condition it is `not_checked`, never `satisfied`. A `satisfied` result has a reason only if a condition has a note,
+ * which today is a fit (ADR-0214).
  */
 object RequirementEvaluator {
     fun evaluate(
@@ -344,13 +396,21 @@ object RequirementEvaluator {
                 outcomes.isEmpty() || outcomes.any { it.status != RuleStatus.SATISFIED } -> RuleStatus.NOT_CHECKED
                 else -> RuleStatus.SATISFIED
             }
+        // A fulfilled condition never appears among the reasons of a failure.
+        val notes =
+            outcomes
+                .filter { status == RuleStatus.SATISFIED || it.status != RuleStatus.SATISFIED }
+                .mapNotNull { it.reason }
         val reason =
             when {
-                status == RuleStatus.SATISFIED -> null
                 outcomes.isEmpty() -> "no condition was declared"
-                else -> ReportText.clean(outcomes.mapNotNull { it.reason }.joinToString("; "))
+                status == RuleStatus.SATISFIED && notes.isEmpty() -> null
+                else -> ReportText.clean(notes.joinToString("; "))
             }
-        val measured = conditions.indices.filter { conditions[it] is RequirementCondition.Limit }.singleOrNull()
+        val measured =
+            conditions.indices
+                .filter { conditions[it] is RequirementCondition.Limit || conditions[it] is RequirementCondition.Fit }
+                .singleOrNull()
         return RuleResult(
             rule = "local#${requirement.id}",
             domain = if (conditions.all { !it.needsGeometry() }) "requirement" else "geometry",
@@ -381,6 +441,7 @@ object RequirementEvaluator {
         when (condition) {
             is RequirementCondition.Manual -> notChecked(condition.reason)
             is RequirementCondition.MissingValue -> notChecked(condition.reason)
+            is RequirementCondition.Fit -> fitOutcome(condition)
             is RequirementCondition.Shape ->
                 if (measurement == null) {
                     notChecked(measurementProblem ?: NO_SHAPE)
@@ -448,6 +509,62 @@ object RequirementEvaluator {
         return Outcome(RuleStatus.VIOLATED, "the $name is $value $unit, required $required", measurement)
     }
 
+    private fun fitOutcome(condition: RequirementCondition.Fit): Outcome {
+        val clearance = condition.clearance
+        val kind = clearance.kind
+        val ok = kind == condition.required
+        val numbers =
+            if (condition.withheld) {
+                "numbers withheld"
+            } else {
+                // Negated as BigDecimal, so that no -0.0 is shown.
+                val min = clearance.min
+                val max = clearance.max
+                when (kind) {
+                    FitKind.CLEARANCE -> "clearance ${min.toDouble()} to ${max.toDouble()} mm"
+                    FitKind.TRANSITION ->
+                        "interference up to ${min.negate().toDouble()} mm, clearance up to ${max.toDouble()} mm"
+                    FitKind.INTERFERENCE -> "interference ${max.negate().toDouble()} to ${min.negate().toDouble()} mm"
+                }
+            }
+        val found =
+            if (ok) {
+                fitName(
+                    kind,
+                )
+            } else {
+                "${fitArticle(condition.required)} is required, but it is ${fitArticle(kind)}"
+            }
+        val reason =
+            "$found, $numbers; hole '${condition.hole}', shaft '${condition.shaft}' as stated, " +
+                "not checked against a standard"
+        val status = if (ok) RuleStatus.SATISFIED else RuleStatus.VIOLATED
+        return Outcome(status, reason, fitMeasurement(condition))
+    }
+
+    private fun fitName(kind: FitKind) = "${kind.name.lowercase()} fit"
+
+    private fun fitArticle(kind: FitKind) = (if (kind == FitKind.INTERFERENCE) "an " else "a ") + fitName(kind)
+
+    // The bound that decides the required kind; a transition fit has two exclusive ones, so none is reported.
+    private fun fitMeasurement(condition: RequirementCondition.Fit): Measurement? {
+        val (value, margin) =
+            when (condition.required) {
+                FitKind.CLEARANCE -> condition.clearance.min to condition.clearance.min
+                FitKind.INTERFERENCE -> condition.clearance.max to condition.clearance.max.negate()
+                FitKind.TRANSITION -> return null
+            }
+        if (condition.withheld) return Measurement.Redacted("mm")
+        val shown = value.toDouble()
+        if (!shown.isFinite()) return null
+        return Measurement.Values(
+            value = shown,
+            limit = 0.0,
+            margin = margin.toDouble().takeIf { it.isFinite() },
+            unit = "mm",
+        )
+    }
+
     private fun shapeOutcome(
         check: ExpectationCheck,
         measurement: ShapeMeasurement,
@@ -461,7 +578,9 @@ object RequirementEvaluator {
 }
 
 private fun RequirementCondition.needsGeometry(): Boolean =
-    this !is RequirementCondition.Manual && this !is RequirementCondition.MissingValue
+    this !is RequirementCondition.Manual &&
+        this !is RequirementCondition.MissingValue &&
+        this !is RequirementCondition.Fit
 
 private const val NO_SHAPE = "no shape was given"
 private const val INVALID_SHAPE = "the shape is not valid"

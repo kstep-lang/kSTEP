@@ -21,6 +21,7 @@ import dev.kstep.script.failureText
 import dev.kstep.script.validateModel
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
@@ -310,5 +311,94 @@ class SkeletonValuesScriptTest :
                     standards("""use("demo-values", "2026-03", "open.json")""") +
                     "\nval d = ${standardCall()}.value\nerror(\"radius \$d\")\n}\n"
             failure(source).message shouldContain "radius 12.5"
+        }
+
+        // ADR-0214: a fit must not give away a deviation that came from the values file, also not by its clearances.
+        "a fit with a delivered value shows its kind and no number".config(timeout = limit) {
+            val computed = listOf("2.6875", "4.4375", "75.8125", "77.5625")
+            val source =
+                script(
+                    "val d = ${skeletonCall()}\n" +
+                        """requirement("FIT-1", "t") {
+                            fit(1000.0, deviations("demo-A", 0.0, d.value), deviations("demo-b", -4.4375, -2.6875), FitKind.CLEARANCE)
+                        }""",
+                )
+            val model = model(source)
+            model.standardValues.single().value shouldBe SECRET_DIAMETER.toDouble()
+            val own = model.ruleResults.single { it.rule == "local#FIT-1" }
+            own.status shouldBe RuleStatus.SATISFIED
+            own.reason shouldBe
+                "clearance fit, numbers withheld; hole 'demo-A', shaft 'demo-b' as stated, " +
+                "not checked against a standard"
+            own.measurement shouldBe Measurement.Redacted("mm")
+            val encoded = VerifyReportFormat.encode(report(model.ruleResults))
+            requireNoValueLeak(encoded)
+            requireNoValueLeak(model.ruleResults.toString())
+            for (number in computed) {
+                own.reason!! shouldNotContain number
+                encoded shouldNotContain number
+                own.toString() shouldNotContain number
+            }
+        }
+
+        "a fit with a number derived from a delivered value shows no number".config(timeout = limit) {
+            val source =
+                script(
+                    "val d = ${skeletonCall()}\n" +
+                        """requirement("FIT-1", "t") {
+                            fit(1000.0, deviations("demo-A", 0.0, d.value / 1000), deviations("demo-b", -0.04, -0.02), FitKind.INTERFERENCE)
+                        }""",
+                )
+            val model = model(source)
+            val own = model.ruleResults.single { it.rule == "local#FIT-1" }
+            own.status shouldBe RuleStatus.VIOLATED
+            own.reason!! shouldContain "an interference fit is required, but it is a clearance fit, numbers withheld"
+            own.measurement shouldBe Measurement.Redacted("mm")
+            val encoded = VerifyReportFormat.encode(report(model.ruleResults))
+            requireNoValueLeak(encoded)
+            for (number in listOf("0.073125", "0.113125", "0.02", "0.04")) {
+                own.reason!! shouldNotContain number
+                own.toString() shouldNotContain number
+            }
+        }
+
+        "a transition fit with a delivered value has no measurement".config(timeout = limit) {
+            val source =
+                script(
+                    "val d = ${skeletonCall()}\n" +
+                        """requirement("FIT-1", "t") {
+                            fit(1000.0, deviations("demo-A", 0.0, d.value), deviations("demo-b", -4.4375, 2.6875), FitKind.TRANSITION)
+                        }""",
+                )
+            val own = model(source).ruleResults.single { it.rule == "local#FIT-1" }
+            own.status shouldBe RuleStatus.SATISFIED
+            own.measurement.shouldBeNull()
+            own.reason!! shouldContain "transition fit, numbers withheld"
+        }
+
+        "a wrong fit with a delivered value fails without a number".config(timeout = limit) {
+            val source =
+                script(
+                    "val d = ${skeletonCall()}\n" +
+                        """requirement("FIT-1", "t") {
+                            fit(1000.0, deviations("demo-A", d.value, 0.0), deviations("demo-b", -0.04, -0.02), FitKind.CLEARANCE)
+                        }""",
+                )
+            val error = failure(source)
+            error.code shouldBe "KSTEP-Q-002"
+            error.message shouldContain "hole 'demo-A': the lower deviation must be below the upper one"
+            requireNoValueLeak(error.message)
+        }
+
+        "a fit without a delivered value shows its numbers".config(timeout = limit) {
+            val source =
+                script(
+                    """requirement("FIT-1", "t") {
+                        fit(20.0, deviations("demo-A", 0.010, 0.030), deviations("demo-b", -0.040, -0.020), FitKind.CLEARANCE)
+                    }""",
+                )
+            val own = model(source).ruleResults.single { it.rule == "local#FIT-1" }
+            own.reason!! shouldContain "clearance 0.03 to 0.07 mm"
+            own.measurement shouldBe Measurement.Values(value = 0.03, limit = 0.0, margin = 0.03, unit = "mm")
         }
     })

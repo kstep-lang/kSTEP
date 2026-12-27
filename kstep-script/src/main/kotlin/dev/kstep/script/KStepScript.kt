@@ -122,6 +122,9 @@ object KStepScriptCompilationConfiguration : ScriptCompilationConfiguration({
         // ADR-0203 adds standard(...) (builder), StandardValue and StandardValueEvaluator (script); checked by grep:
         // none of these names exists in kstep-core, the generated AP242 types or any other default import.
         // ADR-0205 adds StandardValueFiles (script); checked by grep: the name exists nowhere else.
+        // ADR-0214 adds FitKind and FitDeviations (script) and RequirementScope.fit(...) / deviations(...); checked by grep
+        // on the sources and the generated AP242 types: no `FitKind`, `FitDeviations` or `fun deviations` exists
+        // elsewhere, and `fun fit` only as a class member in render and desktop.
         "dev.kstep.geometry.*",
         // ADR-0166: ProjectionMethod, DrawingView for `drawing { }`; checked by grep, no collision.
         "dev.kstep.geometry.drawing.*",

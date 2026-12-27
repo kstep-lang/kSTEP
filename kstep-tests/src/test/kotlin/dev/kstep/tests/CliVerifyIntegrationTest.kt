@@ -526,4 +526,31 @@ class CliVerifyIntegrationTest :
             result.stderr shouldNotContain "absent-values"
             result.stderr shouldNotContain "ran\n"
         }
+
+        // ADR-0214.
+        fun fitScript(required: String) =
+            script(
+                """requirement("FIT-1", "t") {
+                    fit(
+                        nominal = 20.0,
+                        hole = deviations("demo-A", lower = 0.010, upper = 0.030),
+                        shaft = deviations("demo-b", lower = -0.040, upper = -0.020),
+                        required = FitKind.$required,
+                    )
+                }""",
+            )
+
+        "a fulfilled fit passes and shows its clearance".config(timeout = limit) {
+            val result = verify(fitScript("CLEARANCE"), "--as-of", "2026-01-31")
+            result.exitCode shouldBe 0
+            result.stdout shouldContain
+                "  satisfied    local#FIT-1 [model FIT-1]: clearance fit, clearance 0.03 to 0.07 mm; "
+            result.stdout shouldContain "hole 'demo-A', shaft 'demo-b' as stated, not checked against a standard\n"
+        }
+
+        "a violated fit ends with exit 3".config(timeout = limit) {
+            val result = verify(fitScript("INTERFERENCE"), "--as-of", "2026-01-31")
+            result.exitCode shouldBe 3
+            result.stdout shouldContain "an interference fit is required, but it is a clearance fit"
+        }
     })
