@@ -134,6 +134,7 @@ class Ap242SketchStyleBridgeTest :
                         placementAxisId = 2,
                         parentRepresentationId = 3,
                         childRepresentationId = 4,
+                        childOriginAxisId = 5,
                     ),
                 )
             val curves = listOf(10, 11, 12)
@@ -155,7 +156,7 @@ class Ap242SketchStyleBridgeTest :
         "a sketch without curves in the representation fails closed in buildSketch" {
             val plan = AssemblyGeometryGraph.plan(listOf(u), listOf(skt), emptyList())
             val planned = Ap242InstanceStyleBridge.plan(listOf(UsageStyle(u, red)), plan, emptyList(), listOf(skt))
-            val refs = listOf(UsageEntityRefs(u, 1, 2, 3, 4))
+            val refs = listOf(UsageEntityRefs(u, 1, 2, 3, 4, 5))
             shouldThrow<ShapeExportException> {
                 Ap242InstanceStyleBridge.buildSketch(
                     planned,

@@ -184,6 +184,8 @@ object ExpressSemanticModelBuilder {
                 ExpressAttribute.Redeclared(
                     rawText = verbatim(attributeDeclCtx, source),
                     sourceLine = attributeDeclCtx.start.line,
+                    declaredType = declaredType,
+                    isOptional = isOptional,
                 )
             }
         }

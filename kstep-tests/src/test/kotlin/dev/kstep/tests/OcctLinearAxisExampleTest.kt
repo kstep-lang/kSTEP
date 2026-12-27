@@ -35,6 +35,7 @@ class OcctLinearAxisExampleTest :
                 "kstep bom $SCRIPT --totals" to 0,
                 "kstep drawing $SCRIPT --out out/linear-axis.pdf" to 0,
                 "kstep export $SCRIPT --all-targets --out-dir out" to 0,
+                "kstep export $SCRIPT --kinematics --out out/linear-axis-kinematics.step" to 0,
                 "kstep interference $SCRIPT" to 0,
                 "kstep interference $SCRIPT --at slide=200" to 0,
                 "kstep klipper-config $SCRIPT --out out/linear-axis.cfg" to 0,
@@ -93,6 +94,7 @@ class OcctLinearAxisExampleTest :
                 Regex("<object ").findAll(model).count() shouldBe 8
                 Regex("<item ").findAll(model).count() shouldBe 11
             }
+            File(out, "linear-axis-kinematics.step").readText() shouldContain "MECHANISM_REPRESENTATION("
             val pdf = String(File(out, "linear-axis.pdf").readBytes(), Charsets.ISO_8859_1)
             for (number in listOf(100, 200, 300, 400, 500, 600, 700, 800)) {
                 pdf shouldContain "(LAX-$number) Tj"

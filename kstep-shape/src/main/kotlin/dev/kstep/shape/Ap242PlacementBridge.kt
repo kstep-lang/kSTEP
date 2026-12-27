@@ -200,6 +200,8 @@ internal data class UsageEntityRefs(
     val placementAxisId: Int,
     val parentRepresentationId: Int,
     val childRepresentationId: Int,
+    /** The axis at the origin in the child's representation (`item_1` of its placement). */
+    val childOriginAxisId: Int,
 )
 
 internal data class PlacementBuildResult(
@@ -296,6 +298,7 @@ internal object Ap242PlacementBridge {
                     placementAxisId = placementAxisOfUsage[i],
                     parentRepresentationId = repOf.getValue(u.parent),
                     childRepresentationId = repOf.getValue(u.child),
+                    childOriginAxisId = originAxisOf.getValue(u.child),
                 )
         }
         return PlacementBuildResult(replaced, added, usageRefs)

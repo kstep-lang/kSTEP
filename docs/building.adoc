@@ -103,6 +103,10 @@ that into a hard test failure instead — pass it only on a machine where
 OCCT is expected to actually be present. Supported: linux-x86-64 and macOS
 arm64 (see "Building (macOS arm64, Homebrew)" below); Windows and Intel Macs
 are not supported.
+
+`-Pkstep.ap242.schema=<file>` names an AP242 EXPRESS schema (`*.exp`) against which `OcctKinematicsExportTest` checks the
+written kinematics (ADR-0221, which names the file used and its checksum). The schema is not shipped with this
+repository; without the property the test is not registered.
 `BRepFilletAPI_MakeFillet` (Geometrie Welle 5a) lives in `TKFillet`, from
 the same `libocct-modeling-algorithms-dev` package as `TKPrim`/`TKTopAlgo`
 above — no additional `apt-get` package is required beyond the four already

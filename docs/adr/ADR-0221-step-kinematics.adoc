@@ -1,0 +1,149 @@
+= ADR-0221: Kinematics in the STEP export (`kstep export --kinematics`)
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run. No CAD or CAE system other than
+OCCT has read the result, and OCCT reads only the geometry of it.
+
+Builds on <<ADR-0218-joints-and-position.adoc#,ADR-0218>> (joints in scripts). It answers open decision 4 of
+<<ADR-0219-travel-check.adoc#,ADR-0219>>: STEP export of kinematics comes after the linear axis, with its own schema
+check.
+
+== Context
+
+A script declares a mechanism: links of assembly components, a ground link and prismatic, revolute and screw joints.
+The STEP file held the `place(...)` position only. The AP242 schema has entities for kinematics; OCCT has classes for
+them but its STEP writers do not produce them, so kSTEP writes them itself.
+
+== Decisions
+
+D1. Opt-in: `kstep export <script> --kinematics`, also with `--target step` and `--all-targets`. Without the flag the
+bytes of the file are unchanged. `render`, `drawing`, the desktop export and MCP do not get the flag.
+
+D2. The kinematic block is kSTEP's own post-processing and the last block of the data section, after PMI. A file without
+kinematics is a byte prefix of the file with it, up to the end of the data section. Nothing already written is changed.
+
+D3. `--kinematics` needs the geometry merged into the file (it acts like `--require-geometry`): a link is assigned to
+placed shape representations.
+
+D4. Once a value of a values file was delivered in the run, no kinematics are written (`KSTEP-K-016`), decided before
+anything is derived from the model. Range limits, pitch and frames would otherwise show such values or multiples of them.
+
+D5. Attributes that the schema derives in a subtype are written as `*`, as Part 21 requires. OCCT's model check expects
+explicit values there (see <<findings>>).
+
+D6. `drive(...)` is not written. The note on stderr names the number of drives that were left out.
+
+== Mapping
+
+Per mechanism, in this order:
+
+[cols="2,3",options="header"]
+|===
+| Model | Entities
+| Link | `KINEMATIC_LINK`
+| Joint | `KINEMATIC_JOINT` (joint id, `from` link, `to` link)
+| All joints | `KINEMATIC_TOPOLOGY_STRUCTURE`
+| Link geometry | a geometric representation context and a `RIGID_LINK_REPRESENTATION` per link, holding one
+  `AXIS2_PLACEMENT_3D` per joint end
+| Joint kind | `PRISMATIC_PAIR`, `REVOLUTE_PAIR` or `SCREW_PAIR`, with `_WITH_RANGE` when the joint has a range, and a
+  `PAIR_REPRESENTATION_RELATIONSHIP` between the two link representations
+| Mechanism | `MECHANISM_REPRESENTATION`, `PRODUCT_DEFINITION_KINEMATICS` of the assembly,
+  `KINEMATIC_PROPERTY_MECHANISM_REPRESENTATION`
+| Component of a link | a further `RIGID_LINK_REPRESENTATION` (named by the usage id), `ITEM_DEFINED_TRANSFORMATION`, the
+  complex instance with `KINEMATIC_LINK_REPRESENTATION_ASSOCIATION`, `PRODUCT_DEFINITION_RELATIONSHIP_KINEMATICS` of the
+  usage and `CONTEXT_DEPENDENT_KINEMATIC_LINK_REPRESENTATION`
+|===
+
+Choices that follow from rules of the schema, read by hand and put in own words here:
+
+* Every link has a context of its own, because a relationship with a transformation connects two different contexts.
+* Every component gets a representation of its own besides the link's one, because a link representation may have at
+  most one shape association.
+* The coordinates of a link are the assembly coordinates of the reference position, so both frames of a joint have the
+  same numbers and the reference position is the joint value 0.
+* Topology and mechanism contain the same joints; the base of the mechanism is the representation of the ground link.
+* One property representation per `product_definition_kinematics`, so no separate representation of the topology.
+* At most one joint from one link to another (edges are unique by their start and end).
+
+=== Axes, signs and units
+
+* Prismatic joint: the local X axis of the frame is the joint axis. Revolute joint: the local Z axis.
+* Screw joint: the local Z axis. *Assumption:* the schema does not fix which axis of the frame is the screw axis; the
+  choice follows the cylindrical pair, whose motion is along and about Z.
+* Pitch is written unchanged: the translation is pitch times rotation divided by 2 pi, which matches the rule of
+  ADR-0218 D5 (kSTEP's own).
+* *Assumption:* the range describes the motion of the `to` link relative to the `from` link. This does not follow from
+  the schema.
+* Angles are written in radians. The file's context must have the millimetre as its length unit and exactly one SI
+  radian, otherwise nothing is written.
+* No value of a pair (`*_pair_value`) is written. In the schema the representation of a link in such a value is
+  derived as indeterminate, so the derived screw value could not be evaluated there.
+
+== Codes
+
+[cols="1,4",options="header"]
+|===
+| Code | Meaning
+| `KSTEP-K-015` | Not exportable: a mechanism without a joint; a range without width, also after conversion; a component of
+  a link without geometry; a frame outside the limits of a placement; other units in the file; two joints between the
+  same two links in the same direction; geometry that could not be merged.
+| `KSTEP-K-016` | Withheld: the run read a value of a values file.
+|===
+
+A model without a mechanism is `KSTEP-K-009`. The messages hold no numbers. Every refusal comes before any target is
+written; in JSON the `errorKind` is `kinematics_export_failed`. `--kinematics` without a STEP target is an invalid
+request.
+
+== Verification
+
+The structural checker in `kstep-tests` (`Part21SchemaChecker`) compares instances with an EXPRESS schema: entity names,
+number of arguments, types, OPTIONAL and `*`, members of selects. It runs only with `-Pkstep.ap242.schema=<file>`; the
+schema is not part of this repository. Schema used: `242_mim_lf.exp` as published in the `stepcode/stepcode` repository
+at commit `8cc8fc75905a10333e5bf29b6e6a568d737dffa3`, SHA-256
+`e7e93cf97880fd87d634e4b9ee58400da0a1be6c06a1de76ec13807ecdc15ccb`.
+
+Measured on macOS arm64 with OCCT 8.0.2:
+
+* Linear axis: 146 instances in the kinematic block, no finding, no unchecked type. Whole file: 2795 instances, no
+  finding.
+* A mechanism of a sub-assembly with instance colour and PMI: 40 instances in the block, no finding. Whole file: 801
+  instances, one finding outside the block: `identified_item` of `GEOMETRIC_ITEM_SPECIFIC_USAGE` is written as a list.
+  This is the known open question Q1 of <<ADR-0164-semantic-pmi-waves.adoc#,ADR-0164>>; this wave does not change it.
+* Counter-check: with one argument removed from the joints the checker reports findings.
+* Own motion check in `kstep-shape`: the written frames and limits reproduce the motion of the solver for every
+  reversal of `from`, `to` and axis, also for a skew axis.
+* Re-import with kSTEP: same parts, volumes, topology, placements and occurrences as without kinematics.
+
+[[findings]]
+=== Two findings with OCCT
+
+. OCCT does not know the complex instance with `KINEMATIC_LINK_REPRESENTATION_ASSOCIATION` and a transformation. So
+  `kstep import` warns on kSTEP's own file: 11 unknown entity instances of that type for the linear axis, ignored.
+. OCCT's model check reports 26 fails for the linear axis file (0 without kinematics): 15 because OCCT expects explicit
+  values for derived attributes instead of `*`, 11 as a consequence of finding 1. The file still has one root for
+  transfer, and the re-import of the geometry is equal.
+
+== Not checked
+
+* WHERE rules, UNIQUE, INVERSE, ONEOF and global rules of the schema are not checked mechanically; those that matter for
+  this layout were only partly read by hand.
+* The meaning of the attributes (screw axis, direction of motion) was not checked against the text of the standard.
+* No foreign CAD or CAE system.
+* OCCT 7.9, Linux, Windows, Intel Macs; CI not run.
+
+== Open decisions
+
+Defaults in this version; to be decided by the project owner:
+
+. Opt-in or written automatically whenever there is a mechanism (default: opt-in).
+. `*` or explicit values for derived attributes (default: `*`; OCCT's model check reports errors, the geometry import is
+  not affected).
+. A component without geometry in a link: refuse (default) or leave it out with a note.
+. Which foreign system that reads AP242 kinematics is available for a check.
+
+== Follow-ups
+
+Drives, `mechanism_state_representation` (the position), reading kinematics on import, gear couplings, the desktop
+export.

@@ -195,6 +195,13 @@ class UsageErrorTest :
                     "                                            needs rendered geometry; not with --with-step or -f text",
                 )
             atLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
+            // ADR-0221 adds the two --kinematics lines to the export block.
+            val kinematicsLines =
+                listOf(
+                    "      --kinematics                         Also write the mechanisms into the STEP file (experimental; needs",
+                    "                                            geometry for every component; drive(...) is not written)",
+                )
+            kinematicsLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
             val valueLines =
                 listOf(
                     "      --standard-values <file.json>        rule-values/0 file for a rule skeleton of standards { }; repeatable,",
@@ -207,6 +214,7 @@ class UsageErrorTest :
                         it in standardsListLines ||
                         it in valueLines ||
                         it in atLines ||
+                        it in kinematicsLines ||
                         it in partsListLines
                 }
             val at = allLines.indexOf(setLines.first())

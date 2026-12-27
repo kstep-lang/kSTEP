@@ -10,6 +10,7 @@ import dev.kstep.shape.Ap242ShapeExporter
 import dev.kstep.shape.Ap242SketchExporter
 import dev.kstep.shape.ShapeExportException
 import dev.kstep.shape.SketchExportException
+import dev.kstep.shape.kinematics.KinematicsException
 import dev.kstep.shape.pmi.PmiException
 import dev.kstep.step21.Part21EncodingException
 import dev.kstep.step21.Part21LimitExceededException
@@ -197,7 +198,10 @@ internal fun JsonObjectBuilder.putSketchReport(geometry: GeometryReport?) {
  * "OCCT is not available", which is decided by [planExportGeometry]) are NOT silently downgraded
  * to a structure-only file: they are returned as an error message (fail closed).
  */
-internal fun mergeGeometry(model: KStepModel): Result<String> =
+internal fun mergeGeometry(
+    model: KStepModel,
+    kinematics: Boolean = false,
+): Result<String> =
     try {
         Result.success(
             Ap242ShapeExporter.export(
@@ -208,8 +212,11 @@ internal fun mergeGeometry(model: KStepModel): Result<String> =
                 model.usageStyles,
                 model.sketches,
                 model.pmi,
+                if (kinematics) model.mechanisms else emptyList(),
             ),
         )
+    } catch (e: KinematicsException) {
+        Result.failure(GeometryExportFailure(e.message ?: "kinematics export failed", e.code))
     } catch (e: PmiException) {
         Result.failure(GeometryExportFailure(e.message ?: "PMI export failed", KStepScriptOutcomeCodes.PMI_INVALID))
     } catch (e: ShapeExportException) {
@@ -310,7 +317,14 @@ internal fun geometryJson(report: GeometryReport): JsonElement =
 
 /** The `errorKind` of a failed geometry merge: a PMI problem keeps its own kind (KSTEP-S-019), everything else is generic. */
 internal fun geometryFailureKind(code: String): String =
-    if (code == KStepScriptOutcomeCodes.PMI_INVALID) "pmi_invalid" else "geometry_export_failed"
+    when {
+        code == KStepScriptOutcomeCodes.PMI_INVALID -> "pmi_invalid"
+        code.startsWith(KINEMATICS_CODE_PREFIX) -> KINEMATICS_EXPORT_FAILED
+        else -> "geometry_export_failed"
+    }
+
+internal const val KINEMATICS_EXPORT_FAILED = "kinematics_export_failed"
+private const val KINEMATICS_CODE_PREFIX = "KSTEP-K-"
 
 internal fun printGeometryExportError(
     jsonOutput: Boolean,
@@ -334,9 +348,25 @@ internal fun printGeometryExportError(
     exitProcess(1)
 }
 
-/** The stderr note of `kstep export` for a model with mechanisms (ADR-0218), `null` without one. */
-internal fun kinematicsNote(model: KStepModel): String? =
-    model.mechanisms.size.takeIf { it > 0 }?.let {
-        "kstep export: the model declares $it mechanism(s); the output shows the place(...) position only " +
-            "and contains no kinematics."
+/**
+ * The stderr note of `kstep export` for a model with mechanisms (ADR-0218, ADR-0221), `null` without one. [written] says
+ * whether a STEP file with the kinematics is being written; [otherTargets] whether other files are written as well.
+ */
+internal fun kinematicsNote(
+    model: KStepModel,
+    written: Boolean = false,
+    otherTargets: Boolean = false,
+): String? {
+    val mechanisms = model.mechanisms.size
+    if (mechanisms == 0) return null
+    if (!written) {
+        return "kstep export: the model declares $mechanisms mechanism(s); the output shows the place(...) " +
+            "position only and contains no kinematics. Only a STEP file can carry them, with --kinematics " +
+            "(experimental)."
     }
+    val drives = model.mechanisms.sumOf { it.driven.size }
+    return "kstep export: kinematics of $mechanisms mechanism(s) written to the STEP file (experimental, not " +
+        "checked in another CAD system)" +
+        (if (drives > 0) "; $drives drive(...) not written" else "") +
+        (if (otherTargets) "; the other targets contain no kinematics" else "")
+}

@@ -2754,8 +2754,14 @@ kstep interference axis.kstep.kts --at spindle=-18000
 
 `--at` takes millimetres for a prismatic joint and degrees otherwise; the other independent joints are 0. `render --at`
 needs real geometry and cannot be combined with `--with-step` or `-f text`. `export` has no `--at`: the STEP file holds
-the `place(...)` position and no kinematics. Codes `KSTEP-K-001` to `KSTEP-K-013`, limits and what is not tested:
-link:adr/ADR-0218-joints-and-position.adoc[ADR-0218].
+the `place(...)` position, and no kinematics unless asked for (below). Codes `KSTEP-K-001` to `KSTEP-K-016`, limits
+and what is not tested: link:adr/ADR-0218-joints-and-position.adoc[ADR-0218] and
+link:adr/ADR-0221-step-kinematics.adoc[ADR-0221].
+
+`kstep export axis.kstep.kts --kinematics` (experimental) also writes the mechanism into the STEP file: links, joints
+with ranges and pitch, and which component belongs to which link. Every component of a link needs geometry. `drive` is
+not written, and nothing is written when the run read a value of a values file. OCCT does not know one of the entity
+types (`kstep import` warns); no CAD or CAE system was tried.
 
 == Exit codes and help
 

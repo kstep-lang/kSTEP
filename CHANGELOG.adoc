@@ -7,6 +7,18 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0221)
+
+* `kstep export <script> --kinematics` (also with `--target step` and `--all-targets`) writes the mechanisms of a script
+  into the STEP file as AP242 kinematics entities: links, joint pairs with ranges and pitch, and which component belongs
+  to which link. `drive(...)` is not written. Without the flag the file is unchanged.
+* Codes `KSTEP-K-015` (not exportable) and `KSTEP-K-016` (a withheld value was read).
+* OCCT does not know one of the written entity types: `kstep import` of such a file warns, and OCCT's model check reports
+  errors. The geometry import is not affected. No CAD or CAE system was tried.
+* API: `ExpressAttribute.Redeclared` has `declaredType` and `isOptional`; `Ap242ShapeExporter.export` and `exportToFile`
+  take `mechanisms`.
+* Local tests on macOS arm64 only; CI not run.
+
 === Added (experimental, ADR-0220)
 
 * `kstep klipper-config <script> --out <file.cfg>` writes a Klipper configuration *template* from the screw couplings of
@@ -44,13 +56,13 @@ minor versions may contain breaking changes.
   rule). Trees and the collinear loop of a screw drive are solved exactly.
 * `kstep render --at <joint>=<value>` and `kstep interference --at <joint>=<value>` show and check one position.
   `interference-report/0` gets the key `position`, only with `--at`. `kstep export` notes on stderr that the output
-  contains no kinematics.
+  contains no kinematics (without `--kinematics`, see ADR-0221).
 * Codes `KSTEP-K-001` to `KSTEP-K-013`.
 * API: `Mechanism`, `Link`, `Joint`, `JointKind`, `MechanismSolver`, `JointPosition`, `SolvedPosition`,
   `MechanismPlacements`, `MechanismStructure`, `KinematicsException`, `KStepKinematicsCodes`, `KinematicsLimits`,
   `MechanismBuilder`, `KStepModel.mechanisms`, `KStepModel.at`, `PositionedModel`, `PreviewRequest.at`,
   `PreviewOutcome.PositionFailed`, `PreviewOutcome.Rendered.position` and `positionMechanism`.
-* Not included: STEP kinematics, `--at` for `export` and `drawing`, motion over time. Local tests on macOS arm64 only;
+* Not included: STEP kinematics (added by ADR-0221), `--at` for `export` and `drawing`, motion over time. Local tests on macOS arm64 only;
   CI not run.
 
 === Added (experimental, ADR-0217)

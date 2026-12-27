@@ -91,6 +91,10 @@ tasks.withType<Test>().configureEach {
     // -Pkstep.occt.require=true on a machine that must guarantee OCCT is actually present. See
     // README 'Building' and docs/adr/ADR-0005-occt-jni-bridge.adoc.
     systemProperty("kstep.occt.require", providers.gradleProperty("kstep.occt.require").getOrElse("false"))
+    // OcctKinematicsExportTest (ADR-0221) checks the written kinematics against an AP242 EXPRESS schema when
+    // -Pkstep.ap242.schema=<file> names one. The schema is not shipped with this repository; without the property the
+    // test is not registered at all.
+    systemProperty("kstep.ap242.schema", providers.gradleProperty("kstep.ap242.schema").getOrElse(""))
     // PlaneGcsBridgeSmokeTest reads this at runtime: when "true", the test suite hard-fails if the
     // native PlaneGCS bridge is NOT available (dev.kstep.constraints.PlaneGcsSolver.availability()
     // reports Unavailable), instead of silently skipping the PlaneGCS-gated tests. Off by default so

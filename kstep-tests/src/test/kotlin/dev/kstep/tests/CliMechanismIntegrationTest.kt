@@ -85,6 +85,47 @@ class CliMechanismIntegrationTest :
             json.stdout shouldContain "\"errorKind\":\"position_failed\""
         }
 
+        // ADR-0221: every refusal comes before anything is written, and needs no OCCT.
+        "export --kinematics without geometry or without a mechanism writes nothing".config(timeout = 180.seconds) {
+            for ((script, expected) in listOf(with to "KSTEP-S-", without to "KSTEP-K-009")) {
+                val out = File(workDir, "kinematics.step")
+                val result =
+                    runner.run(
+                        "export",
+                        script.absolutePath,
+                        "--kinematics",
+                        "--out",
+                        out.absolutePath,
+                        "--output",
+                        "json",
+                        timeoutSeconds = 170,
+                    )
+                result.exitCode shouldBe 1
+                result.stdout shouldContain expected
+                out.exists() shouldBe false
+            }
+        }
+
+        "export --kinematics needs a step target".config(timeout = 180.seconds) {
+            val script =
+                File(workDir, "targets.kstep.kts").apply {
+                    writeText("$PLAIN\n$MECHANISM\nexport { stl(\"a.stl\") }\n}\n")
+                }
+            val result =
+                runner.run("export", script.absolutePath, "--all-targets", "--kinematics", timeoutSeconds = 170)
+            result.exitCode shouldBe 1
+            (result.stdout + result.stderr) shouldContain "--kinematics applies only to a step target"
+            File(workDir, "a.stl").exists() shouldBe false
+        }
+
+        "render and drawing have no --kinematics".config(timeout = 180.seconds) {
+            for (command in listOf("render", "drawing")) {
+                val result = runner.run(command, with.absolutePath, "--kinematics", timeoutSeconds = 170)
+                result.exitCode shouldBe 2
+                result.stderr shouldContain "--kinematics"
+            }
+        }
+
         "export and drawing have no --at".config(timeout = 180.seconds) {
             for (command in listOf("export", "drawing")) {
                 val result = runner.run(command, with.absolutePath, "--at", "slide=1", timeoutSeconds = 170)

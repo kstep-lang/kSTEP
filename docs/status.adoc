@@ -28,7 +28,7 @@ this writing:
   `contact(a, b)` declares intended contacts. With `--joint` and several freedoms the check is partial and ends with
   exit code 5 at best (not proven: a pair or another freedom). Tested locally on macOS arm64 only; CI not run.
 * **ADR-0218 (unreleased, experimental):** `mechanism { }` declares joints (prismatic, revolute, screw);
-  `render --at` and `interference --at` show and check one position. The STEP export contains no kinematics. Tested
+  `render --at` and `interference --at` show and check one position. The STEP export contains kinematics only with `export --kinematics` (ADR-0221, no foreign system tried). Tested
   locally on macOS arm64 only; CI not run.
 * **ADR-0216 (unreleased, experimental):** `kstep interference` checks the placed bodies of an assembly for penetration
   and clearance; `kstep mcp --allow-scripts` offers the same check as the tool `interference`. Local tests on macOS arm64

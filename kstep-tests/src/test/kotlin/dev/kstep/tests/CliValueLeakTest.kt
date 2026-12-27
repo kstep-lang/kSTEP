@@ -181,6 +181,26 @@ class CliValueLeakTest :
                 json.stdout shouldContain "{\"id\":\"spindle\",\"value\":-360.0,\"unit\":\"deg\"}"
             }
 
+        // ADR-0221: with a values file no kinematics are written; refused before anything is derived from them.
+        "export --kinematics with a pitch or a range from a values file gives no file and no value"
+            .config(timeout = limit) {
+                val secretRange =
+                    axis
+                        .replace(opening, opening + standards(SKELETON_USE) + "\nval d = ${skeletonCall()}.value\n")
+                        .replace("pitchMm = 5.0", "pitchMm = 5.0 + 0.0 * d")
+                for ((name, script) in listOf("pitch" to secretPitch, "range" to secretRange)) {
+                    File(workDir, "$name.kstep.kts").writeText(withoutGeometry(script))
+                    val result =
+                        run("export", "$name.kstep.kts", "--kinematics", "--out", "$name.step", "--output", "json")
+                    result.exitCode shouldBe 1
+                    result.stdout shouldContain "KSTEP-K-016"
+                    File(workDir, "$name.step").exists() shouldBe false
+                    val shown = result.stdout + result.stderr
+                    shown shouldNotContain "365.625"
+                    shown shouldNotContain "kinematics of"
+                }
+            }
+
         // ADR-0220: klipper-config never loads a values file, so a script that needs one gives no template.
         "klipper-config with a script that needs values gives no file and no value".config(timeout = limit) {
             File(workDir, "c.kstep.kts").writeText(withoutGeometry(secretPitch))

@@ -58,7 +58,9 @@ D11. `render --at` always needs rendered geometry. A text card, `-f text`, `--wi
 silently ignore the position, so nothing is written.
 
 D12. `kstep export` has no `--at`. The STEP file holds the `place(...)` position and no kinematics; a note on stderr
-says so when the script declares a mechanism. STEP bytes, stdout and JSON are unchanged.
+says so when the script declares a mechanism. STEP bytes, stdout and JSON are unchanged. Since
+<<ADR-0221-step-kinematics.adoc#,ADR-0221>> the file can carry the mechanism with `--kinematics`; without the flag this
+decision still holds.
 
 D13. `interference-report/0` is not yet released; it gets the optional key `position`, present only with `--at`. The
 worker names the position in its status line, and a result that does not name the requested position (or names one that
@@ -110,6 +112,7 @@ clear, at `slide=250` the carriage runs 1900 mm3 into a stop block.
 | `KSTEP-K-012` | A size limit.
 | `KSTEP-K-013` | The position moves no component with a body.
 | `KSTEP-K-014` | Unusable `contact(a, b)` (ADR-0219).
+| `KSTEP-K-015`, `KSTEP-K-016` | STEP export of kinematics (<<ADR-0221-step-kinematics.adoc#,ADR-0221>>).
 |===
 
 A refused position of `render` has `errorKind` `position_failed` in JSON and exit code 1; of `interference` it is exit 1
@@ -156,7 +159,8 @@ Decided 2026-12-27 by the project owner, see <<ADR-0219-travel-check.adoc#,ADR-0
 . Pairs that are not proven for the whole travel end with an own exit code (5 of `kstep motion`).
 . Intended contacts are declared in the script with `contact(a, b)`.
 . The first control target is Klipper.
-. STEP export of kinematics comes after the linear axis, with its own schema check.
+. STEP export of kinematics comes after the linear axis, with its own schema check (done in
+  <<ADR-0221-step-kinematics.adoc#,ADR-0221>>).
 
 Assumptions of this version: one `--at` per call, the other independent joints at 0; `drive` is optional and without
 effect; each joint is in at most one screw coupling (a spindle with a right- and a left-hand thread is

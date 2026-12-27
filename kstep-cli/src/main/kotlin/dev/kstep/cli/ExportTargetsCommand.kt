@@ -25,6 +25,7 @@ import dev.kstep.shape.PlacedSketches
 import dev.kstep.shape.SketchDxfWriter
 import dev.kstep.shape.SketchExportException
 import dev.kstep.shape.SketchSvgWriter
+import dev.kstep.shape.kinematics.KStepKinematicsCodes
 import dev.kstep.step21.Part21EncodingException
 import dev.kstep.step21.Part21LimitExceededException
 import dev.kstep.step21.Part21WriteException
@@ -168,8 +169,13 @@ internal sealed interface StepProduction {
 internal fun produceStepText(
     model: KStepModel,
     requireGeometry: Boolean,
+    kinematics: Boolean = false,
 ): StepProduction =
-    when (val step = produceUncleanedStepText(model, requireGeometry)) {
+    when (
+        val step =
+            (if (kinematics) refuseKinematics(model) else null)
+                ?: produceUncleanedStepText(model, requireGeometry || kinematics, kinematics)
+    ) {
         is StepProduction.Ok -> step
         // ADR-0205: a failure text can quote a name or a string of the script.
         is StepProduction.Failed ->
@@ -179,9 +185,28 @@ internal fun produceStepText(
             )
     }
 
+// ADR-0221: refused before anything is derived from the model.
+private fun refuseKinematics(model: KStepModel): StepProduction.Failed? {
+    val code: String
+    val message: String
+    when {
+        model.display.withholds -> {
+            code = KStepKinematicsCodes.EXPORT_WITHHELD
+            message = "the script read withheld values; no kinematics are written with them. Nothing was written."
+        }
+        model.mechanisms.isEmpty() -> {
+            code = KStepKinematicsCodes.UNKNOWN_JOINT
+            message = "--kinematics set, but the model declares no mechanism. Nothing was written."
+        }
+        else -> return null
+    }
+    return StepProduction.Failed(KINEMATICS_EXPORT_FAILED, code, message, null)
+}
+
 private fun produceUncleanedStepText(
     model: KStepModel,
     requireGeometry: Boolean,
+    kinematics: Boolean,
 ): StepProduction {
     val shapeCount = model.shapes.size
     // Only probe the native bridge when geometry is actually in play.
@@ -198,10 +223,19 @@ private fun produceUncleanedStepText(
             model.roots.size,
             PlacedSketches.count(model.sketches, model.placements, model.usageStyles),
         )
+    // kinematics assigns links to the components of a merged assembly; wireframe-only files have none
+    if (kinematics && plan !is ExportGeometryPlan.Merge && plan !is ExportGeometryPlan.Fail) {
+        return StepProduction.Failed(
+            KINEMATICS_EXPORT_FAILED,
+            KStepKinematicsCodes.NOT_EXPORTABLE,
+            "--kinematics needs shape(...) geometry for the components. Nothing was written.",
+            null,
+        )
+    }
     return when (plan) {
         is ExportGeometryPlan.Fail -> StepProduction.Failed(plan.errorKind, plan.code, plan.message, null)
         is ExportGeometryPlan.Merge -> {
-            val merged = mergeGeometry(model)
+            val merged = mergeGeometry(model, kinematics)
             val text = merged.getOrNull()
             if (text == null) {
                 val failureCode =
@@ -651,6 +685,10 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
         }
     }
 
+    if (command.kinematics && targets.none { it.format == ScriptExportFormat.STEP }) {
+        fail(ExportTargetsErrorKind.INVALID_REQUEST, "--kinematics applies only to a step target")
+    }
+
     val outDirPath =
         try {
             if (command.outDir !=
@@ -700,13 +738,13 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
     val validation =
         if (command.validate) validateForExport(model, json) { closeShapes(model) } else null
 
-    // ADR-0218: once per run, for every kind of target; none of them carries kinematics.
-    kinematicsNote(model)?.let { errLine(it) }
+    // ADR-0218: once per run; without --kinematics no target carries kinematics.
+    if (!command.kinematics) kinematicsNote(model)?.let { errLine(it) }
 
     val stepTarget = targets.firstOrNull { it.format == ScriptExportFormat.STEP }
     var stepProduction: StepProduction.Ok? = null
     if (stepTarget != null) {
-        when (val step = produceStepText(model, command.requireGeometry)) {
+        when (val step = produceStepText(model, command.requireGeometry, command.kinematics)) {
             is StepProduction.Ok -> stepProduction = step
             is StepProduction.Failed -> {
                 closeShapes(model)
@@ -717,6 +755,9 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
         }
     }
     closeShapes(model)
+    if (command.kinematics) {
+        kinematicsNote(model, written = true, otherTargets = targets.size > 1)?.let { errLine(it) }
+    }
 
     val produced = ArrayList<ProducedTarget>()
     for (target in targets) {

@@ -260,6 +260,31 @@ class ExpressSemanticModelTest :
             derived.attributes.single().shouldBeInstanceOfRedeclared()
         }
 
+        "a redeclared attribute keeps its narrowed type and OPTIONAL" {
+            val source =
+                """
+                SCHEMA redeclared_type_test;
+                ENTITY base;
+                  x : NUMBER;
+                END_ENTITY;
+                ENTITY derived SUBTYPE OF (base);
+                  SELF\base.x : OPTIONAL INTEGER;
+                END_ENTITY;
+                END_SCHEMA;
+                """.trimIndent()
+
+            val derived =
+                ExpressSemanticModelBuilder
+                    .build(source)
+                    .schemas
+                    .single()
+                    .entities
+                    .single { it.name == "derived" }
+            val redeclared = derived.attributes.single().shouldBeInstanceOf<ExpressAttribute.Redeclared>()
+            redeclared.declaredType shouldBe IntegerType
+            redeclared.isOptional shouldBe true
+        }
+
         "SET OF STRING is captured as an AggregationType" {
             val source =
                 """

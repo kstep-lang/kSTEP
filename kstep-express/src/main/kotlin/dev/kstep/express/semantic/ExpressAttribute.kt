@@ -21,5 +21,9 @@ sealed interface ExpressAttribute {
     data class Redeclared(
         val rawText: String,
         override val sourceLine: Int,
+        /** The declared (narrowed) type of the redeclaration, when the builder knows it. */
+        val declaredType: ExpressType? = null,
+        /** Whether the redeclaration is `OPTIONAL`. */
+        val isOptional: Boolean = false,
     ) : ExpressAttribute
 }

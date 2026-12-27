@@ -1,6 +1,11 @@
 package dev.kstep.shape
 
 import dev.kstep.core.io.AtomicFileWriter
+import dev.kstep.shape.kinematics.Ap242Kinematics
+import dev.kstep.shape.kinematics.KinematicUsage
+import dev.kstep.shape.kinematics.KinematicsContext
+import dev.kstep.shape.kinematics.Mechanism
+import dev.kstep.shape.kinematics.MechanismStructure
 import dev.kstep.shape.pmi.Ap242Pmi
 import dev.kstep.shape.pmi.PartPmi
 import dev.kstep.shape.pmi.PmiContext
@@ -95,6 +100,12 @@ object Ap242ShapeExporter {
      *   every other entity), so a file without PMI is byte-identical to one written before PMI existed, and every written
      *   item is read back and compared before the text is returned.
      *
+     * @param mechanisms kinematics (ADR-0221): the links, joints and pairs of each mechanism, and which component belongs
+     *   to which link. Written as the very last block of the file (behind PMI), so a file without it is a byte-for-byte
+     *   prefix of the file with it (up to the closing `ENDSEC`). Every component of every link needs geometry.
+     *
+     * @throws dev.kstep.shape.kinematics.KinematicsException if a mechanism cannot be written (checked before any
+     *   OCCT call).
      * @throws PmiException if a PMI item cannot be verified or does not belong to an exported shape.
      * @throws ShapeExportException if [assignments] is empty or exceeds [MAX_SHAPES], two
      *   assignments share one product definition, an assignment's product definition is not
@@ -111,6 +122,7 @@ object Ap242ShapeExporter {
         usageStyles: List<UsageStyle> = emptyList(),
         sketches: List<SketchAssignment> = emptyList(),
         pmi: List<PartPmi> = emptyList(),
+        mechanisms: List<Mechanism> = emptyList(),
     ): String {
         if (assignments.isEmpty()) throw ShapeExportException("at least one shape assignment is required")
         if (assignments.size > MAX_SHAPES) {
@@ -160,6 +172,12 @@ object Ap242ShapeExporter {
                 assignments.map { it.productDefinition },
                 placedSketchDefs,
             )
+
+        // everything that cannot be written is refused before the first OCCT call (ADR-0221)
+        if (mechanisms.isNotEmpty()) {
+            MechanismStructure.validate(mechanisms, roots)
+            Ap242Kinematics.check(mechanisms, plan.usages.map { it.usage })
+        }
 
         var offset = structure.nextId - 1
         var totalInstances = 0
@@ -368,6 +386,36 @@ object Ap242ShapeExporter {
         // Semantic PMI goes behind everything else (ADR-0164); without any, nothing here runs.
         if (pendingPmi.isNotEmpty()) {
             bridge += buildPmiBlock(pendingPmi, structure.instances, geometryAll, bridge)
+        }
+
+        // Kinematics is the last block (ADR-0221); without a mechanism nothing here runs.
+        if (mechanisms.isNotEmpty()) {
+            val byId = HashMap<Int, Part21EntityInstance>()
+            for (i in structure.instances) byId[i.id] = i
+            for (i in geometryAll) byId[i.id] = i
+            for (i in bridge) byId[i.id] = i
+            val usages =
+                java.util.IdentityHashMap<dev.kstep.generated.ap242v1.NextAssemblyUsageOccurrence, KinematicUsage>()
+            for ((i, u) in plan.usages.withIndex()) {
+                val refs = usageRefs[i]
+                usages[u.usage] = KinematicUsage(u.placement, refs.childOriginAxisId, refs.childRepresentationId)
+            }
+            bridge +=
+                Ap242Kinematics.build(
+                    mechanisms,
+                    KinematicsContext(
+                        startId = addExactId(byId.keys.max(), 1),
+                        byId = byId,
+                        sharedContextId =
+                            sharedRepresentationContextId(
+                                byId,
+                                representationOf.getValue(assignments.first().productDefinition),
+                            ),
+                        productDefinitionId = { structure.idOf(it) },
+                        usageId = { structure.idOf(it) },
+                        usages = usages,
+                    ),
+                )
         }
 
         // Part21Document.concat's own duplicate-#N guard (Part21WriteException) is real
@@ -628,8 +676,9 @@ object Ap242ShapeExporter {
         usageStyles: List<UsageStyle> = emptyList(),
         sketches: List<SketchAssignment> = emptyList(),
         pmi: List<PartPmi> = emptyList(),
+        mechanisms: List<Mechanism> = emptyList(),
     ): Path {
-        val text = export(header, roots, assignments, placements, usageStyles, sketches, pmi)
+        val text = export(header, roots, assignments, placements, usageStyles, sketches, pmi, mechanisms)
         return AtomicFileWriter.writeString(target, text)
     }
 

@@ -71,6 +71,8 @@ val COMMAND_HELP: Map<String, String> =
                                             is merged into the file
                                             (sketches, one or several, optionally with shape(...)/root(...), are
                                             written as wireframe products; sketch-only scripts need no OCCT)
+      --kinematics                         Also write the mechanisms into the STEP file (experimental; needs
+                                            geometry for every component; drive(...) is not written)
       --target <step|glb|stl|3mf|dxf|svg|name> Write a target declared in the script's export { } block (the
                                             format or the exact declared file name; repeatable, at most 6;
                                             dxf/svg draw the registered sketches, millimetres)
@@ -329,6 +331,8 @@ sealed interface CliCommand {
         val partReport: Boolean = false,
         /** `--standard-values`: values files of rule skeletons (ADR-0205). */
         val standardValuePaths: List<String> = emptyList(),
+        /** `--kinematics`: write the mechanisms into the STEP file (ADR-0221). */
+        val kinematics: Boolean = false,
     ) : CliCommand
 
     /**
@@ -385,6 +389,8 @@ sealed interface CliCommand {
         val parameters: Map<String, Double> = emptyMap(),
         /** See [Export.standardValuePaths]. */
         val standardValuePaths: List<String> = emptyList(),
+        /** See [Export.kinematics]; needs a step target. */
+        val kinematics: Boolean = false,
     ) : CliCommand
 
     data class Render(
@@ -781,6 +787,7 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
     var validate = false
     var requireGeometry = false
     var measure = false
+    var kinematics = false
     val selectors = ArrayList<String>()
     var allTargets = false
     var outDir: String? = null
@@ -822,6 +829,10 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
             }
             "--measure" -> {
                 measure = true
+                i += 1
+            }
+            "--kinematics" -> {
+                kinematics = true
                 i += 1
             }
             // The value of --target/--out-dir is taken verbatim, also when it starts with "--".
@@ -877,6 +888,7 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
             measure = measure,
             parameters = parameters,
             standardValuePaths = standardValuePaths,
+            kinematics = kinematics,
         )
     }
     if (measure) return notWith("export", "--measure", "--target/--all-targets")
@@ -902,6 +914,7 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
         toleranceMm = toleranceMm,
         parameters = parameters,
         standardValuePaths = standardValuePaths,
+        kinematics = kinematics,
     )
 }
 
@@ -1628,7 +1641,7 @@ private fun exportModel(
     // one of this command since ADR-0027: failure report after closing the shapes, stderr notes
     // before the file is written, result report last.
     val produced =
-        when (val step = produceStepText(model, command.requireGeometry)) {
+        when (val step = produceStepText(model, command.requireGeometry, command.kinematics)) {
             is StepProduction.Ok -> step
             is StepProduction.Failed -> {
                 closeShapes(model)
@@ -1642,7 +1655,7 @@ private fun exportModel(
         }
     val geometry = produced.geometry
     produced.stderrNotes.forEach { errLine(it) }
-    kinematicsNote(model)?.let { errLine(it) }
+    kinematicsNote(model, written = command.kinematics)?.let { errLine(it) }
     // Without merged geometry the caller reports the missing native bridge and discards the file.
     val view = command.sectionView?.takeIf { shapeCount == 0 || geometry?.merged == true }
     val text =

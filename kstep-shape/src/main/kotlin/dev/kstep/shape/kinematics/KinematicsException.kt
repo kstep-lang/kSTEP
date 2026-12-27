@@ -49,6 +49,12 @@ object KStepKinematicsCodes {
 
     /** An unusable `contact(...)` declaration (ADR-0219). */
     const val CONTACT: String = "KSTEP-K-014"
+
+    /** The kinematics of a mechanism cannot be written to a STEP file (ADR-0221). */
+    const val NOT_EXPORTABLE: String = "KSTEP-K-015"
+
+    /** The kinematics are not written for a run with withheld values (ADR-0221). */
+    const val EXPORT_WITHHELD: String = "KSTEP-K-016"
 }
 
 /** Limits of mechanisms (ADR-0218). Experimental until 1.0. */
