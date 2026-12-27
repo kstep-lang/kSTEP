@@ -52,7 +52,7 @@ D9. The assembly of a mechanism, and every assembly above it, is used at most on
 value would have to move several copies at once.
 
 D10. `drive(joint)` is optional, several are allowed. It is checked and stored and has *no effect* on `--at` in this
-version.
+version. <<ADR-0220-klipper-template.adoc#,ADR-0220>> needs it on the revolute joint of a screw coupling.
 
 D11. `render --at` always needs rendered geometry. A text card, `-f text`, `--with-step` or a machine without OCCT would
 silently ignore the position, so nothing is written.

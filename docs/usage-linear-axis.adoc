@@ -40,6 +40,7 @@ kstep drawing linear-axis-assembly.kstep.kts --out out/linear-axis.pdf
 kstep export linear-axis-assembly.kstep.kts --all-targets --out-dir out
 kstep interference linear-axis-assembly.kstep.kts
 kstep interference linear-axis-assembly.kstep.kts --at slide=200
+kstep klipper-config linear-axis-assembly.kstep.kts --out out/linear-axis.cfg
 kstep motion linear-axis-assembly.kstep.kts
 kstep render linear-axis-assembly.kstep.kts --at slide=200 --out out/linear-axis-end.png
 ----
@@ -47,6 +48,17 @@ kstep render linear-axis-assembly.kstep.kts --at slide=200 --out out/linear-axis
 Every command ends with exit code 0. `bom` also reports that the total mass is incomplete (bought parts have no
 material). `export` notes that the files contain no kinematics. `motion` reports `clear` over the whole travel of
 200 mm.
+
+== Klipper template
+
+`klipper-config` writes `out/linear-axis.cfg`, a *template* for the one axis, not a finished configuration (see
+link:adr/ADR-0220-klipper-template.adoc[ADR-0220]). It runs only once into the same file: an existing file is never
+replaced.
+
+From the script come the section name (`slide`), `rotation_distance` (5, the pitch of the screw) and the range
+`position_min` to `position_max` (0 to 200). Everything else is left open and keeps Klipper from accepting the file: the
+microcontroller, the pins, the motor steps and microsteps, the gear ratio, speed and acceleration, and the driver
+section. A person fills these in and checks every line. kSTEP controls no device.
 
 == The collision variant
 
@@ -79,6 +91,7 @@ position it found.
 * The STL file is one merged mesh. The single parts are contained as objects in the 3MF file (not checked in a slicer)
   and in the STEP file.
 * The STEP file contains no kinematics.
+* The Klipper template was never tried on a machine and was never read by Klipper.
 * The mass of the assembly is incomplete because the bought parts have no material.
 * `motion` has the limits of link:adr/ADR-0219-travel-check.adoc[ADR-0219].
 * Run locally on macOS arm64 only; not run in CI, on Linux or on Windows.

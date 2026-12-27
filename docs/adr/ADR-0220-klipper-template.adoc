@@ -1,0 +1,100 @@
+= ADR-0220: Klipper configuration template (`kstep klipper-config`)
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run. Klipper itself was not run.
+
+Builds on <<ADR-0218-joints-and-position.adoc#,ADR-0218>> and <<ADR-0219-travel-check.adoc#,ADR-0219>> (D11: Klipper is
+the first control target).
+
+== Context
+
+A script declares a mechanism with screw drives. Part of a machine controller's configuration follows from it: the
+travel per turn of a spindle and the travel range. Most of it does not: the electronics, the motor, the speed limits.
+A file that looks complete but contains invented values could move a machine into its end stops.
+
+== Decisions
+
+D1. `kstep klipper-config <script.kstep.kts> --out <file.cfg>`. The name says that a configuration is written; kSTEP
+controls no device and opens no connection. No `--force`, `--joint`, `--at`, `--standard-values` or hardware options.
+
+D2. Exit codes 0 (template written), 1 (error, no file), 2 (usage). An existing file is never replaced: it may have
+been filled in by hand. The write is atomic. A link, a non-regular file and an input of the script are refused.
+
+D3. Fail closed: every freedom of *all* mechanisms must be a screw coupling whose *revolute* joint is marked with
+`drive(...)`. No axis is left out silently. Each coupling becomes `[manual_stepper <prismatic joint id>]`; two axes with
+the same id are refused.
+
+D4. `kinematics: none` with `manual_stepper`: a single axis is not a cartesian printer, and assigning it to X would be
+invented.
+
+D5. From the model: `rotation_distance = |pitchMm|` in full precision (`pitchMm` is the travel per turn, so for a
+spindle with several starts the script must state pitch times starts), and `position_min`/`position_max`, the travel
+that all declared ranges allow (<<ADR-0219-travel-check.adoc#,ADR-0219>> D3). The limits are written with at most six
+decimals: a value within `1e-9 * max(1, |x|)` of such a number is that number, every other one is rounded inwards.
+
+D6. Everything else must block Klipper. Required options that are left out are comments (an empty value counts as
+present). Options with a silent default or optional ones are active lines with a placeholder that contains a space, so
+that it is also not a valid pin name. `serial` is commented out, because any text would be accepted there. One invalid
+section per axis stands for the driver and its current.
+
+D7. The file is ASCII with `\n` line ends and deterministic. The only text of the script in it are joint ids
+(`[A-Za-z][A-Za-z0-9_-]{0,63}`): no names, paths or dates.
+
+D8. No file for a run that read withheld values (`KSTEP-G-003`). The command loads no values file, so this is a second
+line of defence.
+
+== Codes
+
+[cols="1,3",options="header"]
+|===
+| Code | Meaning
+| `KSTEP-G-001` | A freedom that is not a driven screw axis, or two axes with the same slide id.
+| `KSTEP-G-002` | The range is empty after rounding.
+| `KSTEP-G-003` | The run read withheld values.
+| `KSTEP-G-004` | The output exists, is a link or an input file, or cannot be written.
+|===
+
+`KSTEP-T-001`, `KSTEP-T-003` and `KSTEP-T-004` of <<ADR-0219-travel-check.adoc#,ADR-0219>> apply.
+
+== What was read in Klipper
+
+Read, not run: repository `Klipper3d/klipper`, commit `57330fa0a5b9e7d8ea73984a616f0a9f91470476`, on 2026-12-27.
+
+[cols="3,2",options="header"]
+|===
+| Statement | Source
+| For a lead screw `rotation_distance` is the travel per turn (thread pitch times starts); with `gear_ratio` it applies to the last gear. | `docs/Rotation_Distance.md`
+| `kinematics: none` is meant for devices that are not typical 3D printers; `max_velocity` and `max_accel` must be defined, but are not used. | `docs/Config_Reference.md`
+| `cartesian` needs `stepper_x`, `stepper_y` and `stepper_z`. | `klippy/kinematics/cartesian.py`
+| `[manual_stepper <name>]` does not depend on the printer kinematics and knows `position_min`/`position_max`; these limits do not stop `SET_POSITION`. | `docs/Config_Reference.md`, `docs/G-Codes.md`
+| The position assumed at start is 0 wherever the carriage is; no homing is forced. | `klippy/extras/manual_stepper.py`
+| A number that cannot be parsed and a missing required option are errors. | `klippy/configfile.py`
+| A pin name with white space is refused; a placeholder without a space would pass. | `klippy/pins.py`
+| An unknown section is an error. | `klippy/configfile.py`
+| `serial` accepts any text when the file is read. | `klippy/mcu.py`
+| `gear_ratio`, `full_steps_per_rotation`, `velocity`, `accel`, `enable_pin` and `endstop_pin` have silent defaults or are optional. | `klippy/stepper.py`, `klippy/extras/manual_stepper.py`, `klippy/extras/stepper_enable.py`
+| These errors arise while the configuration is read, before a connection to the microcontroller. | `klippy/klippy.py`
+|===
+
+Klipper is licensed under the GPL version 3. Only option names and behaviour were used as facts; no file and no text of
+Klipper was taken over.
+
+== Limits
+
+* The template says nothing about collisions; `kstep motion` checks them.
+* The direction of the motor and the position of the end stop are not known to the model.
+* The travel limits of the template protect only after the real position was set on the machine.
+* That Klipper refuses the unfilled template follows from reading its source, not from a run.
+
+== Not tested
+
+Klipper was not run, no machine was connected. Not run on Linux, Windows or in CI.
+
+== Open decisions
+
+. Assigning axes to `stepper_x`, `_y` and `_z` by the user, as an alternative to `manual_stepper`.
+. Hardware values from options or a file; today they are placeholders only.
+. Whether `drive(...)` on the revolute joint stays required.
+. A check of the template with Klipper itself.

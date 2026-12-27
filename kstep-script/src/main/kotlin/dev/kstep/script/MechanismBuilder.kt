@@ -71,8 +71,8 @@ class MechanismBuilder internal constructor(
     ): Joint = addJoint(id, JointKind.SCREW, from, to, at, axis, pitchMm, rangeDeg)
 
     /**
-     * Marks [joint] as driven. Optional, several are allowed. It is checked and stored; in this version it has no effect
-     * on `--at`.
+     * Marks [joint] as driven. Optional, several are allowed. It is checked and stored. It has no effect on `--at`;
+     * `kstep klipper-config` needs it on the revolute joint of every screw coupling (ADR-0220).
      */
     fun drive(joint: Joint) {
         requireOpen()

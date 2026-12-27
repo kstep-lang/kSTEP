@@ -21,6 +21,9 @@ this writing:
 * **Linear axis example (unreleased, experimental):** `docs/usage-linear-axis.adoc` goes from the parts to the parts
   list, drawing, export files and travel check with one script; an example, not an engineered machine. Tested locally on
   macOS arm64 only; CI not run.
+* **ADR-0220 (unreleased, experimental):** `kstep klipper-config` writes a Klipper configuration template from the
+  screw couplings of a mechanism; everything the model does not know is left open. Never tried on a machine, Klipper
+  itself not run; no device control. Tested locally on macOS arm64 only; CI not run.
 * **ADR-0219 (unreleased, experimental):** `kstep motion` checks the whole travel of one freedom of a mechanism;
   `contact(a, b)` declares intended contacts. With `--joint` and several freedoms the check is partial and ends with
   exit code 5 at best (not proven: a pair or another freedom). Tested locally on macOS arm64 only; CI not run.

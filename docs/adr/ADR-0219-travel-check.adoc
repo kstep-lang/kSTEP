@@ -65,7 +65,7 @@ evaluations, 120 s for the worker. A used-up budget after at least one position 
 D10. No values files. The worker also stops if the run read withheld values.
 
 D11. Recorded only: the first control target is Klipper; the STEP export of kinematics comes after the linear axis, with
-its own schema check.
+its own schema check. The first step for Klipper is <<ADR-0220-klipper-template.adoc#,ADR-0220>>.
 
 == Limits
 

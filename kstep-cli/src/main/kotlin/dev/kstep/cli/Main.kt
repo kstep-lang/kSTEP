@@ -271,6 +271,16 @@ val COMMAND_HELP: Map<String, String> =
                                             Touching parts are a finding unless declared with contact(a, b).
                                             Runs the script as local code. Experimental.
 """,
+        "klipper-config" to
+            """  kstep klipper-config <script.kstep.kts>  Write a Klipper configuration template from a mechanism { } (experimental)
+      --out <file.cfg>                     Required; an existing file is never replaced
+                                            The template is not a finished configuration: everything the model
+                                            does not know is left open, and it is never tried on a machine.
+                                            kSTEP controls no device. Every freedom needs a screw coupling with a
+                                            driven spindle: drive(...) on the revolute joint.
+                                            Exit 0 template written, 1 error (no file), 2 usage.
+                                            Runs the script as local code. Experimental.
+""",
     )
 
 const val USAGE_FOOTER: String =
@@ -487,6 +497,12 @@ sealed interface CliCommand {
         val json: Boolean,
     ) : CliCommand
 
+    /** `kstep klipper-config <script> --out <file.cfg>` (ADR-0220): a Klipper configuration template. */
+    data class KlipperConfig(
+        val scriptPath: String,
+        val outPath: String,
+    ) : CliCommand
+
     /** `kstep bom <script>` (ADR-0212): the parts list of the script's assemblies. */
     data class Bom(
         val scriptPath: String,
@@ -633,6 +649,7 @@ fun resolveCommand(
         "bom" -> resolveBomCommand(rest)
         "interference" -> resolveInterferenceCommand(rest)
         "motion" -> resolveMotionCommand(rest)
+        "klipper-config" -> resolveKlipperConfigCommand(rest)
         else -> CliCommand.UsageError(null, "unknown command '${shown(command)}'")
     }
 }
@@ -1481,7 +1498,8 @@ fun main(args: Array<String>) {
                 command is CliCommand.Verify ||
                 command is CliCommand.Bom ||
                 command is CliCommand.Interference ||
-                command is CliCommand.Motion
+                command is CliCommand.Motion ||
+                command is CliCommand.KlipperConfig
         )
     ) {
         NativeDist.occtHintOrNull()?.let { errLine(it) }
@@ -1521,6 +1539,7 @@ fun main(args: Array<String>) {
         is CliCommand.Bom -> exitProcess(runBomGuarded(command))
         is CliCommand.Interference -> exitProcess(runInterference(command))
         is CliCommand.Motion -> exitProcess(runMotion(command))
+        is CliCommand.KlipperConfig -> exitProcess(runKlipperConfigGuarded(command))
         is CliCommand.Standards -> {
             val code = runStandards(command)
             if (code != 0) exitProcess(code)

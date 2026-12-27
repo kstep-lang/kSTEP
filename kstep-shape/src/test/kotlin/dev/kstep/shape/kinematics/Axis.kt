@@ -17,6 +17,7 @@ internal class Axis(
     val at: Vec3 = Vec3(10.0, 40.0, 40.0),
     slideRange: ClosedFloatingPointRange<Double>? = null,
     spindleRange: ClosedFloatingPointRange<Double>? = null,
+    drives: (Joint, Joint, Joint) -> List<Joint> = { _, turn, _ -> listOf(turn) },
 ) {
     val assembly: ProductDefinition = PlacementFixtures.pd("ASM")
     val bed: ProductDefinition = PlacementFixtures.pd("BED")
@@ -46,6 +47,12 @@ internal class Axis(
         joint("spin", JointKind.REVOLUTE, ground, spindle, revoluteReversed, revoluteAxis, null, spindleRange)
     val nut = joint("nut", JointKind.SCREW, spindle, carriage, screwReversed, screwAxis, pitch, null)
     val mechanism =
-        Mechanism(assembly, "X axis", listOf(ground, spindle, carriage), listOf(slide, turn, nut), listOf(turn))
+        Mechanism(
+            assembly,
+            "X axis",
+            listOf(ground, spindle, carriage),
+            listOf(slide, turn, nut),
+            drives(slide, turn, nut),
+        )
     val roots: List<Any> = listOf(bedUsage, rodUsage, carUsage)
 }

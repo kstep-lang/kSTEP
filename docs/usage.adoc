@@ -2690,6 +2690,36 @@ finding the exit code is 5 at best (4 if parts or pairs could not be checked, 3 
 
 See link:adr/ADR-0219-travel-check.adoc[ADR-0219] for the proof and its limits.
 
+[#klipper-config]
+== Klipper configuration template (experimental, ADR-0220)
+
+----
+kstep klipper-config <script.kstep.kts> --out <file.cfg>
+----
+
+Writes a template for Klipper from the `mechanism { }` of the script: one `[manual_stepper <prismatic joint id>]` per
+screw coupling, with `rotation_distance` (the pitch per turn, thread starts included in `pitchMm` by the script),
+`position_min` and `position_max` (the travel that all declared ranges allow). `kinematics` is `none`.
+
+The file is *not a finished configuration*. It was never tried on a machine. Every value the model does not know
+(microcontroller, pins, steps, gear ratio, speed, acceleration, driver) is a placeholder; Klipper is expected to refuse
+the file until a person has filled them in. kSTEP controls no device and opens no connection.
+
+Every freedom of every mechanism must be a screw coupling with `drive(...)` on its revolute joint, else nothing is
+written. An existing output file is never replaced.
+
+[cols="1,3",options="header"]
+|===
+| Code | Meaning
+| `KSTEP-G-001` | A freedom that is not a driven screw axis, or two axes with the same slide id.
+| `KSTEP-G-002` | The range is empty after rounding to six decimals.
+| `KSTEP-G-003` | The run read withheld values.
+| `KSTEP-G-004` | The output exists, is a link or an input file, or cannot be written.
+|===
+
+`KSTEP-T-001`, `T-003` and `T-004` (no mechanism, no declared range, no travel) apply as in <<motion>>. Exit codes: 0
+template written, 1 error without a file, 2 usage error. The script runs as local code.
+
 [#joints]
 == Joints and one position (experimental, ADR-0218)
 
@@ -2714,7 +2744,8 @@ mechanism(of = axis, name = "X axis") {
 ----
 
 A positive `pitchMm` is a right-hand thread (kSTEP's own rule): if `to` turns positive about `axis` relative to `from`,
-it advances along `axis`. `drive` is stored and has no effect yet.
+it advances along `axis`. `drive` has no effect on `--at`; <<klipper-config,`kstep klipper-config`>> needs it on the
+revolute joint.
 
 ----
 kstep render axis.kstep.kts --at slide=250 -o axis.glb

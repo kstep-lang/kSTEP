@@ -7,6 +7,16 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0220)
+
+* `kstep klipper-config <script> --out <file.cfg>` writes a Klipper configuration *template* from the screw couplings of
+  a mechanism: `rotation_distance`, `position_min` and `position_max` from the model, everything else as placeholders.
+  Not a finished configuration, never tried on a machine, no device control. An existing file is never replaced.
+  `drive(...)` on the revolute joint is needed.
+* Codes `KSTEP-G-001` to `KSTEP-G-004`.
+* API: `ScrewDrives`, `ScrewDriveAxis`, `ScrewDriveException`, `KStepMachineCodes`.
+* Local tests on macOS arm64 only; CI not run; Klipper itself was not run.
+
 === Added (example, experimental)
 
 * A linear axis with a screw drive as an example with parts list, drawing, export files and travel check

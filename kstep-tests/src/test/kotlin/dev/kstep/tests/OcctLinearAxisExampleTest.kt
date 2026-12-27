@@ -37,6 +37,7 @@ class OcctLinearAxisExampleTest :
                 "kstep export $SCRIPT --all-targets --out-dir out" to 0,
                 "kstep interference $SCRIPT" to 0,
                 "kstep interference $SCRIPT --at slide=200" to 0,
+                "kstep klipper-config $SCRIPT --out out/linear-axis.cfg" to 0,
                 "kstep motion $SCRIPT" to 0,
                 "kstep render $SCRIPT --at slide=200 --out out/linear-axis-end.png" to 0,
             )
@@ -96,6 +97,9 @@ class OcctLinearAxisExampleTest :
             for (number in listOf(100, 200, 300, 400, 500, 600, 700, 800)) {
                 pdf shouldContain "(LAX-$number) Tj"
             }
+            val config = File(out, "linear-axis.cfg").readText()
+            config shouldContain "\nrotation_distance: 5\n"
+            config shouldContain "\nposition_max: 200\n"
             val csv = File(out, "linear-axis-bom.csv").readText()
             csv shouldContain "\"LAX-200\",\"End block\",2,"
             csv shouldContain "\"LAX-400\",\"Guide rod\",2,"

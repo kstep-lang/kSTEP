@@ -143,17 +143,18 @@ class CliValueLeakTest :
                 .replace(opening, opening + standards(SKELETON_USE) + "\nval d = ${skeletonCall()}.value\n")
                 .replace("pitchMm = 5.0", "pitchMm = d")
 
+        fun withoutGeometry(script: String) =
+            script
+                .lines()
+                .filterNot { line ->
+                    val code = line.trim()
+                    listOf("shape(", "val body", "val bore", "body.close", "bore.close", "place(")
+                        .any { code.startsWith(it) }
+                }.joinToString("\n")
+
         // Without geometry: the range check comes before anything needs OCCT.
         "render --at: a range message does not show a converted value".config(timeout = limit) {
-            val script =
-                secretPitch
-                    .lines()
-                    .filterNot { line ->
-                        val code = line.trim()
-                        listOf("shape(", "val body", "val bore", "body.close", "bore.close", "place(")
-                            .any { code.startsWith(it) }
-                    }.joinToString("\n")
-            File(workDir, "k.kstep.kts").writeText(script)
+            File(workDir, "k.kstep.kts").writeText(withoutGeometry(secretPitch))
             for (output in listOf(emptyList(), listOf("--output", "json"))) {
                 val args = listOf("render", "k.kstep.kts", "--at", "spindle=-1800", "--out", "k.glb") + output
                 val result = run(*args.toTypedArray())
@@ -179,6 +180,25 @@ class CliValueLeakTest :
                 json.stdout shouldContain "{\"id\":\"slide\",\"redacted\":true,\"unit\":\"mm\"}"
                 json.stdout shouldContain "{\"id\":\"spindle\",\"value\":-360.0,\"unit\":\"deg\"}"
             }
+
+        // ADR-0220: klipper-config never loads a values file, so a script that needs one gives no template.
+        "klipper-config with a script that needs values gives no file and no value".config(timeout = limit) {
+            File(workDir, "c.kstep.kts").writeText(withoutGeometry(secretPitch))
+            val result =
+                runner.run(
+                    "klipper-config",
+                    "c.kstep.kts",
+                    "--out",
+                    "c.cfg",
+                    jvmArgs = listOf(DEBUG_LOG),
+                    timeoutSeconds = 150,
+                )
+            result.exitCode shouldBe 1
+            result.stdout shouldBe ""
+            File(workDir, "c.cfg").exists() shouldBe false
+            requireNoValueLeak(result.stderr)
+            result.stderr shouldNotContain "365.625"
+        }
 
         // ADR-0219: motion never loads a values file, so a script that needs one ends without a report.
         "motion with a script that needs values gives no report and no value"

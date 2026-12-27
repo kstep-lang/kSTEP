@@ -29,6 +29,7 @@ class UsageErrorTest :
                     "bom",
                     "interference",
                     "motion",
+                    "klipper-config",
                 )
             for (cmd in COMMAND_HELP.keys) {
                 for (flag in listOf("--help", "-h")) {
@@ -175,8 +176,12 @@ class UsageErrorTest :
             // ADR-0219 adds the motion block and one footer line about its exit codes.
             val motionBlock = COMMAND_HELP.getValue("motion")
             USAGE_TEXT.split(motionBlock).size shouldBe 2
+            // ADR-0220 adds the klipper-config block, without a footer line.
+            val klipperBlock = COMMAND_HELP.getValue("klipper-config")
+            USAGE_TEXT.split(klipperBlock).size shouldBe 2
             val old =
                 USAGE_TEXT
+                    .replace(klipperBlock, "")
                     .replace(motionBlock, "")
                     .replace(interferenceBlock, "")
                     .replace(bomBlock, "")
