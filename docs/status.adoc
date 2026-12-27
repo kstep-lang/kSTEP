@@ -1260,9 +1260,9 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   Linux and Windows not checked. The schema was checked with a small evaluator in the tests only, not with an
   independent validator.
 
-* Windows OCCT probe (ADR-0217, experimental): a manual workflow tries the OCCT bridge with MSVC. Geometry on Windows
-  remains unsupported and nothing is shipped. The workflow has not run yet, so neither the MSVC build nor any test on
-  Windows is verified.
+* Windows OCCT probe (ADR-0217, experimental): a manual workflow tries the OCCT bridge with MSVC. On 2026-12-27
+  the bridge compiled and its smoke test passed; the geometry test run failed four cases and hit its time limit.
+  Geometry on Windows is not supported and not verified.
 
 [#open-decisions]
 == Open decisions

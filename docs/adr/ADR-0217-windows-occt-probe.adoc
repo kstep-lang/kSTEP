@@ -71,10 +71,22 @@ The smoke step names the test class fully qualified: with Kotest 5.9.1, `--tests
 module and then failed with "No tests found"; the fully qualified name runs the 17 cases of that class (observed on
 macOS).
 
+== First runs on GitHub (2026-12-27)
+
+* Run 1 (commit `37c048d1`): the package installed and its hash matched; the compile failed at one variable named
+  `near`, which is a macro in the Windows headers. Fixed in `31da2068`.
+* Run 2 (commit `31da2068`): the bridge compiled and linked with MSVC, the DLL exports the 98 `Java_` symbols, and
+  the smoke test passed.
+* Run 2, geometry tests: **not green and not complete**. The step hit its 80 minute limit while `kstep-tests` was
+  running. Until then four cases in `kstep-tests` had failed: two in `OcctMultiBodyNamingTest` because PlaneGCS does
+  not exist on Windows, and one each in `CliDrawingStepOcctIntegrationTest` and
+  `CliExportDerivedNamingOcctIntegrationTest`, cause not analysed. The reports of the other five modules contain no
+  failure; whether each of them finished is not established.
+
 == Not tested
 
-The workflow has not run. No MSVC compile or link, no DLL loaded, no test on Windows, no check of the package layout or
-of the runner's Visual Studio. Linux was not run locally (the CI run decides). Windows arm64 is not considered.
+The full test run on Windows, the cause of the time limit, the two unexplained failures, PlaneGCS on Windows,
+`kstep-desktop` and `kstep-asciidoc`. Windows arm64 is not considered. Windows stays unsupported for geometry.
 
 == Open decisions
 
