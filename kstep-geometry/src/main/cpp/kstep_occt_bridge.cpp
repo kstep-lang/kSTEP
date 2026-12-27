@@ -9234,9 +9234,9 @@ static void q2CheckOpenProfile(
         Bnd_Box point;
         point.Add(BRep_Tool::Pnt(TopoDS::Vertex(rimVertices(i))));
         point.Enlarge(kMinOpenPocketFeature);
-        bool near = false;
-        for (const Bnd_Box& b : profileBoxes) near = near || !point.IsOut(b);
-        if (near && q2Distance(rimVertices(i), wire) < kMinOpenPocketFeature) {
+        bool tooClose = false;
+        for (const Bnd_Box& b : profileBoxes) tooClose = tooClose || !point.IsOut(b);
+        if (tooClose && q2Distance(rimVertices(i), wire) < kMinOpenPocketFeature) {
             failOp(fail, iae, name + ": the profile runs through or too close to a corner of " + face);
             return;
         }
