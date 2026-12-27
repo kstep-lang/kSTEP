@@ -156,6 +156,21 @@ PlaneGCS with MSVC, the changed workflow, a complete test run on Windows, the ca
 unexplained failures, the Windows branches of the watchdog (`powershell`, `taskkill`, `jcmd`), `kstep-desktop` and
 `kstep-asciidoc`. Windows arm64 is not considered. Windows stays unsupported for geometry and sketches.
 
+== Run 3: first complete run (2026-12-27, commit `f257e45d`, run 52110774667)
+
+* OCCT and PlaneGCS both compiled with MSVC and passed their smoke tests.
+* Both test stages ran to the end; nothing hung. Stage A about 5 minutes, stage B about 70 minutes.
+* 5703 test cases, 99 skipped, **1 failed**. The run is therefore red. `kstep-desktop` and `kstep-asciidoc` were not run.
+* B1 confirmed: the abort of run 2 was run time, not a hang.
+* B2 confirmed: with PlaneGCS the sketch export case and the two `OcctMultiBodyNamingTest` cases pass.
+* B3 confirmed: the child JVM reports `encoding=Cp1252` and receives U+4E2D as `?` (U+003F), U+00E4 unchanged.
+  So on Windows `kstep` receives a command line argument outside the ANSI code page as `?`, and no warning is
+  possible from the value it sees. This affects, for example, `--title` of `kstep drawing`. The failing test is
+  unchanged; how to handle this is the open decision below.
+
+The sections above and "Not tested" below describe the state before run 3; for PlaneGCS with MSVC, the changed
+workflow, the complete test run and the two failures, run 3 replaces them.
+
 == Open decisions
 
 Defaults in brackets, not yet confirmed by the maintainer.

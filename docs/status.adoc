@@ -1261,8 +1261,9 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   independent validator.
 
 * Windows OCCT probe (ADR-0217, experimental): a manual workflow tries the OCCT bridge with MSVC. On 2026-12-27
-  the bridge compiled and its smoke test passed; the geometry test run failed four cases and hit its time limit.
-  PlaneGCS with MSVC, a test progress log and a watchdog are prepared but have not run on Windows yet.
+  the OCCT and PlaneGCS bridges compiled and passed their smoke tests; 5703 test cases ran to the end, 99 skipped,
+  1 failed (a command line argument outside the ANSI code page arrives as `?`). `kstep-desktop` and `kstep-asciidoc`
+  were not run.
   Geometry and sketches on Windows are not supported and not verified.
 
 [#open-decisions]
