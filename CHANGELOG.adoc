@@ -7,6 +7,12 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0217)
+
+* Experimental CI probe (manual workflow `occt-windows-probe.yml`) that tries to build the OCCT bridge with MSVC on
+  Windows x86-64 and run the tests. Geometry on Windows remains unsupported; nothing is shipped. The workflow has not
+  run yet.
+
 === Added (experimental, ADR-0216)
 
 * `kstep interference <script.kstep.kts> [--clearance <mm>] [--format text|json]` checks the placed bodies of an assembly

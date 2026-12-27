@@ -1097,7 +1097,7 @@ bool readDerivedQueries(
             throwJava(env, "java/lang/IllegalArgumentException", fn + ": malformed derived query #" + std::to_string(i / 3));
             return false;
         }
-        out.push_back(DerivedQuery{slot, kind, index});
+        out.push_back(DerivedQuery{static_cast<int>(slot), static_cast<int>(kind), static_cast<int>(index)});
     }
     return true;
 }
@@ -1205,7 +1205,7 @@ bool readPocketQueries(JNIEnv* env, jintArray queries, const char* fnName, std::
             throwJava(env, "java/lang/IllegalArgumentException", fn + ": malformed pocket query #" + std::to_string(i / 3));
             return false;
         }
-        out.push_back(DerivedQuery{raw[i], raw[i + 1], raw[i + 2]});
+        out.push_back(DerivedQuery{static_cast<int>(raw[i]), static_cast<int>(raw[i + 1]), static_cast<int>(raw[i + 2])});
     }
     return true;
 }
@@ -1304,7 +1304,7 @@ bool appendOneToOneSection(
         const std::vector<jint>& own = images[static_cast<size_t>(i - 1)];
         const bool unique = own.size() == 1 && uses[static_cast<size_t>(own[0])] == 1;
         if (unique) {
-            out.push_back(resultShapes(own[0] + 1).IsSame(inputShapes(i)) ? kFateKept : kFateModified);
+            out.push_back(resultShapes(static_cast<int>(own[0] + 1)).IsSame(inputShapes(i)) ? kFateKept : kFateModified);
             out.push_back(1);
             out.push_back(own[0]);
         } else {
@@ -3318,7 +3318,7 @@ void collectFaceNumbers(
     Handle(Transfer_FinderProcess) fp = ws->TransferWriter()->FinderProcess();
     for (jint idx : indices) {
         TopLoc_Location loc;
-        Handle(StepRepr_RepresentationItem) item = STEPConstruct::FindEntity(fp, faceMap.FindKey(idx + 1), loc);
+        Handle(StepRepr_RepresentationItem) item = STEPConstruct::FindEntity(fp, faceMap.FindKey(static_cast<int>(idx + 1)), loc);
         out.push_back(item.IsNull() || model.IsNull() ? 0 : static_cast<jint>(model->Number(item)));
     }
 }
@@ -3504,7 +3504,7 @@ static jint writeStyledImpl(
                             const size_t k = static_cast<size_t>(i);
                             const bool hasColour = !std::isnan(colours[k * 4]);
                             if (!hasColour && !hasLayer[k]) continue;
-                            TDF_Label sub = shapeTool->AddSubShape(part, faceMap.FindKey(indices[k] + 1));
+                            TDF_Label sub = shapeTool->AddSubShape(part, faceMap.FindKey(static_cast<int>(indices[k] + 1)));
                             if (sub.IsNull()) {
                                 result = static_cast<jint>(IFSelect_RetFail);
                                 break;
@@ -3520,7 +3520,7 @@ static jint writeStyledImpl(
                         }
                         for (jsize i = 0; i < nEdges && result == 0; ++i) {
                             const size_t k = static_cast<size_t>(i);
-                            TDF_Label sub = shapeTool->AddSubShape(part, edgeMap.FindKey(edgeIdx[k] + 1));
+                            TDF_Label sub = shapeTool->AddSubShape(part, edgeMap.FindKey(static_cast<int>(edgeIdx[k] + 1)));
                             if (sub.IsNull()) {
                                 result = static_cast<jint>(IFSelect_RetFail);
                                 break;
@@ -3952,7 +3952,7 @@ static jlong filletEdgesImpl(
                         for (jsize i = 0; i < indexCount; ++i) {
                             // 0-based (Kotlin/caller-facing) -> OCCT's 1-based
                             // TopTools_IndexedMapOfShape indexing.
-                            filletMaker.Add(radius, TopoDS::Edge(edges(indices[i] + 1)));
+                            filletMaker.Add(radius, TopoDS::Edge(edges(static_cast<int>(indices[i] + 1))));
                         }
                         filletMaker.Build();  // can throw Standard_Failure -- see the try below
                         if (filletMaker.IsDone()) {
@@ -5455,7 +5455,7 @@ static jlong chamferEdgesImpl(
                         const TopoDS_Shape operand = blendOperand(*shape);
                         BRepFilletAPI_MakeChamfer chamferMaker(operand);
                         for (jsize i = 0; i < indexCount; ++i) {
-                            chamferMaker.Add(distance, TopoDS::Edge(edges(indices[i] + 1)));
+                            chamferMaker.Add(distance, TopoDS::Edge(edges(static_cast<int>(indices[i] + 1))));
                         }
                         chamferMaker.Build();
                         if (chamferMaker.IsDone()) {
@@ -8772,7 +8772,7 @@ static jlong shellShapeImpl(
                     BRepGProp::VolumeProperties(*shape, props);
                     volumeBefore = props.Mass();
                     TopTools_ListOfShape closing;
-                    for (jint idx : open) closing.Append(faces(idx + 1));
+                    for (jint idx : open) closing.Append(faces(static_cast<int>(idx + 1)));
                     BRepOffsetAPI_MakeThickSolid maker;
                     const double offset = (direction == kShellInward ? -1.0 : 1.0) * thickness;
                     maker.MakeThickSolidByJoin(
@@ -9578,7 +9578,7 @@ static jlong pocketShapeImpl(
                     failOp(fail, "java/lang/IllegalArgumentException", name + ": shape has " + std::to_string(faces.Extent()) + " faces, more than " + std::to_string(kMaxPocketInputFaces));
                 } else if (faceIndex >= faces.Extent()) {
                     failOp(fail, "java/lang/IllegalArgumentException", name + ": face index " + std::to_string(faceIndex) + " is out of range 0.." + std::to_string(faces.Extent() - 1));
-                } else if (!q2FaceFrame(TopoDS::Face(faces(faceIndex + 1)), frame, surface, why)) {
+                } else if (!q2FaceFrame(TopoDS::Face(faces(static_cast<int>(faceIndex + 1))), frame, surface, why)) {
                     failOp(fail, "java/lang/IllegalArgumentException", name + ": face " + std::to_string(faceIndex) + " " + why);
                 } else if (surface.kind != kQ2Plane && (through || open)) {
                     failOp(fail, "java/lang/IllegalArgumentException", name + ": a pocket on a curved face must be blind and inside the face (ADR-0135)");
@@ -9611,7 +9611,7 @@ static jlong pocketShapeImpl(
                     }
                 }
                 if (fail.cls == nullptr) {
-                    const TopoDS_Face target = TopoDS::Face(faces(faceIndex + 1));
+                    const TopoDS_Face target = TopoDS::Face(faces(static_cast<int>(faceIndex + 1)));
                     // Sub-shapes of the TOOL profile in profile order (only filled for a named pocket); read-only
                     // bookkeeping, the build calls are the same with and without it.
                     std::vector<TopoDS_Shape> profileVertices, profileEdges;
@@ -9866,7 +9866,7 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativePocketFrame(JNIEnv* env, jobject /
                 std::string why;
                 if (faceIndex >= faces.Extent()) {
                     failOp(fail, "java/lang/IllegalArgumentException", name + ": face index " + std::to_string(faceIndex) + " is out of range 0.." + std::to_string(faces.Extent() - 1));
-                } else if (!q2FaceFrame(TopoDS::Face(faces(faceIndex + 1)), frame, surface, why)) {
+                } else if (!q2FaceFrame(TopoDS::Face(faces(static_cast<int>(faceIndex + 1))), frame, surface, why)) {
                     failOp(fail, "java/lang/IllegalArgumentException", name + ": face " + std::to_string(faceIndex) + " " + why);
                 } else {
                     kind = surface.kind;
@@ -10057,11 +10057,11 @@ static std::string g5bDraftClearance(const TopTools_IndexedMapOfShape& faces, co
     std::vector<double> delta(faces.Extent(), 0.0);
     for (jint i : selected) {
         double lo, hi;
-        g5bProjection(faces(i + 1), origin, pull, lo, hi);
+        g5bProjection(faces(static_cast<int>(i + 1)), origin, pull, lo, hi);
         delta[i] = std::max(std::abs(lo), std::abs(hi)) * tangents[static_cast<size_t>(i)];
     }
     for (jint i : selected) {
-        const TopoDS_Shape& face = faces(i + 1);
+        const TopoDS_Shape& face = faces(static_cast<int>(i + 1));
         for (int j = 0; j < faces.Extent(); ++j) {
             if (j == i) continue;
             const TopoDS_Shape& other = faces(j + 1);
@@ -10083,7 +10083,7 @@ static std::string g5bDraftClearance(const TopTools_IndexedMapOfShape& faces, co
  */
 static std::string g5bRecessReach(const TopTools_IndexedMapOfShape& faces, const std::vector<jint>& selected, const std::vector<TopoDS_Shape>& slabs) {
     for (size_t s = 0; s < selected.size(); ++s) {
-        const TopoDS_Shape& face = faces(selected[s] + 1);
+        const TopoDS_Shape& face = faces(static_cast<int>(selected[s] + 1));
         for (int j = 0; j < faces.Extent(); ++j) {
             const TopoDS_Shape& other = faces(j + 1);
             if (j == selected[s] || g5bBoxesApart(slabs[s], other, 1e-6) || g5bShareVertex(face, other)) continue;
@@ -10274,7 +10274,7 @@ static int m8Evaluate(
     int bossOn = -1;
     std::vector<std::vector<TopoDS_Wire>> retainedWires;
     for (size_t s = 0; s < idx.size(); ++s) {
-        const TopoDS_Face face = TopoDS::Face(faces(idx[s] + 1));
+        const TopoDS_Face face = TopoDS::Face(faces(static_cast<int>(idx[s] + 1)));
         BRepAdaptor_Surface surface(face);
         const gp_Dir normal = g5bOutwardNormal(face, surface);
         const gp_Pnt origin = surface.Plane().Location();
@@ -10323,7 +10323,7 @@ static int m8Evaluate(
     for (size_t s = 0; s < idx.size(); ++s) {
         for (int j = 0; j < faces.Extent(); ++j) {
             const TopoDS_Shape& other = faces(j + 1);
-            if (j == idx[s] || g5bBoxesApart(slabs[s], other, 1e-6) || g5bShareVertex(faces(idx[s] + 1), other)) continue;
+            if (j == idx[s] || g5bBoxesApart(slabs[s], other, 1e-6) || g5bShareVertex(faces(static_cast<int>(idx[s] + 1)), other)) continue;
             BRepExtrema_DistShapeShape distance(slabs[s], other);
             if (distance.IsDone() && distance.Value() > 1e-6) continue;
             if (std::find(plans[s].consumed.begin(), plans[s].consumed.end(), j) == plans[s].consumed.end() &&
@@ -10334,7 +10334,7 @@ static int m8Evaluate(
     }
     for (size_t a = 0; a < idx.size(); ++a) {
         for (size_t b = a + 1; b < idx.size(); ++b) {
-            if (g5bShareVertex(faces(idx[a] + 1), faces(idx[b] + 1))) {
+            if (g5bShareVertex(faces(static_cast<int>(idx[a] + 1)), faces(static_cast<int>(idx[b] + 1)))) {
                 refusal = "recess with a topology change cannot take faces " + std::to_string(idx[a]) + " and " + std::to_string(idx[b]) +
                           " that share a vertex (ADR-0148)";
                 return 1;
@@ -10342,7 +10342,7 @@ static int m8Evaluate(
         }
     }
     for (size_t s = 0; s < idx.size(); ++s) {
-        const TopoDS_Face face = TopoDS::Face(faces(idx[s] + 1));
+        const TopoDS_Face face = TopoDS::Face(faces(static_cast<int>(idx[s] + 1)));
         BRepAdaptor_Surface surface(face);
         const std::string why = m8ParallelWalls(edgeFaces, faces, idx[s], retainedWires[s], g5bOutwardNormal(face, surface));
         if (!why.empty()) {
@@ -10379,7 +10379,7 @@ static void m8RecessByCut(
     arguments.Append(shape);
     double areaDepth = 0.0;
     for (size_t k = 0; k < idx.size(); ++k) {
-        const TopoDS_Face face = TopoDS::Face(allFaces(idx[k] + 1));
+        const TopoDS_Face face = TopoDS::Face(allFaces(static_cast<int>(idx[k] + 1)));
         BRepAdaptor_Surface surface(face);
         const gp_Dir normal = g5bOutwardNormal(face, surface);
         auto prism = std::make_shared<BRepPrimAPI_MakePrism>(plans[k].filled, gp_Vec(normal) * -depth);
@@ -10486,7 +10486,7 @@ static void m8RecessByCut(
     if (!anyPartial) try {
         BRepOffset_MakeOffset offset;
         offset.Initialize(shape, 0.0, Precision::Confusion(), BRepOffset_Skin, Standard_True, Standard_False, GeomAbs_Intersection, Standard_False);
-        for (jint i : idx) offset.SetOffsetOnFace(TopoDS::Face(allFaces(i + 1)), -depth);
+        for (jint i : idx) offset.SetOffsetOnFace(TopoDS::Face(allFaces(static_cast<int>(i + 1))), -depth);
         offset.MakeOffsetShape();
         if (offset.IsDone() && !offset.Shape().IsNull() && countSolids(offset.Shape()) == 1 && countShells(offset.Shape()) == 1) {
             const TopoDS_Shape viaOffset = unwrapSingleSolid(offset.Shape());
@@ -10532,7 +10532,7 @@ static void m8RecessByCut(
                 addResultFace(out, face, images);
                 for (TopTools_ListOfShape::Iterator it(cut.Modified(face)); it.More(); it.Next()) addResultFace(out, it.Value(), images);
                 for (size_t k = 0; k < idx.size(); ++k) {
-                    if (!face.IsSame(allFaces(idx[k] + 1))) continue;
+                    if (!face.IsSame(allFaces(static_cast<int>(idx[k] + 1)))) continue;
                     const TopoDS_Shape last = prisms[k]->LastShape();
                     addResultFace(out, last, images);
                     for (TopTools_ListOfShape::Iterator it(cut.Modified(last)); it.More(); it.Next()) addResultFace(out, it.Value(), images);
@@ -10653,7 +10653,7 @@ static jlong draftShapeImpl(
                         failOp(fail, "java/lang/IllegalArgumentException", name + ": face index " + std::to_string(idx[i]) + " is out of range 0.." + std::to_string(allFaces.Extent() - 1));
                         break;
                     }
-                    const TopoDS_Face face = TopoDS::Face(allFaces(idx[i] + 1));
+                    const TopoDS_Face face = TopoDS::Face(allFaces(static_cast<int>(idx[i] + 1)));
                     BRepAdaptor_Surface surface(face);
                     if (surface.GetType() == GeomAbs_Plane) continue;
                     const gp_Dir pull(nx / len, ny / len, nz / len);
@@ -10712,7 +10712,7 @@ static jlong draftShapeImpl(
                     const double v0 = before.Mass();
                     // Side of the neutral plane the drafted faces lie on, along the pull direction.
                     Bnd_Box fb;
-                    for (jint i : idx) BRepBndLib::AddOptimal(allFaces(i + 1), fb, Standard_False, Standard_False);
+                    for (jint i : idx) BRepBndLib::AddOptimal(allFaces(static_cast<int>(i + 1)), fb, Standard_False, Standard_False);
                     double lo = 1e300, hi = -1e300, scale = 1.0;
                     if (!fb.IsVoid()) {
                         double x0, y0, z0, x1, y1, z1;
@@ -10726,7 +10726,7 @@ static jlong draftShapeImpl(
                     }
                     BRepOffsetAPI_DraftAngle draft(*shape);
                     for (jint i : idx) {
-                        draft.Add(TopoDS::Face(allFaces(i + 1)), pull, radians, neutral);
+                        draft.Add(TopoDS::Face(allFaces(static_cast<int>(i + 1))), pull, radians, neutral);
                         if (!draft.AddDone()) {
                             int bad = -1;
                             const TopoDS_Shape problem = draft.ProblematicShape();
@@ -10770,9 +10770,9 @@ static jlong draftShapeImpl(
                                                double bound = 1e-6;
                                                for (jint i : idx) {
                                                    GProp_GProps area;
-                                                   BRepGProp::SurfaceProperties(allFaces(i + 1), area);
+                                                   BRepGProp::SurfaceProperties(allFaces(static_cast<int>(i + 1)), area);
                                                    double flo, fhi;
-                                                   g5bProjection(allFaces(i + 1), origin, pull, flo, fhi);
+                                                   g5bProjection(allFaces(static_cast<int>(i + 1)), origin, pull, flo, fhi);
                                                    bound += 2.0 * area.Mass() * std::max(std::abs(flo), std::abs(fhi)) * tangents[static_cast<size_t>(i)];
                                                }
                                                return bound;
@@ -10793,7 +10793,7 @@ static jlong draftShapeImpl(
                                         if (fail.cls != nullptr || std::isnan(expectedSemi[static_cast<size_t>(i)])) continue;
                                         bool ok = false;
                                         try {
-                                            const TopoDS_Shape image = draft.ModifiedShape(allFaces(i + 1));
+                                            const TopoDS_Shape image = draft.ModifiedShape(allFaces(static_cast<int>(i + 1)));
                                             if (!image.IsNull() && image.ShapeType() == TopAbs_FACE) {
                                                 BRepAdaptor_Surface after(TopoDS::Face(image));
                                                 if (after.GetType() == GeomAbs_Cone) {
@@ -11068,7 +11068,7 @@ static jlong offsetFacesImpl(
                         failOp(fail, "java/lang/IllegalArgumentException", name + ": face index " + std::to_string(idx[i]) + " is out of range 0.." + std::to_string(allFaces.Extent() - 1));
                     } else if (inward) {
                         RecessFaceRule rule;
-                        const std::string why = l9ClassifyRecessFace(TopoDS::Face(allFaces(idx[i] + 1)), idx[i], distance, rule);
+                        const std::string why = l9ClassifyRecessFace(TopoDS::Face(allFaces(static_cast<int>(idx[i] + 1))), idx[i], distance, rule);
                         if (!why.empty()) {
                             failOp(fail, "java/lang/IllegalArgumentException", name + ": " + why);
                         } else {
@@ -11079,7 +11079,7 @@ static jlong offsetFacesImpl(
                                 minConcaveRadius = std::min(minConcaveRadius, rule.minCurvatureRadius);
                             }
                         }
-                    } else if (BRepAdaptor_Surface(TopoDS::Face(allFaces(idx[i] + 1))).GetType() != GeomAbs_Plane) {
+                    } else if (BRepAdaptor_Surface(TopoDS::Face(allFaces(static_cast<int>(idx[i] + 1)))).GetType() != GeomAbs_Plane) {
                         failOp(fail, "java/lang/IllegalArgumentException", name + ": face " + std::to_string(idx[i]) + " must be planar (thicken supports planar faces only, ADR-0040)");
                     }
                 }
@@ -11104,7 +11104,7 @@ static jlong offsetFacesImpl(
                     const double margin = std::max(1e-3, 1e-3 * std::sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0)));
                     for (size_t k = 0; k < idx.size(); ++k) {
                         const jint i = idx[k];
-                        const TopoDS_Face face = TopoDS::Face(allFaces(i + 1));
+                        const TopoDS_Face face = TopoDS::Face(allFaces(static_cast<int>(i + 1)));
                         if (rules[k].kind != RecessKind::Plane) {
                             TopoDS_Shape curvedSlab;
                             if (!l9CurvedSlab(face, distance, curvedSlab)) {
@@ -11143,7 +11143,7 @@ static jlong offsetFacesImpl(
                         // ADR-0140: the volumes below two selected faces that share no vertex must not touch each other.
                         for (size_t a = 0; a < idx.size() && fail.cls == nullptr; ++a) {
                             for (size_t b = a + 1; b < idx.size(); ++b) {
-                                if (g5bBoxesApart(slabs[a], slabs[b], 1e-6) || g5bShareVertex(allFaces(idx[a] + 1), allFaces(idx[b] + 1))) continue;
+                                if (g5bBoxesApart(slabs[a], slabs[b], 1e-6) || g5bShareVertex(allFaces(static_cast<int>(idx[a] + 1)), allFaces(static_cast<int>(idx[b] + 1)))) continue;
                                 BRepExtrema_DistShapeShape between(slabs[a], slabs[b]);
                                 if (!between.IsDone() || !(between.Value() > 1e-6)) {
                                     failOp(fail, "java/lang/IllegalArgumentException", name + ": recess volumes of faces " + std::to_string(idx[a]) + " and " + std::to_string(idx[b]) + " overlap");
@@ -11164,7 +11164,7 @@ static jlong offsetFacesImpl(
                     offset.Initialize(
                         *shape, 0.0, Precision::Confusion(), BRepOffset_Skin, Standard_True, Standard_False,
                         GeomAbs_Intersection, Standard_False);
-                    for (jint i : idx) offset.SetOffsetOnFace(TopoDS::Face(allFaces(i + 1)), inward ? -distance : distance);
+                    for (jint i : idx) offset.SetOffsetOnFace(TopoDS::Face(allFaces(static_cast<int>(i + 1))), inward ? -distance : distance);
                     offset.MakeOffsetShape();
                     if (!offset.IsDone()) {
                         failOp(fail, "java/lang/IllegalStateException", name + ": OCCT could not offset the faces (IsDone() is false)");

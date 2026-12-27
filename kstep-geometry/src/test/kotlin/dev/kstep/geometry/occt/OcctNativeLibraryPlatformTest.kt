@@ -21,9 +21,21 @@ class OcctNativeLibraryPlatformTest :
             OcctNativeLibrary.detectPlatform("Mac OS X", "arm64") shouldBe "macos-aarch64"
         }
 
+        "Windows amd64 maps to the experimental windows-x86-64 probe id" {
+            OcctNativeLibrary.detectPlatform("Windows 11", "amd64") shouldBe "windows-x86-64"
+            OcctNativeLibrary.detectPlatform("Windows Server 2025", "amd64") shouldBe "windows-x86-64"
+        }
+
+        "the Windows resource path names a dll without the lib prefix" {
+            OcctNativeLibrary.resourcePath("windows-x86-64") shouldBe
+                "/dev/kstep/geometry/native/windows-x86-64/kstep_occt_bridge.dll"
+        }
+
         "unsupported combinations map to null" {
             OcctNativeLibrary.detectPlatform("Mac OS X", "x86_64") shouldBe null
-            OcctNativeLibrary.detectPlatform("Windows 11", "amd64") shouldBe null
+            OcctNativeLibrary.detectPlatform("Windows 11", "aarch64") shouldBe null
+            // "Darwin" contains "win": it must not be taken for Windows.
+            OcctNativeLibrary.detectPlatform("Darwin", "amd64") shouldBe null
             OcctNativeLibrary.detectPlatform("Linux", "aarch64") shouldBe null
             OcctNativeLibrary.detectPlatform(null, null) shouldBe null
         }

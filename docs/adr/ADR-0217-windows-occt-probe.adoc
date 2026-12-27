@@ -1,0 +1,89 @@
+= ADR-0217: Experimental CI probe for the OCCT bridge on Windows
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental probe; the Windows workflow has not run yet. Geometry on Windows remains
+unsupported.
+
+Amends <<ADR-0005-occt-jni-bridge.adoc#,ADR-0005>> and <<ADR-0026-macos-native-bridges.adoc#,ADR-0026>>.
+
+== Context
+
+The OCCT bridge is built for linux-x86-64 and macos-aarch64 only. Before anything about Windows can be decided, one
+question needs evidence: does the bridge compile with MSVC, load, and pass the tests there?
+
+One difference of the C++ side was found without a Windows machine: in the Windows JNI headers `jint` is `long`, not
+`int`. A simulation (`clang++ -fsyntax-only` with an own `jni_md.h` declaring `typedef long jint`, against Homebrew
+OCCT 8.0.2 on macOS) reported 40 errors for the previous source (narrowing in two brace initialisers, ambiguous
+`IndexedMap` index calls) and none after the change. This is **not** evidence that MSVC compiles the file: it is another
+compiler, another standard library and another OCCT build. Whether OCCT 7.9.3 has the same ambiguous overloads was not
+checked.
+
+== Decisions
+
+D1. A probe, not a port. A separate workflow `occt-windows-probe.yml`, started by hand only (`workflow_dispatch`), not
+part of the CI gate, without `continue-on-error`: a red run is a result. Read-only token, no secrets, actions pinned by
+commit SHA, Gradle cache read-only.
+
+D2. OCCT comes from conda-forge (`occt=7.9.3=novtk_h1b358ef_103`, without VTK), channel defaults excluded. The SHA-256
+of the package is checked on every run. 7.9.3 because it is closest to the Linux CI and the shipped packages (7.9).
+
+D3. No CMake, as before: the Gradle script has an own MSVC argument list (`cl.exe`). The toolkit list is shared by all
+compilers. The Linux and macOS arguments are unchanged (compared on macOS before and after; not compared on Linux).
+
+D4. Opt-in: on Windows the bridge is compiled only if both `-Pkstep.occt.includeDir` and `-Pkstep.occt.libDir` are
+given, so the existing Windows CI job keeps skipping it.
+
+D5. The loader knows the platform id `windows-x86-64` (`kstep_occt_bridge.dll`); Windows is not added to the list of
+supported platforms, and the "resource not found" message says that only an experimental source build exists. The
+bundle property of the macOS app stays macOS only.
+
+D6. No `#ifdef _WIN32`; the index casts are `static_cast<int>` around the whole index expression, which changes nothing
+where `jint` is `int`.
+
+D7. PlaneGCS is not part of this wave.
+
+== Consequences
+
+* Nothing is shipped: no DLL in a release, in Maven Central, in the Scoop bucket or as a workflow artifact. A local or
+  CI build with the two properties does put the DLL into the jar of that build.
+* The OCCT `TK*.dll` (and their dependencies) are found through `PATH`. Whoever can write to a `PATH` directory decides
+  which DLL is loaded. Acceptable on a throw-away runner, **not acceptable for a distribution**.
+* Windows cannot delete a loaded DLL: one `kstep-occt-*` temp directory per JVM stays behind (the supervisor of the
+  import worker cleans up its own). Documented only.
+* Only the OCCT package is pinned by hash. The transitive conda packages are not; the Actions cache merely freezes them.
+  The run uploads the explicit package list as a starting point for a full lock file.
+* `kstep-desktop` and `kstep-asciidoc` are not tested by the probe.
+* Possible failure modes, none observed yet: an old `msvcp140.dll` from the JDK with a newer `std::mutex` (hence
+  `_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR`), "Can't find dependent libraries" when `Library\bin` is missing from `PATH`,
+  the smaller default thread stack, floating-point differences to clang in golden comparisons. Tolerances are not
+  loosened to make the probe green.
+
+== Verification
+
+Done on macOS arm64 only: the `jint` simulation (40 errors before, 0 after), a normal `clang++` compile, identical
+compiler arguments of `compileOcctBridge` before and after, unit tests of the platform mapping, the self-test of the
+result summary script, the supply-chain guard, and the full `clean check --no-build-cache --rerun-tasks` with both
+bridges required (8725 test cases, none failed, 112 skipped).
+
+The smoke step names the test class fully qualified: with Kotest 5.9.1, `--tests "*OcctBridgeSmokeTest"` ran the whole
+module and then failed with "No tests found"; the fully qualified name runs the 17 cases of that class (observed on
+macOS).
+
+== Not tested
+
+The workflow has not run. No MSVC compile or link, no DLL loaded, no test on Windows, no check of the package layout or
+of the runner's Visual Studio. Linux was not run locally (the CI run decides). Windows arm64 is not considered.
+
+== Open decisions
+
+Defaults in brackets, not yet confirmed by the maintainer.
+
+* conda-forge or vcpkg as the package source? (conda-forge: prebuilt; vcpkg usually builds OCCT from source.)
+* OCCT 7.9.3 or 8.0.2? (7.9.3)
+* Manual start only, or also on changes to the bridge? (manual only)
+* Ship Windows binaries later? (no; a separate decision: LGPL-2.1 with the OCCT exception needs licence texts, a source
+  offer and replaceable DLLs, plus the licences of the dependencies, signing, and loading without `PATH`)
+* A lock file of all conda packages with hashes after the first run? (yes, follow-up)
+* PlaneGCS on Windows as the next wave? (yes)

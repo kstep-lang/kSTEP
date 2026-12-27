@@ -150,7 +150,7 @@ class OcctNativeLibraryBundleTest :
 
         "another platform than macos-aarch64 is rejected".config(enabled = posix) {
             withBundle { _, frameworks ->
-                for ((os, arch) in listOf("Linux" to "amd64", "Mac OS X" to "x86_64")) {
+                for ((os, arch) in listOf("Linux" to "amd64", "Mac OS X" to "x86_64", "Windows 11" to "amd64")) {
                     shouldThrow<IOException> {
                         OcctNativeLibrary.resolveLibraryPath(
                             properties(frameworks.toString(), os = os, arch = arch),

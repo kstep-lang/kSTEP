@@ -119,6 +119,14 @@ dependencies of `TKDESTEP` already; on Ubuntu/Debian the dev headers come with
 `libocct-ocaf-dev` (listed explicitly in the CI job that requires OCCT, in case the
 data-exchange package does not pull it in), Homebrew's `opencascade` contains them.
 
+=== Windows: experimental probe only
+
+Geometry on Windows is not supported. The manual workflow `.github/workflows/occt-windows-probe.yml` only probes whether
+the bridge builds with MSVC against the conda-forge OCCT package (ADR-0217); it is not a CI gate and ships nothing.
+On Windows the bridge is compiled only if both `-Pkstep.occt.includeDir` and `-Pkstep.occt.libDir` are given and the
+MSVC environment (`vcvars64.bat`) is active; at run time the OCCT `bin` folder has to be on `PATH`. Without the two
+properties a Windows build skips the bridge as before.
+
 == Building (macOS arm64, Homebrew)
 
 Both native bridges (OCCT and PlaneGCS) also build on Apple Silicon, using Homebrew:
