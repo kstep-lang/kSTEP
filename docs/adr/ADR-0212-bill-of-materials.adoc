@@ -127,8 +127,8 @@ Linux, Windows and CI. A CSV opened in a real spreadsheet program. A Windows jun
 
 == Open decisions
 
-The first six were decided by the owner on 2026-12-26: they stay as proposed. The four MCP points are open; until
-then the proposal stands:
+All ten were decided by the owner (the first six on 2026-12-26, the four MCP points on 2026-12-27): they stay as
+proposed.
 
 . Exit 0 with a hint for an incomplete mass, or an own code like the 4 of `verify`.
 . CSV with comma and decimal point; `--separator` and `--decimal` for German spreadsheets later.
