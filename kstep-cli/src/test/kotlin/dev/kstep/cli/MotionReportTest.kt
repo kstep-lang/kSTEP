@@ -44,6 +44,17 @@ class MotionReportTest :
             MotionVerdict.entries.map { it.exitCode } shouldBe listOf(0, 3, 4, 5)
         }
 
+        "a held joint means not proven, and incomplete and findings still come first" {
+            val part = listOf(UncheckedPart("U-G", "G", "no_shape"))
+            val held = listOf("lift")
+            result(SEPARATE, held = held).verdict shouldBe MotionVerdict.UNPROVEN
+            result(SEPARATE, held = held, unchecked = part).verdict shouldBe MotionVerdict.INCOMPLETE
+            result(OVERLAP, finding = true, held = held).verdict shouldBe MotionVerdict.FINDINGS
+            val text = motionText(result(SEPARATE, held = held))
+            text shouldContain "travel of lift not checked"
+            text shouldNotContain "no collision over the whole travel"
+        }
+
         "a lower bound is rounded down and the text claims no more than the verdict" {
             val clear = motionText(result(SEPARATE))
             clear shouldContain "at least 0.999999 mm apart"

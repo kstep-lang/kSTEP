@@ -187,8 +187,11 @@ private fun travelOf(
     return try {
         val travel = Travel.of(model.mechanisms, joint)
         // Refuses a travel that moves no body and placements outside the limits (ADR-0218).
-        val end = if (travel.to != 0.0) travel.to else travel.from
-        model.at(JointPosition(travel.joint.id, end))
+        // Both ends: a joint without a declared range may pass its implicit limit at one end only.
+        // 0 is the reference position and always valid.
+        for (end in listOf(travel.from, travel.to)) {
+            if (end != 0.0) model.at(JointPosition(travel.joint.id, end))
+        }
         travel
     } catch (e: TravelException) {
         fail(e.code, e.message)

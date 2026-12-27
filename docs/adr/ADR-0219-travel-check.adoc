@@ -20,14 +20,15 @@ D1. `kstep motion <script.kstep.kts> [--joint <id>] [--format text|json]`. No `-
 
 D2. A *freedom* is a screw coupling or an uncoupled tree joint, over all mechanisms. With one freedom it is chosen by
 itself; its parameter is the prismatic joint of a coupling. With several, `--joint` is needed (`KSTEP-T-002`), the
-others are held at 0 and the report says `NOT CHECKED`.
+others are held at 0 and the report says `NOT CHECKED`. Such a partial check is not a pass: the verdict is at best
+`unproven`, the `Result:` line names the held joints. `complete` in the JSON report keeps its meaning (parts and pairs).
 
 D3. The travel is the intersection of the declared ranges of the coupled joints, converted to the parameter. Without a
 declared range it is `KSTEP-T-003`, an empty travel is `KSTEP-T-004`, no mechanism is `KSTEP-T-001`. A joint whose
 declared range is not travelled completely is listed in `limitedJoints`.
 
 D4. Exit codes: 0 no collision over the whole travel, 1 error (no report), 2 usage, 3 finding, 4 incomplete, 5 not
-proven for the whole travel. 3 comes before 4, 4 before 5.
+proven for the whole travel, either because of a pair or because another freedom was held. 3 comes before 4, 4 before 5.
 
 D5. `contact(usageA, usageB)` in a `stepFile` block declares an intended contact (`KSTEP-K-014` for a part with itself,
 an unregistered component, a repeated pair and more than 2000 declarations). In `motion` an undeclared contact is a
@@ -76,10 +77,8 @@ its own schema check.
 * Gliding contacts on curved faces (a pin in a fitting bore) stay unproven.
 * Not run on Linux, Windows or in CI.
 
-== Open points for the project owner
-
-The stated choice holds until decided otherwise.
+== Decisions of the project owner (2026-12-27)
 
 . An undeclared contact is a finding in `motion`, also within one link.
 . A declaration drops the minimum distance of `--clearance` for the pair completely.
-. With `--joint` and several freedoms exit 0 is possible; the report names what was not checked.
+. Changed: a partial check with several independent freedoms is not passed (exit code 5, precedence 3 before 4 before 5).

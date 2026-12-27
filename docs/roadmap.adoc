@@ -438,7 +438,8 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   tool `interference`; open: requirement condition, exceptions per pair, STEP input, desktop display, joints and motion;
   **(First step done, unreleased, ADR-0218)** joints in scripts (`mechanism { }`) and one position (`render --at`,
   `interference --at`); open: motion over time, STEP kinematics;
-  **(Done, unreleased, ADR-0219)** travel check `kstep motion` with declared contacts; next: Klipper as the first control
+  **(Done, unreleased, ADR-0219)** travel check `kstep motion` with declared contacts; **(Done, unreleased)** the linear axis as an
+  example with parts list, drawing and travel check; next: Klipper as the first control
   target, STEP export of kinematics after the linear axis;
   **(Planned next, decided 2026-12-14)**
   kinematics with video export; AP242 PMI (wave 6f-2); electrics and electronics (AP210, harnesses, AP212; later possibly circuit value simulation through an external SPICE solver, only after AP210 and once the exchange with KiCad is settled); buildings via IFC (license

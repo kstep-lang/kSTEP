@@ -2674,7 +2674,8 @@ contact(uBed, uBlock)
 ----
 
 A declaration never excuses a penetration. `kstep interference --clearance` honours it too. With more than one freedom
-`--joint` is needed; the others stay at 0 and are named as not checked.
+`--joint` is needed; the others stay at 0 and are named as not checked. Such a partial check is never a pass: without a
+finding the exit code is 5 at best (4 if parts or pairs could not be checked, 3 with a finding).
 
 [cols="1,3",options="header"]
 |===
@@ -2684,13 +2685,16 @@ A declaration never excuses a penetration. `kstep interference --clearance` hono
 | 2 | Usage error.
 | 3 | At least one finding.
 | 4 | No finding, but parts or pairs were not checked.
-| 5 | No finding, but at least one pair is not proven for the whole travel.
+| 5 | No finding, but not proven: a pair or another freedom.
 |===
 
 See link:adr/ADR-0219-travel-check.adoc[ADR-0219] for the proof and its limits.
 
 [#joints]
 == Joints and one position (experimental, ADR-0218)
+
+A complete example with parts list, drawing, export files and travel check is
+link:usage-linear-axis.adoc[the linear axis].
 
 A script can declare how the components of an assembly move against each other. Every registered component is in exactly
 one link; `ground` does not move. At the `place(...)` position every joint has the value 0.

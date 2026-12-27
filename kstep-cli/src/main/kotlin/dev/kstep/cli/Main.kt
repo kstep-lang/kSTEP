@@ -264,6 +264,7 @@ val COMMAND_HELP: Map<String, String> =
         "motion" to
             """  kstep motion <script.kstep.kts>          Check the whole travel of a mechanism { } for collisions (experimental)
       --joint <id>                         The freedom to travel; needed with more than one, the others stay at 0
+                                            and the result is then never a pass (exit 5 at best)
       --format <text|json>                 Default: text; the report goes to stdout
                                             Exit 0 no collision over the whole travel, 1 error (no report), 2 usage,
                                             3 finding, 4 incomplete, 5 not proven for the whole travel.

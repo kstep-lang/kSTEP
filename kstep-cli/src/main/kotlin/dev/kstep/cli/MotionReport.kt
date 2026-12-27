@@ -93,7 +93,7 @@ internal class MotionResult(
         when {
             findings > 0 -> MotionVerdict.FINDINGS
             !complete -> MotionVerdict.INCOMPLETE
-            unprovenPairs > 0 -> MotionVerdict.UNPROVEN
+            unprovenPairs > 0 || travel.heldJoints.isNotEmpty() -> MotionVerdict.UNPROVEN
             else -> MotionVerdict.CLEAR
         }
 }
@@ -262,7 +262,11 @@ internal fun estimatedMotionReportLength(
     val travel = result.travel
     length += travel.mechanism.length + LINE_OVERHEAD
     length += travel.joints.sumOf { (it.id.length + PAIR_OVERHEAD).toLong() }
-    length += (travel.limitedJoints + travel.heldJoints).sumOf { (it.length + LINE_OVERHEAD).toLong() }
+    // A held joint is named twice: in the NOT CHECKED line and in the result line.
+    length +=
+        (travel.limitedJoints + travel.heldJoints + travel.heldJoints).sumOf {
+            (it.length + LINE_OVERHEAD).toLong()
+        }
     length += result.pairs.sumOf { PAIR_OVERHEAD + if (json) 0L else labels[it.first] + labels[it.second] }
     return length
 }
@@ -339,10 +343,12 @@ internal fun motionText(result: MotionResult): String {
     val counts =
         "${result.findings} finding(s), ${result.unprovenPairs} pair(s) not proven, " +
             "${result.notCheckedPairs} pair(s) and ${result.unchecked.size} part(s) not checked"
+    val held =
+        if (travel.heldJoints.isEmpty()) "" else ", travel of ${travel.heldJoints.joinToString(", ")} not checked"
     lines +=
         when (result.verdict) {
             MotionVerdict.CLEAR -> "Result: no collision over the whole travel"
-            else -> "Result: $counts"
+            else -> "Result: $counts$held"
         }
     lines += "Verdict: ${result.verdict.id}"
     return lines.joinToString("\n") + "\n"

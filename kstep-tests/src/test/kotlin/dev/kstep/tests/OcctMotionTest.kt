@@ -130,15 +130,18 @@ class OcctMotionTest :
             pair.value("method") shouldBe "slab"
         }
 
+        // The stop block gets its own freedom.
+        fun withFeed(text: String): String =
+            replaced(
+                replaced(text, "ground(uBed, uBlock)", "ground(uBed)"),
+                "        drive(motor)\n",
+                "        drive(motor)\n" +
+                    "        val stop = link(\"stop\", uBlock)\n" +
+                    "        prismatic(\"feed\", frame, stop, at = onAxis, axis = Vec3.Y, rangeMm = 0.0..10.0)\n",
+            )
+
         "a second freedom needs --joint and is named as not checked".config(enabled = available, timeout = limit) {
-            val two =
-                replaced(
-                    replaced(shortAxis, "ground(uBed, uBlock)", "ground(uBed)"),
-                    "        drive(motor)\n",
-                    "        drive(motor)\n" +
-                        "        val stop = link(\"stop\", uBlock)\n" +
-                        "        prismatic(\"feed\", frame, stop, at = onAxis, axis = Vec3.Y, rangeMm = 0.0..10.0)\n",
-                )
+            val two = withFeed(shortAxis)
             val without = motion(two)
             without.exitCode shouldBe 1
             without.stdout shouldBe ""
@@ -148,7 +151,33 @@ class OcctMotionTest :
             chosen.json["travel"]!!.jsonObject.value("joint") shouldBe "feed"
             chosen.json["travel"]!!.jsonObject["heldJoints"].toString() shouldContain "slide"
             cli("motion", two, "--joint", "feed").stdout shouldContain "NOT CHECKED: travel of slide"
+            // The 5 comes from the held joint: no pair is unproven.
+            chosen.exitCode shouldBe 5
+            chosen.json.value("verdict") shouldBe "unproven"
+            chosen.pairs().none { it.value("state") == "unproven" } shouldBe true
         }
+
+        "a finding comes before a held joint, and one freedom with --joint is a pass"
+            .config(enabled = available, timeout = limit) {
+                motion(withFeed(axis), "--joint", "slide").exitCode shouldBe 3
+                motion(shortAxis, "--joint", "slide").exitCode shouldBe 0
+            }
+
+        "a joint without a declared range is checked at both ends of the travel"
+            .config(enabled = available, timeout = limit) {
+                // 1e-6 mm per turn: the spindle angle is 3.6e9 degrees at -10 (over the limit of 1e9), 3.6e8 at 1.
+                val fine =
+                    replaced(
+                        replaced(axis, "pitchMm = 5.0", "pitchMm = 1e-6"),
+                        ", rangeDeg = -18000.0..0.0",
+                        "",
+                    )
+                val run = motion(replaced(fine, slideRange, "rangeMm = -10.0..1.0"))
+                run.exitCode shouldBe 1
+                run.stdout shouldBe ""
+                run.stderr shouldContain "KSTEP-K-010"
+                run.stderr shouldNotContain "KSTEP-X-006"
+            }
 
         "a flat on the spindle needs more positions than the round spindle"
             .config(enabled = available, timeout = limit) {
