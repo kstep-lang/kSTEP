@@ -2,6 +2,7 @@ package dev.kstep.tests
 
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
@@ -410,7 +411,9 @@ class CliDrawingStepOcctIntegrationTest :
                     )
                 p.exitCode shouldBe 0
                 String(pdf.readBytes(), Charsets.ISO_8859_1) shouldContain "/BaseFont /Helvetica"
-                json(p.stdout)["warnings"].toString() shouldContain "outside WinAnsi"
+                withClue(p.stdout + p.stderr) {
+                    json(p.stdout)["warnings"].toString() shouldContain "outside WinAnsi"
+                }
                 val none = File(workDir, "tbnone.svg").apply { delete() }
                 val n = runner.run("drawing", "--output", "json", step.name, "--out", none.name, "--title-block")
                 n.exitCode shouldBe 0

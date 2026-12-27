@@ -1262,7 +1262,8 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
 
 * Windows OCCT probe (ADR-0217, experimental): a manual workflow tries the OCCT bridge with MSVC. On 2026-12-27
   the bridge compiled and its smoke test passed; the geometry test run failed four cases and hit its time limit.
-  Geometry on Windows is not supported and not verified.
+  PlaneGCS with MSVC, a test progress log and a watchdog are prepared but have not run on Windows yet.
+  Geometry and sketches on Windows are not supported and not verified.
 
 [#open-decisions]
 == Open decisions

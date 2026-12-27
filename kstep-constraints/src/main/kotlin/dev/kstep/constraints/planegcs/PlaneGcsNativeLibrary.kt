@@ -35,6 +35,11 @@ private val logger = KotlinLogging.logger {}
  *    under a constant file name ([libraryFileName] -- again never derived from any input), and
  *    both the file and its containing directory are marked [java.io.File.deleteOnExit].
  *
+ * **Windows (x86-64) is an experimental source build only, not supported and not shipped** (ADR-0217). Unlike the OCCT
+ * bridge there are no third-party DLLs to find through `PATH` (Eigen and Boost are header-only); only the MSVC runtime
+ * is needed. Windows cannot delete a loaded DLL, so `deleteOnExit` fails there and one `kstep-planegcs-*` temp
+ * directory per JVM stays behind.
+ *
  * `internal`: nothing outside this module needs to resolve or load the library directly --
  * [dev.kstep.constraints.PlaneGcsSolver] is the only intended caller (indirectly, via
  * [PlaneGcsBridge]'s native methods only working once this object's [availability] has been
@@ -63,12 +68,17 @@ internal object PlaneGcsNativeLibrary {
     internal const val PLATFORM_LINUX_X86_64: String = "linux-x86-64"
     internal const val PLATFORM_MACOS_AARCH64: String = "macos-aarch64"
 
+    /** Experimental CI probe only: not supported, not shipped (ADR-0217). */
+    internal const val PLATFORM_WINDOWS_X86_64: String = "windows-x86-64"
+
     private const val BRIDGE_BASE_NAME: String = "libkstep_planegcs_bridge"
+    private const val WINDOWS_LIBRARY_NAME: String = "kstep_planegcs_bridge.dll"
     private const val RESOURCE_DIR: String = "/dev/kstep/constraints/native"
 
     /**
      * Maps `os.name` / `os.arch` onto one of the whitelisted platform ids, or `null` for any
-     * unsupported combination (Intel Mac, Windows, Linux aarch64, ...). Pure function so the
+     * unsupported combination (Intel Mac, Windows arm64, Linux aarch64, ...). Windows x86-64 maps to the
+     * experimental probe id (ADR-0217); that does not make it a supported platform. Pure function so the
      * mapping is unit-testable on every host. Never echoes its inputs into a resource path:
      * only the constants above can flow into [resourcePath].
      */
@@ -81,15 +91,18 @@ internal object PlaneGcsNativeLibrary {
         return when {
             name.contains("Linux", ignoreCase = true) && arch in setOf("amd64", "x86_64") -> PLATFORM_LINUX_X86_64
             name.contains("Mac", ignoreCase = true) && arch in setOf("aarch64", "arm64") -> PLATFORM_MACOS_AARCH64
+            // startsWith, not contains("win"): that would also match "Darwin".
+            name.startsWith("Windows", ignoreCase = true) && arch in setOf("amd64", "x86_64") -> PLATFORM_WINDOWS_X86_64
             else -> null
         }
     }
 
-    /** File name of the bridge library on [platform] (`.so` on Linux, `.dylib` on macOS). */
+    /** File name of the bridge library on [platform] (`.so` on Linux, `.dylib` on macOS, `.dll` on Windows). */
     internal fun libraryFileName(platform: String): String =
         when (platform) {
             PLATFORM_LINUX_X86_64 -> "$BRIDGE_BASE_NAME.so"
             PLATFORM_MACOS_AARCH64 -> "$BRIDGE_BASE_NAME.dylib"
+            PLATFORM_WINDOWS_X86_64 -> WINDOWS_LIBRARY_NAME
             else -> throw IllegalArgumentException("Unsupported platform id: $platform")
         }
 
@@ -98,6 +111,13 @@ internal object PlaneGcsNativeLibrary {
 
     private const val SUPPORTED_PLATFORMS: String = "linux-x86-64, macos-aarch64"
     private const val TEMP_DIR_PREFIX: String = "kstep-planegcs-"
+
+    private fun windowsNote(platform: String): String =
+        if (platform == PLATFORM_WINDOWS_X86_64) {
+            ". Windows is not supported; only an experimental source build exists (ADR-0217)"
+        } else {
+            ""
+        }
 
     /** Resolved and cached on first access; every later access returns the same instance. */
     val availability: PlaneGcsAvailability by lazy { load() }
@@ -234,7 +254,8 @@ internal object PlaneGcsNativeLibrary {
             PlaneGcsNativeLibrary::class.java.getResourceAsStream(resourcePath)
                 ?: throw IOException(
                     "Classpath resource not found: $resourcePath (this platform is not one of " +
-                        "$SUPPORTED_PLATFORMS, or the bridge was not built -- see README 'Building')",
+                        "$SUPPORTED_PLATFORMS, or the bridge was not built -- see README 'Building')" +
+                        windowsNote(platform),
                 )
         resource.use { input ->
             val supportsPosix = FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
@@ -247,8 +268,8 @@ internal object PlaneGcsNativeLibrary {
                 } else {
                     // Files.createTempDirectory's POSIX-permissions overload throws
                     // UnsupportedOperationException on a non-POSIX filesystem (e.g. Windows) --
-                    // not expected on the supported platforms (linux-x86-64, macos-aarch64) but kept
-                    // defensive rather than assuming the host filesystem.
+                    // reached only by the experimental Windows probe (ADR-0217), never on the supported
+                    // platforms (linux-x86-64, macos-aarch64).
                     Files.createTempDirectory(TEMP_DIR_PREFIX)
                 }
             tempDir.toFile().deleteOnExit()

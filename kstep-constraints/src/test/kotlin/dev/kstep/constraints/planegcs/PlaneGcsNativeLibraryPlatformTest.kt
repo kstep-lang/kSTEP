@@ -21,9 +21,17 @@ class PlaneGcsNativeLibraryPlatformTest :
             PlaneGcsNativeLibrary.detectPlatform("Mac OS X", "arm64") shouldBe "macos-aarch64"
         }
 
+        "Windows amd64 maps to the experimental probe id" {
+            PlaneGcsNativeLibrary.detectPlatform("Windows 11", "amd64") shouldBe "windows-x86-64"
+            PlaneGcsNativeLibrary.detectPlatform("Windows Server 2025", "amd64") shouldBe "windows-x86-64"
+            PlaneGcsNativeLibrary.resourcePath("windows-x86-64") shouldBe
+                "/dev/kstep/constraints/native/windows-x86-64/kstep_planegcs_bridge.dll"
+        }
+
         "unsupported combinations map to null" {
             PlaneGcsNativeLibrary.detectPlatform("Mac OS X", "x86_64") shouldBe null
-            PlaneGcsNativeLibrary.detectPlatform("Windows 11", "amd64") shouldBe null
+            PlaneGcsNativeLibrary.detectPlatform("Windows 11", "aarch64") shouldBe null
+            PlaneGcsNativeLibrary.detectPlatform("Darwin", "amd64") shouldBe null
             PlaneGcsNativeLibrary.detectPlatform("Linux", "aarch64") shouldBe null
             PlaneGcsNativeLibrary.detectPlatform(null, null) shouldBe null
         }

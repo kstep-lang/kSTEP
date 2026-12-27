@@ -3,6 +3,8 @@
 
 == Status
 
+Amended by ADR-0217: an experimental Windows x86-64 CI probe builds this bridge with MSVC; Windows stays unsupported.
+
 Accepted, implemented. Tracked as "Geometrie Welle 6 (pulled forward)" --
 ADR-0005's own Folge-Wellen table already named a future "Geometrie Welle
 6: PlaneGCS constraint-solver adapter -- its own native bridge, its own

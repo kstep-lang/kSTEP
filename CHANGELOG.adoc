@@ -9,9 +9,10 @@ minor versions may contain breaking changes.
 
 === Added (experimental, ADR-0217)
 
-* Experimental CI probe (manual workflow `occt-windows-probe.yml`) that tries to build the OCCT bridge with MSVC on
-  Windows x86-64 and run the tests. Geometry on Windows remains unsupported; nothing is shipped. The workflow has not
-  run yet.
+* Experimental CI probe (manual workflow `occt-windows-probe.yml`) that tries to build the OCCT and PlaneGCS bridges
+  with MSVC on Windows x86-64 and run the tests. Geometry and sketches on Windows remain unsupported; nothing is shipped.
+  On 2026-12-27 the OCCT bridge compiled and passed its smoke test; the test run was red and incomplete. The PlaneGCS
+  build, the progress log and watchdog of the test steps have not run on Windows yet.
 
 === Added (experimental, ADR-0216)
 

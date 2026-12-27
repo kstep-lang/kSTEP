@@ -1,12 +1,13 @@
-= ADR-0217: Experimental CI probe for the OCCT bridge on Windows
+= ADR-0217: Experimental CI probe for the OCCT and PlaneGCS bridges on Windows
 :toc:
 
 == Status
 
-Implemented (unreleased), experimental probe; the Windows workflow has not run yet. Geometry on Windows remains
-unsupported.
+Implemented (unreleased), experimental probe. Wave W1 (OCCT) ran twice on GitHub, see below; the changes of wave W2
+(PlaneGCS, diagnostics) have not run on Windows yet. Geometry and sketches on Windows remain unsupported.
 
-Amends <<ADR-0005-occt-jni-bridge.adoc#,ADR-0005>> and <<ADR-0026-macos-native-bridges.adoc#,ADR-0026>>.
+Amends <<ADR-0005-occt-jni-bridge.adoc#,ADR-0005>>, <<ADR-0006-planegcs-constraint-bridge.adoc#,ADR-0006>> and
+<<ADR-0026-macos-native-bridges.adoc#,ADR-0026>>.
 
 == Context
 
@@ -42,7 +43,7 @@ bundle property of the macOS app stays macOS only.
 D6. No `#ifdef _WIN32`; the index casts are `static_cast<int>` around the whole index expression, which changes nothing
 where `jint` is `int`.
 
-D7. PlaneGCS is not part of this wave.
+D7. PlaneGCS was not part of wave W1; wave W2 below adds it.
 
 == Consequences
 
@@ -83,10 +84,77 @@ macOS).
   `CliExportDerivedNamingOcctIntegrationTest`, cause not analysed. The reports of the other five modules contain no
   failure; whether each of them finished is not established.
 
+== Wave W2: PlaneGCS in the probe, evidence for the open failures
+
+=== Decisions
+
+W2-D1. PlaneGCS gets an MSVC branch in `kstep-constraints`, opt-in like OCCT: only with both `-Pkstep.eigen.includeDir`
+and `-Pkstep.boost.includeDir`. The loader knows `windows-x86-64` (`kstep_planegcs_bridge.dll`). Vendored sources and
+the JNI shim are unchanged. The Linux and macOS compiler arguments are unchanged (compared on macOS before and after;
+on Linux only by reading the diff).
+
+W2-D2. The commit id reaches `cl.exe` through a generated header (`/FI`), not through a quoted `/D` value.
+
+W2-D3. Eigen 5.0.1 and the Boost 1.92.0 headers come from conda-forge into an own environment (`--no-deps`, fixed
+builds), so that the OCCT environment and its cache key stay unchanged. The check compares the SHA-256 that conda records
+in `conda-meta`; the archive is not hashed again.
+
+W2-D4. PlaneGCS has its own smoke step. The later steps get the PlaneGCS properties only if it succeeded, so that a
+PlaneGCS failure does not cost the OCCT results. If the smoke step fails, the workflow removes
+`kstep-constraints/build`: otherwise `processResources` would still package an already built DLL. The run stays red.
+
+W2-D5. Evidence for a slow or hanging run: `test-progress.init.gradle.kts` writes a START and END line per test case,
+`run-with-watchdog.py` takes thread dumps when the log stops changing and at a time limit, then kills the test workers.
+It dumps and kills only processes descending from its own command or from the Gradle daemon named in the log. Gradle
+reports the case that was running as SKIPPED once its worker is killed (observed on macOS), so the watchdog marks the
+limit in the log and the summary lists the cases open at that mark.
+
+W2-D6. Two test stages (the other modules, then `kstep-tests` alone), job limit 300 minutes.
+
+W2-D7. With `--require-planegcs` the summary fails unless the sentinel case of `PlaneGcsBridgeSmokeTest` (provenance
+commit of the loaded library) ran. Counting all `PlaneGcs` cases would prove nothing, several need no bridge.
+
+=== Findings
+
+B1, the time limit of run 2 (inferred, to be confirmed by the next run): the run was *probably slow rather than
+hanging*. Observed in the log: results still arrived at 10:08, the abort was at 10:15. Against the local run on macOS
+arm64, the stretch between two known cases of `kstep-tests` took 2.27 times as long on Windows; with that factor the run
+would have ended at about the time of the abort. A single case running into a timeout inside that hour, or a hang after
+the last reported result, is not excluded.
+
+B2, `export-multibody-sketch-fillet`: it needs PlaneGCS (observed on macOS: without the PlaneGCS library exactly this
+case of its class fails, at the same line as on Windows). That this is the whole explanation on Windows is not verified.
+
+B3, `CliDrawingStepOcctIntegrationTest`, the missing `outside WinAnsi` warning (not verified): hypothesis is that the
+child JVM reads its arguments in the ANSI code page, so the CJK character arrives as `?`.
+`ChildProcessArgumentEncodingTest` checks this on every platform and prints what arrived. The failing test is unchanged.
+
+B4, C++ compatibility (observed in a simulation only): `clang++` with C++20, an own `jni_md.h` with `typedef long jint`,
+Homebrew Eigen 5.0.1 and Boost 1.92.0 compiled all six translation units without errors; one warning (`long` to `int`)
+in the shim. This is not evidence that MSVC compiles them.
+
+B5 (observed on macOS): Gradle reports the start of a Kotest case before it runs, so the progress log can name a
+running case.
+
+B6 (observed in the conda-forge metadata): `eigen-5.0.1-h5112557_3` (win-64, no dependencies) and
+`libboost-headers-1.92.0-h7428d3b_5` (noarch, depends only on `__win`).
+
+B7 (by reading the code): no certain cause of a hang on Windows was found, so no product code was changed for one.
+Observations without evidence of a problem there: `StandardsCommandTest` and the FreeCAD branches of two
+`CliExportOcct*` tests wait without a limit, and `CliProcessRunner` kills only the direct child on a timeout.
+
+=== Verification (macOS arm64 only)
+
+Unit tests of the platform mapping and of the three Python scripts, the watchdog run against a real Gradle build with a
+temporary sleeping test (dump contained the test worker, the log named the case), identical compiler arguments of
+`compilePlaneGcsBridge`, `actionlint`, the supply-chain guard, and the full `clean check --no-build-cache --rerun-tasks`
+with both bridges required (8727 test cases, none failed, 107 skipped).
+
 == Not tested
 
-The full test run on Windows, the cause of the time limit, the two unexplained failures, PlaneGCS on Windows,
-`kstep-desktop` and `kstep-asciidoc`. Windows arm64 is not considered. Windows stays unsupported for geometry.
+PlaneGCS with MSVC, the changed workflow, a complete test run on Windows, the cause of the time limit, the two
+unexplained failures, the Windows branches of the watchdog (`powershell`, `taskkill`, `jcmd`), `kstep-desktop` and
+`kstep-asciidoc`. Windows arm64 is not considered. Windows stays unsupported for geometry and sketches.
 
 == Open decisions
 
@@ -98,4 +166,7 @@ Defaults in brackets, not yet confirmed by the maintainer.
 * Ship Windows binaries later? (no; a separate decision: LGPL-2.1 with the OCCT exception needs licence texts, a source
   offer and replaceable DLLs, plus the licences of the dependencies, signing, and loading without `PATH`)
 * A lock file of all conda packages with hashes after the first run? (yes, follow-up)
-* PlaneGCS on Windows as the next wave? (yes)
+* Who starts the probe after a push? (the maintainer)
+* Eigen 5.0.1 as on the Mac, or 3.4.0? (5.0.1; the Eigen version of the Linux CI was not looked up)
+* A job limit of 300 minutes for the manual run? (yes)
+* If B3 is confirmed: what should `kstep` do on Windows with arguments it cannot receive? (document only for now)

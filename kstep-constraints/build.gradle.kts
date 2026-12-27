@@ -35,7 +35,11 @@ tasks.withType<Test>().configureEach {
 // PlaneGCS JNI bridge (Linux x86-64 and macOS arm64 -- see
 // docs/adr/ADR-0006-planegcs-constraint-bridge.adoc for the full rationale and license findings,
 // and docs/adr/ADR-0026-macos-native-bridges.adoc for the macOS arm64 extension; Intel Mac and
-// Windows are unsupported). Unlike kstep-geometry's OCCT bridge, this does
+// Windows are unsupported).
+// Windows x86-64 additionally has an MSVC branch that is an experimental CI probe, not supported
+// (docs/adr/ADR-0217-windows-occt-probe.adoc): it runs only when BOTH -Pkstep.eigen.includeDir and
+// -Pkstep.boost.includeDir are given, from a shell with the MSVC environment (vcvars64) set up.
+// Unlike kstep-geometry's OCCT bridge, this does
 // NOT link against a system-installed library: the PlaneGCS solver sources are vendored directly
 // under src/main/cpp/third_party/planegcs/ (see that directory's PROVENANCE.adoc) and compiled
 // straight into the shared object below, together with this module's own JNI shim
@@ -58,10 +62,10 @@ val planeGcsCommit = "ee9b156da9827a91a56a888a53520f63d5cffaa6"
 
 /** Build-time description of a supported native platform. `null` platform means unsupported. */
 data class NativePlatform(
-    val id: String, // "linux-x86-64" | "macos-aarch64"; also the resource sub-directory
-    val compiler: String, // "g++" | "clang++"
-    val libExtension: String, // "so" | "dylib"
-    val jniOsInclude: String, // "linux" | "darwin"
+    val id: String, // "linux-x86-64" | "macos-aarch64" | "windows-x86-64"; also the resource sub-directory
+    val compiler: String, // "g++" | "clang++" | "cl.exe"
+    val libExtension: String, // "so" | "dylib" | "dll"
+    val jniOsInclude: String, // "linux" | "darwin" | "win32"
 )
 
 val hostOsName: String = System.getProperty("os.name").orEmpty()
@@ -72,10 +76,14 @@ val nativePlatform: NativePlatform? =
             NativePlatform("linux-x86-64", "g++", "so", "linux")
         hostOsName.contains("Mac", ignoreCase = true) && hostOsArch in setOf("aarch64", "arm64") ->
             NativePlatform("macos-aarch64", "clang++", "dylib", "darwin")
-        // Intel Mac, Windows, other: unsupported, the task is skipped (never failed).
+        // Experimental CI probe, not supported (ADR-0217). startsWith, not contains("win"): that would match "Darwin".
+        hostOsName.startsWith("Windows", ignoreCase = true) && hostOsArch == "amd64" ->
+            NativePlatform("windows-x86-64", "cl.exe", "dll", "win32")
+        // Intel Mac, Windows arm64, other: unsupported, the task is skipped (never failed).
         else -> null
     }
 val isMacos = nativePlatform?.id == "macos-aarch64"
+val isWindows = nativePlatform?.id == "windows-x86-64"
 val jniOsInclude = nativePlatform?.jniOsInclude ?: "linux"
 // Homebrew prefix (macOS only); not discovered via `brew --prefix` at configuration time.
 val brewPrefix =
@@ -84,19 +92,52 @@ val brewPrefix =
         .orElse(providers.environmentVariable("HOMEBREW_PREFIX"))
         .orElse("/opt/homebrew")
         .get()
+// Windows has no system Eigen/Boost location. The placeholder is deliberately a path that does not exist, not an
+// empty string: File("", "x") would point at the drive root.
+val planeGcsNotConfigured: String =
+    layout.buildDirectory
+        .dir("planegcs-not-configured")
+        .get()
+        .asFile.absolutePath
 val eigenIncludeDir =
     providers
         .gradleProperty("kstep.eigen.includeDir")
-        .orElse(if (isMacos) "$brewPrefix/include/eigen3" else "/usr/include/eigen3")
+        .orElse(
+            when {
+                isWindows -> planeGcsNotConfigured
+                isMacos -> "$brewPrefix/include/eigen3"
+                else -> "/usr/include/eigen3"
+            },
+        )
 val boostIncludeDir =
     providers
         .gradleProperty("kstep.boost.includeDir")
-        .orElse(if (isMacos) "$brewPrefix/include" else "/usr/include")
+        .orElse(
+            when {
+                isWindows -> planeGcsNotConfigured
+                isMacos -> "$brewPrefix/include"
+                else -> "/usr/include"
+            },
+        )
+// The Windows probe is opt-in (ADR-0217): without both properties a Windows build skips the bridge as before.
+val headersExplicit =
+    providers.gradleProperty("kstep.eigen.includeDir").isPresent &&
+        providers.gradleProperty("kstep.boost.includeDir").isPresent
 val nativeOutputDir = layout.buildDirectory.dir("native/${nativePlatform?.id ?: "unsupported"}")
 val cppSourceDir = layout.projectDirectory.dir("src/main/cpp")
 val thirdPartyDir = cppSourceDir.dir("third_party/planegcs")
 val bridgeSource = cppSourceDir.file("kstep_planegcs_bridge.cpp")
-val nativeLibraryFileName = "libkstep_planegcs_bridge.${nativePlatform?.libExtension ?: "so"}"
+// No "lib" prefix on Windows (PlaneGcsNativeLibrary.libraryFileName expects the same names).
+val nativeLibraryFileName =
+    if (isWindows) {
+        "kstep_planegcs_bridge.dll"
+    } else {
+        "libkstep_planegcs_bridge.${nativePlatform?.libExtension ?: "so"}"
+    }
+// cl.exe's object files, import library and the generated commit header. NOT nativeOutputDir: processResources
+// copies that whole directory into the jar.
+val msvcTmpDir = layout.buildDirectory.dir("tmp/planegcs-msvc")
+val msvcCommitHeaderName = "kstep_planegcs_commit.h"
 
 // Plain, eagerly-evaluated configuration-time facts (Strings/Booleans only) -- same latent
 // Configuration-Cache incompatibility as kstep-geometry's compileOcctBridge (see that build file's
@@ -138,7 +179,8 @@ val nativeBuildable =
         eigenPresent &&
         boostPresent &&
         compilerAvailable &&
-        jniMdPresent
+        jniMdPresent &&
+        (!isWindows || headersExplicit)
 
 if (!nativeBuildable) {
     logger.warn(
@@ -146,9 +188,61 @@ if (!nativeBuildable) {
             "(nativeExclude=$nativeExclude, platform=${nativePlatform?.id}, jniMdPresent=$jniMdPresent, " +
             "eigenPresent=$eigenPresent [looked in ${eigenIncludeDir.get()}], " +
             "boostPresent=$boostPresent [looked in ${boostIncludeDir.get()}], compilerAvailable=$compilerAvailable). " +
+            (
+                if (isWindows) {
+                    "Windows is not supported; there is only an experimental CI probe (ADR-0217) that needs " +
+                        "-Pkstep.eigen.includeDir, -Pkstep.boost.includeDir and an MSVC environment. "
+                } else {
+                    ""
+                }
+            ) +
             "dev.kstep.constraints.PlaneGcsSolver will report PlaneGcsAvailability.Unavailable at runtime. " +
             "See README 'Building' for the apt-get (Linux) / brew (macOS arm64) command that installs " +
             "the required Eigen/Boost dev packages.",
+    )
+}
+
+// MSVC command line of the experimental Windows probe (ADR-0217). The include order matches the g++/clang++ one
+// (this module's own Console.h must win). cl.exe runs inside msvcTmpDir, so the object files land there without a
+// /Fo<dir>\ argument (argument quoting of a trailing backslash). The commit id comes from a generated header (/FI)
+// because a quoted /D value would lose its quotes on the Windows command line. No counterpart to --no-undefined is
+// needed (the MSVC linker fails on unresolved symbols). /D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR: an older
+// msvcp140.dll (e.g. the JDK's) must cope with std::mutex. /DBOOST_ALL_NO_LIB: Boost is used header-only.
+fun msvcArguments(jdkHome: String): List<String> {
+    val tmp = msvcTmpDir.get().asFile
+    return listOf(
+        "/nologo",
+        "/LD",
+        "/MD",
+        "/std:c++20",
+        "/O2",
+        "/W3",
+        "/EHsc",
+        "/bigobj",
+        "/utf-8",
+        "/permissive-",
+        "/Zc:__cplusplus",
+        "/DNOMINMAX",
+        "/D_USE_MATH_DEFINES",
+        "/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR",
+        "/DBOOST_ALL_NO_LIB",
+        "/FI${File(tmp, msvcCommitHeaderName).absolutePath}",
+        "/I$jdkHome/include",
+        "/I$jdkHome/include/$jniOsInclude",
+        "/I${cppSourceDir.asFile.absolutePath}",
+        "/I${thirdPartyDir.asFile.absolutePath}",
+        "/I${thirdPartyDir.dir("headers").asFile.absolutePath}",
+        "/I${eigenIncludeDir.get()}",
+        "/I${boostIncludeDir.get()}",
+        thirdPartyDir.file("GCS.cpp").asFile.absolutePath,
+        thirdPartyDir.file("Geo.cpp").asFile.absolutePath,
+        thirdPartyDir.file("Constraints.cpp").asFile.absolutePath,
+        thirdPartyDir.file("SubSystem.cpp").asFile.absolutePath,
+        thirdPartyDir.file("qp_eq.cpp").asFile.absolutePath,
+        bridgeSource.asFile.absolutePath,
+        "/link",
+        "/OUT:${nativeOutputDir.get().file(nativeLibraryFileName).asFile.absolutePath}",
+        "/IMPLIB:${File(tmp, "kstep_planegcs_bridge.lib").absolutePath}",
     )
 }
 
@@ -157,7 +251,8 @@ val compilePlaneGcsBridge =
         group = "native"
         description =
             "Compiles the vendored PlaneGCS sources plus this module's JNI shim into one shared object " +
-            "(Linux x86-64 / macOS arm64; skipped when Eigen/Boost dev headers or the C++ compiler are absent)."
+            "(Linux x86-64 / macOS arm64; skipped when Eigen/Boost dev headers or the C++ compiler are absent). " +
+            "Windows x86-64 is an experimental, opt-in CI probe, not supported."
         onlyIf { nativeBuildable }
         inputs.dir(cppSourceDir)
         inputs.property("eigenIncludeDir", eigenIncludeDir)
@@ -174,11 +269,20 @@ val compilePlaneGcsBridge =
         outputs.dir(nativeOutputDir)
         doFirst {
             nativeOutputDir.get().asFile.mkdirs()
+            if (isWindows) {
+                val tmp = msvcTmpDir.get().asFile
+                tmp.mkdirs()
+                File(tmp, msvcCommitHeaderName).writeText("#define KSTEP_PLANEGCS_COMMIT \"$planeGcsCommit\"\n")
+            }
+        }
+        if (isWindows) {
+            workingDir = msvcTmpDir.get().asFile
         }
         executable = nativePlatform?.compiler ?: "g++"
         argumentProviders.add(
             CommandLineArgumentProvider {
                 val jdkHome = jdkHomeProvider.get()
+                if (isWindows) return@CommandLineArgumentProvider msvcArguments(jdkHome)
                 listOf(
                     if (isMacos) "-dynamiclib" else "-shared",
                     "-fPIC",

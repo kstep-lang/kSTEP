@@ -2,6 +2,7 @@ package dev.kstep.tests
 
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
@@ -39,10 +40,10 @@ class CliExportDerivedNamingOcctIntegrationTest :
                 val script = copyFixture("$name.kstep.kts")
                 val out = File(workDir, "$name.step").apply { delete() }
                 val export = runner.run("export", script.name, "--out", out.name)
-                export.exitCode shouldBe 0
+                withClue(export.stdout + export.stderr) { export.exitCode shouldBe 0 }
                 out.readText() shouldContain "MANIFOLD_SOLID_BREP"
                 val imported = runner.run("import", out.name, "--output", "json")
-                imported.exitCode shouldBe 0
+                withClue(imported.stdout + imported.stderr) { imported.exitCode shouldBe 0 }
                 Json
                     .parseToJsonElement(imported.stdout.trim())
                     .jsonObject["parts"]!!
