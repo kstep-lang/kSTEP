@@ -15,6 +15,9 @@ minor versions may contain breaking changes.
 * Codes `KSTEP-X-001` to `KSTEP-X-006`.
 * API: `OcctKernel.bodyRelation`, `OcctKernel.outerBox`, `BodyRelation`, `UndeterminedReason`, `AssemblyInterference`,
   `PairCheck`, `CheckedPair`, `PairRelation`, `UncheckedPart`, `InterferenceLimitException`.
+* MCP tool `interference` with `kstep mcp --allow-scripts` (arguments `path`, `clearance`): the report of the command,
+  rebuilt and checked again, whole or left out. API: `McpCapabilities.interferenceRunner`, `InterferenceCheckRunner`,
+  `registerInterferenceTool`, `McpInterferenceRunner`. Local tests on macOS arm64 only; CI not run.
 
 === Added (experimental, ADR-0215)
 

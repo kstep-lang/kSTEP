@@ -141,7 +141,7 @@ class UsageErrorTest :
                 )
             // ADR-0193 adds one line to the mcp block.
             val mcpLine =
-                "                                            (experimental: --allow-scripts also adds list_parameters, set_parameters, verify, bill_of_materials)"
+                "                                            (experimental: --allow-scripts also adds list_parameters, set_parameters, verify, bill_of_materials, interference)"
             USAGE_TEXT.lines().count { it == mcpLine } shouldBe 1
             // ADR-0211 adds the flag of standards_list to the mcp block.
             val standardsListLines =

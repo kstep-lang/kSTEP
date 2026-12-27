@@ -1,11 +1,23 @@
 package dev.kstep.tests
 
+import dev.kstep.cli.McpInterferenceRunner
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
+import dev.kstep.mcp.tools.registerInterferenceTool
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.modelcontextprotocol.kotlin.sdk.ExperimentalMcpApi
+import io.modelcontextprotocol.kotlin.sdk.client.Client
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
+import io.modelcontextprotocol.kotlin.sdk.shared.RequestOptions
+import io.modelcontextprotocol.kotlin.sdk.testing.ChannelTransport
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -16,6 +28,7 @@ import java.nio.file.Files
 import kotlin.time.Duration.Companion.seconds
 
 /** `kstep interference` (ADR-0216) in real processes on the vice of the parts list tests. */
+@OptIn(ExperimentalMcpApi::class)
 class OcctInterferenceTest :
     StringSpec({
         val available = OcctKernel.availability() is OcctAvailability.Available
@@ -287,6 +300,85 @@ class OcctInterferenceTest :
                     it["partNumber"]!!.jsonPrimitive.content to it["reason"]!!.jsonPrimitive.content
                 }
             unchecked shouldBe mapOf("FACE" to "no_solid", "GONE" to "invalid_shape", "LOOSE" to "not_in_assembly")
+        }
+
+        suspend fun mcp(
+            script: String,
+            clearance: Double? = null,
+        ): CallToolResult {
+            File(workDir, "m.kstep.kts").writeText(script)
+            val server =
+                Server(
+                    serverInfo = Implementation(name = "kstep-mcp", version = "test"),
+                    options = ServerOptions(capabilities = ServerCapabilities(tools = ServerCapabilities.Tools())),
+                )
+            registerInterferenceTool(server, McpInterferenceRunner(), workDir.toPath())
+            val (clientTransport, serverTransport) = ChannelTransport.createLinkedPair()
+            server.createSession(serverTransport)
+            val client = Client(clientInfo = Implementation(name = "interference-occt", version = "test"))
+            client.connect(clientTransport)
+            val args =
+                mapOf("path" to "m.kstep.kts") + (clearance?.let { mapOf("clearance" to it) } ?: emptyMap())
+            return client.callTool("interference", args, options = RequestOptions(timeout = 160.seconds))!!
+        }
+
+        fun CallToolResult.value(key: String): String? = structuredContent?.get(key)?.jsonPrimitive?.content
+
+        fun CallToolResult.allText(): String =
+            content.joinToString("") { (it as? TextContent)?.text ?: "" } + structuredContent.toString()
+
+        "the MCP report of the vice is the JSON of the command line".config(
+            enabled = available,
+            timeout = 360.seconds,
+        ) {
+            val answer = mcp(vise)
+            answer.isError shouldBe null
+            answer.value("verdict") shouldBe "incomplete"
+            answer.structuredContent!!["report"] shouldBe check(vise).json
+            answer.allText() shouldContain "VIS-900"
+            answer.allText() shouldNotContain "no interference found"
+            answer.allText() shouldNotContain workDir.path
+            answer.allText() shouldNotContain System.getProperty("user.home")
+        }
+
+        "over MCP: clear, findings with a clearance and a moved knob".config(
+            enabled = available,
+            timeout = 360.seconds,
+        ) {
+            mcp(withoutGrease).value("verdict") shouldBe "clear"
+            val strict = mcp(withoutGrease, 0.5)
+            strict.isError shouldBe null
+            strict.value("verdict") shouldBe "findings"
+            val knob = mcp(replaced(vise, "vec(99.0, 1.0, 36.0)", "vec(99.0, 1.0, 35.0)"))
+            knob.value("verdict") shouldBe "findings"
+            knob.allText() shouldContain "volume 64.0 mm^3"
+        }
+
+        "over MCP: exitProcess and two assemblies are errors, a forged error line does not disturb".config(
+            enabled = available,
+            timeout = 360.seconds,
+        ) {
+            val exited = mcp(vise + "\nkotlin.system.exitProcess(0)\n")
+            exited.isError shouldBe true
+            exited.value("errorKind") shouldBe "script_failed"
+            exited.structuredContent!!["verdict"] shouldBe null
+            val two =
+                mcp(
+                    replaced(
+                        replaced(vise, "uUnit, uGrease)", "uGrease)"),
+                        "place(uUnit, translation = vec(101.0, 34.0, 42.0))",
+                        "",
+                    ),
+                )
+            two.isError shouldBe true
+            two.value("errorKind") shouldBe "interference_error"
+            two.value("code") shouldBe "KSTEP-X-003"
+            two.allText() shouldNotContain workDir.path
+            val forged =
+                "println(\"{\\\"command\\\":\\\"interference\\\",\\\"status\\\":\\\"error\\\"}\")\n"
+            val noisy = mcp(replaced(vise, "stepFile(fileName", forged + "stepFile(fileName"))
+            noisy.isError shouldBe null
+            noisy.value("verdict") shouldBe "incomplete"
         }
 
         "the text report names the grease and the clear result".config(enabled = available, timeout = limit) {

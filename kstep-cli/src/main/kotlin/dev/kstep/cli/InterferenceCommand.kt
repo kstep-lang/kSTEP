@@ -102,13 +102,16 @@ internal class InterferenceRunner(
     private val supervisorFactory: (Long, Int) -> ImportWorkerSupervisor =
         { timeout, stdout -> ImportWorkerSupervisor(timeout, maxStdoutBytes = stdout) },
 ) {
-    fun run(command: CliCommand.Interference): InterferenceEnd {
+    fun run(command: CliCommand.Interference): InterferenceEnd = outcome(command).toEnd()
+
+    /** The judged end of one run, for the command line and the MCP tool alike. */
+    fun outcome(command: CliCommand.Interference): InterferenceOutcome {
         // Not inside the supervisor's temp folder: that one is removed before the outcome is returned.
         val folder =
             try {
                 Files.createTempDirectory("kstep-interference").toRealPath()
             } catch (_: IOException) {
-                return noReport("the private folder of the run could not be created")
+                return noReport(NoReportProblem.WORKER, "the private folder of the run could not be created")
             }
         try {
             val report = folder.resolve(REPORT_FILE)
@@ -131,15 +134,53 @@ internal class InterferenceRunner(
                         extraJvmOptions = listOf("-Djava.awt.headless=true"),
                     )
                 }
-            return judgeInterferenceWorker(outcome, report, command.json)
+            return judgeInterferenceOutcome(outcome, report, command.json)
         } finally {
             deleteTreeQuietly(folder)
         }
     }
 }
 
-private fun noReport(problem: String): InterferenceEnd =
-    InterferenceEnd(1, errors = listOf("${KStepInterferenceCodes.WORKER}: $problem; $NOTHING_KNOWN"))
+/** How a run ended, judged fail closed (ADR-0216). The command line and the MCP tool share it. */
+internal sealed interface InterferenceOutcome {
+    /** [document] is the parsed report, only in the JSON format. */
+    class Accepted(
+        val verdict: InterferenceVerdict,
+        val bytes: ByteArray,
+        val document: JsonObject?,
+    ) : InterferenceOutcome
+
+    /** The worker reported an error of its own. */
+    class WorkerError(
+        val code: String?,
+        val message: String,
+        val details: List<String>,
+    ) : InterferenceOutcome
+
+    /** The run left nothing usable. */
+    class NoReport(
+        val problem: NoReportProblem,
+        val message: String,
+    ) : InterferenceOutcome
+}
+
+internal enum class NoReportProblem { TIMEOUT, OUTPUT_LIMIT, WORKER, INVALID }
+
+private fun noReport(
+    problem: NoReportProblem,
+    message: String,
+) = InterferenceOutcome.NoReport(problem, message)
+
+internal fun InterferenceOutcome.toEnd(): InterferenceEnd =
+    when (this) {
+        is InterferenceOutcome.Accepted -> InterferenceEnd(verdict.exitCode, bytes)
+        is InterferenceOutcome.WorkerError -> {
+            val prefix = code?.let { "$it: " }.orEmpty()
+            InterferenceEnd(1, errors = listOf(prefix + message) + details)
+        }
+        is InterferenceOutcome.NoReport ->
+            InterferenceEnd(1, errors = listOf("${KStepInterferenceCodes.WORKER}: $message; $NOTHING_KNOWN"))
+    }
 
 /**
  * Judges the end of [InterferenceWorker]. Fail closed: a report needs a `success` status line whose verdict fits the
@@ -149,12 +190,20 @@ internal fun judgeInterferenceWorker(
     outcome: WorkerOutcome,
     report: Path,
     json: Boolean,
-): InterferenceEnd =
+): InterferenceEnd = judgeInterferenceOutcome(outcome, report, json).toEnd()
+
+internal fun judgeInterferenceOutcome(
+    outcome: WorkerOutcome,
+    report: Path,
+    json: Boolean,
+): InterferenceOutcome =
     when (outcome) {
-        is WorkerOutcome.TimedOut -> noReport("the check ran longer than the limit and was stopped")
-        is WorkerOutcome.OutputOverflow -> noReport("the script printed more than the limit and was stopped")
-        is WorkerOutcome.StartFailed -> noReport("the worker could not be started")
-        is WorkerOutcome.IncompleteOutput -> noReport("the worker did not end cleanly")
+        is WorkerOutcome.TimedOut ->
+            noReport(NoReportProblem.TIMEOUT, "the check ran longer than the limit and was stopped")
+        is WorkerOutcome.OutputOverflow ->
+            noReport(NoReportProblem.OUTPUT_LIMIT, "the script printed more than the limit and was stopped")
+        is WorkerOutcome.StartFailed -> noReport(NoReportProblem.WORKER, "the worker could not be started")
+        is WorkerOutcome.IncompleteOutput -> noReport(NoReportProblem.WORKER, "the worker did not end cleanly")
         is WorkerOutcome.Exited -> judgeExitedInterference(outcome, report, json)
     }
 
@@ -162,40 +211,39 @@ private fun judgeExitedInterference(
     outcome: WorkerOutcome.Exited,
     report: Path,
     json: Boolean,
-): InterferenceEnd {
+): InterferenceOutcome {
     val line = lastJsonLine(outcome.stdout)
     if (line == null || line.text("command") != COMMAND) {
-        return noReport("the worker ended without a result (exit code ${outcome.exitCode})")
+        return noReport(NoReportProblem.WORKER, "the worker ended without a result (exit code ${outcome.exitCode})")
     }
     val status = line.text("status")
-    if (status == "error" && outcome.exitCode == 1) return InterferenceEnd(1, errors = workerErrors(line))
+    if (status == "error" && outcome.exitCode == 1) return workerError(line)
     val verdict = InterferenceVerdict.entries.firstOrNull { it.id == line.text("verdict") }
     if (status != "success" || verdict == null || verdict.exitCode != outcome.exitCode) {
-        return noReport("the worker returned a contradictory result")
+        return noReport(NoReportProblem.INVALID, "the worker returned a contradictory result")
     }
     val read = readBoundedRegularFile(report, MAX_INTERFERENCE_REPORT_BYTES) as? BoundedRead.Ok
-    if (read == null || (json && !reportAgrees(read.bytes, verdict))) {
-        return noReport("the worker left no readable report")
+    val document = if (read != null && json) agreeingReport(read.bytes, verdict) else null
+    if (read == null || (json && document == null)) {
+        return noReport(NoReportProblem.INVALID, "the worker left no readable report")
     }
-    return InterferenceEnd(verdict.exitCode, read.bytes)
+    return InterferenceOutcome.Accepted(verdict, read.bytes, document)
 }
 
-private fun workerErrors(line: JsonObject): List<String> {
-    val message = line.text("message") ?: "the check failed"
-    val code = line.text("code")?.let { "$it: " }.orEmpty()
+private fun workerError(line: JsonObject): InterferenceOutcome {
     val details =
         (line["details"] as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
             .orEmpty()
             .take(MAX_SHOWN_DETAILS)
-    return listOf(code + message) + details
+    return InterferenceOutcome.WorkerError(line.text("code"), line.text("message") ?: "the check failed", details)
 }
 
 /** Hostile: the depth of the nesting is not limited by the size of the file. */
-private fun reportAgrees(
+private fun agreeingReport(
     bytes: ByteArray,
     verdict: InterferenceVerdict,
-): Boolean {
+): JsonObject? {
     val document =
         try {
             Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)) as? JsonObject
@@ -204,7 +252,7 @@ private fun reportAgrees(
         } catch (_: StackOverflowError) {
             null
         }
-    return document != null && document.text("schema") == INTERFERENCE_SCHEMA && document.text("verdict") == verdict.id
+    return document?.takeIf { it.text("schema") == INTERFERENCE_SCHEMA && it.text("verdict") == verdict.id }
 }
 
 /** `kstep interference`: the report on stdout, everything else on stderr. */

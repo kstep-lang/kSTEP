@@ -6,6 +6,9 @@ import dev.kstep.mcp.BomRunner
 import dev.kstep.mcp.DrawingRunResponse
 import dev.kstep.mcp.DrawingRunner
 import dev.kstep.mcp.EntityStore
+import dev.kstep.mcp.InterferenceCheckRunner
+import dev.kstep.mcp.InterferenceFailureKind
+import dev.kstep.mcp.InterferenceRunResponse
 import dev.kstep.mcp.McpCapabilities
 import dev.kstep.mcp.MeasureResponse
 import dev.kstep.mcp.PmiReadResponse
@@ -38,6 +41,10 @@ class McpToolFamiliesTest :
         val verify = VerifyRunner { VerifyRunResponse.Failed(VerifyFailureKind.WORKER_FAILED, "unused") }
 
         val bom = BomRunner { BomRunResponse.Failed(BomFailureKind.WORKER_FAILED, "unused") }
+        val interference =
+            InterferenceCheckRunner {
+                InterferenceRunResponse.Failed(InterferenceFailureKind.WORKER_FAILED, "unused")
+            }
 
         suspend fun toolsOf(server: Server) =
             run {
@@ -158,6 +165,38 @@ class McpToolFamiliesTest :
         "scripts alone give no bill_of_materials" {
             val names = toolsOf(buildServer(EntityStore(), McpCapabilities(scriptRunner = scripts))).map { it.name }
             names shouldNotContain "bill_of_materials"
+        }
+
+        "only the interference runner: just interference" {
+            val capabilities = McpCapabilities(interferenceRunner = interference)
+            val names = toolsOf(buildServer(EntityStore(), capabilities)).map { it.name }
+            names shouldContain "interference"
+            names shouldNotContain "run_script"
+            names shouldNotContain "bill_of_materials"
+            names.size shouldBe 21
+        }
+
+        "scripts alone give no interference" {
+            val names = toolsOf(buildServer(EntityStore(), McpCapabilities(scriptRunner = scripts))).map { it.name }
+            names shouldNotContain "interference"
+        }
+
+        "all nine capabilities give all nine families" {
+            val caps =
+                McpCapabilities(
+                    scripts,
+                    pmi,
+                    drawing,
+                    { MeasureResponse(null) },
+                    { RenderRunResponse(null, null) },
+                    verify,
+                    true,
+                    bom,
+                    interference,
+                )
+            val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
+            names shouldContain "interference"
+            names.size shouldBe 31
         }
 
         "all eight capabilities give all eight families" {

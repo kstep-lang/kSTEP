@@ -3,7 +3,8 @@
 
 == Status
 
-Implemented (unreleased), experimental; local tests on macOS arm64 only; CI not run.
+Implemented (unreleased), experimental: the command and the MCP tool `interference`; local tests on macOS arm64 only;
+CI not run.
 
 Uses the assembly expansion of <<ADR-0035-headless-assembly-preview.adoc#,ADR-0035>> and the worker pattern of
 <<ADR-0212-bill-of-materials.adoc#,ADR-0212>>.
@@ -61,7 +62,44 @@ run. The report has no time stamp and no script path, so two runs give the same 
 digits; a distance below the demanded clearance is shown in full if rounding would hide it. The verdict is formed from
 the unrounded numbers.
 
-D10. The MCP tool is a follow-up step (F5b). The worker can be used by an MCP runner with `--format json`.
+D10. The MCP tool `interference` uses the same worker with `--format json`; see <<mcp-tool>>.
+
+[#mcp-tool]
+== MCP tool (F5b)
+
+`kstep mcp --allow-scripts` registers `interference` with the arguments `path` (a `*.kstep.kts` file in the working
+folder) and `clearance` (a JSON number from 0 to 1000000 mm, default 0). Every other argument is refused.
+
+D11. One judge. The command line and the MCP runner take the same judged end of the worker
+(`judgeInterferenceOutcome`), so a report that the command line would refuse is refused over MCP too.
+
+D12. The report is hostile input. The tool rebuilds it from known keys, binds it to the call (the clearance must be the
+requested one, tolerance and threshold those of the check), checks every entry and the number of pairs, and computes
+`complete` and `verdict` again; both must agree with what was sent. Without an unchecked part all `n(n-1)/2` pairs must be
+accounted for. One wrong value rejects the whole report.
+
+D13. `findings` and `incomplete` are results, not tool errors, as for `verify`. A run without a report is a tool error with
+`errorKind`, a code if there is one, and no `verdict`, `complete` or `report`.
+
+D14. The report is returned whole or not at all, within 64 KiB of text and structured content: `reportOmitted` with
+`omittedReason` `too_large` (with `reportBytes`) or `text_too_long` (a path or label over 1024, a part number over 200
+characters). Verdict and counts remain. The text lists at most 20 whole lines and 16 KiB: findings first, then unchecked
+parts, then unchecked pairs.
+
+D15. Values files are never loaded (as D8); a values file, also a renamed JSON one, is refused as `path`.
+
+[cols="2,3,1",options="header"]
+|===
+| `errorKind` | Cause | Code
+| `malformed_input` | A wrong or unknown argument, or a values file. | none
+| `script_failed` | The script fails or ends the process itself. | of the script, or none
+| `interference_error` | The structure cannot be checked. | `KSTEP-X-001` to `KSTEP-X-003`
+| `geometry_unavailable` | OCCT is not available. | `KSTEP-X-004`
+| `limit_exceeded` | A limit of the check, or too much output of the script. | `KSTEP-X-005`, `KSTEP-X-006`
+| `timeout` | The run took longer than 120 s. | `KSTEP-X-006`
+| `worker_failed` | The worker did not start or ended without a result. | `KSTEP-X-006`
+| `invalid_result` | Exit code, status and report disagree, or the report is not in the documented form. | `KSTEP-X-006`
+|===
 
 == Report
 
@@ -108,6 +146,9 @@ A script that fails keeps its own code (`KSTEP-S-nnn` and others).
 
 A single native call cannot be interrupted; this is why the budget ends before the timeout.
 
+Over MCP the answer is at most 64 KiB (D14), and one check runs at a time. Removing absolute paths from names is coarse: a
+usage identifier that looks like a path is shown as `<path>`; the running number of the instance stays unique.
+
 The script runs as local code and could forge the status line of the worker, as with `kstep bom`.
 
 == Verification
@@ -116,15 +157,21 @@ Local run on macOS arm64 with Homebrew's OCCT 8.0.2: bodies with known results (
 thin overlaps also rotated, pin and bore, rod through a fork, compound, hollow body) and the vice of the parts list
 tests (13 instances, 78 pairs, 13 contacts, no penetration; knob and jaw moved into their neighbours).
 
+The MCP tool: argument, rebuild, verdict and size rules against a stand-in runner; the runner against stand-in child
+processes; a real worker without the OCCT bridge; and, with OCCT, the vice over MCP, whose report equals the JSON of the
+command line.
+
 == Not tested
 
 * OCCT 7.9 and Linux (only CI can show it), Windows, Intel Macs.
 * Imported or very complex geometry, and the run time near the limits.
 * The time budget and the reasons `intersection_failed` and `distance_failed` with real geometry.
+* The MCP tool with a real MCP client application, and a report near the answer limit with real geometry (the size at
+  which a report no longer fits, about some hundred exact pairs, is an estimate).
 
 == Follow-up steps
 
-MCP tool (F5b), a `requirement` condition for clearance and interference, exceptions per pair, a STEP file as input,
+A `requirement` condition for clearance and interference, exceptions per pair, a STEP file as input,
 display in the desktop, joints and motion.
 
 == Open decisions
@@ -140,4 +187,7 @@ These are decisions of the project owner; the stated choice holds until then.
 . Exit codes 3 and 4 as for `verify`.
 . Several top assemblies are refused instead of checked one by one.
 . No `--standard-values`.
-. MCP only in F5b.
+. Large reports over MCP: the report is left out, counts and up to 20 lines remain. Alternative: an argument that
+  returns only the findings.
+. The tool is named `interference`, like the command. Alternative: `check_interference`.
+. `incomplete` and `findings` are normal results, not tool errors.

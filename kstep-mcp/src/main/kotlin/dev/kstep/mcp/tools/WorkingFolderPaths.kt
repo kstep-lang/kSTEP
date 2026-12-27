@@ -3,6 +3,7 @@ package dev.kstep.mcp.tools
 import dev.kstep.mcp.ToolInputException
 import dev.kstep.rules.pack.RulePackageLoader
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import java.io.IOException
@@ -52,6 +53,26 @@ internal fun strictInt(
 }
 
 private val INTEGER_TEXT = Regex("[0-9]{1,9}")
+
+/** A number argument: a genuine finite JSON number (not a string) from [min] to [max]; `-0.0` is `0.0`. */
+internal fun strictNumber(
+    value: JsonElement?,
+    field: String,
+    min: Double,
+    max: Double,
+): Double? {
+    if (value == null) return null
+    val primitive = value as? JsonPrimitive
+    val n =
+        primitive
+            ?.takeIf { !it.isString && it !is JsonNull }
+            ?.content
+            ?.toDoubleOrNull()
+    if (n == null || !n.isFinite() || n < min || n > max) {
+        throw ToolInputException("$field must be a JSON number from $min to $max")
+    }
+    return if (n == 0.0) 0.0 else n
+}
 
 internal fun checkText(
     text: String,

@@ -30,7 +30,7 @@ import kotlin.time.Duration.Companion.seconds
 private const val VALUES_JSON = "demo.kstep-values.json"
 private const val VALUES_CSV = "demo.kstep-values.csv"
 
-/** The seven tools that run a script, with the argument that names it. */
+/** The eight tools that run a script, with the argument that names it. */
 private val SCRIPT_TOOLS =
     listOf(
         "run_script" to "path",
@@ -40,6 +40,7 @@ private val SCRIPT_TOOLS =
         "bill_of_materials" to "path",
         "render" to "path",
         "drawing" to "path",
+        "interference" to "path",
     )
 
 /** The tools that read a STEP file. */
@@ -146,8 +147,8 @@ class McpValueLeakTest :
         ): Map<String, Any?> =
             mapOf(field to file) + if (tool == "set_parameters") mapOf("values" to mapOf("p.x" to 1)) else emptyMap()
 
-        "30 tools, no resources and no prompts".config(timeout = limit) {
-            client.listTools().tools.size shouldBe 30
+        "31 tools, no resources and no prompts".config(timeout = limit) {
+            client.listTools().tools.size shouldBe 31
             client.serverCapabilities!!.resources shouldBe null
             client.serverCapabilities!!.prompts shouldBe null
         }
@@ -172,11 +173,11 @@ class McpValueLeakTest :
             }
         }
 
-        "a renamed JSON values file is refused by all nine tools that read a file".config(timeout = limit) {
+        "a renamed JSON values file is refused by all ten tools that read a file".config(timeout = limit) {
             val calls =
                 SCRIPT_TOOLS.map { (tool, field) -> tool to scriptArgs(tool, field, "json.kstep.kts") } +
                     STEP_TOOLS.map { it to mapOf("path" to "json.step") }
-            calls.map { it.first }.distinct().size shouldBe 9
+            calls.map { it.first }.distinct().size shouldBe 10
             for ((tool, args) in calls) {
                 val answer = call(tool, args)
                 withClue("$tool $args ${answer.everything()}") {
@@ -197,7 +198,7 @@ class McpValueLeakTest :
             }
         }
 
-        "a script that looks a value up gets none, in all seven script tools".config(timeout = limit) {
+        "a script that looks a value up gets none, in all eight script tools".config(timeout = limit) {
             for ((tool, field) in SCRIPT_TOOLS) {
                 val answer = call(tool, scriptArgs(tool, field, "lookup.kstep.kts"))
                 // Control: the evaluation was really reached.
@@ -205,6 +206,11 @@ class McpValueLeakTest :
                     answer.everything() shouldContain "KSTEP-N-015"
                 }
                 if (tool == "verify") answer.everything() shouldContain "kstep#missingStandardValue/1"
+                if (tool == "interference") {
+                    // Without OCCT the script does not run; with OCCT the lookup fails with the same code.
+                    val reached = answer.everything()
+                    ("KSTEP-X-004" in reached || "KSTEP-N-015" in reached) shouldBe true
+                }
             }
         }
 

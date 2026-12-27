@@ -19,7 +19,8 @@ bridging to the PlaneGCS 2D geometric constraint solver via JNI; see the
 this writing:
 
 * **ADR-0216 (unreleased, experimental):** `kstep interference` checks the placed bodies of an assembly for penetration
-  and clearance. Local tests on macOS arm64 only; CI not run.
+  and clearance; `kstep mcp --allow-scripts` offers the same check as the tool `interference`. Local tests on macOS arm64
+  only; CI not run.
 * **Welle AB (ADR-0049):** `kstep render -f stl` / `-f 3mf` export the tessellated geometry for 3D printing (binary STL; 3MF
   with colours and placed instances; millimetres; `--tolerance`, `--require-watertight`). Verified on macOS arm64 with OCCT
   7.9.3; the foreign-reader check with FreeCAD is not done on the author's machine (test skips without FreeCAD); CI not yet run.

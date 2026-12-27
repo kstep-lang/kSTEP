@@ -20,6 +20,7 @@ import dev.kstep.mcp.tools.registerBuildProductTool
 import dev.kstep.mcp.tools.registerDrawingTool
 import dev.kstep.mcp.tools.registerExportPart21Tool
 import dev.kstep.mcp.tools.registerGetEntityTool
+import dev.kstep.mcp.tools.registerInterferenceTool
 import dev.kstep.mcp.tools.registerListEntitiesTool
 import dev.kstep.mcp.tools.registerMeasureTool
 import dev.kstep.mcp.tools.registerParameterTools
@@ -66,6 +67,7 @@ private const val BASE_TOOL_COUNT = 20
  * and `verify` when a [VerifyRunner] is given (ADR-0199) —
  * and `standards_list` when [McpCapabilities.standardsList] is set (ADR-0211) —
  * and `bill_of_materials` when a [BomRunner] is given (ADR-0212) —
+ * and `interference` when an [InterferenceCheckRunner] is given (ADR-0216) —
  * all sharing one [EntityStore], scoped to
  * this [Server] instance for its process lifetime (one store per server, reset only on restart;
  * see [EntityStore]'s own KDoc for why that's the right session boundary given what the
@@ -107,6 +109,8 @@ data class McpCapabilities(
     val standardsList: Boolean = false,
     /** `bill_of_materials` (ADR-0212), with `--allow-scripts`: runs scripts as local code. */
     val bomRunner: BomRunner? = null,
+    /** `interference` (ADR-0216), with `--allow-scripts`: runs scripts as local code. */
+    val interferenceRunner: InterferenceCheckRunner? = null,
 )
 
 /** The server with exactly the tool families of [capabilities] (ADR-0188). */
@@ -200,6 +204,13 @@ fun buildServer(
         toolCount++
     } else {
         logger.info { "bill_of_materials disabled; start with 'kstep mcp --allow-scripts' to enable" }
+    }
+    val interferenceRunner = capabilities.interferenceRunner
+    if (interferenceRunner != null) {
+        registerInterferenceTool(server, SerializingInterferenceCheckRunner(interferenceRunner))
+        toolCount++
+    } else {
+        logger.info { "interference disabled; start with 'kstep mcp --allow-scripts' to enable" }
     }
     logger.info { "kSTEP MCP server assembled: $toolCount tools registered" }
     return server

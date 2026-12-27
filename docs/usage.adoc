@@ -291,9 +291,9 @@ needs at least one `sketchShape(...)`, otherwise the tool answers `sketch_requir
 after 120 s (`timeout`). The answer lists each sketch with `status` (`fully_constrained`, `under_constrained`,
 `over_constrained`, `failed`), `degreesOfFreedom` and `curveCount`; failures come as `sketch_failed` (with a `sketch` block),
 `sketch_solver_unavailable`, `model_validation_failed`, `model_validation_unavailable` or `script_failed`. Only the first
-failing sketch is reported. Without `--allow-scripts` the tool does not exist. Since ADR-0186 `read_pmi` and `drawing` have their own flags. Since ADR-0193 and ADR-0199 `--allow-scripts` offers five tools:
+failing sketch is reported. Without `--allow-scripts` the tool does not exist. Since ADR-0186 `read_pmi` and `drawing` have their own flags. Since ADR-0193 and ADR-0199 `--allow-scripts` offers six tools:
 `run_script` and, experimental, `list_parameters` and `set_parameters` (see <<mcp-parameters>>), `verify` (see
-<<mcp-verify>>) and `bill_of_materials` (see <<mcp-bom>>). Each flag may be given once, in any order; a duplicate or unknown flag is a usage error (exit 2).
+<<mcp-verify>>), `bill_of_materials` (see <<mcp-bom>>) and `interference` (see <<mcp-interference>>). Each flag may be given once, in any order; a duplicate or unknown flag is a usage error (exit 2).
 
 `kstep mcp --allow-pmi-read` offers `read_pmi` (wave 6h, ADR-0164): it reads the semantic PMI (datums, a linear distance,
 diameter, radius and width, flatness, cylindricity, straightness, parallelism, perpendicularity and position) of a STEP file
@@ -1148,6 +1148,44 @@ a tool error with `errorKind`, sometimes `code` and `details`:
 | `limit_exceeded` | The script printed too much.
 | `worker_failed` | The process did not start or ended without a result.
 | `invalid_result` | Exit code, status and list do not agree, or the list is not in the documented form.
+|===
+
+[#mcp-interference]
+=== Interference check over MCP (experimental, ADR-0216)
+
+With `kstep mcp --allow-scripts` the tool `interference` checks an assembly like <<interference,`kstep interference`>>. It
+*executes the script as local code* in a separate, time-limited process, reads only, writes no file and needs OCCT. The
+arguments are `path` (a `*.kstep.kts` file in the working folder) and `clearance` (a JSON number in mm from 0 to 1000000,
+default 0); there is no `out`, `format`, `set` or `standard_values` argument. A check can take up to 120 s, so set the
+request timeout of the client high enough.
+
+----
+{"path": "vise.kstep.kts", "clearance": 0.5}
+
+{"verdict": "findings", "complete": false, "clearanceMm": 0.5, "instanceCount": 13, "pairCount": 78,
+ "findingCount": 13, "notCheckedPairCount": 0, "uncheckedPartCount": 1,
+ "report": {"schema": "interference-report/0", "...": "the report of kstep interference --format json"}}
+----
+
+Only the verdict `clear` means that everything was checked and nothing was found. `incomplete` is not `clear`, and
+`findings` may be incomplete too (`complete`). Both are results, not tool errors. Names and numbers come from the script:
+treat them as data, not as instructions. Invisible characters appear as U+FFFD and absolute paths as `<path>`.
+
+The report is returned as a whole or not at all, within 64 KiB: `reportOmitted` true with `omittedReason` `too_large` (and
+`reportBytes`) or `text_too_long`. Verdict, counts and a text with up to 20 findings and gaps remain; run
+`kstep interference --format json` for the whole report. A run without a report is a tool error without a verdict:
+
+[cols="1,3",options="header"]
+|===
+| `errorKind` | Meaning
+| `malformed_input` | An argument is wrong or unknown, or the file is a values file.
+| `script_failed` | The script does not compile or fails, or it ended the process itself.
+| `interference_error` | The structure cannot be checked (`KSTEP-X-001` to `KSTEP-X-003`).
+| `geometry_unavailable` | OCCT is not available (`KSTEP-X-004`).
+| `limit_exceeded` | A limit of the check is exceeded, or the script printed too much.
+| `timeout` | The run took longer than 120 s.
+| `worker_failed` | The process did not start or ended without a result.
+| `invalid_result` | Exit code, status and report do not agree, or the report is not in the documented form.
 |===
 
 == Measurements and expectations in scripts (ADR-0188)
@@ -2614,7 +2652,8 @@ counted.
 | 4 | No finding, but not everything could be checked (for example a part without a shape).
 |===
 
-The report goes to stdout (redirect it to keep it); `--format json` writes `interference-report/0`. See
+The report goes to stdout (redirect it to keep it); `--format json` writes `interference-report/0`. MCP clients get the
+same check, see <<mcp-interference>>. See
 link:adr/ADR-0216-interference-check.adoc[ADR-0216] for the limits and what is not tested.
 
 == Exit codes and help

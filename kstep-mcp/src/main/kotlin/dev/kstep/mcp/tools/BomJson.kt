@@ -6,7 +6,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.put
@@ -25,8 +24,6 @@ private const val MAX_DESIGNATION_CHARS = 256
 private const val MAX_SUPPLIER_CHARS = 128
 private const val MAX_ORDER_NUMBER_CHARS = 128
 private const val MAX_QUANTITY = 1_000_000_000L
-private const val REPLACEMENT_CHAR = "\uFFFD"
-private const val TOO_LONG_LABEL = "(name too long)"
 private const val COMPLETE = "complete"
 private const val INCOMPLETE = "incomplete"
 private const val MISSING = "missing"
@@ -34,7 +31,6 @@ private const val ASSEMBLY = "assembly"
 private const val PART = "part"
 
 private val MASS_STATUSES = setOf(COMPLETE, INCOMPLETE, MISSING, "withheld")
-private val QUANTITY = Regex("[0-9]{1,10}")
 
 /** The top assembly of the rebuilt list, for the text of the answer. */
 internal class CleanBomRoot(
@@ -54,13 +50,6 @@ internal class CleanBom(
 ) {
     val massComplete: Boolean get() = roots.all { it.massStatus == COMPLETE }
 }
-
-/** Ends the walk: [cleanBom] then returns `null`. */
-private class BadDocument : RuntimeException() {
-    override fun fillInStackTrace(): Throwable = this
-}
-
-private fun bad(): Nothing = throw BadDocument()
 
 /** The rebuilt list, or `null` when [document] is not the documented form. */
 internal fun cleanBom(
@@ -96,9 +85,9 @@ private class Line(
 }
 
 private class BomRebuild(
-    private val hostRoots: List<Path>,
+    hostRoots: List<Path>,
 ) {
-    private var tooLong = false
+    private val texts = WorkerTexts(hostRoots)
     private var lineCount = 0
 
     fun document(o: JsonObject): CleanBom {
@@ -121,7 +110,7 @@ private class BomRebuild(
                 put("assemblies", JsonArray(rebuilt))
                 put("unusedParts", JsonArray(unused))
             }
-        return CleanBom(json.takeUnless { tooLong }, roots, lineCount, unused.size)
+        return CleanBom(json.takeUnless { texts.tooLong }, roots, lineCount, unused.size)
     }
 
     private fun assembly(
@@ -286,49 +275,11 @@ private class BomRebuild(
         return value
     }
 
-    /**
-     * A text of the script. Its length is checked as written; a text that is too long is not cut (two numbers could look
-     * alike) but marks the whole list as left out. Invisible characters are replaced first, paths after that, so that a
-     * control character inside a path cannot hide it.
-     */
     private fun text(
         o: JsonObject,
         key: String,
         max: Int,
-    ): String? {
-        val element = o[key] ?: bad()
-        if (element is JsonNull) return null
-        val raw = string(element)
-        if (raw.isEmpty()) return null
-        if (raw.length > max) {
-            tooLong = true
-            return TOO_LONG_LABEL
-        }
-        return HostPaths.redact(visibleText(raw), hostRoots)
-    }
-
-    private fun obj(element: JsonElement?): JsonObject = element as? JsonObject ?: bad()
-
-    private fun array(element: JsonElement?): JsonArray = element as? JsonArray ?: bad()
-
-    private fun string(element: JsonElement?): String =
-        (element as? JsonPrimitive)?.takeIf { it.isString }?.content ?: bad()
-
-    private fun boolean(element: JsonElement?): Boolean =
-        (element as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: bad()
-
-    // A genuine JSON integer: no string, no decimal point, no exponent.
-    private fun int(
-        element: JsonElement?,
-        min: Long,
-        max: Long,
-    ): Long {
-        val p = element as? JsonPrimitive ?: bad()
-        if (p.isString || !QUANTITY.matches(p.content)) bad()
-        val value = p.content.toLong()
-        if (value < min || value > max) bad()
-        return value
-    }
+    ): String? = texts.text(o, key, max)
 }
 
 private fun JsonObjectBuilder.putMass(mass: Mass) {
@@ -357,20 +308,3 @@ private fun JsonObjectBuilder.putMissing(
 }
 
 private fun number(value: Double?) = if (value == null) JsonNull else JsonPrimitive(value)
-
-// By code point, so that a pair of surrogates stays one visible character and a lone one does not.
-private fun visibleText(value: String): String {
-    val out = StringBuilder(value.length)
-    var i = 0
-    while (i < value.length) {
-        val point = value.codePointAt(i)
-        when (Character.getType(point).toByte()) {
-            Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR,
-            Character.PARAGRAPH_SEPARATOR, Character.SURROGATE,
-            -> out.append(REPLACEMENT_CHAR)
-            else -> out.appendCodePoint(point)
-        }
-        i += Character.charCount(point)
-    }
-    return out.toString()
-}

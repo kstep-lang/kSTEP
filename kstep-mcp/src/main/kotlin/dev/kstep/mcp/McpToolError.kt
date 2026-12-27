@@ -654,6 +654,15 @@ fun billOfMaterialsFailedError(
     roots: List<Path> = emptyList(),
 ): CallToolResult = scriptRunFailedError("bill_of_materials", errorKind, message, code, details, roots)
 
+/** An `interference` run without a report (ADR-0216), cleaned like [verifyFailedError]: no verdict at all. */
+fun interferenceFailedError(
+    errorKind: String,
+    message: String,
+    code: String? = null,
+    details: List<String> = emptyList(),
+    roots: List<Path> = emptyList(),
+): CallToolResult = scriptRunFailedError("interference", errorKind, message, code, details, roots)
+
 private fun scriptRunFailedError(
     toolName: String,
     errorKind: String,
