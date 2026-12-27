@@ -76,6 +76,7 @@ private fun line(
     reason: String? = if (status == "missing") "no_part_block" else null,
     known: Double? = null,
     body: Boolean = false,
+    purchased: JsonElement = JsonNull,
 ): JsonObject =
     buildJsonObject {
         put("position", position)
@@ -86,6 +87,7 @@ private fun line(
         put("quantity", quantity)
         put("totalQuantity", total)
         put("material", text(material))
+        put("purchased", purchased)
         put("massEachKg", num(each))
         put("massTotalKg", num(totalKg))
         put("massStatus", status)
@@ -117,17 +119,30 @@ private fun totalRow(
     totalKg: Double? = null,
     status: String = if (each == null) "missing" else "complete",
     reason: String? = if (status == "missing") "no_part_block" else null,
+    purchased: JsonElement = JsonNull,
 ): JsonObject =
     buildJsonObject {
         put("partNumber", text(partNumber))
         put("name", "n")
         put("totalQuantity", quantity)
         put("material", JsonNull)
+        put("purchased", purchased)
         put("massEachKg", num(each))
         put("massTotalKg", num(totalKg))
         put("massStatus", status)
         put("massReason", text(reason))
         put("missing", missing(partNumber, "n", null, true, totalKg))
+    }
+
+private fun bought(
+    designation: String? = "Demo screw X-1",
+    supplier: String? = null,
+    orderNumber: String? = null,
+): JsonObject =
+    buildJsonObject {
+        put("designation", text(designation))
+        put("supplier", text(supplier))
+        put("orderNumber", text(orderNumber))
     }
 
 private val incompleteRoot =
@@ -363,6 +378,86 @@ class McpBomToolTest :
                     answer.isError shouldBe true
                     answer.string("errorKind") shouldBe "invalid_result"
                     answer.structuredContent!!["bom"] shouldBe null
+                }
+            }
+        }
+
+        "purchase data arrives unchanged and unknown keys inside it vanish" {
+            val full = bought("Demo screw X-1", "Demo Supplier", "DEMO-0001")
+
+            fun doc(info: JsonObject) =
+                document(
+                    assembly(
+                        items = listOf(line("1", 1, purchased = info), line("2", 1, purchased = bought())),
+                        totals = listOf(totalRow(purchased = info)),
+                    ),
+                )
+            val answer = call(listed(doc(full)))
+            answer.isError shouldBe null
+            answer.bom() shouldBe doc(full)
+            val cleaned = call(listed(doc(full.with("zzz" to JsonPrimitive("SECRET")))))
+            cleaned.bom() shouldBe doc(full)
+            cleaned.everything() shouldNotContain "SECRET"
+        }
+
+        "purchase data that is not the documented form is invalid_result" {
+            fun on(info: JsonElement) = items(line("1", 1, purchased = info))
+            val bad =
+                mapOf(
+                    "key missing" to items(JsonObject(line("1", 1) - "purchased")),
+                    "string" to on(JsonPrimitive("Demo screw X-1")),
+                    "array" to on(JsonArray(listOf(bought()))),
+                    "designation null" to on(bought(designation = null)),
+                    "designation empty" to on(bought(designation = "")),
+                    "designation blank" to on(bought(designation = "   ")),
+                    "number as supplier" to on(bought().with("supplier" to num(1))),
+                    "designation key missing" to on(JsonObject(bought() - "designation")),
+                    "supplier key missing" to on(JsonObject(bought() - "supplier")),
+                    "order number key missing" to on(JsonObject(bought() - "orderNumber")),
+                    "bought assembly" to
+                        items(line("1", 1, "assembly", status = "incomplete", purchased = bought())),
+                    "bad total" to
+                        document(assembly(totals = listOf(totalRow(purchased = bought(designation = null))))),
+                    "total without key" to
+                        document(assembly(totals = listOf(JsonObject(totalRow() - "purchased")))),
+                )
+            for ((name, doc) in bad) {
+                val answer = call(listed(doc))
+                withClue("$name ${answer.everything().take(300)}") {
+                    answer.isError shouldBe true
+                    answer.string("errorKind") shouldBe "invalid_result"
+                    answer.structuredContent!!["bom"] shouldBe null
+                }
+            }
+        }
+
+        "purchase texts are limited, without paths and invisible characters" {
+            val tooLong =
+                listOf(
+                    bought(designation = "d".repeat(257)),
+                    bought(supplier = "s".repeat(129)),
+                    bought(orderNumber = "o".repeat(129)),
+                )
+            for (info in tooLong) {
+                call(listed(items(line("1", 1, purchased = info)))).string("omittedReason") shouldBe "text_too_long"
+            }
+            val longest = bought("d".repeat(256), "s".repeat(128), "o".repeat(128))
+            call(listed(items(line("1", 1, purchased = longest)))).string("omittedReason") shouldBe null
+
+            val path = "see /Users/someone/a.txt"
+            val dirty = "a\u202Eb"
+            for (key in listOf("designation", "supplier", "orderNumber")) {
+                for ((raw, clean) in listOf(path to "see <path>", dirty to "a\uFFFDb")) {
+                    val info = bought("d", "s", "o").with(key to JsonPrimitive(raw))
+                    val answer = call(listed(items(line("1", 1, purchased = info))))
+                    withClue("$key $clean") {
+                        answer.isError shouldBe null
+                        answer
+                            .firstItem()["purchased"]!!
+                            .jsonObject[key]!!
+                            .jsonPrimitive.content shouldBe clean
+                        answer.everything() shouldNotContain "someone"
+                    }
                 }
             }
         }

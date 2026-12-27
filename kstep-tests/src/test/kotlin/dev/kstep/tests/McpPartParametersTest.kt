@@ -456,7 +456,8 @@ class McpPartParametersTest :
         "each KSTEP-P code of the worker is reported with code, message and parameter".config(timeout = limit) {
             val codes =
                 (1..7).map { "KSTEP-P-00$it" } +
-                    listOf("KSTEP-P-010", "KSTEP-P-013", "KSTEP-P-018", "KSTEP-P-019", "KSTEP-P-020")
+                    listOf("KSTEP-P-010", "KSTEP-P-013", "KSTEP-P-018", "KSTEP-P-019", "KSTEP-P-020") +
+                    listOf("KSTEP-P-021", "KSTEP-P-022")
             for (code in codes) {
                 withClue(code) {
                     val dirty = "[$code] bad \u2028\u202e value\n\tat dev.kstep.X(X.kt:12)"

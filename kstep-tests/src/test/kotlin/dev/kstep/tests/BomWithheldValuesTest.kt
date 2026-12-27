@@ -7,6 +7,7 @@ import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.PartMass
 import dev.kstep.script.PartSummary
+import dev.kstep.script.PurchaseInfo
 import dev.kstep.script.StandardValueFiles
 import dev.kstep.script.billOfMaterials
 import io.kotest.core.spec.style.StringSpec
@@ -115,6 +116,16 @@ class BomWithheldValuesTest :
             val result = bom(summary("A", 1.0), summary("B", 2.0), summary("S", 73.125), summary("C", 3.0))
             result.mass("S") shouldBe BomMass.Withheld
             result.root.mass shouldBe BomMass.Incomplete(7.0)
+            requireNoValueLeak(result.toString())
+        }
+
+        "a value in the purchase data is withheld in every field, line and total".config(timeout = limit) {
+            val bought = PurchaseInfo("Demo screw 73.125", "Demo Supplier 73.125", "DEMO 73.125")
+            val result = bom(summary("A", 1.0).copy(purchased = bought))
+            val cleaned =
+                PurchaseInfo("Demo screw (withheld)", "Demo Supplier (withheld)", "DEMO (withheld)")
+            result.items.first { it.partNumber == "A" }.purchased shouldBe cleaned
+            result.totals.first { it.partNumber == "A" }.purchased shouldBe cleaned
             requireNoValueLeak(result.toString())
         }
 

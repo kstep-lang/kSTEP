@@ -16,6 +16,7 @@ import dev.kstep.script.MassReason
 import dev.kstep.script.Material
 import dev.kstep.script.PartMass
 import dev.kstep.script.PartSummary
+import dev.kstep.script.PurchaseInfo
 import dev.kstep.script.billOfMaterials
 import dev.kstep.shape.RigidPlacement
 import dev.kstep.shape.UsagePlacement
@@ -25,6 +26,7 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import java.io.File
 import kotlin.time.Duration.Companion.seconds
@@ -49,12 +51,14 @@ private fun part(
     kg: Double? = null,
     reason: MassReason = MassReason.NO_MATERIAL,
     material: String? = null,
+    purchased: PurchaseInfo? = null,
 ) = PartSummary(
     id = number,
     name = number,
     features = emptyList(),
     material = material?.let { Material(it, 1000.0) },
     mass = if (kg == null) PartMass.NotSpecified(reason) else PartMass.Computed(kg, 1.0),
+    purchased = purchased,
 )
 
 /** A test structure: [use] adds `count` usages of one component. */
@@ -313,6 +317,42 @@ class BillOfMaterialsTest :
 
         "too many usages are refused".config(timeout = limit) {
             failure(structure { use("A", "x", 16385) }) shouldBe KStepBomCodes.LIMIT
+        }
+
+        "purchase data of a bought part is on every line and in the total" {
+            val bought = PurchaseInfo("Demo screw X-1", "Demo Supplier", "DEMO-0001")
+            val bom =
+                structure {
+                    use("A", "screw", 2)
+                    use("A", "B")
+                    use("B", "screw", 3)
+                    use("B", "made")
+                }.single(part("prod-screw", 0.5, purchased = bought), part("prod-made", 1.0))
+            bom.items.map { it.partNumber to it.purchased } shouldBe
+                listOf("prod-screw" to bought, "prod-B" to null, "prod-screw" to bought, "prod-made" to null)
+            bom.totals.map { it.partNumber to it.purchased } shouldBe
+                listOf("prod-screw" to bought, "prod-made" to null)
+            bom.root.purchased shouldBe null
+            // Purchase data changes no mass.
+            bom.root.mass shouldBe BomMass.Known(3.5, 3.5)
+        }
+
+        "a designation alone leaves supplier and order number null" {
+            val line =
+                structure { use("A", "x") }
+                    .single(part("prod-x", purchased = PurchaseInfo("Demo pin Y-2")))
+                    .items
+                    .single()
+            line.purchased shouldBe PurchaseInfo("Demo pin Y-2", null, null)
+        }
+
+        "a component in a purchased part is refused" {
+            val e = structure { use("A", "B") }
+            e.use("B", "C")
+            val failure =
+                shouldThrow<BomException> { e.bom(part("prod-B", purchased = PurchaseInfo("Demo bearing Z-3"))) }
+            failure.code shouldBe KStepBomCodes.UNUSABLE_USAGE
+            failure.message!! shouldContain "into a purchased part"
         }
 
         "the example assembly of the CLI".config(timeout = 180.seconds) {

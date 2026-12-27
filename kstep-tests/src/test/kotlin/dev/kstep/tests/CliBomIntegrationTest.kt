@@ -69,7 +69,8 @@ class CliBomIntegrationTest :
             result.exitCode shouldBe 0
             result.stdout shouldContain
                 "assembly,position,level,kind,part_number,name,quantity,quantity_total,material,mass_each_kg," +
-                "mass_total_kg,mass_status,mass_reason,mass_known_total_kg\r\n"
+                "mass_total_kg,mass_status,mass_reason,mass_known_total_kg,purchased_designation,supplier," +
+                "order_number\r\n"
             result.stdout shouldContain "\"HSG-001\",\"1\",1,\"part\",\"BRK-001\",\"Bracket\",1,1,,,,\"missing\","
             result.stdout shouldContain "\"no_part_block\""
             result.stdout.endsWith("\r\n") shouldBe true

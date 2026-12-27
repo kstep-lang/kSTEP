@@ -21,6 +21,9 @@ import java.nio.file.Path
 private const val SCHEMA = "bill-of-materials/0"
 private const val MAX_LINES = 4096
 private const val MAX_DEPTH = 64
+private const val MAX_DESIGNATION_CHARS = 256
+private const val MAX_SUPPLIER_CHARS = 128
+private const val MAX_ORDER_NUMBER_CHARS = 128
 private const val MAX_QUANTITY = 1_000_000_000L
 private const val REPLACEMENT_CHAR = "\uFFFD"
 private const val TOO_LONG_LABEL = "(name too long)"
@@ -186,6 +189,8 @@ private class BomRebuild(
         val totalQuantity = int(o["totalQuantity"], 1, MAX_QUANTITY)
         if (level == 0 && (quantity != 1L || totalQuantity != 1L)) bad()
         val material = text(o, "material", MAX_MATERIAL_NAME_CHARS)
+        val purchased = purchased(o)
+        if (purchased !is JsonNull && kind != PART) bad()
         val mass = mass(o)
         val knownTotalKg = massNumber(o, "knownMassTotalKg")
         if (knownTotalKg != null && mass.status != INCOMPLETE) bad()
@@ -202,6 +207,7 @@ private class BomRebuild(
                 put("quantity", quantity)
                 put("totalQuantity", totalQuantity)
                 put("material", material)
+                put("purchased", purchased)
                 putMass(mass)
                 put("knownMassTotalKg", number(knownTotalKg))
                 put("includesOwnBody", includesOwnBody)
@@ -217,6 +223,7 @@ private class BomRebuild(
         val name = text(o, "name", MAX_PART_NAME_CHARS)
         val totalQuantity = int(o["totalQuantity"], 1, MAX_QUANTITY)
         val material = text(o, "material", MAX_MATERIAL_NAME_CHARS)
+        val purchased = purchased(o)
         val mass = mass(o)
         if (mass.status == INCOMPLETE) bad()
         val json =
@@ -225,10 +232,27 @@ private class BomRebuild(
                 put("name", name)
                 put("totalQuantity", totalQuantity)
                 put("material", material)
+                put("purchased", purchased)
                 putMass(mass)
                 putMissing(partNumber, name, material, true, mass)
             }
         return json to mass.status
+    }
+
+    // A present key with null or an object; rebuilt from its three known keys, never passed through (ADR-0213).
+    private fun purchased(o: JsonObject): JsonElement {
+        val element = o["purchased"] ?: bad()
+        if (element is JsonNull) return JsonNull
+        val bought = obj(element)
+        val designation = text(bought, "designation", MAX_DESIGNATION_CHARS)
+        if (designation.isNullOrBlank()) bad()
+        val supplier = text(bought, "supplier", MAX_SUPPLIER_CHARS)
+        val orderNumber = text(bought, "orderNumber", MAX_ORDER_NUMBER_CHARS)
+        return buildJsonObject {
+            put("designation", designation)
+            put("supplier", supplier)
+            put("orderNumber", orderNumber)
+        }
     }
 
     private fun mass(o: JsonObject): Mass {

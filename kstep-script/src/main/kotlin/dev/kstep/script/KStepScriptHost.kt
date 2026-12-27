@@ -303,6 +303,7 @@ object KStepScriptHost {
         part.copy(
             name = display.clean(part.name),
             material = part.material?.let { it.copy(name = display.clean(it.name)) },
+            purchased = part.purchased?.cleaned(display),
             features =
                 part.features.map { record ->
                     val outcome = record.outcome

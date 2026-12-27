@@ -15,6 +15,7 @@ import dev.kstep.rules.report.RuleStatus
 import dev.kstep.script.ExpectationValue
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
+import dev.kstep.script.PurchaseInfo
 import dev.kstep.script.StandardValueFiles
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
@@ -347,6 +348,7 @@ class OcctStandardParamTest :
                         "\nval d = ${skeletonCall()}.value\n" +
                         "part(\"PL\", \"plate \$d\") {\n" +
                         "material(\"steel \$d\", 7850.0)\n" +
+                        "purchased(\"bolt \$d\", supplier = \"maker \$d\", orderNumber = \"no \$d\")\n" +
                         "result(dev.kstep.geometry.OcctKernel.makeBox(1.0, 1.0, 1.0))\n}\n}\n",
                 )
                 val common =
@@ -371,6 +373,21 @@ class OcctStandardParamTest :
                 val part = document["parts"]!!.jsonArray.single().jsonObject
                 part["name"]!!.jsonPrimitive.content shouldBe "plate (withheld)"
                 part["material"]!!.jsonObject["name"]!!.jsonPrimitive.content shouldBe "steel (withheld)"
+
+                // ADR-0213: the model of the host holds no raw purchase text either.
+                val model =
+                    KStepScriptHost
+                        .eval(
+                            File(workDir, "names.kstep.kts"),
+                            standardValues = StandardValueFiles.load(listOf(valuesFile.toPath())),
+                        ).shouldBeInstanceOf<KStepScriptOutcome.Success>()
+                        .model
+                try {
+                    model.parts.single().purchased shouldBe
+                        PurchaseInfo("bolt (withheld)", "maker (withheld)", "no (withheld)")
+                } finally {
+                    model.shapes.forEach { it.shape.close() }
+                }
             } finally {
                 valuesFile.parentFile.deleteRecursively()
             }

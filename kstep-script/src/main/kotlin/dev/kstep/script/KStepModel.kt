@@ -441,7 +441,7 @@ class KStepModelBuilder internal constructor(
         if (parameters.isNotEmpty()) partsWithParameters++
         declaredParameters += parameters
         val history = scope.history()
-        finishedParts += PartSummary(id, name, history, scope.material, mass)
+        finishedParts += PartSummary(id, name, history, scope.material, mass, scope.purchased)
         return PartHandle(definition, shape, history, parameters, scope.material, mass)
     }
 

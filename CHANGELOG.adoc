@@ -7,6 +7,14 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0213)
+
+* `purchased(designation, supplier = null, orderNumber = null)` in a `part` block marks a bought part. Codes
+  `KSTEP-P-021` and `KSTEP-P-022`. A purchased part with components is refused (`KSTEP-B-003`).
+* Changed (unreleased schema and columns): `bill-of-materials/0` lines and totals have the key `purchased`, both CSV forms
+  end with `purchased_designation,supplier,order_number`.
+* API: `PurchaseInfo`, `PartScope.purchased`, `PartSummary.purchased`, `BomLine.purchased`, `BomTotal.purchased`.
+
 === Added (experimental, ADR-0212)
 
 * `kstep bom <script>` writes the parts list of the script's assemblies as CSV (default) or `bill-of-materials/0` JSON,

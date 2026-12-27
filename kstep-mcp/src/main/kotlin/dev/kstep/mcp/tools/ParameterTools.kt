@@ -44,7 +44,7 @@ private const val MAX_TEXT_MATERIAL_CHARS = 40
 private const val MAX_RUN_SKETCHES = 64
 private const val MAX_RUN_TEXT_CHARS = 2000
 private val PARAMETER_ERROR_CODE = Regex("KSTEP-P-[0-9]{3}")
-private val PARAMETER_ERROR_NUMBERS = (1..7) + (10..20)
+private val PARAMETER_ERROR_NUMBERS = (1..7) + (10..22)
 
 private const val COMMON_DESCRIPTION =
     "Experimental until 1.0. Runs the whole *.kstep.kts script from the working folder in a separate, " +

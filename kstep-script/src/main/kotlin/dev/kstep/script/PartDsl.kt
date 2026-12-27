@@ -15,8 +15,8 @@ import dev.kstep.geometry.OcctShape
 annotation class KStepDsl
 
 /**
- * Error codes of the `part { }` blocks (ADR-0191), their parameters (ADR-0192) and their material (ADR-0194). `KSTEP-P-008` and `KSTEP-P-009`
- * are reserved.
+ * Error codes of the `part { }` blocks (ADR-0191), their parameters (ADR-0192), their material (ADR-0194) and their
+ * purchase data (ADR-0213). `KSTEP-P-008` and `KSTEP-P-009` are reserved.
  */
 object KStepPartCodes {
     /** An override was not used by the run: no parameter with that key took it. */
@@ -72,6 +72,12 @@ object KStepPartCodes {
 
     /** `material(...)` called twice. */
     const val SECOND_MATERIAL = "KSTEP-P-020"
+
+    /** A designation, supplier or order number of a bought part that is not acceptable (ADR-0213). */
+    const val INVALID_PURCHASE = "KSTEP-P-021"
+
+    /** `purchased(...)` called twice. */
+    const val SECOND_PURCHASE = "KSTEP-P-022"
 }
 
 /**
@@ -102,6 +108,8 @@ data class PartSummary(
     val features: List<FeatureRecord>,
     val material: Material? = null,
     val mass: PartMass = PartMass.NotSpecified(MassReason.NO_MATERIAL),
+    /** `null` when the part is not marked as bought (ADR-0213). */
+    val purchased: PurchaseInfo? = null,
 )
 
 /** How a `feature(...)` block ended. Experimental until 1.0. */
@@ -133,7 +141,7 @@ class PartHandle internal constructor(
 /**
  * Receiver of a `part(...)` block. [feature] only labels and records a step (it is neither a geometry `Feature` nor
  * cached); [result] names the one shape of the part; [param] declares a value the host may override; [material] sets
- * what the part is made of. Experimental until 1.0.
+ * what the part is made of; [purchased] marks the part as bought. Experimental until 1.0.
  */
 @KStepDsl
 class PartScope internal constructor(
@@ -155,6 +163,8 @@ class PartScope internal constructor(
     internal var shapeName = ""
         private set
     internal var material: Material? = null
+        private set
+    internal var purchased: PurchaseInfo? = null
         private set
 
     /**
@@ -230,6 +240,29 @@ class PartScope internal constructor(
         PartRules.requireMaterialName(name)
         PartRules.requireDensity(densityKgPerM3)
         material = Material(name, densityKgPerM3)
+    }
+
+    /**
+     * Marks the part as bought, once (ADR-0213). The texts are what the script states; kSTEP neither completes nor
+     * checks them and they are not written to STEP. They appear in the bill of materials. A bought part must not have
+     * components of its own.
+     */
+    fun purchased(
+        designation: String,
+        supplier: String? = null,
+        orderNumber: String? = null,
+    ) {
+        requireOpen()
+        if (purchased != null) {
+            throw PartException(
+                KStepPartCodes.SECOND_PURCHASE,
+                "part '${PartRules.shown(partId)}': purchased(...) may be called only once",
+            )
+        }
+        PartRules.requirePurchaseText("designation", designation, PartRules.MAX_DESIGNATION)
+        supplier?.let { PartRules.requirePurchaseText("supplier", it, PartRules.MAX_SUPPLIER) }
+        orderNumber?.let { PartRules.requirePurchaseText("order number", it, PartRules.MAX_ORDER_NUMBER) }
+        purchased = PurchaseInfo(designation, supplier, orderNumber)
     }
 
     /**
@@ -466,6 +499,9 @@ internal object PartRules {
     const val MAX_MATERIAL_NAME = 128
     const val MIN_DENSITY = 1.0
     const val MAX_DENSITY = 25_000.0
+    const val MAX_DESIGNATION = 256
+    const val MAX_SUPPLIER = 128
+    const val MAX_ORDER_NUMBER = 128
 
     // Control, format (including bidi overrides), line and paragraph separators and lone surrogates.
     private val FORBIDDEN_IN_NAME =
@@ -485,16 +521,30 @@ internal object PartRules {
     ): String = value.take(max).map { if (it in ' '..'~') it else '?' }.joinToString("")
 
     fun requireMaterialName(name: String) {
-        val problem =
-            when {
-                name.isBlank() -> "must not be blank"
-                name.length > MAX_MATERIAL_NAME -> "must be at most $MAX_MATERIAL_NAME characters"
-                name.codePoints().anyMatch { Character.getType(it) in FORBIDDEN_IN_NAME } ->
-                    "must not contain control or format characters, line separators or lone surrogates"
-                else -> return
-            }
+        val problem = nameProblem(name, MAX_MATERIAL_NAME) ?: return
         throw PartException(KStepPartCodes.INVALID_MATERIAL, "invalid material name '${shown(name)}': $problem")
     }
+
+    fun requirePurchaseText(
+        what: String,
+        value: String,
+        max: Int,
+    ) {
+        val problem = nameProblem(value, max) ?: return
+        throw PartException(KStepPartCodes.INVALID_PURCHASE, "invalid purchase $what '${shown(value)}': $problem")
+    }
+
+    private fun nameProblem(
+        value: String,
+        max: Int,
+    ): String? =
+        when {
+            value.isBlank() -> "must not be blank"
+            value.length > max -> "must be at most $max characters"
+            value.codePoints().anyMatch { Character.getType(it) in FORBIDDEN_IN_NAME } ->
+                "must not contain control or format characters, line separators or lone surrogates"
+            else -> null
+        }
 
     fun requireDensity(densityKgPerM3: Double) {
         if (densityKgPerM3.isFinite() && densityKgPerM3 >= MIN_DENSITY && densityKgPerM3 <= MAX_DENSITY) return

@@ -7,6 +7,7 @@ import dev.kstep.mcp.tools.registerBillOfMaterialsTool
 import dev.kstep.script.BomMass
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
+import dev.kstep.script.PurchaseInfo
 import dev.kstep.script.billOfMaterials
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -21,6 +22,8 @@ import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Files
 import kotlin.time.Duration.Companion.seconds
@@ -41,6 +44,7 @@ private val assemblyScript =
     stepFile(fileName = "b.step") {
         val block = part("A", "block") {
             material("Steel S235", 7850.0)
+            purchased(designation = "Demo block X-1", supplier = "Demo Supplier", orderNumber = "DEMO-0001")
             result(OcctKernel.makeBox(100.0, 50.0, 10.0))
         }
         for (n in 1..2) {
@@ -73,6 +77,7 @@ class OcctBomTest :
             val item = assembly.items.single()
             item.material shouldBe "Steel S235"
             item.quantity shouldBe 2
+            item.purchased shouldBe PurchaseInfo("Demo block X-1", "Demo Supplier", "DEMO-0001")
             item.mass shouldBe BomMass.Known(0.3925, 0.785)
             assembly.root.mass shouldBe BomMass.Known(0.785, 0.785)
         }
@@ -101,6 +106,14 @@ class OcctBomTest :
                         options = RequestOptions(timeout = 160.seconds),
                     )!!
                 answer.structuredContent!!["massComplete"]!!.jsonPrimitive.boolean shouldBe true
+                answer.structuredContent!!["bom"]!!
+                    .jsonObject["assemblies"]!!
+                    .jsonArray[0]
+                    .jsonObject["totals"]!!
+                    .jsonArray[0]
+                    .jsonObject["purchased"]!!
+                    .jsonObject["orderNumber"]!!
+                    .jsonPrimitive.content shouldBe "DEMO-0001"
                 (answer.content.single() as TextContent).text!!.lines()[1] shouldBe "1. T: 0.785 kg"
             } finally {
                 workDir.toFile().deleteRecursively()

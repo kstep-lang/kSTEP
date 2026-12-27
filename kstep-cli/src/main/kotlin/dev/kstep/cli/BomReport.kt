@@ -6,6 +6,7 @@ import dev.kstep.script.BomKind
 import dev.kstep.script.BomLine
 import dev.kstep.script.BomMass
 import dev.kstep.script.BomTotal
+import dev.kstep.script.PurchaseInfo
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -15,6 +16,7 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import java.math.BigDecimal
 
 // The two forms of a bill of materials (ADR-0212): bill-of-materials/0 JSON with the texts as written, and CSV for
@@ -72,6 +74,7 @@ private fun lineJson(line: BomLine): JsonObject =
         put("quantity", line.quantity)
         put("totalQuantity", line.totalQuantity)
         put("material", line.material)
+        putPurchased(line.purchased)
         val mass = fields(line.mass)
         putMass(mass)
         put("knownMassTotalKg", number(mass.knownTotalKg))
@@ -85,10 +88,24 @@ private fun totalJson(total: BomTotal): JsonObject =
         put("name", total.name)
         put("totalQuantity", total.totalQuantity)
         put("material", total.material)
+        putPurchased(total.purchased)
         val mass = fields(total.mass)
         putMass(mass)
         putMissing(total.partNumber, total.name, total.material, true, mass)
     }
+
+// The key is always present, `null` for a part that is not marked as bought (ADR-0213).
+private fun JsonObjectBuilder.putPurchased(purchased: PurchaseInfo?) {
+    if (purchased == null) {
+        put("purchased", JsonNull)
+        return
+    }
+    putJsonObject("purchased") {
+        put("designation", purchased.designation)
+        put("supplier", purchased.supplier)
+        put("orderNumber", purchased.orderNumber)
+    }
+}
 
 private fun JsonObjectBuilder.putMass(mass: MassFields) {
     put("massEachKg", number(mass.eachKg))
@@ -127,7 +144,8 @@ private fun structureCsv(bom: BillOfMaterials): String =
     buildString {
         append(
             "assembly,position,level,kind,part_number,name,quantity,quantity_total,material,mass_each_kg," +
-                "mass_total_kg,mass_status,mass_reason,mass_known_total_kg$CRLF",
+                "mass_total_kg,mass_status,mass_reason,mass_known_total_kg,purchased_designation,supplier," +
+                "order_number$CRLF",
         )
         for (assembly in bom.assemblies) {
             val label = csvText(assembly.label())
@@ -148,6 +166,9 @@ private fun structureCsv(bom: BillOfMaterials): String =
                     csvText(mass.status),
                     csvText(mass.reason),
                     plain(mass.knownTotalKg),
+                    csvText(line.purchased?.designation),
+                    csvText(line.purchased?.supplier),
+                    csvText(line.purchased?.orderNumber),
                 )
             }
         }
@@ -157,7 +178,7 @@ private fun totalsCsv(bom: BillOfMaterials): String =
     buildString {
         append(
             "assembly,part_number,name,quantity_total,material,mass_each_kg,mass_total_kg,mass_status," +
-                "mass_reason$CRLF",
+                "mass_reason,purchased_designation,supplier,order_number$CRLF",
         )
         for (assembly in bom.assemblies) {
             val label = csvText(assembly.label())
@@ -173,6 +194,9 @@ private fun totalsCsv(bom: BillOfMaterials): String =
                     plain(mass.totalKg),
                     csvText(mass.status),
                     csvText(mass.reason),
+                    csvText(total.purchased?.designation),
+                    csvText(total.purchased?.supplier),
+                    csvText(total.purchased?.orderNumber),
                 )
             }
         }

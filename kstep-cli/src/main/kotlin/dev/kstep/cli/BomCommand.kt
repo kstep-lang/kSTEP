@@ -7,6 +7,7 @@ import dev.kstep.script.KStepBomCodes
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepScriptOutcomeCodes
+import dev.kstep.script.PurchaseInfo
 import dev.kstep.script.StandardsException
 import dev.kstep.script.billOfMaterials
 import java.io.File
@@ -245,9 +246,13 @@ private fun render(
 
 private fun textLength(bom: BillOfMaterials): Long {
     fun length(vararg texts: String?): Long = texts.sumOf { it?.length?.toLong() ?: 0L }
+
+    fun bought(p: PurchaseInfo?): Long = length(p?.designation, p?.supplier, p?.orderNumber)
     return bom.assemblies.sumOf { assembly ->
-        (listOf(assembly.root) + assembly.items).sumOf { length(it.partNumber, it.name, it.material) } +
-            assembly.totals.sumOf { length(it.partNumber, it.name, it.material) }
+        (listOf(assembly.root) + assembly.items).sumOf {
+            length(it.partNumber, it.name, it.material) + bought(it.purchased)
+        } +
+            assembly.totals.sumOf { length(it.partNumber, it.name, it.material) + bought(it.purchased) }
     } + bom.unusedParts.sumOf { length(it.partNumber, it.name) }
 }
 

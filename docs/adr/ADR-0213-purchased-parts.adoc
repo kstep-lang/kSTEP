@@ -1,0 +1,85 @@
+= ADR-0213: Purchased parts in the part DSL and the bill of materials
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; local tests on macOS arm64 only; CI not run.
+
+Extends <<ADR-0212-bill-of-materials.adoc#,ADR-0212>>.
+
+== Context
+
+A parts list is used to order things. A screw or a bearing is bought, not made, and the list has to say under which
+designation, from whom and with which order number. A `part { }` block could only state a material (ADR-0194).
+
+== Decisions
+
+D1. A part is marked inside its block, like `material(...)`:
+`purchased(designation, supplier = null, orderNumber = null)`, at most once. The alternative, a builder function
+`purchasedPart(...)`, was rejected: it duplicates `part(...)` with its errors and parameters, and a part that moves
+between made and bought would have to be rewritten.
+
+D2. All three are free text the user states. kSTEP does not complete, look up or check them, and nothing is written to
+STEP. Designation up to 256, supplier and order number up to 128 characters; blank texts (also an empty supplier),
+control and format characters, line separators and lone surrogates are refused (`KSTEP-P-021`). A second call is
+`KSTEP-P-022`. A failed call leaves the part unmarked.
+
+D3. The schema stays `bill-of-materials/0` and is extended in place. No release contains it, so no migration and no
+reader for old documents are needed.
+* JSON: every line and every total has the key `purchased` after `material`: `null`, or
+  `{"designation": "...", "supplier": null, "orderNumber": null}`.
+* CSV, both forms: three columns at the end of the line, `purchased_designation,supplier,order_number`. Empty means
+  "not marked as bought"; no extra yes/no column is needed, because the designation is mandatory.
+* `missing` and `unusedParts` do not change: supplier and order number are optional.
+
+D4. A purchased part with components of its own is refused (`KSTEP-B-003`): else it would be unclear whether the assembly
+or its components are ordered, and the bought part would be missing in the totals.
+
+D5. Values files (ADR-0205): designation, supplier and order number are cleaned like names, the order number too. It is
+free text and no identity like a part number, and `(withheld)` is visible instead of being silently wrong.
+
+D6. CSV cells go through the same protection against formulas as all other texts. A telephone-like text that starts with
+`+` gets a `'`.
+
+D7. MCP: `kstep-mcp` rebuilds `purchased` from its three known keys with its own length limits (256, 128, 128), removes
+paths and invisible characters, and rejects the whole document (`invalid_result`) for a missing key, a wrong type, an
+empty designation or purchase data on an assembly. A text that is too long leaves the list out (`text_too_long`).
+
+D8. Mass does not change. A purchased part without `material(...)` has no mass and leaves its assembly `incomplete`.
+
+No standard contents are included: no standard numbers, dimensions or tables (see ADR-0200 to ADR-0211). Examples use
+invented names and numbers.
+
+== Limits
+
+* The texts are unverified data of the script. A designation that looks like a standard reference is not checked.
+* Over MCP the path removal is coarse: an order number such as `/A2/70` becomes `<path>`.
+* The withholding does not recognise every form of a number (`M8`, `73,125`). The other way round, an order number that
+  equals a number of a values file is withheld.
+* A part still needs `result(...)`: there is no bought part without geometry.
+* Unused purchased parts appear in `unusedParts` without their purchase data.
+
+== Verification
+
+`PurchasedPartTest`, `BillOfMaterialsTest`, `BomWithheldValuesTest`, `BomReportTest`, `CliBomIntegrationTest`,
+`McpBomToolTest`, `McpPartParametersTest`, `OcctBomTest` and `OcctStandardParamTest` (the model of the script host).
+
+== Not tested
+
+Linux, Windows and CI. A CSV opened in a real spreadsheet program.
+
+== Follow-up steps
+
+* Geometry helpers for simple bought parts (screw, washer, pin); `OcctKernel.makeCylinder` with `union` and `cut` is
+  enough for now.
+* A mass given by the manufacturer instead of material and volume.
+
+== Open decisions
+
+Until the owner decides otherwise, the proposal stands:
+
+. A purchased assembly (a bearing with modelled parts) is refused. The alternative is one line with hidden components.
+. The order number is cleaned like a name. The alternative is to show it unchanged like a part number.
+. `part` still requires `result(...)`. Bought things without geometry (grease, glue) may come later.
+. A manufacturer mass (`massKg` given by the user) as a follow-up.
+. Geometry helpers as a later wave, and in which module.

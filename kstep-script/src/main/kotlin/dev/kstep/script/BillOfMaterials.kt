@@ -60,6 +60,8 @@ data class BomLine(
     val mass: BomMass,
     /** An assembly that also has a body of its own, whose mass is part of its mass. */
     val includesOwnBody: Boolean,
+    /** `null` when the part is not marked as bought (ADR-0213). */
+    val purchased: PurchaseInfo? = null,
 )
 
 /** All pieces of one single part (no components) in one top assembly. Experimental until 1.0. */
@@ -69,6 +71,8 @@ data class BomTotal(
     val totalQuantity: Long,
     val material: String?,
     val mass: BomMass,
+    /** `null` when the part is not marked as bought (ADR-0213). */
+    val purchased: PurchaseInfo? = null,
 )
 
 /** One top assembly: its own line, the lines below it in pre-order and the totals of its parts. Experimental until 1.0. */
@@ -210,9 +214,16 @@ private class BomComputation(
         return usages
     }
 
-    private fun resolveParent(usage: NextAssemblyUsageOccurrence): ProductDefinition =
-        usage.relatingProductDefinition as? ProductDefinition
-            ?: throw unusable(usage, "has an occurrence as parent, which is not supported")
+    private fun resolveParent(usage: NextAssemblyUsageOccurrence): ProductDefinition {
+        val parent =
+            usage.relatingProductDefinition as? ProductDefinition
+                ?: throw unusable(usage, "has an occurrence as parent, which is not supported")
+        // Else it would be unclear what is ordered, and the bought part would be missing in the totals (ADR-0213).
+        if (purchased(parent) != null) {
+            throw unusable(usage, "puts a component into a purchased part, which is not supported")
+        }
+        return parent
+    }
 
     private fun resolveChild(usage: NextAssemblyUsageOccurrence): ProductDefinition {
         var end: ProductDefinitionOrReference = usage.relatedProductDefinition
@@ -432,6 +443,7 @@ private class BomComputation(
                     pieces,
                     material(node.definition),
                     bomMass(node, masses.getValue(node), pieces),
+                    purchased(node.definition),
                 )
             }
         val without =
@@ -461,6 +473,7 @@ private class BomComputation(
             mass = bomMass(node, mass, place.totalQuantity),
             includesOwnBody =
                 assembly && (definition in bodies.keys || number(definition)?.let { summaries[it] } != null),
+            purchased = purchased(definition),
         )
     }
 
@@ -478,6 +491,9 @@ private class BomComputation(
             ?.let { summaries[it]?.material?.name }
             ?.takeIf { it.isNotBlank() }
             ?.let { display.clean(it) }
+
+    private fun purchased(definition: ProductDefinition): PurchaseInfo? =
+        number(definition)?.let { summaries[it]?.purchased }?.cleaned(display)
 
     // Ids are reported as written (ADR-0205), but a message is cleaned like every message of a script.
     private fun shownId(id: String): String = display.clean(id).take(SHOWN_NUMBER)

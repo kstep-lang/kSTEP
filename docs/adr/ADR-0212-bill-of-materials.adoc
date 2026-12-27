@@ -5,6 +5,8 @@
 
 Implemented (unreleased), experimental: command line and MCP. Verified by local tests on macOS arm64 only; CI not run.
 
+Extended by ADR-0213 (purchased parts).
+
 == Context
 
 A script describes an assembly with `next_assembly_usage_occurrence` entities and its parts with `part { }` blocks that
@@ -43,6 +45,7 @@ D9. CSV (`bill-of-materials/0` JSON is the second form): UTF-8 without byte orde
 exponent. Text fields are quoted; invisible characters become U+FFFD; a text that a spreadsheet could take as a formula
 gets a `'`, at its start and after every `;`, `,` or `"` (a file opened with another separator). JSON carries the texts
 as written, ASCII escaped. No time stamp and no script path, so two runs give the same bytes.
+Extended by ADR-0213: the key `purchased` in JSON and three columns at the end of each CSV line.
 
 D10. The output never replaces a link, a non-regular file, the script, a values file or an input file of the script
 (`KSTEP-B-006`), is checked before the script runs and again before writing, and is written atomically. A script that ends
