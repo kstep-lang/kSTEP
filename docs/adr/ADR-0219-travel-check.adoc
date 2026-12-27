@@ -33,20 +33,22 @@ D5. `contact(usageA, usageB)` in a `stepFile` block declares an intended contact
 an unregistered component, a repeated pair and more than 2000 declarations). In `motion` an undeclared contact is a
 finding, also within one link; nothing is derived from joints or links. In `interference` without `--clearance` nothing
 changes; with a clearance the minimum distance does not apply to a declared pair. An overlap is always a finding. A
-declaration never replaces the proof.
+declaration never replaces the proof. It applies only within one placed instance of the deepest assembly common to both
+usages: if a subassembly is used twice, a contact declared inside it does not excuse a contact between the two copies.
 
 D6. Proof per pair:
 
 . The relative motion is that of the joints on exactly one of the two paths from ground.
 . Lipschitz bound of the point displacement per unit of the parameter: `L = |s'| + |theta'| * min(rA, rB)`, `r` the
   largest distance of a corner of the outer box from the axis; the turning term is dropped for a symmetric body.
-. `L = 0`: one exact evaluation.
+. `L = 0`: one exact evaluation, done for all such pairs before any sampling, so that the time budget cannot hide a
+  finding of a pair that does not move.
 . Slab: for each coordinate direction the gap of the boxes minus the largest drift along that direction. It can prove a
   pair separate, or a declared pair never penetrating (gap at least -1e-4 mm).
 . Otherwise 17 equal positions for all pairs first, then halving. Between two positions the distance is at least
   `(ga + gb - L*w) / 2`, and `max(ga, gb) - L*w` if the values differ by more than `L*w`. A box gap above 10 mm serves as
-  a bound without an exact distance. Two exact distances that differ by more than `L*w` make the pair unproven
-  (`contradiction`).
+  a bound without an exact distance. An exact distance (a touching position counts as at most the contact tolerance)
+  and a lower bound that differ by more than `L*w` make the pair unproven (`contradiction`).
 
 D7. Rotation symmetry is accepted only if every face lies on a carrier that is invariant under the rotation: a plane
 normal to the axis, a coaxial cylinder, cone or torus, or a sphere with its centre on the axis. Anything else, more
