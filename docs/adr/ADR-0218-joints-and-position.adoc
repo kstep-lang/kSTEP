@@ -109,6 +109,7 @@ clear, at `slide=250` the carriage runs 1900 mm3 into a stop block.
 | `KSTEP-K-011` | The assembly of the mechanism is used more than once or in a cycle.
 | `KSTEP-K-012` | A size limit.
 | `KSTEP-K-013` | The position moves no component with a body.
+| `KSTEP-K-014` | Unusable `contact(a, b)` (ADR-0219).
 |===
 
 A refused position of `render` has `errorKind` `position_failed` in JSON and exit code 1; of `interference` it is exit 1
@@ -150,12 +151,12 @@ bytes with and without the mechanism).
 
 == Open decisions
 
-These are decisions of the project owner; the stated choice holds until then.
+Decided 2026-12-27 by the project owner, see <<ADR-0219-travel-check.adoc#,ADR-0219>>:
 
-. The exit code of `interference` when pairs are only sampled (a later travel sampling): strict or not.
-. Expected contacts, for example a nut on its spindle.
-. The control target.
-. STEP export of kinematics, including the schema check.
+. Pairs that are not proven for the whole travel end with an own exit code (5 of `kstep motion`).
+. Intended contacts are declared in the script with `contact(a, b)`.
+. The first control target is Klipper.
+. STEP export of kinematics comes after the linear axis, with its own schema check.
 
 Assumptions of this version: one `--at` per call, the other independent joints at 0; `drive` is optional and without
 effect; each joint is in at most one screw coupling (a spindle with a right- and a left-hand thread is

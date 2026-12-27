@@ -1,0 +1,431 @@
+package dev.kstep.cli
+
+import dev.kstep.generated.ap242v1.NextAssemblyUsageOccurrence
+import dev.kstep.generated.ap242v1.ProductDefinition
+import dev.kstep.geometry.BoundingBox
+import dev.kstep.geometry.OcctAvailability
+import dev.kstep.geometry.OcctGeometryException
+import dev.kstep.geometry.OcctKernel
+import dev.kstep.geometry.OcctShape
+import dev.kstep.geometry.select.FaceKind
+import dev.kstep.script.KStepModel
+import dev.kstep.script.KStepScriptHost
+import dev.kstep.script.KStepScriptOutcome
+import dev.kstep.script.at
+import dev.kstep.shape.AssemblyInterference
+import dev.kstep.shape.ContactRules
+import dev.kstep.shape.InterferenceLimitException
+import dev.kstep.shape.PlacedInstance
+import dev.kstep.shape.RigidPlacement
+import dev.kstep.shape.RotationSymmetry
+import dev.kstep.shape.ShapeAssignment
+import dev.kstep.shape.UncheckedPart
+import dev.kstep.shape.UsagePlacement
+import dev.kstep.shape.Vec3
+import dev.kstep.shape.kinematics.JointKind
+import dev.kstep.shape.kinematics.JointPosition
+import dev.kstep.shape.kinematics.KinematicsException
+import dev.kstep.shape.kinematics.Link
+import dev.kstep.shape.kinematics.Mechanism
+import dev.kstep.shape.kinematics.SolvedPosition
+import dev.kstep.shape.kinematics.Travel
+import dev.kstep.shape.kinematics.TravelBody
+import dev.kstep.shape.kinematics.TravelException
+import dev.kstep.shape.kinematics.TravelProof
+import dev.kstep.shape.toGeometryPlacement
+import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.io.File
+import java.io.IOException
+import java.io.PrintStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.IdentityHashMap
+import kotlin.system.exitProcess
+
+private const val FAILED = 1
+
+/**
+ * Entry point of the subprocess behind `kstep motion` (ADR-0219). Not a user command: only [MotionRunner] starts it.
+ * It writes the report to a private file and prints one status line.
+ */
+object MotionWorker {
+    const val MAIN_CLASS: String = "dev.kstep.cli.MotionWorker"
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        KotlinLoggingConfiguration.logStartupMessage = false
+        val parsed = parse(args.toList())
+        if (parsed == null) {
+            errLine("kstep motion worker: invalid arguments")
+            exitProcess(DesktopExportWorker.USAGE_EXIT_CODE)
+        }
+        val (command, report) = parsed
+        ImportWatchdog(DesktopExportWorker.ORPHAN_ARM_MILLIS) {
+            Runtime.getRuntime().halt(ImportWorkerLaunch.ORPHAN_EXIT_CODE)
+        }.start()
+        // Taken before the script runs: a script may replace System.out.
+        val out = System.out
+        exitProcess(
+            guardAgainstScriptExit({
+                writeErrorStatus(out, "motion", null, "the process was ended before the check was finished")
+            }) { runMotionWork(command, report, out) },
+        )
+    }
+
+    /** Exactly `<script> --format <f> --out <file> [--joint <id>]`; else `null`. */
+    internal fun parse(args: List<String>): Pair<CliCommand.Motion, Path>? {
+        if (args.size != ARG_COUNT && args.size != ARG_COUNT_JOINT) return null
+        val script = args[0]
+        val report = args[ARG_COUNT - 1]
+        var joint: String? = null
+        if (args.size == ARG_COUNT_JOINT) {
+            if (args[ARG_COUNT] != JOINT || !isJointId(args[ARG_COUNT + 1])) return null
+            joint = args[ARG_COUNT + 1]
+        }
+        if (script.startsWith("-") || script.isBlank() || report.startsWith("-") || report.isBlank()) return null
+        if (args[1] != "--format" || args[3] != "--out") return null
+        val json =
+            when (args[2]) {
+                "json" -> true
+                "text" -> false
+                else -> return null
+            }
+        return CliCommand.Motion(script, joint, json) to Path.of(report)
+    }
+
+    private const val ARG_COUNT = 5
+    private const val ARG_COUNT_JOINT = 7
+}
+
+/** Writes [report] and the status line; the return value is the exit code (0, 3, 4, 5 or 1 for an error). */
+internal fun runMotionWork(
+    command: CliCommand.Motion,
+    report: Path,
+    out: PrintStream,
+    availability: () -> OcctAvailability = OcctKernel::availability,
+    clock: () -> Long = System::nanoTime,
+): Int {
+    val start = clock()
+    return try {
+        val occt = availability()
+        if (occt is OcctAvailability.Unavailable) {
+            throw AssemblyCheckFailure(
+                KStepInterferenceCodes.OCCT_UNAVAILABLE,
+                "motion check is not available: ${withoutPaths(occt.reason)}",
+            )
+        }
+        val result = checkMotion(command) { clock() - start < CHECK_TIME_BUDGET_NANOS }
+        val text = renderMotionReport(command, result)
+        try {
+            Files.writeString(report, text)
+        } catch (e: IOException) {
+            throw AssemblyCheckFailure(
+                KStepInterferenceCodes.WORKER,
+                "the report was not written (${e::class.simpleName})",
+            )
+        }
+        writeStatus(
+            out,
+            buildJsonObject {
+                put("command", "motion")
+                put("status", "success")
+                put("verdict", result.verdict.id)
+                command.joint?.let { put("joint", it) }
+            },
+        )
+        result.verdict.exitCode
+    } catch (e: AssemblyCheckFailure) {
+        writeErrorStatus(out, "motion", e.code, e.problem, e.details)
+        FAILED
+    } catch (e: InterferenceLimitException) {
+        writeErrorStatus(out, "motion", KStepInterferenceCodes.LIMIT, e.message.orEmpty())
+        FAILED
+    }
+}
+
+private fun renderMotionReport(
+    command: CliCommand.Motion,
+    result: MotionResult,
+): String {
+    fun tooLarge(): Nothing =
+        throw InterferenceLimitException("the report would be larger than $MAX_INTERFERENCE_REPORT_BYTES bytes")
+    if (estimatedMotionReportLength(result, command.json) > MAX_INTERFERENCE_REPORT_BYTES) tooLarge()
+    val text = if (command.json) motionJson(result) else motionText(result)
+    if (text.toByteArray(Charsets.UTF_8).size > MAX_INTERFERENCE_REPORT_BYTES) tooLarge()
+    return text
+}
+
+private fun checkMotion(
+    command: CliCommand.Motion,
+    timeLeft: () -> Boolean,
+): MotionResult {
+    val script = File(command.scriptPath)
+    if (!script.isFile) throw AssemblyCheckFailure(null, "the script file is not readable")
+    // ADR-0205: no values files, the distances of the report would reveal them.
+    val outcome = KStepScriptHost.evalRecording(script).outcome
+    if (outcome !is KStepScriptOutcome.Success) {
+        val failure = bomScriptFailure(outcome)
+        throw AssemblyCheckFailure(failure.code, failure.problem, failure.details)
+    }
+    return try {
+        checkMotionModel(outcome.model, command.joint, timeLeft)
+    } finally {
+        closeShapes(outcome.model)
+    }
+}
+
+private fun travelOf(
+    model: KStepModel,
+    joint: String?,
+): Travel {
+    fun fail(
+        code: String,
+        message: String?,
+    ): Nothing = throw AssemblyCheckFailure(code, model.display.clean(message.orEmpty()))
+    return try {
+        val travel = Travel.of(model.mechanisms, joint)
+        // Refuses a travel that moves no body and placements outside the limits (ADR-0218).
+        val end = if (travel.to != 0.0) travel.to else travel.from
+        model.at(JointPosition(travel.joint.id, end))
+        travel
+    } catch (e: TravelException) {
+        fail(e.code, e.message)
+    } catch (e: KinematicsException) {
+        fail(e.code, e.message)
+    }
+}
+
+/** Where one instance is during a travel: [world] . motion of its link . [rest]. */
+internal class MovingInstance(
+    /** The link of the moving mechanism that carries the instance, `null` if none does. */
+    val link: Link?,
+    /** The placements above the component of the mechanism. */
+    val world: RigidPlacement,
+    private val rest: RigidPlacement,
+    /** The place(...) position, as the expansion composed it. */
+    val reference: RigidPlacement,
+) {
+    fun pose(position: SolvedPosition): RigidPlacement {
+        val motion = link?.let { position.motionOf(it) }
+        return if (motion == null || motion.isIdentity) reference else chain(chain(world, motion), rest)
+    }
+}
+
+private fun chain(
+    outer: RigidPlacement,
+    inner: RigidPlacement,
+): RigidPlacement =
+    when {
+        inner.isIdentity -> outer
+        outer.isIdentity -> inner
+        else -> outer.then(inner)
+    }
+
+/** For each instance its link in [mechanism] and the placements on both sides of the component that moves. */
+internal fun movingInstances(
+    instances: List<PlacedInstance>,
+    placements: List<UsagePlacement>,
+    mechanism: Mechanism,
+): List<MovingInstance> {
+    val linkOf = IdentityHashMap<NextAssemblyUsageOccurrence, Link>()
+    for (link in mechanism.links) link.usages.forEach { linkOf[it] = link }
+    val placementOf = IdentityHashMap<NextAssemblyUsageOccurrence, RigidPlacement>()
+    placements.forEach { placementOf[it.usage] = it.placement }
+
+    fun composed(usages: List<NextAssemblyUsageOccurrence>): RigidPlacement =
+        usages.fold(RigidPlacement.IDENTITY) { outer, usage ->
+            chain(outer, placementOf[usage] ?: RigidPlacement.IDENTITY)
+        }
+    return instances.map { instance ->
+        val path = instance.usagePath
+        val index = path.indexOfFirst { linkOf.containsKey(it) }
+        if (index < 0) {
+            MovingInstance(null, RigidPlacement.IDENTITY, instance.placement, instance.placement)
+        } else {
+            MovingInstance(
+                linkOf[path[index]],
+                composed(path.subList(0, index)),
+                composed(path.subList(index, path.size)),
+                instance.placement,
+            )
+        }
+    }
+}
+
+private class Body(
+    /** Position in the list of all instances. */
+    val number: Int,
+    val moving: MovingInstance,
+    val shape: OcctShape,
+    /** The outer box of the unplaced shape. */
+    val local: BoundingBox,
+    val reference: OcctShape,
+)
+
+/** The box of the eight corners of [box] under [placement]: never smaller than the placed content. */
+internal fun placedBox(
+    box: BoundingBox,
+    placement: RigidPlacement,
+): BoundingBox {
+    var placed: BoundingBox? = null
+    for (x in listOf(box.minX, box.maxX)) {
+        for (y in listOf(box.minY, box.maxY)) {
+            for (z in listOf(box.minZ, box.maxZ)) {
+                val p = placement.translation + placement.rotation.apply(Vec3(x, y, z))
+                val point = BoundingBox(p.x, p.y, p.z, p.x, p.y, p.z)
+                placed = placed?.union(point) ?: point
+            }
+        }
+    }
+    return requireNotNull(placed)
+}
+
+private fun isSymmetric(
+    shape: OcctShape,
+    axisPoint: Vec3,
+    axis: Vec3,
+): Boolean =
+    try {
+        val normals =
+            shape.faces
+                .filter { it.kind == FaceKind.PLANE }
+                .mapNotNull { face -> face.normal?.let { Vec3(it.x, it.y, it.z) } }
+        RotationSymmetry.isProven(normals, OcctKernel.revolutionAxes(shape), shape.topology.faces, axisPoint, axis)
+    } catch (_: OcctGeometryException) {
+        false
+    } catch (_: IllegalArgumentException) {
+        false
+    } catch (_: IllegalStateException) {
+        false
+    }
+
+private fun checkMotionModel(
+    model: KStepModel,
+    joint: String?,
+    timeLeft: () -> Boolean,
+): MotionResult {
+    if (model.display.withholds) {
+        throw AssemblyCheckFailure(null, "the script read withheld values; the travel check does not run with them")
+    }
+    val travel = travelOf(model, joint)
+    val shapeOf = shapesByDefinition(model)
+    val instances = expandedInstances(model)
+    val unchecked =
+        ArrayList(AssemblyInterference.uncheckedUsages(model.roots, model.shapes.map { it.productDefinition }))
+    val usable = usableDefinitions(instances, shapeOf, unchecked)
+    addNotInAssembly(model, instances, unchecked)
+    val moving = movingInstances(instances, model.placements, travel.mechanism)
+    val bodies = ArrayList<Body>()
+    try {
+        collectBodies(instances, moving, shapeOf, usable, unchecked, bodies)
+        val world = moving.firstOrNull { it.link != null }?.world ?: RigidPlacement.IDENTITY
+        val checked = prove(travel, world, bodies, instances, ContactRules(model.contacts), timeLeft)
+        return MotionResult(
+            travel = travelInfo(travel, model.display.clean(travel.mechanism.name)),
+            instances = instances.map { ReportInstance(pathText(it), it.productDefinition.formation.ofProduct.id) },
+            pairs = checked.pairs.map { reportPair(it, bodies[it.first].number, bodies[it.second].number) },
+            boxSeparatedPairs = checked.boxSeparatedPairs,
+            boxSeparatedMinimumMm = checked.boxSeparatedMinimumMm,
+            unchecked = unchecked,
+        )
+    } finally {
+        bodies.forEach { runCatching { it.reference.close() } }
+    }
+}
+
+private fun collectBodies(
+    instances: List<PlacedInstance>,
+    moving: List<MovingInstance>,
+    shapeOf: Map<ProductDefinition, ShapeAssignment>,
+    usable: Map<ProductDefinition, Boolean>,
+    unchecked: MutableList<UncheckedPart>,
+    bodies: MutableList<Body>,
+) {
+    instances.forEachIndexed { index, instance ->
+        if (!usable.getValue(instance.productDefinition)) return@forEachIndexed
+        val shape = shapeOf.getValue(instance.productDefinition).shape
+        var copy: OcctShape? = null
+        try {
+            val local = OcctKernel.outerBox(shape)
+            copy = OcctKernel.transformed(shape, instance.placement.toGeometryPlacement())
+            if (local == null) {
+                unchecked += uncheckedInstance(instance, "no_shape")
+            } else {
+                bodies += Body(index, moving[index], shape, local, copy)
+                copy = null
+            }
+        } catch (_: OcctGeometryException) {
+            unchecked += uncheckedInstance(instance, "geometry_error")
+        } catch (_: IllegalArgumentException) {
+            unchecked += uncheckedInstance(instance, "geometry_error")
+        } finally {
+            copy?.close()
+        }
+    }
+}
+
+private fun prove(
+    travel: Travel,
+    world: RigidPlacement,
+    bodies: List<Body>,
+    instances: List<PlacedInstance>,
+    contacts: ContactRules,
+    timeLeft: () -> Boolean,
+): dev.kstep.shape.kinematics.TravelCheck {
+    // The one turning joint of the freedom, in world coordinates; without one symmetry does not matter.
+    val turning = travel.joints.firstOrNull { it.joint.kind != JointKind.PRISMATIC }?.joint
+    val travelBodies =
+        bodies.map { body ->
+            val box = requireNotNull(OcctKernel.outerBox(body.reference)) { "a placed body has no box" }
+            val symmetric =
+                turning != null &&
+                    isSymmetric(
+                        body.reference,
+                        world.translation + world.rotation.apply(turning.at),
+                        world.rotation.apply(turning.axis),
+                    )
+            TravelBody(box, body.moving.link, symmetric)
+        }
+    var solved: Pair<Double, SolvedPosition>? = null
+
+    fun pose(
+        body: Body,
+        t: Double,
+    ): RigidPlacement {
+        val known = solved?.takeIf { it.first == t } ?: (t to travel.at(t)).also { solved = it }
+        return body.moving.pose(known.second)
+    }
+
+    // The reference copy of a body that is in its place position, else a copy the caller closes.
+    fun <T> placed(
+        body: Body,
+        t: Double,
+        use: (OcctShape) -> T,
+    ): T {
+        val pose = pose(body, t)
+        if (pose == body.moving.reference) return use(body.reference)
+        return OcctKernel.transformed(body.shape, pose.toGeometryPlacement()).use(use)
+    }
+    return TravelProof.check(
+        travelBodies,
+        travel,
+        world,
+        { i, j -> contacts.allows(instances[bodies[i].number].usagePath, instances[bodies[j].number].usagePath) },
+        timeLeft,
+        { i, j, t ->
+            AssemblyInterference.boxGap(
+                placedBox(bodies[i].local, pose(bodies[i], t)),
+                placedBox(bodies[j].local, pose(bodies[j], t)),
+            )
+        },
+        { i, j, t ->
+            try {
+                placed(bodies[i], t) { a -> placed(bodies[j], t) { b -> OcctKernel.bodyRelation(a, b) } }
+            } catch (e: IllegalArgumentException) {
+                throw OcctGeometryException("a body could not be placed", e)
+            }
+        },
+    )
+}

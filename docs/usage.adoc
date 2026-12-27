@@ -2658,6 +2658,37 @@ The report goes to stdout (redirect it to keep it); `--format json` writes `inte
 same check, see <<mcp-interference>>. See
 link:adr/ADR-0216-interference-check.adoc[ADR-0216] for the limits and what is not tested.
 
+[#motion]
+== Travel check of a mechanism (experimental, ADR-0219)
+
+----
+kstep motion <script.kstep.kts> [--joint <id>] [--format text|json]
+----
+
+`kstep motion` checks one freedom of a `mechanism { }` over its whole declared range, not only at positions. Parts that
+touch are a finding unless the script says so:
+
+[source,kotlin]
+----
+contact(uBed, uBlock)
+----
+
+A declaration never excuses a penetration. `kstep interference --clearance` honours it too. With more than one freedom
+`--joint` is needed; the others stay at 0 and are named as not checked.
+
+[cols="1,3",options="header"]
+|===
+| Code | Meaning
+| 0 | No collision over the whole travel.
+| 1 | Error, no report.
+| 2 | Usage error.
+| 3 | At least one finding.
+| 4 | No finding, but parts or pairs were not checked.
+| 5 | No finding, but at least one pair is not proven for the whole travel.
+|===
+
+See link:adr/ADR-0219-travel-check.adoc[ADR-0219] for the proof and its limits.
+
 [#joints]
 == Joints and one position (experimental, ADR-0218)
 
@@ -2694,7 +2725,7 @@ link:adr/ADR-0218-joints-and-position.adoc[ADR-0218].
 == Exit codes and help
 
 Every command ends with one of the exit codes 0, 1 and 2 (ADR-0189 D1); `kstep verify` (see <<kstep-verify>>) and
-`kstep interference` (see <<interference>>) also use 3 and 4:
+`kstep interference` (see <<interference>>) also use 3 and 4, `kstep motion` (see <<motion>>) 3, 4 and 5:
 
 [cols="1,3",options="header"]
 |===

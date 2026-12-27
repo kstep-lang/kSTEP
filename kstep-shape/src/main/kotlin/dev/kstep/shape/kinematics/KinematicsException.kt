@@ -46,6 +46,9 @@ object KStepKinematicsCodes {
 
     /** The position moves no component with a body. */
     const val NOTHING_MOVES: String = "KSTEP-K-013"
+
+    /** An unusable `contact(...)` declaration (ADR-0219). */
+    const val CONTACT: String = "KSTEP-K-014"
 }
 
 /** Limits of mechanisms (ADR-0218). Experimental until 1.0. */

@@ -691,4 +691,22 @@ class McpInterferenceToolTest :
                 Files.deleteIfExists(script)
             }
         }
+
+        "a declared contact is read, shown and judged; an overlap stays a finding" {
+            fun declared(pair: JsonObject) = pair.with("contactDeclared" to JsonPrimitive(true))
+            val accepted =
+                report(pairs = listOf(declared(contact(finding = false)), separate("5.0")), clearance = "2.0")
+            val answer = call(checked(accepted), mapOf("path" to "a.kstep.kts", "clearance" to 2.0))
+            answer.string("verdict") shouldBe "clear"
+            answer.text() shouldContain "contact declared"
+            answer
+                .report()["pairs"]!!
+                .jsonArray
+                .first()
+                .jsonObject["contactDeclared"] shouldBe JsonPrimitive(true)
+
+            val overlap = pair(1, 2, "overlap", finding = false, volume = "1.0")
+            rejected(report(pairs = listOf(declared(overlap), separate("5.0"))))
+            rejected(report(pairs = listOf(contact().with("contactDeclared" to s("yes")), separate("5.0"))))
+        }
     })

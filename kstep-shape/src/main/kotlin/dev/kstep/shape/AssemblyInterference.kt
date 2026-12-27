@@ -43,6 +43,8 @@ data class CheckedPair(
     val second: Int,
     val relation: PairRelation,
     val finding: Boolean,
+    /** The pair has a declared contact (ADR-0219). */
+    val contactDeclared: Boolean = false,
 )
 
 /**
@@ -173,7 +175,7 @@ object AssemblyInterference {
     /**
      * Relates every pair of [boxes] that is near. [relate] gets the indices of one pair; when [timeLeft] turns false
      * the remaining pairs are `not_checked`. A finding is a penetration or, with [clearanceMm] above 0, a contact or a
-     * distance below it.
+     * distance below it. For a pair with a declared contact ([contactDeclared], ADR-0219) only a penetration is one.
      *
      * @throws InterferenceLimitException before anything is related, for too many instances or near pairs.
      */
@@ -181,6 +183,7 @@ object AssemblyInterference {
         boxes: List<BoundingBox>,
         clearanceMm: Double,
         timeLeft: () -> Boolean,
+        contactDeclared: (Int, Int) -> Boolean = { _, _ -> false },
         relate: (Int, Int) -> BodyRelation,
     ): PairCheck {
         require(clearanceMm.isFinite() && clearanceMm >= 0.0) { "clearanceMm must be finite and >= 0" }
@@ -210,7 +213,8 @@ object AssemblyInterference {
                     } else {
                         judged(i, j, relate)
                     }
-                CheckedPair(i, j, relation, isFinding(relation, clearanceMm))
+                val declared = contactDeclared(i, j)
+                CheckedPair(i, j, relation, isFinding(relation, clearanceMm, declared), declared)
             }
         return PairCheck(pairs, far, near)
     }
@@ -234,11 +238,12 @@ object AssemblyInterference {
     private fun isFinding(
         relation: PairRelation,
         clearanceMm: Double,
+        declared: Boolean,
     ): Boolean =
         when (relation) {
             is PairRelation.Overlap -> true
-            PairRelation.Contact -> clearanceMm > 0.0
-            is PairRelation.Separate -> relation.distanceMm < clearanceMm
+            PairRelation.Contact -> !declared && clearanceMm > 0.0
+            is PairRelation.Separate -> !declared && relation.distanceMm < clearanceMm
             is PairRelation.NotChecked -> false
         }
 }

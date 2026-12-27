@@ -74,6 +74,30 @@ class AssemblyInterferenceTest :
             finding(0.0, BodyRelation.Separate(0.4)) shouldBe false
         }
 
+        "a declared contact excuses contact and clearance, never an overlap" {
+            val boxes = listOf(cube(0.0), cube(1.0))
+
+            fun pair(
+                relation: BodyRelation,
+                declared: Boolean,
+            ) = AssemblyInterference
+                .check(
+                    boxes,
+                    2.0,
+                    { true },
+                    { _, _ -> declared },
+                ) { _, _ -> relation }
+                .pairs
+                .single()
+
+            pair(BodyRelation.Contact, true).finding shouldBe false
+            pair(BodyRelation.Separate(1.0), true).finding shouldBe false
+            pair(BodyRelation.Overlap(1.0), true).finding shouldBe true
+            pair(BodyRelation.Contact, true).contactDeclared shouldBe true
+            pair(BodyRelation.Contact, false).finding shouldBe true
+            pair(BodyRelation.Contact, false).contactDeclared shouldBe false
+        }
+
         "a geometry error, an undetermined pair and a used-up time budget are not checked, never clear" {
             val boxes = listOf(cube(0.0), cube(1.0), cube(2.0))
             var calls = 0

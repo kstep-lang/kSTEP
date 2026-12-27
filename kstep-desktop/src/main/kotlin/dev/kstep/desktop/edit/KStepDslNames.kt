@@ -47,6 +47,7 @@ object KStepDslNames {
             "revolute",
             "screw",
             "drive",
+            "contact",
             "step",
             "glb",
             "stl",

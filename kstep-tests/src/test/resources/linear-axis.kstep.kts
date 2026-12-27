@@ -2,6 +2,7 @@
 // Units are mm, the timestamp is fixed. The mechanism block at the end is cut off by the tests that compare without it.
 //   kstep render linear-axis.kstep.kts --at slide=250 -o axis.glb
 //   kstep interference linear-axis.kstep.kts --at slide=250
+//   kstep motion linear-axis.kstep.kts
 import dev.kstep.geometry.OcctKernel
 
 val appCtx = applicationContext { application = "configuration control" }.getOrThrow()
@@ -71,5 +72,7 @@ stepFile(fileName = "linear-axis.step", timestamp = "2026-01-01T00:00:00") {
         screw("nut", rod, sled, at = onAxis, axis = Vec3.X, pitchMm = 5.0)
         drive(motor)
     }
+    // The stop block sits on the bed: that contact is meant (ADR-0219).
+    contact(uBed, uBlock)
     // --- end mechanism ---
 }

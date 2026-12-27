@@ -179,4 +179,15 @@ class CliValueLeakTest :
                 json.stdout shouldContain "{\"id\":\"slide\",\"redacted\":true,\"unit\":\"mm\"}"
                 json.stdout shouldContain "{\"id\":\"spindle\",\"value\":-360.0,\"unit\":\"deg\"}"
             }
+
+        // ADR-0219: motion never loads a values file, so a script that needs one ends without a report.
+        "motion with a script that needs values gives no report and no value"
+            .config(enabled = OcctKernel.availability() is OcctAvailability.Available, timeout = limit) {
+                File(workDir, "m.kstep.kts").writeText(secretPitch)
+                val result = runner.run("motion", "m.kstep.kts", timeoutSeconds = 150)
+                result.exitCode shouldBe 1
+                result.stdout shouldBe ""
+                requireNoValueLeak(result.stderr)
+                result.stderr shouldNotContain "365.625"
+            }
     })

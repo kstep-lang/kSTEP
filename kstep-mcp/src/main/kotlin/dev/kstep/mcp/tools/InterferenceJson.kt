@@ -61,6 +61,8 @@ internal class CleanInterferencePair(
     val volume: String?,
     val distance: String?,
     val reason: String?,
+    /** The script declared this contact (ADR-0219). */
+    val contactDeclared: Boolean = false,
 )
 
 internal class CleanUncheckedPart(
@@ -241,6 +243,8 @@ private class InterferenceRebuild(
     ): JsonObject {
         val state = string(o["state"])
         val finding = boolean(o["finding"])
+        // Only written when true (ADR-0219).
+        val declared = o["contactDeclared"]?.let { boolean(it) } ?: false
         val volume = optionalNumber(o["volumeMm3"])
         val distance = optionalNumber(o["distanceMm"])
         val sentReason = o["reason"] ?: bad()
@@ -250,7 +254,7 @@ private class InterferenceRebuild(
                 if (!finding || distance != null || sentReason !is JsonNull) bad()
             }
             CONTACT -> {
-                if (finding != (clearanceMm > 0.0)) bad()
+                if (finding != (!declared && clearanceMm > 0.0)) bad()
                 if (volume != null || distance != null || sentReason !is JsonNull) bad()
             }
             SEPARATE -> {
@@ -259,7 +263,12 @@ private class InterferenceRebuild(
                 if (measured < OcctKernel.CONTACT_TOLERANCE_MM) bad()
                 // The command line shows six digits, so a distance without a finding may be rounded just below a long
                 // clearance value.
-                val agrees = if (finding) measured < clearanceMm else measured >= roundedClearance()
+                val agrees =
+                    when {
+                        finding -> !declared && measured < clearanceMm
+                        declared -> true
+                        else -> measured >= roundedClearance()
+                    }
                 if (!agrees) bad()
             }
             NOT_CHECKED -> {
@@ -270,12 +279,13 @@ private class InterferenceRebuild(
             else -> bad()
         }
         rebuilt +=
-            CleanInterferencePair(first, second, state, finding, volume?.text, distance?.text, reason)
+            CleanInterferencePair(first, second, state, finding, volume?.text, distance?.text, reason, declared)
         return buildJsonObject {
             put("first", first)
             put("second", second)
             put("state", state)
             put("finding", finding)
+            if (declared) put("contactDeclared", true)
             put("volumeMm3", volume?.json ?: JsonNull)
             put("distanceMm", distance?.json ?: JsonNull)
             put("reason", reason)

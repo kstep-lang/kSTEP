@@ -5,7 +5,8 @@
 
 Implemented (unreleased), experimental: the command and the MCP tool `interference`; local tests on macOS arm64 only;
 CI not run. Amended by <<ADR-0218-joints-and-position.adoc#,ADR-0218>>: `--at` checks one position of a mechanism and
-the report then has the key `position`.
+the report then has the key `position`. Amended by <<ADR-0219-travel-check.adoc#,ADR-0219>>: a contact declared with
+`contact(a, b)` is no finding also with `--clearance`; its pair then has the key `contactDeclared`.
 
 Uses the assembly expansion of <<ADR-0035-headless-assembly-preview.adoc#,ADR-0035>> and the worker pattern of
 <<ADR-0212-bill-of-materials.adoc#,ADR-0212>>.
@@ -172,7 +173,7 @@ command line.
 
 == Follow-up steps
 
-A `requirement` condition for clearance and interference, exceptions per pair, a STEP file as input,
+A `requirement` condition for clearance and interference, a STEP file as input,
 display in the desktop, joints and motion.
 
 == Open decisions
@@ -182,7 +183,7 @@ These are decisions of the project owner; the stated choice holds until then.
 . A part without a shape (the grease of the vice) makes the result incomplete (exit 4). Alternative: mark it in the
   script as having no body (new syntax).
 . A contact is not a finding without `--clearance`.
-. `--clearance` applies to all pairs, also to intended supports.
+. `--clearance` applies to all pairs, except to contacts declared with `contact(a, b)` (ADR-0219).
 . The tolerance is 1e-4 mm of mean thickness.
 . Exact distances only up to 10 mm between the boxes, beyond that only the lower bound.
 . Exit codes 3 and 4 as for `verify`.

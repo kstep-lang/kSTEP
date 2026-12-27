@@ -17,7 +17,7 @@ class DisplayText internal constructor(
     fun clean(text: String): String = withheld.clean(text)
 
     /** Whether the run got a value of a values file: then converted numbers are not shown (ADR-0218 D14). */
-    internal val withholds: Boolean get() = !withheld.isEmpty
+    val withholds: Boolean get() = !withheld.isEmpty
 
     // For the bill of materials (ADR-0212). Internal on purpose: no public oracle for the numbers.
     internal fun holds(value: Double): Boolean = withheld.contains(value)

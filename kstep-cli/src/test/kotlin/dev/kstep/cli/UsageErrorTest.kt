@@ -28,6 +28,7 @@ class UsageErrorTest :
                     "standards",
                     "bom",
                     "interference",
+                    "motion",
                 )
             for (cmd in COMMAND_HELP.keys) {
                 for (flag in listOf("--help", "-h")) {
@@ -171,8 +172,12 @@ class UsageErrorTest :
             // ADR-0216 adds the interference block and one footer line about the exit codes 3 and 4.
             val interferenceBlock = COMMAND_HELP.getValue("interference")
             USAGE_TEXT.split(interferenceBlock).size shouldBe 2
+            // ADR-0219 adds the motion block and one footer line about its exit codes.
+            val motionBlock = COMMAND_HELP.getValue("motion")
+            USAGE_TEXT.split(motionBlock).size shouldBe 2
             val old =
                 USAGE_TEXT
+                    .replace(motionBlock, "")
                     .replace(interferenceBlock, "")
                     .replace(bomBlock, "")
                     .replace(verifyBlock, "")
@@ -210,6 +215,7 @@ class UsageErrorTest :
                     "",
                     "Exit codes: 0 success, 1 error while running, 2 usage error (message on stderr).",
                     "kstep verify and kstep interference also use 3 (finding) and 4 (incomplete).",
+                    "kstep motion also uses 3 (finding), 4 (incomplete) and 5 (not proven for the whole travel).",
                     "",
                 )
         }

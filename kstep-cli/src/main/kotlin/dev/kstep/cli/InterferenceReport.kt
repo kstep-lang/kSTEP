@@ -24,6 +24,7 @@ internal const val INTERFERENCE_SCHEMA = "interference-report/0"
 private const val SIGNIFICANT_DIGITS = 6
 private const val PAIR_OVERHEAD = 96
 private const val LINE_OVERHEAD = 48
+private const val DECLARED_OVERHEAD = 32
 
 /** One placed instance; [path] is the usage path, `root` for a shaped top assembly. */
 internal data class ReportInstance(
@@ -80,11 +81,11 @@ private fun PairRelation.state(): String =
     }
 
 /** Six significant digits, plain notation, always with a decimal point. */
-private fun rounded(value: Double): String = plain(BigDecimal(value).round(MathContext(SIGNIFICANT_DIGITS)))
+internal fun rounded(value: Double): String = plain(BigDecimal(value).round(MathContext(SIGNIFICANT_DIGITS)))
 
-private fun full(value: Double): String = plain(BigDecimal.valueOf(value))
+internal fun full(value: Double): String = plain(BigDecimal.valueOf(value))
 
-private fun plain(value: BigDecimal): String {
+internal fun plain(value: BigDecimal): String {
     val text = if (value.signum() == 0) "0" else value.stripTrailingZeros().toPlainString()
     return if ('.' in text) text else "$text.0"
 }
@@ -100,7 +101,7 @@ private fun distanceText(
 }
 
 @OptIn(ExperimentalSerializationApi::class)
-private fun number(text: String?): JsonElement = if (text == null) JsonNull else JsonUnquotedLiteral(text)
+internal fun number(text: String?): JsonElement = if (text == null) JsonNull else JsonUnquotedLiteral(text)
 
 internal fun interferenceJson(result: InterferenceResult): String {
     val document =
@@ -130,6 +131,7 @@ internal fun interferenceJson(result: InterferenceResult): String {
                         put("second", pair.second + 1)
                         put("state", relation.state())
                         put("finding", pair.finding)
+                        if (pair.contactDeclared) put("contactDeclared", true)
                         val volume = (relation as? PairRelation.Overlap)?.volumeMm3
                         put("volumeMm3", number(volume?.let { rounded(it) }))
                         val distance = (relation as? PairRelation.Separate)?.distanceMm
@@ -175,7 +177,11 @@ internal fun estimatedReportLength(
         length += position.values.keys.sumOf { (it.length + PAIR_OVERHEAD).toLong() }
     }
     // The JSON names an instance once, the text repeats its label on every pair.
-    length += result.pairs.sumOf { PAIR_OVERHEAD + if (json) 0L else labels[it.first] + labels[it.second] }
+    length +=
+        result.pairs.sumOf {
+            PAIR_OVERHEAD + (if (it.contactDeclared) DECLARED_OVERHEAD else 0) +
+                if (json) 0L else labels[it.first] + labels[it.second]
+        }
     return length
 }
 
@@ -201,8 +207,9 @@ internal fun interferenceText(result: InterferenceResult): String {
                 is PairRelation.NotChecked -> clean(relation.reason)
             }
         val mark = if (pair.finding) "FINDING " else ""
+        val declared = if (pair.contactDeclared) " (contact declared)" else ""
         lines +=
-            "  $mark${relation.state()}: ${result.label(pair.first)} <-> ${result.label(pair.second)}: $detail"
+            "  $mark${relation.state()}: ${result.label(pair.first)} <-> ${result.label(pair.second)}: $detail$declared"
     }
     lines +=
         "Pairs only compared by bounding box: ${result.boxSeparatedPairs}, each more than " +

@@ -33,6 +33,8 @@ import dev.kstep.rules.report.RequirementRef
 import dev.kstep.rules.report.RuleResult
 import dev.kstep.rules.report.RuleStatus
 import dev.kstep.rules.report.Subject
+import dev.kstep.shape.ContactStructure
+import dev.kstep.shape.DeclaredContact
 import dev.kstep.shape.RigidPlacement
 import dev.kstep.shape.Rotation
 import dev.kstep.shape.ShapeAssignment
@@ -154,6 +156,8 @@ data class KStepModel(
      * for a position (`--at`); the STEP export writes the `place(...)` position. Experimental until 1.0.
      */
     val mechanisms: List<Mechanism> = emptyList(),
+    /** The components meant to touch, declared with [KStepModelBuilder.contact] (ADR-0219). Experimental until 1.0. */
+    val contacts: List<DeclaredContact> = emptyList(),
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -196,6 +200,7 @@ class KStepModelBuilder internal constructor(
     private val registeredUsageStyles = mutableListOf<UsageStyle>()
     private val registeredPmi = mutableListOf<PartPmi>()
     private val registeredMechanisms = mutableListOf<Mechanism>()
+    private val registeredContacts = mutableListOf<DeclaredContact>()
     private val shapeLines = mutableListOf<Int?>()
     private val registeredSketches = mutableListOf<SketchAssignment>()
     private val sketchLines = mutableListOf<Int?>()
@@ -1123,6 +1128,24 @@ class KStepModelBuilder internal constructor(
         }
     }
 
+    /**
+     * Experimental until 1.0. Declares that the components [a] and [b] (or what is inside them) are meant to touch
+     * (ADR-0219): `kstep motion` and `kstep interference` then report their contact without a finding, a penetration
+     * stays one. It replaces no proof. The check runs at the end of the `stepFile` block.
+     */
+    fun contact(
+        a: NextAssemblyUsageOccurrence,
+        b: NextAssemblyUsageOccurrence,
+    ) {
+        if (registeredContacts.size >= ContactStructure.MAX_CONTACTS) {
+            throw KinematicsException(
+                KStepKinematicsCodes.CONTACT,
+                "more than ${ContactStructure.MAX_CONTACTS} declared contacts",
+            )
+        }
+        registeredContacts += DeclaredContact(a, b)
+    }
+
     private fun styledShapes(): List<ShapeAssignment> {
         for (productDefinition in styles.keys) {
             if (registeredShapes.none { it.productDefinition === productDefinition }) {
@@ -1164,7 +1187,10 @@ class KStepModelBuilder internal constructor(
             }
         }
         // Only without violations: a missing component would hide the errors that caused it.
-        if (collectedViolations.isEmpty()) MechanismStructure.validate(registeredMechanisms, validRoots)
+        if (collectedViolations.isEmpty()) {
+            MechanismStructure.validate(registeredMechanisms, validRoots)
+            ContactStructure.validate(registeredContacts, validRoots)
+        }
         return KStepModel(
             header = header,
             roots = validRoots.toList(),
@@ -1185,6 +1211,7 @@ class KStepModelBuilder internal constructor(
             parameters = declaredParameters.toList(),
             parts = finishedParts.toList(),
             mechanisms = registeredMechanisms.toList(),
+            contacts = registeredContacts.toList(),
         )
     }
 }

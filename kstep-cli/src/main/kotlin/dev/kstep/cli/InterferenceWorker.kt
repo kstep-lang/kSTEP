@@ -10,8 +10,8 @@ import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.PositionedModel
 import dev.kstep.script.at
-import dev.kstep.shape.AssemblyInstanceExpander
 import dev.kstep.shape.AssemblyInterference
+import dev.kstep.shape.ContactRules
 import dev.kstep.shape.InterferenceLimitException
 import dev.kstep.shape.PlacedInstance
 import dev.kstep.shape.ShapeAssignment
@@ -22,9 +22,6 @@ import dev.kstep.shape.kinematics.KinematicsException
 import dev.kstep.shape.kinematics.SolvedPosition
 import dev.kstep.shape.toGeometryPlacement
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
@@ -32,26 +29,9 @@ import java.io.IOException
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.IdentityHashMap
-import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
-private const val MAX_MESSAGE_CHARS = 2_000
-private const val MAX_DETAIL_CHARS = 500
-private const val MAX_DETAILS = 5
 private const val FAILED = 1
-
-/** New pairs are only started this long after the worker started; the rest is reported as not checked. */
-private val TIME_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(90)
-
-private val ABSOLUTE_PATH = Regex("""(?<![\w.<])(?:[A-Za-z]:[\\/]|/)[^\s,;:'"()=]+""")
-
-/** A failure that ends the check without a report. */
-private class InterferenceFailure(
-    val code: String?,
-    val problem: String,
-    val details: List<String> = emptyList(),
-) : RuntimeException(problem)
 
 /**
  * Entry point of the subprocess behind `kstep interference` (ADR-0216). Not a user command: only
@@ -113,25 +93,7 @@ private fun writeInterferenceError(
     code: String?,
     message: String,
     details: List<String> = emptyList(),
-) = writeStatus(
-    out,
-    buildJsonObject {
-        put("command", "interference")
-        put("status", "error")
-        put("code", code)
-        put("message", message.take(MAX_MESSAGE_CHARS))
-        put("details", JsonArray(details.take(MAX_DETAILS).map { JsonPrimitive(it.take(MAX_DETAIL_CHARS)) }))
-    },
-)
-
-// With a leading line break so that what a script printed before cannot join the line.
-private fun writeStatus(
-    out: PrintStream,
-    line: JsonObject,
-) {
-    out.print("\n" + asciiJson(line.toString()) + "\n")
-    out.flush()
-}
+) = writeErrorStatus(out, "interference", code, message, details)
 
 /** Writes [report] and the status line; the return value is the exit code (0, 3, 4 or 1 for an error). */
 internal fun runInterferenceWork(
@@ -146,7 +108,7 @@ internal fun runInterferenceWork(
         // Before the script runs: without the bridge a script would fail with an unclear error of its first solid.
         val occt = availability()
         if (occt is OcctAvailability.Unavailable) {
-            throw InterferenceFailure(
+            throw AssemblyCheckFailure(
                 KStepInterferenceCodes.OCCT_UNAVAILABLE,
                 "interference check is not available: ${withoutPaths(occt.reason)}",
             )
@@ -156,7 +118,7 @@ internal fun runInterferenceWork(
         try {
             Files.writeString(report, text)
         } catch (e: IOException) {
-            throw InterferenceFailure(
+            throw AssemblyCheckFailure(
                 KStepInterferenceCodes.WORKER,
                 "the report was not written (${e::class.simpleName})",
             )
@@ -171,7 +133,7 @@ internal fun runInterferenceWork(
             },
         )
         result.verdict.exitCode
-    } catch (e: InterferenceFailure) {
+    } catch (e: AssemblyCheckFailure) {
         writeInterferenceError(out, e.code, e.problem, e.details)
         FAILED
     } catch (e: InterferenceLimitException) {
@@ -179,8 +141,6 @@ internal fun runInterferenceWork(
         FAILED
     }
 }
-
-private fun withoutPaths(text: String): String = ABSOLUTE_PATH.replace(text, "<path>")
 
 private fun renderReport(
     command: CliCommand.Interference,
@@ -201,12 +161,12 @@ private fun check(
     clock: () -> Long,
 ): InterferenceResult {
     val script = File(command.scriptPath)
-    if (!script.isFile) throw InterferenceFailure(null, "the script file is not readable")
+    if (!script.isFile) throw AssemblyCheckFailure(null, "the script file is not readable")
     // ADR-0205: no values files, the volumes and distances of the report would reveal them.
     val outcome = KStepScriptHost.evalRecording(script).outcome
     if (outcome !is KStepScriptOutcome.Success) {
         val failure = bomScriptFailure(outcome)
-        throw InterferenceFailure(failure.code, failure.problem, failure.details)
+        throw AssemblyCheckFailure(failure.code, failure.problem, failure.details)
     }
     return try {
         val at = command.at
@@ -229,7 +189,7 @@ private fun positionedModel(
     try {
         model.at(at)
     } catch (e: KinematicsException) {
-        throw InterferenceFailure(e.code, model.display.clean(e.message.orEmpty()))
+        throw AssemblyCheckFailure(e.code, model.display.clean(e.message.orEmpty()))
     }
 
 private fun checkModel(
@@ -239,124 +199,18 @@ private fun checkModel(
     clock: () -> Long,
     position: SolvedPosition? = null,
 ): InterferenceResult {
-    val shapeOf = IdentityHashMap<ProductDefinition, ShapeAssignment>()
-    for (assignment in model.shapes) {
-        if (shapeOf.put(assignment.productDefinition, assignment) != null) {
-            throw InterferenceFailure(
-                KStepInterferenceCodes.UNUSABLE_STRUCTURE,
-                "more than one shape is bound to product definition '${assignment.productDefinition.id}'; " +
-                    "combine several bodies with OcctKernel.compound(...) (ADR-0036)",
-            )
-        }
-    }
-    // As the export does: with both on one definition it is unclear what a placement moves.
-    for (sketch in model.sketches) {
-        if (shapeOf.containsKey(sketch.productDefinition)) {
-            throw InterferenceFailure(
-                KStepInterferenceCodes.UNUSABLE_STRUCTURE,
-                "product definition '${sketch.productDefinition.id}' is bound to both a shape and a sketch",
-            )
-        }
-    }
+    val shapeOf = shapesByDefinition(model)
     val instances = expandedInstances(model)
     val unchecked =
         ArrayList(AssemblyInterference.uncheckedUsages(model.roots, model.shapes.map { it.productDefinition }))
     val usable = usableDefinitions(instances, shapeOf, unchecked)
     addNotInAssembly(model, instances, unchecked)
     val result =
-        relateInstances(instances, shapeOf, usable, unchecked, clearanceMm) {
-            clock() - start < TIME_BUDGET_NANOS
+        relateInstances(instances, shapeOf, usable, unchecked, clearanceMm, ContactRules(model.contacts)) {
+            clock() - start < CHECK_TIME_BUDGET_NANOS
         }
     return if (position == null) result else result.at(position, model.display.clean(position.mechanism.name))
 }
-
-private fun expandedInstances(model: KStepModel): List<PlacedInstance> {
-    val expansion =
-        try {
-            AssemblyInterference.rejectUsageCycles(model.roots)
-            val shaped = model.shapes.map { it.productDefinition }
-            AssemblyInstanceExpander.expand(
-                model.roots,
-                shaped,
-                // sketch products have no body (ADR-0144): their placements are not an error here
-                AssemblyInterference.bodyPlacements(
-                    model.roots,
-                    shaped,
-                    model.sketches.map { it.productDefinition },
-                    model.placements,
-                ),
-            )
-        } catch (e: ShapeExportException) {
-            throw InterferenceFailure(
-                KStepInterferenceCodes.UNUSABLE_STRUCTURE,
-                "the assembly structure cannot be used: ${withoutPaths(printableReport(e.message.orEmpty(), false))}",
-            )
-        }
-    if (expansion.instances.isEmpty()) {
-        throw InterferenceFailure(KStepInterferenceCodes.NO_ASSEMBLY, "there is no assembly with placed bodies")
-    }
-    if (expansion.rootCount > 1) {
-        throw InterferenceFailure(
-            KStepInterferenceCodes.SEVERAL_TOP_ASSEMBLIES,
-            "there are ${expansion.rootCount} top assemblies; they have no common coordinate system",
-        )
-    }
-    if (expansion.instances.size > AssemblyInterference.MAX_INSTANCES) {
-        throw InterferenceLimitException(
-            "more than ${AssemblyInterference.MAX_INSTANCES} instances (${expansion.instances.size})",
-        )
-    }
-    return expansion.instances
-}
-
-// One measurement per definition; a definition without a usable solid is reported once and left out.
-private fun usableDefinitions(
-    instances: List<PlacedInstance>,
-    shapeOf: Map<ProductDefinition, ShapeAssignment>,
-    unchecked: MutableList<UncheckedPart>,
-): IdentityHashMap<ProductDefinition, Boolean> {
-    val usable = IdentityHashMap<ProductDefinition, Boolean>()
-    for (instance in instances) {
-        val definition = instance.productDefinition
-        if (usable.containsKey(definition)) continue
-        val problem =
-            try {
-                val measurement = shapeOf.getValue(definition).shape.measurement
-                when {
-                    measurement.solidCount == 0 -> "no_solid"
-                    !measurement.valid || !(measurement.volume > 0.0) -> "invalid_shape"
-                    else -> null
-                }
-            } catch (_: IllegalStateException) {
-                "invalid_shape"
-            }
-        usable[definition] = problem == null
-        if (problem != null) unchecked += uncheckedInstance(instance, problem)
-    }
-    return usable
-}
-
-private fun addNotInAssembly(
-    model: KStepModel,
-    instances: List<PlacedInstance>,
-    unchecked: MutableList<UncheckedPart>,
-) {
-    val used = IdentityHashMap<ProductDefinition, Boolean>()
-    instances.forEach { used[it.productDefinition] = true }
-    for (assignment in model.shapes) {
-        val definition = assignment.productDefinition
-        if (!used.containsKey(definition)) {
-            unchecked += UncheckedPart(definition.id, definition.formation.ofProduct.id, "not_in_assembly")
-        }
-    }
-}
-
-private fun pathText(instance: PlacedInstance): String = instance.path.joinToString("/").ifEmpty { "root" }
-
-private fun uncheckedInstance(
-    instance: PlacedInstance,
-    reason: String,
-) = UncheckedPart(pathText(instance), instance.productDefinition.formation.ofProduct.id, reason)
 
 private fun relateInstances(
     instances: List<PlacedInstance>,
@@ -364,6 +218,7 @@ private fun relateInstances(
     usable: Map<ProductDefinition, Boolean>,
     unchecked: MutableList<UncheckedPart>,
     clearanceMm: Double,
+    contacts: ContactRules,
     timeLeft: () -> Boolean,
 ): InterferenceResult {
     val copies = ArrayList<OcctShape>()
@@ -399,9 +254,12 @@ private fun relateInstances(
             }
         }
         val checked =
-            AssemblyInterference.check(boxes, clearanceMm, timeLeft) { i, j ->
-                OcctKernel.bodyRelation(copies[i], copies[j])
-            }
+            AssemblyInterference.check(
+                boxes,
+                clearanceMm,
+                timeLeft,
+                { i, j -> contacts.allows(instances[numbers[i]].usagePath, instances[numbers[j]].usagePath) },
+            ) { i, j -> OcctKernel.bodyRelation(copies[i], copies[j]) }
         return InterferenceResult(
             clearanceMm = clearanceMm,
             instances =

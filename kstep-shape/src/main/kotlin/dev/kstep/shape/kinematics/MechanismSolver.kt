@@ -69,6 +69,17 @@ object MechanismSolver {
         return SolvedPosition(mechanism, requested, ordered, motions(mechanism, values), withheld)
     }
 
+    /** The value of every joint that moves with [joint], per unit of [joint] (ADR-0219); identity keys. */
+    internal fun ratios(
+        mechanism: Mechanism,
+        joint: Joint,
+    ): Map<Joint, Double> {
+        val values = IdentityHashMap<Joint, Double>()
+        mechanism.couplings.firstOrNull { it.contains(joint) }?.let { couple(it, joint, 1.0, values) }
+        values[joint] = 1.0
+        return values
+    }
+
     private fun couple(
         coupling: ScrewCoupling,
         joint: Joint,

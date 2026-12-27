@@ -191,7 +191,7 @@ private fun listedLines(clean: CleanInterference): List<String> {
                     "contact" -> "touching"
                     else -> "distance ${pair.distance} mm"
                 }
-            "- ${pair.state}: ${pairNames(pair)}: $detail"
+            "- ${pair.state}: ${pairNames(pair)}: $detail" + if (pair.contactDeclared) " (contact declared)" else ""
         }
     val parts =
         clean.unchecked.asSequence().map { part ->
@@ -202,10 +202,15 @@ private fun listedLines(clean: CleanInterference): List<String> {
         clean.pairs.asSequence().filter { it.state == "not_checked" }.map { pair ->
             "- not checked pair: ${pairNames(pair)}: ${pair.reason}"
         }
-    val total = clean.findingCount + clean.unchecked.size + clean.notCheckedPairCount
+    // ADR-0219: the declared contacts that are no finding, so that the caller sees what was excused.
+    val declared =
+        clean.pairs.filter { it.contactDeclared && !it.finding && it.state != "not_checked" }.map { pair ->
+            "- contact declared: ${pairNames(pair)}: ${pair.state}"
+        }
+    val total = clean.findingCount + clean.unchecked.size + clean.notCheckedPairCount + declared.size
     val lines = ArrayList<String>()
     var used = 0
-    for (line in findings + parts + pairs) {
+    for (line in findings + parts + pairs + declared.asSequence()) {
         val size = line.toByteArray(Charsets.UTF_8).size + 1
         if (lines.size == MAX_LISTED_LINES || used + size > MAX_LISTED_BYTES) break
         lines += line

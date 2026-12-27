@@ -7,6 +7,18 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0219)
+
+* `kstep motion <script> [--joint <id>] [--format text|json]` checks the whole travel of one freedom of a mechanism for
+  collisions, report `motion-report/0`, exit codes 0, 1, 2, 3, 4 and 5 (not proven for the whole travel).
+* `contact(a, b)` in scripts declares an intended contact. `interference` honours it: `interference-report/0` gets the
+  optional key `contactDeclared`, the MCP tool `interference` passes it through. Inside a sub-assembly used more
+  than once the contact holds within each use, not between two uses.
+* Codes `KSTEP-T-001` to `KSTEP-T-004` and `KSTEP-K-014`.
+* API: `DeclaredContact`, `ContactRules`, `ContactStructure`, `RotationSymmetry`, `Travel`, `TravelProof`,
+  `KStepModel.contacts`, `DisplayText.withholds`.
+* Local tests on macOS arm64 only; CI not run.
+
 === Added (experimental, ADR-0218)
 
 * `mechanism(of = ..., name = ...) { }` in scripts: links of assembly components, `ground`, `prismatic`, `revolute`

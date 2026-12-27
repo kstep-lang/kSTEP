@@ -1,0 +1,83 @@
+= ADR-0219: Travel check of a mechanism (`kstep motion`)
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run.
+
+Builds on <<ADR-0218-joints-and-position.adoc#,ADR-0218>> and amends <<ADR-0216-interference-check.adoc#,ADR-0216>>
+(declared contacts, the optional key `contactDeclared`).
+
+== Context
+
+`interference --at` checks one position. A collision between two chosen positions stayed unnoticed, and intended
+contacts (a part standing on another) could not be told apart from unwanted ones.
+
+== Decisions
+
+D1. `kstep motion <script.kstep.kts> [--joint <id>] [--format text|json]`. No `--at`, `--clearance`, `--out` or
+`--standard-values`.
+
+D2. A *freedom* is a screw coupling or an uncoupled tree joint, over all mechanisms. With one freedom it is chosen by
+itself; its parameter is the prismatic joint of a coupling. With several, `--joint` is needed (`KSTEP-T-002`), the
+others are held at 0 and the report says `NOT CHECKED`.
+
+D3. The travel is the intersection of the declared ranges of the coupled joints, converted to the parameter. Without a
+declared range it is `KSTEP-T-003`, an empty travel is `KSTEP-T-004`, no mechanism is `KSTEP-T-001`. A joint whose
+declared range is not travelled completely is listed in `limitedJoints`.
+
+D4. Exit codes: 0 no collision over the whole travel, 1 error (no report), 2 usage, 3 finding, 4 incomplete, 5 not
+proven for the whole travel. 3 comes before 4, 4 before 5.
+
+D5. `contact(usageA, usageB)` in a `stepFile` block declares an intended contact (`KSTEP-K-014` for a part with itself,
+an unregistered component, a repeated pair and more than 2000 declarations). In `motion` an undeclared contact is a
+finding, also within one link; nothing is derived from joints or links. In `interference` without `--clearance` nothing
+changes; with a clearance the minimum distance does not apply to a declared pair. An overlap is always a finding. A
+declaration never replaces the proof.
+
+D6. Proof per pair:
+
+. The relative motion is that of the joints on exactly one of the two paths from ground.
+. Lipschitz bound of the point displacement per unit of the parameter: `L = |s'| + |theta'| * min(rA, rB)`, `r` the
+  largest distance of a corner of the outer box from the axis; the turning term is dropped for a symmetric body.
+. `L = 0`: one exact evaluation.
+. Slab: for each coordinate direction the gap of the boxes minus the largest drift along that direction. It can prove a
+  pair separate, or a declared pair never penetrating (gap at least -1e-4 mm).
+. Otherwise 17 equal positions for all pairs first, then halving. Between two positions the distance is at least
+  `(ga + gb - L*w) / 2`, and `max(ga, gb) - L*w` if the values differ by more than `L*w`. A box gap above 10 mm serves as
+  a bound without an exact distance. Two exact distances that differ by more than `L*w` make the pair unproven
+  (`contradiction`).
+
+D7. Rotation symmetry is accepted only if every face lies on a carrier that is invariant under the rotation: a plane
+normal to the axis, a coaxial cylinder, cone or torus, or a sphere with its centre on the axis. Anything else, more
+than 256 such faces or an error means not symmetric.
+
+D8. A finding is located from the lower end of the travel (resolution `L*w <= 0.01` mm). The report gives `foundAt` and
+`clearBefore`; the latter is `null` unless everything before is proven. No volume is reported.
+
+D9. Limits: 4096 positions per pair, 2000 exact pairs, 256 instances, 16 open intervals per pair, 90 s for new
+evaluations, 120 s for the worker. A used-up budget after at least one position is unproven, before the first one
+`not_checked` (exit 4).
+
+D10. No values files. The worker also stops if the run read withheld values.
+
+D11. Recorded only: the first control target is Klipper; the STEP export of kinematics comes after the linear axis, with
+its own schema check.
+
+== Limits
+
+* The proof relies on the distances of OCCT (`BRepExtrema`) being correct at the sampled positions.
+* Rigid bodies and a drive without backlash are assumed.
+* Gaps below about 0.005 mm cannot be proven.
+* On a slow machine the time budget can turn an exit code 0 into 5, never the reverse.
+* Only one freedom is travelled; combinations of freedoms are not checked.
+* Gliding contacts on curved faces (a pin in a fitting bore) stay unproven.
+* Not run on Linux, Windows or in CI.
+
+== Open points for the project owner
+
+The stated choice holds until decided otherwise.
+
+. An undeclared contact is a finding in `motion`, also within one link.
+. A declaration drops the minimum distance of `--clearance` for the pair completely.
+. With `--joint` and several freedoms exit 0 is possible; the report names what was not checked.

@@ -261,6 +261,15 @@ val COMMAND_HELP: Map<String, String> =
                                             Exit 0 no interference found, 1 error (no report), 2 usage, 3 finding,
                                             4 no finding, but incomplete. Runs the script as local code. Experimental.
 """,
+        "motion" to
+            """  kstep motion <script.kstep.kts>          Check the whole travel of a mechanism { } for collisions (experimental)
+      --joint <id>                         The freedom to travel; needed with more than one, the others stay at 0
+      --format <text|json>                 Default: text; the report goes to stdout
+                                            Exit 0 no collision over the whole travel, 1 error (no report), 2 usage,
+                                            3 finding, 4 incomplete, 5 not proven for the whole travel.
+                                            Touching parts are a finding unless declared with contact(a, b).
+                                            Runs the script as local code. Experimental.
+""",
     )
 
 const val USAGE_FOOTER: String =
@@ -270,6 +279,7 @@ const val USAGE_FOOTER: String =
 
 Exit codes: 0 success, 1 error while running, 2 usage error (message on stderr).
 kstep verify and kstep interference also use 3 (finding) and 4 (incomplete).
+kstep motion also uses 3 (finding), 4 (incomplete) and 5 (not proven for the whole travel).
 """
 
 val USAGE_TEXT: String = USAGE_HEADER + COMMAND_HELP.values.joinToString("") + USAGE_FOOTER
@@ -468,6 +478,14 @@ sealed interface CliCommand {
         val at: JointPosition? = null,
     ) : CliCommand
 
+    /** `kstep motion <script>` (ADR-0219): the travel of one freedom of a mechanism. */
+    data class Motion(
+        val scriptPath: String,
+        /** `--joint <id>`; `null` = the only freedom. */
+        val joint: String?,
+        val json: Boolean,
+    ) : CliCommand
+
     /** `kstep bom <script>` (ADR-0212): the parts list of the script's assemblies. */
     data class Bom(
         val scriptPath: String,
@@ -613,6 +631,7 @@ fun resolveCommand(
         "standards" -> resolveStandardsCommand(rest, clock)
         "bom" -> resolveBomCommand(rest)
         "interference" -> resolveInterferenceCommand(rest)
+        "motion" -> resolveMotionCommand(rest)
         else -> CliCommand.UsageError(null, "unknown command '${shown(command)}'")
     }
 }
@@ -1460,7 +1479,8 @@ fun main(args: Array<String>) {
                 command is CliCommand.Import ||
                 command is CliCommand.Verify ||
                 command is CliCommand.Bom ||
-                command is CliCommand.Interference
+                command is CliCommand.Interference ||
+                command is CliCommand.Motion
         )
     ) {
         NativeDist.occtHintOrNull()?.let { errLine(it) }
@@ -1499,6 +1519,7 @@ fun main(args: Array<String>) {
         is CliCommand.Verify -> exitProcess(runVerifyGuarded(command))
         is CliCommand.Bom -> exitProcess(runBomGuarded(command))
         is CliCommand.Interference -> exitProcess(runInterference(command))
+        is CliCommand.Motion -> exitProcess(runMotion(command))
         is CliCommand.Standards -> {
             val code = runStandards(command)
             if (code != 0) exitProcess(code)
