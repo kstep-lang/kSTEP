@@ -150,6 +150,13 @@ class UsageErrorTest :
                     "                                            packages and skeletons of the folder, without any value)",
                 )
             standardsListLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
+            // ADR-0215 adds the two --parts-list lines to the drawing block.
+            val partsListLines =
+                listOf(
+                    "      --parts-list                         Draw a parts list above the title block (assembly scripts only; needs --sheet",
+                    "                                            or sheet(...)).",
+                )
+            partsListLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
             // ADR-0198 adds the verify block, between the last old command and the footer.
             val verifyBlock = COMMAND_HELP.getValue("verify")
             USAGE_TEXT.split(verifyBlock).size shouldBe 2
@@ -168,7 +175,13 @@ class UsageErrorTest :
                     "                                            at most 16; read once, never searched for (experimental)",
                 )
             valueLines.forEach { line -> old.lines().count { it == line } shouldBe 2 }
-            val allLines = old.lines().filterNot { it == mcpLine || it in standardsListLines || it in valueLines }
+            val allLines =
+                old.lines().filterNot {
+                    it == mcpLine ||
+                        it in standardsListLines ||
+                        it in valueLines ||
+                        it in partsListLines
+                }
             val at = allLines.indexOf(setLines.first())
             allLines.subList(at, at + setLines.size) shouldBe setLines
             val nowLines = allLines.take(at) + allLines.drop(at + setLines.size)

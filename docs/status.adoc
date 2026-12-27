@@ -1199,6 +1199,9 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
 * Koog removed (ADR-0195): the desktop AI panel has its own client for the Anthropic Messages API, without streaming and
   tools. Tested with fakes and local loopback servers, never against the real API; checked locally on macOS arm64 only;
   CI not run.
+* Parts list on drawings (ADR-0215, experimental): `--parts-list`, `partsList()` and MCP `parts_list` draw the bill
+  of materials of the single top assembly above the title block. PNG, SVG and PDF of a demo assembly were looked at;
+  the DXF was not opened in a CAD program. Local tests on macOS arm64 only; CI not run.
 * Fits (ADR-0214, experimental): `fit(...)` in a `requirement` block checks the kind of a fit from the stated limit
   deviations; no standard contents, symbols are not interpreted. Local tests on macOS arm64 only; CI not run.
 * Purchased parts (ADR-0213, experimental): `purchased(...)` in a `part` block; the parts list and its MCP tool show

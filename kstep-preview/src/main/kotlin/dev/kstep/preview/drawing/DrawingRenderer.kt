@@ -27,6 +27,7 @@ import dev.kstep.render.drawing.CenterlineInput
 import dev.kstep.render.drawing.DrawingDoesNotFitException
 import dev.kstep.render.drawing.DrawingFormat
 import dev.kstep.render.drawing.DrawingLayout
+import dev.kstep.render.drawing.PartsListInput
 import dev.kstep.render.drawing.SectionInput
 import dev.kstep.render.dxf.DrawingDxfWriter
 import dev.kstep.render.pdf.DrawingPdfWriter
@@ -72,6 +73,8 @@ data class DrawingRequest(
     val centerlines: Boolean? = null,
     /** PNG pixel width (ADR-0181); only valid with [format] PNG, `null` means the default of 3600. */
     val pngWidth: Int? = null,
+    /** A parts list above the title block (ADR-0215); `false` = the script's block decides. */
+    val partsList: Boolean = false,
 )
 
 /** Line counts of one drawn view. */
@@ -304,6 +307,8 @@ object DrawingRenderer {
                 )
             }
             val instances: List<DrawingInstance>
+            // The part numbers that appear in the views, for the warning of the parts list (ADR-0215).
+            val drawnNumbers = HashSet<String>()
             if (spec?.part != null) {
                 val assignment =
                     model.shapes.firstOrNull { it.productDefinition === spec.part }
@@ -312,6 +317,8 @@ object DrawingRenderer {
                             "the part named in drawing(of = ...) has no shape",
                         )
                 instances = listOf(DrawingInstance(assignment.shape, Placement.IDENTITY, "part"))
+                drawnNumbers +=
+                    assignment.productDefinition.formation.ofProduct.id
             } else {
                 val expansion =
                     try {
@@ -335,6 +342,10 @@ object DrawingRenderer {
                             "kstep drawing: the model has ${model.shapes.size} shapes; drawing shape 1 only (use drawing(of = ...))."
                     }
                     instances = listOf(DrawingInstance(model.shapes.first().shape, Placement.IDENTITY, "shape 1"))
+                    drawnNumbers +=
+                        model.shapes
+                            .first()
+                            .productDefinition.formation.ofProduct.id
                 } else {
                     val shapeOf =
                         IdentityHashMap<ProductDefinition, ShapeAssignment>()
@@ -349,6 +360,7 @@ object DrawingRenderer {
                     }
                     val drawn = IdentityHashMap<ProductDefinition, Boolean>()
                     expansion.instances.forEach { drawn[it.productDefinition] = true }
+                    expansion.instances.forEach { drawnNumbers += it.productDefinition.formation.ofProduct.id }
                     val notDrawn = model.shapes.size - drawn.size
                     if (notDrawn > 0) {
                         warnings +=
@@ -364,19 +376,33 @@ object DrawingRenderer {
                         }
                 }
             }
+            val sheet = request.sheet ?: spec?.sheet
+            var partsList: PartsListInput? = null
+            if (request.partsList || spec?.partsList == true) {
+                when (
+                    val list = buildPartsList(model, sheet, spec?.part != null, drawnNumbers, request.format)
+                ) {
+                    is PartsListResult.Failed -> return DrawingOutcome.Failed(list.kind, list.message)
+                    is PartsListResult.Ok -> {
+                        partsList = list.input
+                        warnings += list.warnings
+                    }
+                }
+            }
             return renderInstances(
                 instances,
                 method,
                 views,
                 warnings,
                 request.format,
-                request.sheet ?: spec?.sheet,
+                sheet,
                 request.scale ?: spec?.scale,
                 request.titleBlock ?: spec?.titleBlock,
                 request.dimensions ?: spec?.dimensions,
                 request.sections.ifEmpty { spec?.sections.orEmpty() },
                 request.centerlines ?: spec?.centerlines ?: false,
                 request.pngWidth,
+                partsList,
             )
         } finally {
             model.shapes.forEach { runCatching { it.shape.close() } }
@@ -400,6 +426,7 @@ object DrawingRenderer {
         sections: List<DrawingSection> = emptyList(),
         centerlines: Boolean = false,
         pngWidth: Int? = null,
+        partsList: PartsListInput? = null,
     ): DrawingOutcome {
         checkPngWidth(format, pngWidth)?.let { return it }
         if (sections.isNotEmpty()) {
@@ -571,6 +598,7 @@ object DrawingRenderer {
                             dimensions,
                             sectionOutputs.map { it.input },
                             centerInput,
+                            partsList,
                         )
                     laidOut = layout
                     when (format) {
@@ -599,8 +627,12 @@ object DrawingRenderer {
                 stats,
                 warnings + laidOut?.warnings.orEmpty() + centerWarnings +
                     when (format) {
-                        DrawingFormat.PDF -> laidOut?.titleBlock?.nonWinAnsiWarnings().orEmpty()
-                        DrawingFormat.DXF -> laidOut?.titleBlock?.nonAsciiWarnings().orEmpty()
+                        DrawingFormat.PDF ->
+                            laidOut?.titleBlock?.nonWinAnsiWarnings().orEmpty() +
+                                laidOut?.partsList?.nonWinAnsiWarnings().orEmpty()
+                        DrawingFormat.DXF ->
+                            laidOut?.titleBlock?.nonAsciiWarnings().orEmpty() +
+                                laidOut?.partsList?.nonAsciiWarnings().orEmpty()
                         DrawingFormat.PNG -> pngWarnings
                         DrawingFormat.SVG -> emptyList()
                     },

@@ -55,6 +55,8 @@ class LaidOutDrawing(
     val cuttingPlanes: List<PlacedCuttingPlane> = emptyList(),
     /** The automatic centre lines (ADR-0180): one entry per main view, then per section view; empty unless requested. */
     val centerlines: List<PlacedCenterLines> = emptyList(),
+    /** The parts list (ADR-0215), only with a sheet and a requested list. */
+    val partsList: PartsListLayout? = null,
 )
 
 /** What the layout needs of a section (ADR-0176): the projected section view, the cut faces and the parent view. */
@@ -173,6 +175,7 @@ object DrawingLayout {
         dimensions: DrawingDimensions?,
         sections: List<SectionInput>,
         centerlines: CenterlineInput? = null,
+        partsList: PartsListInput? = null,
     ): LaidOutDrawing {
         require(views.isNotEmpty()) { "drawing has no views" }
         require(sections.size <= DrawingLimits.MAX_DRAWING_SECTIONS) {
@@ -227,6 +230,7 @@ object DrawingLayout {
             if (withDims) placed.flatMap { OverallDimensions.build(it, warnings) } else emptyList()
         val dimWarnings = ArrayList<String>()
         if (sheet == null) {
+            require(partsList == null) { "a parts list needs a sheet" }
             val chosen = (scale as? ScaleChoice.Fixed)?.scale ?: DrawingScale.ONE
             val p = place(views, method, chosen.factor, MARGIN_MM, extrasAt(chosen.factor), sections)
             val width = p.right + MARGIN_MM
@@ -250,7 +254,14 @@ object DrawingLayout {
             )
         }
         val frame = SheetFrame.areaOf(sheet)
-        val reserve = if (titleBlock != null) TitleBlockGeometry.H else 0.0
+        val blockH = if (titleBlock != null) TitleBlockGeometry.H else 0.0
+        val list = partsList?.let { PartsListGeometry.measure(it) }
+        val reserve = blockH + (list?.height ?: 0.0)
+        if (list != null &&
+            (frame.w < PartsListGeometry.W || reserve + 2 * SheetFrame.INNER_CLEARANCE_MM >= frame.h)
+        ) {
+            throw DrawingDoesNotFitException(PartsListGeometry.tooLarge(list, sheet.label))
+        }
         if (titleBlock != null) {
             require(frame.w >= TitleBlockGeometry.W && frame.h > TitleBlockGeometry.H) {
                 "sheet ${sheet.label} is too small for the title block"
@@ -259,7 +270,8 @@ object DrawingLayout {
         val usableW = frame.w - 2 * SheetFrame.INNER_CLEARANCE_MM
         val usableH = frame.h - reserve - 2 * SheetFrame.INNER_CLEARANCE_MM
         val reserved =
-            (if (titleBlock != null) "; title block reserves ${mm(reserve)} mm" else "") +
+            (if (titleBlock != null) "; title block reserves ${mm(blockH)} mm" else "") +
+                (if (list != null) "; parts list reserves ${mm(list.height)} mm" else "") +
                 (if (withDims) "; dimensions reserve space" else "")
 
         fun fits(p: Placed) = p.right <= usableW + FIT_EPS && p.bottom <= usableH + FIT_EPS
@@ -311,6 +323,8 @@ object DrawingLayout {
         val sorted = shifted.sortedBy { order.indexOf(it.view) }
         val dims = dimensionsOf(sorted, dimWarnings)
         val sec = sectionOutputs(sections, content.sections, sorted, chosen.factor, dx, dy, dims, dimWarnings)
+        val laidList = list?.let { PartsListGeometry.build(it, frame, frame.y + frame.h - blockH) }
+        laidList?.let { dimWarnings += it.warnings }
         return LaidOutDrawing(
             sorted,
             sheet.widthMm,
@@ -324,6 +338,7 @@ object DrawingLayout {
             sections = sec.first,
             cuttingPlanes = sec.second,
             centerlines = centerlinesOf(centerlines, sorted, sec.first, sec.second, sections.map { it.parent }),
+            partsList = laidList,
         )
     }
 

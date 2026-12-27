@@ -196,6 +196,7 @@ object DesktopExportWorker {
             options.sections,
             options.centerlines,
             pngWidth,
+            options.partsList,
         )
     }
 

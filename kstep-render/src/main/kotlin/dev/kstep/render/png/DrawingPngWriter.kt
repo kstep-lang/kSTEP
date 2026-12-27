@@ -59,6 +59,19 @@ object DrawingPngWriter {
         if (System.getProperty("java.awt.headless") == null) System.setProperty("java.awt.headless", "true")
     }
 
+    /** True when the font of this JVM has a glyph for every character of [text]; true without any font (ADR-0215). */
+    fun canShow(text: String): Boolean =
+        try {
+            val font = Font(Font.SANS_SERIF, Font.PLAIN, 1)
+            !font.canDisplay('A') || text.codePoints().allMatch { it >= 0x20 && font.canDisplay(it) }
+        } catch (e: Exception) {
+            true
+        } catch (e: LinkageError) {
+            true
+        } catch (e: InternalError) {
+            true
+        }
+
     /** The pixel size of the PNG for [widthPx]; validates the width, the size and the pixel caps (before any allocation). */
     internal fun pixelSize(
         drawing: LaidOutDrawing,
@@ -128,6 +141,11 @@ object DrawingPngWriter {
                 p.polyline(pts, tb.symbolClosed[k], TB_LINE_W)
             }
             for (t in tb.texts) p.text(t.x, t.y, t.fontSizeMm, t.text)
+        }
+        d.partsList?.let { list ->
+            p.rect(list.rect.x, list.rect.y, list.rect.w, list.rect.h, FRAME_W)
+            for (l in list.lines) p.line(l[0], l[1], l[2], l[3], TB_LINE_W)
+            for (t in list.texts) p.text(t.x, t.y, t.fontSizeMm, t.text, maxWidthMm = t.maxWidthMm)
         }
         for (v in d.views) {
             view(p, v.projected.polylines, v.offsetX, v.offsetY, v.scale)
@@ -348,6 +366,7 @@ object DrawingPngWriter {
             fontSizeMm: Double,
             value: String,
             rotationDeg: Double = 0.0,
+            maxWidthMm: Double? = null,
         ) {
             require(x.isFinite() && y.isFinite() && fontSizeMm.isFinite() && fontSizeMm > 0) {
                 "invalid text item"
@@ -370,7 +389,15 @@ object DrawingPngWriter {
             try {
                 g.font = f
                 if (rotationDeg != 0.0) g.transform(AffineTransform.getRotateInstance(-Math.PI / 2, x, y))
-                g.drawString(sb.toString(), x.toFloat(), y.toFloat())
+                val shown = sb.toString()
+                val width = if (maxWidthMm == null) 0.0 else f.getStringBounds(shown, g.fontRenderContext).width
+                if (maxWidthMm != null && width > maxWidthMm) {
+                    g.translate(x, y)
+                    g.scale(maxWidthMm / width, 1.0)
+                    g.drawString(shown, 0f, 0f)
+                } else {
+                    g.drawString(shown, x.toFloat(), y.toFloat())
+                }
             } catch (e: Exception) {
                 fontUnavailable = true
             } finally {

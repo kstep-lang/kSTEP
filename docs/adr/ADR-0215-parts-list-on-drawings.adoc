@@ -1,0 +1,80 @@
+= ADR-0215: Parts list on assembly drawings
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; local tests on macOS arm64 only; CI not run.
+
+Extends <<ADR-0212-bill-of-materials.adoc#,ADR-0212>>, <<ADR-0213-purchased-parts.adoc#,ADR-0213>> and the 2D drawings
+(<<ADR-0166-drawing-views-hidden-lines.adoc#,ADR-0166>> and follow-ups).
+
+== Context
+
+A drawing of an assembly had no list of its parts. The bill of materials existed only as CSV or JSON (`kstep bom`).
+
+== Decisions
+
+D1. The parts list is optional: `--parts-list` (CLI), `partsList()` in `drawing { }`, `parts_list` (MCP). Without it
+every output is byte for byte unchanged.
+
+D2. One row per item of the single top assembly, multi-level, in the order and with the positions of `kstep bom`.
+Columns (170 mm in total): `POS.` 14, `QTY PER ASM` 12, `TOTAL PER PART` 14, `PART NO.` 37, `NAME` 35, `MATERIAL` 28,
+`PURCHASED` 30. The header is on top. Assemblies carry `(assembly)` as an extra line after at most three name lines.
+`TOTAL PER PART` is the sum over the whole assembly; it is written once per part, later rows say `see <pos>`, assembly
+rows and rows without a part number stay empty. Unused parts, masses, suppliers and order numbers are not listed.
+
+D3. The list sits at the right of the frame above the title block (without one, on the lower frame line). Its height is
+reserved as a band over the full width, so views, dimensions and sections stay above it. No row is ever left out; a
+list that does not fit is `drawing_does_not_fit`. More than 200 rows are `drawing_limit_exceeded`.
+
+D4. Text rules. Part numbers and purchased designations are never shortened: they wrap to at most eight lines
+(position and `see <pos>` to three), otherwise the drawing fails. Name and material take at most three lines and then
+end in `...` with a warning. Lines break after space, `-`, `_`, `.`, `/`, else at a code point.
+
+D5. A part number that contains invisible characters, or that the drawing's text cleaning would change, is refused, as
+is one that the target format cannot show (DXF: ASCII; PDF: WinAnsi). In free text invisible characters become U+FFFD
+with a warning. Two different purchased designations that would look the same in the output are refused. Visually
+confusable characters are not checked.
+
+D6. Widths are computed without a font: the shared ASCII table, Helvetica values for Latin-1 and one em for anything
+else; lines with such other characters are filled to 85 % only. SVG sets `textLength` only for text that is measured,
+PNG compresses a text that is wider than its cell, PDF uses the built-in Helvetica, DXF sets the width factor (group 41)
+to `min(1, maxWidth / (1.4 * width))`.
+
+D7. The list needs a sheet and a script. A STEP input, `drawing(of = ...)`, several top assemblies and a missing sheet
+are errors.
+
+The Latin-1 widths were compared with a local copy of the Adobe AFM file `Helvetica.afm`. The factor 1.4 for DXF is an
+assumption about the replacement font; it was not measured.
+
+== Limits
+
+* The DXF was not opened in a CAD program. With a font much wider than assumed, full cells can overrun.
+* In SVG, text in other scripts has no `textLength`; very wide characters can overrun.
+* A wrapped part number does not show whether there was a space at the break.
+* A sheet without title block does not name the top assembly.
+* The width of title block texts in PNG and DXF has the same weakness as before; this wave does not change it.
+
+== Open decisions
+
+These are decisions of the project owner; the stated choice holds until then.
+
+. A long purchased designation is never shortened, so from about 160 characters no drawing is written. Alternatives:
+  unlimited lines, or shortening with a reference to `kstep bom`.
+. DXF uses the factor 1.4; a safe factor for the CAD font `txt` would compress nearly all texts to about half.
+. SVG text in other scripts is not fitted.
+. `TOTAL PER PART` once per part with `see <pos>`, instead of a second table or no sum.
+. Without a sheet the list is an error, unlike the title block (ADR-0171, warning only).
+. Long part numbers are wrapped instead of refused.
+. The band over the full width loses the area left of the list.
+. Purchased parts show the designation only.
+. The header is on top, not at the bottom with rows counted upwards.
+. Several top assemblies are refused instead of several blocks.
+. Without a title block the top assembly is not named.
+. A part number that cannot be shown exactly aborts, instead of `?` with a warning.
+
+== Follow-up steps
+
+Position balloons in the views; the width handling of title block texts in PNG and DXF; measuring the DXF factor.
+
+No statement about conformance to any drawing standard is made.

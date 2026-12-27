@@ -38,6 +38,8 @@ data class DrawingSpec(
     val sections: List<DrawingSection> = emptyList(),
     /** Automatic centre lines of holes, shafts and spheres (ADR-0180); `false` (the default) draws none. */
     val centerlines: Boolean = false,
+    /** A parts list above the title block (ADR-0215); `false` (the default) draws none. */
+    val partsList: Boolean = false,
 ) {
     companion object {
         /** Views used when the script says nothing: front, top and side. */
@@ -128,6 +130,17 @@ class DrawingBlockBuilder internal constructor(
         declaredCenterlines = true
     }
 
+    private var declaredPartsList = false
+
+    /**
+     * Draws a parts list of the single top assembly above the title block (ADR-0215): position, quantity, total per
+     * part, part number, name, material and purchased designation. Needs [sheet]; off by default; once only.
+     */
+    fun partsList() {
+        require(!declaredPartsList) { "partsList() may be declared only once in a drawing { } block" }
+        declaredPartsList = true
+    }
+
     private val declaredSections = ArrayList<DrawingSection>()
 
     /**
@@ -187,6 +200,7 @@ class DrawingBlockBuilder internal constructor(
             declaredDimensions,
             declaredSections.toList(),
             declaredCenterlines,
+            declaredPartsList,
         )
     }
 }

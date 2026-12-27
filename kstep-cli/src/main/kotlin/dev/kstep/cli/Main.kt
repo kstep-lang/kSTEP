@@ -179,6 +179,8 @@ val COMMAND_HELP: Map<String, String> =
                                             sphere axis where it lies in the view plane, and a centre mark where it is
                                             seen end-on; default off, then the output is unchanged. Isometric views get
                                             none; quarter-turn fillets never do
+      --parts-list                         Draw a parts list above the title block (assembly scripts only; needs --sheet
+                                            or sheet(...)).
       --section <A:y=12.5>                 One full section (ADR-0176); may be repeated, up to 4 sections (ADR-0178),
                                             each with its own name and plane, side by side below the other views.
                                             NAME:PLANE=OFFSET, NAME one capital letter,
@@ -330,6 +332,8 @@ sealed interface CliCommand {
         val centerlines: Boolean = false,
         /** `--png-width` (ADR-0181); only with PNG, `null` = 3600. */
         val pngWidth: Int? = null,
+        /** `--parts-list` (ADR-0215); `false` = the script's block decides. */
+        val partsList: Boolean = false,
     ) : CliCommand
 
     /** `kstep export --target/--all-targets` (ADR-0065): writes the targets a script declares in `export { }`. */
@@ -396,6 +400,8 @@ sealed interface CliCommand {
         val centerlines: Boolean = false,
         /** `--png-width` (ADR-0181); only with a `.png` output, `null` = 3600. */
         val pngWidth: Int? = null,
+        /** `--parts-list` (ADR-0215): a parts list on the sheet; scripts only. */
+        val partsList: Boolean = false,
     ) : CliCommand
 
     data class Import(
@@ -970,6 +976,7 @@ private fun resolveDrawingCommand(
     val sections = ArrayList<dev.kstep.geometry.drawing.DrawingSection>()
     var centerlines = false
     var pngWidth: Int? = null
+    var partsList = false
     var i = 0
     while (i < rest.size) {
         when (rest[i]) {
@@ -979,6 +986,11 @@ private fun resolveDrawingCommand(
                     parsePngWidth(rest.getOrNull(i + 1))
                         ?: return valueError("drawing", "--png-width", rest.getOrNull(i + 1))
                 i += 2
+            }
+            "--parts-list" -> {
+                if (partsList) return givenTwice("drawing", "--parts-list")
+                partsList = true
+                i += 1
             }
             "--centerlines" -> {
                 if (centerlines) return givenTwice("drawing", "--centerlines")
@@ -1131,6 +1143,7 @@ private fun resolveDrawingCommand(
         sections,
         centerlines,
         pngWidth,
+        partsList,
     )
 }
 

@@ -39,6 +39,7 @@ object KStepDslNames {
             "sketchShape",
             "export",
             "drawing",
+            "partsList",
             "step",
             "glb",
             "stl",

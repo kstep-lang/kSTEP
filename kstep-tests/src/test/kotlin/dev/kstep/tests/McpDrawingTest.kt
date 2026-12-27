@@ -839,6 +839,26 @@ class McpDrawingTest :
             }
         }
 
+        "parts_list is a boolean in the schema, reaches the runner and defaults to false (ADR-0215)" {
+            val tool = drawingClientFor(drawingServerWith(FakeDrawingRunner(), root)).listTools().tools.single()
+            tool.inputSchema.properties!!["parts_list"]!!
+                .jsonObject["type"]!!
+                .jsonPrimitive.content shouldBe "boolean"
+            callOk(mapOf("path" to "a.kstep.kts", "parts_list" to true))
+                .second.requests
+                .single()
+                .partsList shouldBe true
+            callOk(mapOf("path" to "a.kstep.kts"))
+                .second.requests
+                .single()
+                .partsList shouldBe false
+            for (bad in listOf<Any>("true", 1, listOf(true))) {
+                val runner = FakeDrawingRunner(ok())
+                call(runner, mapOf("path" to "a.kstep.kts", "parts_list" to bad)).isError shouldBe true
+                runner.requests.size shouldBe 0
+            }
+        }
+
         "the section plane ids match the geometry ids and the schema carries the object (ADR-0176)" {
             dev.kstep.mcp.tools.DRAWING_SECTION_PLANE_IDS shouldBe dev.kstep.geometry.drawing.SectionAxis.IDS
             val tool = drawingClientFor(drawingServerWith(FakeDrawingRunner(), root)).listTools().tools.single()

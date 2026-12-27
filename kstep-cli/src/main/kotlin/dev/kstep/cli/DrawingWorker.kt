@@ -208,6 +208,7 @@ internal fun parseDrawingWorkerArgs(args: List<String>): DrawingWorkerArgs? {
         rest = tail.filterIndexed { idx, _ -> idx != widthAt && idx != widthAt + 1 }
     }
     val options = parseDrawingOptions(rest.filter { it != PDF_FLAG && it != DXF_FLAG && it != PNG_FLAG }) ?: return null
+    if (options.partsList) return null
     val format =
         when {
             pdfCount == 1 -> DrawingFormat.PDF
@@ -242,6 +243,8 @@ internal data class DrawingOptions(
     val dimensions: DrawingDimensions? = null,
     val sections: List<DrawingSection> = emptyList(),
     val centerlines: Boolean = false,
+    /** `--parts-list` (ADR-0215): the script export worker only; the STEP worker refuses it. */
+    val partsList: Boolean = false,
 )
 
 /**
@@ -259,6 +262,7 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
     var titleBlock: TitleBlock? = null
     var dimensions: DrawingDimensions? = null
     var centerlines = false
+    var partsList = false
     val sections = ArrayList<DrawingSection>()
     var i = 0
     while (i < tail.size) {
@@ -317,6 +321,11 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
                 dimensions = DrawingDimensions.parse(tail.getOrNull(i + 1) ?: return null) ?: return null
                 i += 2
             }
+            "--parts-list" -> {
+                if (partsList) return null
+                partsList = true
+                i += 1
+            }
             "--centerlines" -> {
                 if (centerlines) return null
                 centerlines = true
@@ -332,7 +341,18 @@ internal fun parseDrawingOptions(tail: List<String>): DrawingOptions? {
     }
     if (orientation != null && sheetSize == null) return null
     val sheet = sheetSize?.let { DrawingSheet(it, orientation ?: SheetOrientation.LANDSCAPE) }
-    return DrawingOptions(projection, views, isometric, sheet, scale, titleBlock, dimensions, sections, centerlines)
+    return DrawingOptions(
+        projection,
+        views,
+        isometric,
+        sheet,
+        scale,
+        titleBlock,
+        dimensions,
+        sections,
+        centerlines,
+        partsList,
+    )
 }
 
 private const val MAX_WORKER_VIEWS = 4

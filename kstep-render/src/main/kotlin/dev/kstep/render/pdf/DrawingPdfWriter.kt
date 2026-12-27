@@ -6,6 +6,7 @@ import dev.kstep.render.drawing.CenterLines
 import dev.kstep.render.drawing.CuttingPlaneMarks
 import dev.kstep.render.drawing.LaidOutDrawing
 import dev.kstep.render.drawing.OverallDimensions
+import dev.kstep.render.drawing.PartsListLayout
 import dev.kstep.render.drawing.PlacedCuttingPlane
 import dev.kstep.render.drawing.PlacedDimension
 import dev.kstep.render.drawing.PlacedSection
@@ -64,7 +65,8 @@ object DrawingPdfWriter {
             ),
         )
         val tb = drawing.titleBlock
-        val needsFont = tb != null || drawing.dimensions.isNotEmpty() || drawing.sections.isNotEmpty()
+        val needsFont =
+            tb != null || drawing.partsList != null || drawing.dimensions.isNotEmpty() || drawing.sections.isNotEmpty()
         val objects = if (needsFont) 5 else 4
         val offsets = IntArray(objects)
         offsets[0] = out.size
@@ -111,6 +113,7 @@ object DrawingPdfWriter {
             add("$FRAME_WIDTH w [] 0 d ${n(f.x)} ${n(f.y)} ${n(f.w)} ${n(f.h)} re S\n")
         }
         drawing.titleBlock?.let { titleBlock(it, ::add) }
+        drawing.partsList?.let { partsList(it, ::add) }
         for (view in drawing.views) viewLines(view.projected, view.offsetX, view.offsetY, view.scale, ::add)
         for (plane in drawing.cuttingPlanes) cuttingPlane(plane, ::add)
         for (section in drawing.sections) section(section, ::add)
@@ -243,6 +246,21 @@ object DrawingPdfWriter {
         }
         for (t in tb.texts) {
             // The page content is y-flipped, so the text matrix carries a negative d to stand upright.
+            val fs = n(t.fontSizeMm)
+            add("BT /F1 1 Tf $fs 0 0 -$fs ${n(t.x)} ${n(t.y)} Tm (${pdfString(t.text)}) Tj ET\n")
+        }
+    }
+
+    private fun partsList(
+        list: PartsListLayout,
+        add: (String) -> Unit,
+    ) {
+        val n = DrawingSvgWriter::num
+        val r = list.rect
+        add("$FRAME_WIDTH w [] 0 d ${n(r.x)} ${n(r.y)} ${n(r.w)} ${n(r.h)} re S\n")
+        add("0.35 w\n")
+        for (l in list.lines) add("${n(l[0])} ${n(l[1])} m ${n(l[2])} ${n(l[3])} l S\n")
+        for (t in list.texts) {
             val fs = n(t.fontSizeMm)
             add("BT /F1 1 Tf $fs 0 0 -$fs ${n(t.x)} ${n(t.y)} Tm (${pdfString(t.text)}) Tj ET\n")
         }

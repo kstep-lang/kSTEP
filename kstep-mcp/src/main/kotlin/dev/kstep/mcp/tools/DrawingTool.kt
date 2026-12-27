@@ -193,6 +193,14 @@ private val INPUT_SCHEMA =
                             "The isometric view gets none; quarter-turn fillets never produce one.",
                     )
                 }
+                putJsonObject("parts_list") {
+                    put("type", "boolean")
+                    put(
+                        "description",
+                        "parts_list=true draws a parts list of the single top assembly on the sheet (needs a sheet; " +
+                            "script input only; off by default).",
+                    )
+                }
                 putJsonObject("png_width") {
                     put("type", "integer")
                     put("minimum", MIN_PNG_WIDTH)
@@ -291,6 +299,8 @@ fun registerDrawingTool(
                 "title_block adds a title block (needs sheet; otherwise ignored with a warning). " +
                 "dimensions=overall adds the overall width and height of each view (off by default). " +
                 "centerlines=true adds centre lines of holes, shafts and spheres (off by default). " +
+                "parts_list=true draws a parts list of the single top assembly on the sheet (needs a sheet; " +
+                "script input only; off by default). " +
                 "section {name, plane, offset} (or an array of up to 4) adds hatched full section views with their " +
                 "cutting-plane marks. " +
                 "For sketch contours use run_script with out=*.svg. " +
@@ -313,6 +323,7 @@ fun registerDrawingTool(
                         "dimensions",
                         "centerlines",
                         "png_width",
+                        "parts_list",
                         "section",
                         "out",
                     )
@@ -339,6 +350,7 @@ fun registerDrawingTool(
             val dimensions = parseEnum(args["dimensions"], "dimensions", DRAWING_DIMENSIONS_IDS)
             val centerlines = strictBoolean(args["centerlines"], "centerlines") ?: false
             val sections = parseSections(args["section"])
+            val partsList = strictBoolean(args["parts_list"], "parts_list") ?: false
             val pngWidth = strictInt(args["png_width"], "png_width", MIN_PNG_WIDTH, MAX_PNG_WIDTH)
             val out =
                 strictString(
@@ -379,6 +391,7 @@ fun registerDrawingTool(
                         sections,
                         centerlines,
                         pngWidth,
+                        partsList,
                     ),
                 )
             toResult(response, stepInput, format, out, root)

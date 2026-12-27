@@ -9,6 +9,8 @@ import dev.kstep.render.drawing.CuttingPlaneMarks
 import dev.kstep.render.drawing.DimensionTextItem
 import dev.kstep.render.drawing.LaidOutDrawing
 import dev.kstep.render.drawing.OverallDimensions
+import dev.kstep.render.drawing.PartsListLayout
+import dev.kstep.render.drawing.PartsListText
 import dev.kstep.render.drawing.PlacedCenterLines
 import dev.kstep.render.drawing.PlacedCuttingPlane
 import dev.kstep.render.drawing.PlacedDimension
@@ -20,8 +22,9 @@ import java.util.Locale
 
 /**
  * Writes a [LaidOutDrawing] as an SVG in millimetres (ADR-0166 D6/D7; sheet format and scale: ADR-0170). The output contains numbers and fixed
- * ASCII ids, no `<style>`; `<text>` appears only in the title block (ADR-0171), whose user text is escaped and written
- * as pure ASCII (every non-ASCII code point as a numeric character reference), and in the automatic dimensions
+ * ASCII ids, no `<style>`; `<text>` appears only in the title block (ADR-0171) and the parts list (ADR-0215), whose user
+ * text is escaped and written as pure ASCII (every non-ASCII code point as a numeric character reference), in section
+ * labels, and in the automatic dimensions
  * (ADR-0172), whose text is a formatted number (digits and `.` only). Hidden lines are dashed and drawn first,
  * visible lines on top.
  */
@@ -51,6 +54,7 @@ object DrawingSvgWriter {
             )
         }
         drawing.titleBlock?.let { writeTitleBlock(out, it) }
+        drawing.partsList?.let { writePartsList(out, it) }
         for (view in drawing.views) {
             out.append("<g id=\"view-${view.view.id}\">\n")
             writeKind(out, view, LineKind.HIDDEN)
@@ -211,6 +215,41 @@ object DrawingSvgWriter {
             out.append(
                 "<text x=\"${num(t.x)}\" y=\"${num(t.y)}\" font-size=\"${num(t.fontSizeMm)}\" " +
                     "font-family=\"$FONT_FAMILY\" fill=\"#000\" stroke=\"none\">${xmlText(t.text)}</text>\n",
+            )
+        }
+        out.append("</g>\n")
+    }
+
+    /**
+     * The parts list (ADR-0215). `textLength` fixes the drawn width only where every width is known; other scripts are
+     * left to the viewer's font, the layout keeps a reserve for them.
+     */
+    private fun writePartsList(
+        out: BoundedBuilder,
+        list: PartsListLayout,
+    ) {
+        out.append("<g id=\"parts-list\">\n")
+        val r = list.rect
+        out.append(
+            "<rect x=\"${num(r.x)}\" y=\"${num(r.y)}\" width=\"${num(r.w)}\" height=\"${num(r.h)}\" " +
+                "stroke-width=\"$FRAME_WIDTH\"/>\n",
+        )
+        for (l in list.lines) {
+            out.append(
+                "<path stroke-width=\"$TB_LINE\" d=\"M${num(l[0])} ${num(l[1])} L${num(l[2])} ${num(l[3])}\"/>\n",
+            )
+        }
+        for (t in list.texts) {
+            val length =
+                if (PartsListText.isMeasured(t.text)) {
+                    " textLength=\"${num(PartsListText.widthMm(t.text, t.fontSizeMm))}\" " +
+                        "lengthAdjust=\"spacingAndGlyphs\""
+                } else {
+                    ""
+                }
+            out.append(
+                "<text x=\"${num(t.x)}\" y=\"${num(t.y)}\" font-size=\"${num(t.fontSizeMm)}\" " +
+                    "font-family=\"$FONT_FAMILY\" fill=\"#000\" stroke=\"none\"$length>${xmlText(t.text)}</text>\n",
             )
         }
         out.append("</g>\n")

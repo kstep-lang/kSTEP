@@ -44,6 +44,8 @@ data class DrawingRunRequest(
     val centerlines: Boolean = false,
     /** PNG pixel width, 800..8000 (ADR-0181); only with [format] PNG, `null` = 3600. */
     val pngWidth: Int? = null,
+    /** A parts list on the sheet (ADR-0215); `false` = the script's block decides. Scripts only. */
+    val partsList: Boolean = false,
 )
 
 /** The `section` argument of the `drawing` tool: [name] one capital letter, [plane] an id of `DRAWING_SECTION_PLANE_IDS`. */

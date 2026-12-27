@@ -28,6 +28,10 @@ import java.nio.file.Path
  */
 internal fun runDrawing(command: CliCommand.Drawing) {
     if (!checkOutputPath(command)) return
+    if (command.stepInput && command.partsList) {
+        reportDrawingError(command, "invalid_request", "parts list needs a script; a STEP input is not supported")
+        return
+    }
     if (command.stepInput) {
         runStepDrawing(command)
         return
@@ -47,6 +51,7 @@ internal fun runDrawing(command: CliCommand.Drawing) {
                 sections = command.sections,
                 centerlines = command.centerlines.takeIf { it },
                 pngWidth = command.pngWidth,
+                partsList = command.partsList,
             ),
         )
     when (outcome) {
@@ -281,6 +286,7 @@ internal fun runExportDrawing(command: CliCommand.ExportDrawing) {
                 sections = command.sections,
                 centerlines = command.centerlines.takeIf { it },
                 pngWidth = command.pngWidth,
+                partsList = command.partsList,
             ),
         )
     when (outcome) {

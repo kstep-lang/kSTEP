@@ -7,6 +7,14 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0215)
+
+* A parts list on assembly drawings: `kstep drawing ... --parts-list`, `partsList()` in `drawing { }`, MCP `drawing`
+  argument `parts_list`. It needs a sheet and a script, sits above the title block and is off by default; without it the
+  output is unchanged.
+* API: `DrawingSpec.partsList`, `DrawingRequest.partsList`, `PartsListInput`, `PartsListRow`, `PartsListLayout`,
+  `LaidOutDrawing.partsList`.
+
 === Added (experimental, ADR-0214)
 
 * `fit(nominal, hole, shaft, required)` in a `requirement` block states that a hole and a shaft, given by their limit

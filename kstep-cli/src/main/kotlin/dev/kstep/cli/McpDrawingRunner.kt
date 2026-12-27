@@ -66,6 +66,9 @@ class McpDrawingRunner(
         }
 
     private fun drawStep(request: DrawingRunRequest): DrawingRunResponse {
+        if (request.partsList) {
+            return error("invalid_request", "parts list needs a script; a STEP input is not supported")
+        }
         val args = mcpDrawingWorkerArgs(request)
         val outcome =
             try {
@@ -308,6 +311,8 @@ internal fun mcpScriptDrawingArgs(
             ),
         )
         addAll(drawingOptionArgs(request))
+        // Scripts only (ADR-0215): a STEP input with a parts list is refused before any worker starts.
+        if (request.partsList) add("--parts-list")
         if (request.format == DrawingDocumentFormat.PNG) {
             request.pngWidth?.let {
                 add(PNG_WIDTH_FLAG)

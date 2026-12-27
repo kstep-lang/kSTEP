@@ -4,6 +4,7 @@ import dev.kstep.geometry.drawing.LineKind
 import dev.kstep.render.RenderLimits
 import dev.kstep.render.drawing.DimensionTextItem
 import dev.kstep.render.drawing.LaidOutDrawing
+import dev.kstep.render.drawing.PartsListText
 import dev.kstep.render.drawing.PlacedDimension
 import java.util.Locale
 
@@ -23,6 +24,7 @@ object DrawingDxfWriter {
     const val LAYER_CENTERLINES = "CENTERLINES"
 
     private const val MAX_TEXT = 255
+    private const val DXF_FONT_FACTOR = 1.4
 
     fun write(
         drawing: LaidOutDrawing,
@@ -91,6 +93,7 @@ object DrawingDxfWriter {
             value: String,
             rotation: Double,
             linetype: String? = null,
+            widthFactor: Double? = null,
         ) {
             pair(0, "TEXT")
             pair(8, layer)
@@ -100,6 +103,7 @@ object DrawingDxfWriter {
             pair(30, "0")
             pair(40, fmt(height))
             pair(1, dxfText(value))
+            if (widthFactor != null) pair(41, fmt(widthFactor))
             if (rotation != 0.0) pair(50, fmt(rotation))
         }
 
@@ -230,6 +234,22 @@ object DrawingDxfWriter {
             for (t in tb.texts) text(LAYER_TITLE, t.x, t.y, t.fontSizeMm, t.text, 0.0)
         }
 
+        drawing.partsList?.let { list ->
+            rect(LAYER_TITLE, list.rect.x, list.rect.y, list.rect.w, list.rect.h)
+            for (l in list.lines) line(LAYER_TITLE, l[0], l[1], l[2], l[3])
+            for (t in list.texts) {
+                text(
+                    LAYER_TITLE,
+                    t.x,
+                    t.y,
+                    t.fontSizeMm,
+                    t.text,
+                    0.0,
+                    widthFactor = widthFactor(t.text, t.fontSizeMm, t.maxWidthMm),
+                )
+            }
+        }
+
         fun polylines(
             projected: dev.kstep.geometry.drawing.ProjectedView,
             offsetX: Double,
@@ -280,6 +300,19 @@ object DrawingDxfWriter {
         endsec()
         pair(0, "EOF")
         return sb.toString().toByteArray(Charsets.US_ASCII)
+    }
+
+    /**
+     * The horizontal compression of a parts list text (ADR-0215), assuming a substitute font whose text height is the
+     * cap height, so that glyphs come out [DXF_FONT_FACTOR] times as wide as in Helvetica. Not measured.
+     */
+    private fun widthFactor(
+        text: String,
+        fontSizeMm: Double,
+        maxWidthMm: Double,
+    ): Double {
+        val width = PartsListText.widthMm(dxfText(text), fontSizeMm)
+        return if (width <= 0.0) 1.0 else minOf(1.0, maxWidthMm / (DXF_FONT_FACTOR * width))
     }
 
     private fun dimension(
