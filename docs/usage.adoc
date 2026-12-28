@@ -2720,6 +2720,35 @@ written. An existing output file is never replaced.
 `KSTEP-T-001`, `T-003` and `T-004` (no mechanism, no declared range, no travel) apply as in <<motion>>. Exit codes: 0
 template written, 1 error without a file, 2 usage error. The script runs as local code.
 
+[#print-job]
+== Preparing a print job (experimental, ADR-0222)
+
+----
+kstep print-job prepare <script.kstep.kts> --slicer <program> --profile <file.ini> \
+    --volume <x0:x1,y0:y1,z0:z1> --max-nozzle <C> --max-bed <C> --out <new folder>
+kstep print-job approve <folder>
+kstep print-job check <folder>
+----
+
+`prepare` exports the one part of the script as STL, runs PrusaSlicer on it and writes a new folder with the script,
+the STL, the profile, the G-code, the slicer's log and `report.json`. All options are required. The profile must be a
+flat configuration that sets bed shape, height, nozzle, filament, layer height, G-code flavour and temperatures; a
+profile with `post_process` or a print host key or password is refused. The slicer program is a path; `PATH` is not
+searched.
+
+The report lists eight checks as `passed`, `failed` or `not_checked` and what is not covered at all. Only the listed
+checks are made: this does *not* say that a job is safe to print.
+
+`approve` needs a person at a terminal (no pipe, no redirection, no flag): it shows the checks and asks for a name and
+a random code. Only a job with the verdict `passed` can be approved. `check` recomputes all hashes and checks and tells
+whether the approval still matches. Run it before you print; nothing enforces it. The approval is no proof of who acted,
+and kSTEP controls no printer.
+
+Exit codes of `prepare`: 0 passed, 1 error without a folder, 2 usage, 3 a check failed, 4 something not checked.
+`check`: 0 approved, 1 folder not readable, 3 invalid, 4 no approval. Start G-code must declare `G90` before it moves,
+and macros or other unknown commands keep a job unchecked. Never tried with a real slicer or printer:
+link:adr/ADR-0222-print-job.adoc[ADR-0222].
+
 [#joints]
 == Joints and one position (experimental, ADR-0218)
 

@@ -152,6 +152,8 @@ and `validate_model`. Eleven more are registered only when the matching capabili
   same package.
   `kstep motion` (experimental, ADR-0219) proves the travel of a mechanism with `TravelProof` of the same package.
   `kstep klipper-config` (experimental, ADR-0220) writes a template from the axes of `ScrewDrives` of the same package.
+  `kstep print-job` (experimental, ADR-0222) exports one part as STL with `kstep-preview` and runs a slicer named by
+  the user as a supervised process.
 
 | `kstep-mcp`
 | MCP server exposing the sixteen AP242 entity builders, Part-21

@@ -443,6 +443,8 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   control target: a configuration template, never tried on a machine, no device control; open: a check with Klipper
   itself; **(First step done, unreleased, ADR-0221)** STEP export of kinematics
   (`export --kinematics`); open: a check in a foreign system, drives, reading kinematics;
+  **(First step done, unreleased, ADR-0222)** print job preparation and approval (`kstep print-job`); open: a run with a real
+  slicer and printer, further slicers, 3MF;
   **(Planned next, decided 2026-12-14)**
   kinematics with video export; AP242 PMI (wave 6f-2); electrics and electronics (AP210, harnesses, AP212; later possibly circuit value simulation through an external SPICE solver, only after AP210 and once the exchange with KiCad is settled); buildings via IFC (license
   question first); simulation with external solvers (linear statics, fluid flow, thermodynamics including thermoacoustics and

@@ -484,6 +484,7 @@ object PreviewRenderer {
             standardValues = model?.standardValues.orEmpty(),
             position = position,
             positionMechanism = position?.let { display.clean(it.mechanism.name) },
+            withholds = display.withholds,
         )
     }
 

@@ -1,0 +1,174 @@
+= ADR-0222: Preparing a print job (`kstep print-job`)
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run. *No real slicer and no printer
+was run*: the tests use stand-in programs of this repository.
+
+Builds on <<ADR-0049-mesh-export-stl-3mf.adoc#,ADR-0049>> and <<ADR-0038-import-colours-layers-and-codes.adoc#,ADR-0038>>
+(the supervised subprocess).
+
+== Context
+
+The way from a script to a printed part goes through a slicer. A slicer fills missing settings with defaults without
+saying so, can run programs named in its configuration and can end with exit code 0 after a failure. A tool that only
+passes files along would hide all of this. A person has to decide whether a job is printed, and has to know what was
+looked at and what was not.
+
+== Decisions
+
+D1. Three commands: `kstep print-job prepare`, `approve` and `check`. No device is controlled and no connection is
+opened.
+
+D2. Exactly one part, one instance, as STL; anything else is refused. Without the check only one of several shapes would
+be exported, silently.
+
+D3. All options of `prepare` are required: the slicer, the profile, the build volume (as ranges, because start lines can
+be negative and delta printers have a central origin) and the two temperature limits. A default limit would be invented.
+No `--force`, `--yes`, `--by` or `--timeout`.
+
+D4. The slicer is called with a fixed command line in a private folder with fixed file names:
++
+----
+<slicer> --export-gcode --config-compatibility=disable --load profile.ini --output job.gcode model.stl
+----
++
+Paths of the user never reach its command line. No shell, no search in `PATH`; `.bat` and `.cmd` are refused on every
+platform. Time (30 minutes), output (1 MiB per stream) and file size are bounded; the process tree is ended on every
+failure and on Ctrl-C. Exit code 0 alone is never success: without a non-empty `job.gcode` the run failed.
+
+D5. The profile must be a flat `key = value` file of at most 1 MiB. Sections, duplicate keys and lone carriage returns
+are refused. A non-empty `post_process` is refused (it starts programs), as are `printhost_apikey`,
+`printhost_password` and `octoprint_apikey` (the profile is copied into the job folder). The settings PrusaSlicer would
+fill silently must be there: `bed_shape`, `max_print_height`, `nozzle_diameter`, `filament_diameter`, `layer_height`,
+`gcode_flavor`, `temperature`, `first_layer_temperature`, `bed_temperature`, `first_layer_bed_temperature`. A message
+names a key or a line, never a value.
+
+D6. The job folder is new and self-contained: `script.kstep.kts`, `model.stl`, `profile.ini`, `job.gcode`, `slicer.log`,
+`report.json` and later `approval.json`. It is built in a staging folder beside the target and renamed at the end; an
+existing folder is never replaced. After an error nothing is left. A later change of the original script is not noticed.
+
+D7. The G-code is read once, streaming, and hashed in the same pass. What is not understood stays unchecked. A line
+ends at LF, CRLF or a lone CR (Marlin does so); because not every firmware does, a lone CR also leaves the position and
+temperature checks open. Neutral
+commands are only those documented at marlinfw.org: `G4 G21 M73 M82 M83 M84 M105 M106 M107 M117 M201 M203 M204 M205
+M220 M221 T<n>`. Some firmware runs several commands in one line: every command therefore has a list of its parameter
+letters (`G20 G21 G90 G91 M82 M83 T<n>` none; others not listed may not have `G` or `M`). Another letter, or parameters
+that cannot be read, leave the command unknown and the position and temperature checks open (`M117` is text). `G28`/`G29` make the position unknown. Arcs, `G20`, `G92` with an axis, moves before `G90` and
+temperatures without `S`/`R` leave a check open.
+
+D8. Eight checks, each `passed`, `failed` or `not_checked`: `mesh-closed`, `model-fits-volume` (edge lengths, no
+rotation is tried), `gcode-readable`, `gcode-extrudes`, `gcode-commands-known`, `gcode-positions`,
+`gcode-nozzle-temperature`, `gcode-bed-temperature`. A value beyond a limit fails also when other things are open. The
+report (`print-job-report/0`) has no clock and no absolute path and lists what is not covered: liability, overhangs and
+supports, collisions, the printer's own moves, suitability of material and profile, strength, firmware.
+
+D9. `approve` works only for the verdict `passed`, only at a real terminal (from Java 22 on `Console.isTerminal()`),
+without a way around it. It recomputes all checks from the files and compares the report byte for byte with what they
+give; `mesh-closed` cannot be repeated from the STL and is taken from the report. The person types a name and a random
+six-character code (no look-alike characters), one attempt. All files are hashed again after the input.
+
+D10. `approval.json` (`print-approval/0`) binds the SHA-256 of all six files, the name and the UTC time, and is never
+replaced. `check` recomputes everything and requires exactly this set of files. Only `.DS_Store` of the macOS Finder is
+ignored.
+
+D11. A run that read withheld values (<<ADR-0205-loading-skeleton-and-values.adoc#,ADR-0205>>) gives no job (`KSTEP-J-002`), before
+anything is measured or written; a values file as an input file is neither hashed nor named. The command loads no values
+file, so this is a second line of defence. `PreviewOutcome.Rendered` got the property `withholds` for it.
+
+D12. No MCP tool and no desktop action; an architecture test keeps it so.
+
+== Exit codes
+
+[cols="1,3,3,3",options="header"]
+|===
+| Exit | `prepare` | `approve` | `check`
+| 0 | all listed checks passed | approval written | approval matches all files
+| 1 | error, no folder | error, refused, no terminal | folder not readable
+| 2 | usage | usage | usage
+| 3 | a check failed (folder stays) | a check failed, or files do not match the report | invalid
+| 4 | something not checked (folder stays) | not everything checked | no approval
+|===
+
+== Codes
+
+[cols="1,3",options="header"]
+|===
+| Code | Meaning
+| `KSTEP-J-001` | Not exactly one part, or no geometry, or the script failed.
+| `KSTEP-J-002` | Withheld values.
+| `KSTEP-J-003` | The slicer program.
+| `KSTEP-J-004` | The profile.
+| `KSTEP-J-005` | The slicer run.
+| `KSTEP-J-006` | Folder or output.
+| `KSTEP-J-007` | Approval not possible.
+| `KSTEP-J-008` | Approval invalid or missing, or the files do not match.
+|===
+
+== What was read in PrusaSlicer
+
+Read, not run: repository `prusa3d/PrusaSlicer`, tag `version_2.9.8`, commit
+`9d6d12461f0ac466fa3f923a266a6ba818ef464a`, on 2026-12-28.
+
+[cols="3,2",options="header"]
+|===
+| Statement | Source
+| `--export-gcode` (also `--gcode`, `-g`) slices and writes G-code. | `src/libslic3r/PrintConfig.cpp`, `CLIActionsConfigDef`
+| `--load <file>` loads a configuration. | `CLIInputConfigDef`
+| `--output` / `-o`. | `CLIMiscConfigDef`
+| `--config-compatibility` has `disable`, `enable`, `enable_silent`; the default `enable` replaces unknown values by defaults. | `CLIMiscConfigDef`
+| Option keys become switches with `-` for `_`; `--key=value` is understood. | `Config.cpp` `cli_args`, `src/CLI/Setup.cpp` `read`
+| An argument with a leading `-` is read as an option. | `Setup.cpp` `read`
+| The value of `--load` is a string vector; `;`, `"` and `\` in a path are interpreted. | `Setup.cpp`, `Config.cpp` `unescape_strings_cstyle`
+| The file name of `--output` goes through the placeholder parser. | `Print.cpp` `finalize_output_path`
+| Exit code 0 proves nothing: several failures give `return 1` in a `bool` function, "Nothing to print" also ends with 0. | `src/CLI/ProcessActions.cpp`, `Run.cpp`
+| `post_process` starts any program; the CLI asks on standard input first. | `LoadPrintData.cpp` `is_needed_post_processing`, `ProcessActions.cpp`
+| Missing settings are filled silently (bed 200x200, height 200, nozzle 0.4, filament 1.75, 200 C, bed 0 C); unknown keys are ignored. | `finalize_print_config`, `PrintConfig.cpp`, `Config.cpp` `load(ptree)`
+| A `.3mf` is always a project file and is not arranged on the bed; an STL is arranged and put on the bed. | `FileReader.cpp` `is_project_file`, `LoadPrintData.cpp`, `ProcessTransform.cpp`
+| G-code starts with `; ... generated by PrusaSlicer ...`; the writer emits `G21`, `G90`, `M82`/`M83`. | `GCode.cpp`, `GCodeProcessor.cpp`, `GCodeWriter.cpp`
+| `binary_gcode` can mean a binary format (default off). | `PrintConfig.cpp`
+| `octoprint_apikey` is the old name of `printhost_apikey`. | `PrintConfig.cpp` `handle_legacy`
+|===
+
+PrusaSlicer is licensed under the AGPL version 3. It is only run as a separate process that the user names; nothing of
+it is bundled or taken over. Only option names and behaviour were used as facts.
+
+== What the approval is not
+
+* It is *no cryptographic proof that a person acted*. Who can write files or drive a pseudo terminal can forge it, also an
+  agent with a shell or a script (which runs as local code).
+* *Nothing enforces it.* Who prints the G-code without `check` goes around it.
+* The script and the slicer run without a sandbox with the rights of the user. "No network" holds for kSTEP itself, not
+  for the foreign program.
+
+== Limits
+
+* The G-code check of a start code that moves before `G90` stays open, so such a job cannot be approved. PrusaSlicer
+  writes the start G-code before its own `G90`; whether a given profile declares `G90` itself has not been checked
+  against a real slicer.
+* A printer without a heated bed whose G-code sets no bed temperature stays unchecked and cannot be approved.
+* Profiles with macros (for example Klipper start macros) cannot be approved.
+* A process the slicer detaches with its own output is not found after the slicer ended.
+* The temporary folder of the supervisor may stay behind after Ctrl-C.
+* `slicer.log` is the raw text of the slicer and may contain paths. The job folder holds the script and the profile;
+  `print_host` in a profile can hold a user name and password in its address.
+* `mintty` (Git Bash) may count as "no terminal".
+* A job folder is bound to the wording of the checks of the kSTEP version that wrote it.
+
+== Not tested
+
+No real PrusaSlicer, no printer, no interactive console (the tests replace the terminal and check that a redirected
+run is refused). Not run on Linux, Windows or in CI.
+
+== Open decisions
+
+. STL only (3MF is a project file for PrusaSlicer and is not arranged on the bed). Proposed: keep.
+. Unknown G-code commands block the approval. Profiles with Klipper macros cannot be approved, although Klipper is the
+  first control target (<<ADR-0219-travel-check.adoc#,ADR-0219>> D11). This is the most important open question.
+. Profiles with `post_process` are refused. Proposed: keep.
+. The approval names a self-typed name. Proposed: keep.
+. The time limit is fixed at 30 minutes. Proposed: an option only if needed.
+
+Not included: 3MF, assemblies, a selection of parts, several copies, parameters, tolerance, `--standard-values`, other
+slicers, binary G-code, MCP, desktop, device, network.

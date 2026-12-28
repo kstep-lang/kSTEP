@@ -30,6 +30,7 @@ class UsageErrorTest :
                     "interference",
                     "motion",
                     "klipper-config",
+                    "print-job",
                 )
             for (cmd in COMMAND_HELP.keys) {
                 for (flag in listOf("--help", "-h")) {
@@ -179,8 +180,12 @@ class UsageErrorTest :
             // ADR-0220 adds the klipper-config block, without a footer line.
             val klipperBlock = COMMAND_HELP.getValue("klipper-config")
             USAGE_TEXT.split(klipperBlock).size shouldBe 2
+            // ADR-0222 adds the print-job block and one footer line about its exit codes.
+            val printJobBlock = COMMAND_HELP.getValue("print-job")
+            USAGE_TEXT.split(printJobBlock).size shouldBe 2
             val old =
                 USAGE_TEXT
+                    .replace(printJobBlock, "")
                     .replace(klipperBlock, "")
                     .replace(motionBlock, "")
                     .replace(interferenceBlock, "")
@@ -229,6 +234,7 @@ class UsageErrorTest :
                     "Exit codes: 0 success, 1 error while running, 2 usage error (message on stderr).",
                     "kstep verify and kstep interference also use 3 (finding) and 4 (incomplete).",
                     "kstep motion also uses 3 (finding), 4 (incomplete) and 5 (not proven for the whole travel).",
+                    "kstep print-job also uses 3 (failed or invalid) and 4 (incomplete or not approved).",
                     "",
                 )
         }

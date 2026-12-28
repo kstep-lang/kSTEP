@@ -283,6 +283,24 @@ val COMMAND_HELP: Map<String, String> =
                                             Exit 0 template written, 1 error (no file), 2 usage.
                                             Runs the script as local code. Experimental.
 """,
+        "print-job" to
+            """  kstep print-job prepare <script.kstep.kts>  Slice one part with PrusaSlicer into a new job folder (experimental)
+      --slicer <program>                   Required; the PrusaSlicer program (a path, not searched in PATH)
+      --profile <file.ini>                 Required; a flat PrusaSlicer configuration
+      --volume <x0:x1,y0:y1,z0:z1>         Required; the build volume in mm
+      --max-nozzle <C>                     Required; highest allowed nozzle temperature
+      --max-bed <C>                        Required; highest allowed bed temperature
+      --out <new folder>                   Required; an existing folder is never replaced
+  kstep print-job approve <folder>         A person approves the job in a terminal
+  kstep print-job check <folder>           Check that the approval still matches all files
+                                            Only the listed checks are made; this does not say that a job is safe.
+                                            kSTEP controls no printer. The script and the slicer run as local code.
+                                            prepare: exit 0 all checks passed, 1 error (no folder), 2 usage,
+                                            3 a check failed, 4 something was not checked.
+                                            approve: 0 approved, 1 error or refused, 3 failed or changed, 4 open.
+                                            check: 0 approved, 1 folder not readable, 3 invalid, 4 no approval.
+                                            Experimental.
+""",
     )
 
 const val USAGE_FOOTER: String =
@@ -293,6 +311,7 @@ const val USAGE_FOOTER: String =
 Exit codes: 0 success, 1 error while running, 2 usage error (message on stderr).
 kstep verify and kstep interference also use 3 (finding) and 4 (incomplete).
 kstep motion also uses 3 (finding), 4 (incomplete) and 5 (not proven for the whole travel).
+kstep print-job also uses 3 (failed or invalid) and 4 (incomplete or not approved).
 """
 
 val USAGE_TEXT: String = USAGE_HEADER + COMMAND_HELP.values.joinToString("") + USAGE_FOOTER
@@ -509,6 +528,25 @@ sealed interface CliCommand {
         val outPath: String,
     ) : CliCommand
 
+    /** `kstep print-job prepare <script> ...` (ADR-0222): slices one part into a new job folder. */
+    data class PrintJobPrepare(
+        val scriptPath: String,
+        val slicerPath: String,
+        val profilePath: String,
+        val limits: PrintLimits,
+        val outPath: String,
+    ) : CliCommand
+
+    /** `kstep print-job approve <folder>` (ADR-0222). */
+    data class PrintJobApprove(
+        val folder: String,
+    ) : CliCommand
+
+    /** `kstep print-job check <folder>` (ADR-0222). */
+    data class PrintJobCheck(
+        val folder: String,
+    ) : CliCommand
+
     /** `kstep bom <script>` (ADR-0212): the parts list of the script's assemblies. */
     data class Bom(
         val scriptPath: String,
@@ -656,6 +694,7 @@ fun resolveCommand(
         "interference" -> resolveInterferenceCommand(rest)
         "motion" -> resolveMotionCommand(rest)
         "klipper-config" -> resolveKlipperConfigCommand(rest)
+        "print-job" -> resolvePrintJobCommand(rest)
         else -> CliCommand.UsageError(null, "unknown command '${shown(command)}'")
     }
 }
@@ -1512,7 +1551,8 @@ fun main(args: Array<String>) {
                 command is CliCommand.Bom ||
                 command is CliCommand.Interference ||
                 command is CliCommand.Motion ||
-                command is CliCommand.KlipperConfig
+                command is CliCommand.KlipperConfig ||
+                command is CliCommand.PrintJobPrepare
         )
     ) {
         NativeDist.occtHintOrNull()?.let { errLine(it) }
@@ -1553,6 +1593,9 @@ fun main(args: Array<String>) {
         is CliCommand.Interference -> exitProcess(runInterference(command))
         is CliCommand.Motion -> exitProcess(runMotion(command))
         is CliCommand.KlipperConfig -> exitProcess(runKlipperConfigGuarded(command))
+        is CliCommand.PrintJobPrepare -> exitProcess(runPrintJobPrepareGuarded(command))
+        is CliCommand.PrintJobApprove -> exitProcess(approvePrintJob(Path.of(command.folder)))
+        is CliCommand.PrintJobCheck -> exitProcess(checkPrintJobApproval(Path.of(command.folder)))
         is CliCommand.Standards -> {
             val code = runStandards(command)
             if (code != 0) exitProcess(code)

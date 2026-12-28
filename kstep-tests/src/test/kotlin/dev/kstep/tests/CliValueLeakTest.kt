@@ -220,6 +220,54 @@ class CliValueLeakTest :
             result.stderr shouldNotContain "365.625"
         }
 
+        // ADR-0222: print-job never loads a values file, so a script that needs one gives no job folder.
+        "print-job with a script that needs values gives no folder and no value".config(timeout = limit) {
+            File(workDir, "p.kstep.kts").writeText(withoutGeometry(secretPitch))
+            File(workDir, "p.ini").writeText(
+                listOf(
+                    "bed_shape",
+                    "max_print_height",
+                    "nozzle_diameter",
+                    "filament_diameter",
+                    "layer_height",
+                    "gcode_flavor",
+                    "temperature",
+                    "first_layer_temperature",
+                    "bed_temperature",
+                    "first_layer_bed_temperature",
+                ).joinToString("") { "$it = 1\n" },
+            )
+            // Any executable file will do: it is never started.
+            val program = File(File(System.getProperty("java.home"), "bin"), "java")
+            val executable = if (program.isFile) program else File(program.path + ".exe")
+            val result =
+                runner.run(
+                    "print-job",
+                    "prepare",
+                    "p.kstep.kts",
+                    "--slicer",
+                    executable.path,
+                    "--profile",
+                    "p.ini",
+                    "--volume",
+                    "0:1,0:1,0:1",
+                    "--max-nozzle",
+                    "1",
+                    "--max-bed",
+                    "1",
+                    "--out",
+                    "p-job",
+                    jvmArgs = listOf(DEBUG_LOG),
+                    timeoutSeconds = 150,
+                )
+            result.exitCode shouldBe 1
+            result.stdout shouldBe ""
+            File(workDir, "p-job").exists() shouldBe false
+            result.stderr shouldContain "KSTEP-J-"
+            requireNoValueLeak(result.stderr)
+            result.stderr shouldNotContain "365.625"
+        }
+
         // ADR-0219: motion never loads a values file, so a script that needs one ends without a report.
         "motion with a script that needs values gives no report and no value"
             .config(enabled = OcctKernel.availability() is OcctAvailability.Available, timeout = limit) {
