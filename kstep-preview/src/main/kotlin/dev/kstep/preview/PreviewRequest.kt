@@ -73,4 +73,6 @@ data class PreviewRequest(
     val standardValues: StandardValueFiles = StandardValueFiles.NONE,
     /** One position of a mechanism of the script (ADR-0218); `null` = the `place(...)` position. */
     val at: JointPosition? = null,
+    /** Also precompute the motion of the mechanisms (ADR-0225); only for a GLB in the `place(...)` position. */
+    val includeMotion: Boolean = false,
 )

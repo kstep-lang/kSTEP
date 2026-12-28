@@ -248,11 +248,12 @@ class CanvasVisibility(
 /**
  * What [ShapeCanvas] needs to draw a section view (ADR-0155). [capFlags] has one entry per SOURCE mesh triangle: bit 0
  * marks a cap (darkened and hatched), bits 1 to 3 mark its edges a-b, b-c and c-a as a cap boundary (drawn as a line).
+ * `null` flags mean no section (a moved mechanism, ADR-0225).
  * [centerOn] is the mesh the picture stays centred on, so cutting does not move it; `null` centres on the drawn mesh.
  * Treated as read-only after construction; an entry missing for a triangle means "no marking".
  */
 class CanvasSection(
-    val capFlags: ByteArray,
+    val capFlags: ByteArray?,
     val centerOn: TriangleMesh? = null,
 )
 

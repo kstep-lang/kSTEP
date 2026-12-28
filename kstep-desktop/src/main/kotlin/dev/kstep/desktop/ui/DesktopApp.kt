@@ -147,6 +147,7 @@ import dev.kstep.desktop.menu.openDocumentation
 import dev.kstep.desktop.menu.openToolbarState
 import dev.kstep.desktop.menu.stateOf
 import dev.kstep.desktop.menu.treeToolbarState
+import dev.kstep.desktop.model.MotionFreedom
 import dev.kstep.desktop.model.PartInfo
 import dev.kstep.desktop.model.PartTable
 import dev.kstep.desktop.okf.KnowledgeWorkspaceController
@@ -163,6 +164,7 @@ import dev.kstep.desktop.pick.InspectionText
 import dev.kstep.desktop.pick.MaskMemo
 import dev.kstep.desktop.pick.MenuAction
 import dev.kstep.desktop.pick.MenuModel
+import dev.kstep.desktop.pick.MotionText
 import dev.kstep.desktop.pick.MultiInspection
 import dev.kstep.desktop.pick.PartContextMenu
 import dev.kstep.desktop.pick.PartMode
@@ -192,6 +194,12 @@ import dev.kstep.desktop.pick.explodeDisabledReason
 import dev.kstep.desktop.pick.explodeFactor
 import dev.kstep.desktop.pick.explodeVectors
 import dev.kstep.desktop.pick.explodedScene
+import dev.kstep.desktop.pick.freedomOf
+import dev.kstep.desktop.pick.motionPause
+import dev.kstep.desktop.pick.motionRemedy
+import dev.kstep.desktop.pick.motionRemedyDetail
+import dev.kstep.desktop.pick.movedScene
+import dev.kstep.desktop.pick.reconcile
 import dev.kstep.desktop.pick.sectionDisabledReason
 import dev.kstep.desktop.recent.HistoryNav
 import dev.kstep.desktop.recent.RecentCheck
@@ -517,8 +525,29 @@ fun FrameWindowScope.DesktopApp(
         }
     val sectionRun = rememberSectionResult(display?.mesh, parts, sectionFrame, effectiveSection, hiddenMask)
     val cut = sectionRun.result?.takeIf { sectionRun.forMesh === display?.mesh }
-    val baseMesh = cut?.mesh ?: display?.mesh
-    val baseParts = cut?.pickParts ?: parts
+    // Motion (ADR-0225): a view setting only, like the exploded view. A moved copy is drawn and picked; `parts`, the
+    // inspector, the tree, MCP and export keep the start position.
+    val motionModel = display?.motion
+    val motionHolder = rememberMotionSelection(openCount)
+    // fitted during composition: the write back below would be one frame late
+    val motionSelection = reconcile(motionHolder.value, motionModel)
+    LaunchedEffect(display?.generation) {
+        if (display != null) motionHolder.value = reconcile(motionHolder.value, display.motion)
+    }
+    val motionPaused = motionPause(effectiveSection.active, effectiveStep)
+    val motionFreedom = freedomOf(motionModel, motionSelection)
+    val motionValue = motionSelection.value.takeIf { motionPaused == null }
+    val movedPose =
+        remember(display?.mesh, parts, motionFreedom, motionValue) {
+            val mesh = display?.mesh
+            if (mesh == null || parts == null || motionFreedom == null || motionValue == null) {
+                null
+            } else {
+                movedScene(mesh, parts, motionFreedom, motionFreedom.nearestStop(motionValue))
+            }
+        }
+    val baseMesh = movedPose?.mesh ?: cut?.mesh ?: display?.mesh
+    val baseParts = movedPose?.pickParts ?: cut?.pickParts ?: parts
     val exploded =
         remember(baseMesh, baseParts, effectiveStep) {
             if (baseMesh != null && baseParts != null && explodeVectors != null) {
@@ -529,11 +558,13 @@ fun FrameWindowScope.DesktopApp(
         }
     val shownMesh = exploded?.mesh ?: baseMesh
     val pickParts = exploded?.pickParts ?: baseParts
-    // the picture stays centred on the uncut model, so cutting does not move it
+    // the picture stays centred on the uncut model in its start position, so cutting and moving do not move it
     val sectionCentre =
-        remember(display?.mesh, parts, effectiveStep, cut != null) {
+        remember(display?.mesh, parts, effectiveStep, cut != null, movedPose != null) {
             val mesh = display?.mesh
-            if (cut == null || mesh == null) {
+            if (movedPose != null) {
+                mesh?.mesh
+            } else if (cut == null || mesh == null) {
                 null
             } else if (parts != null && explodeVectors != null) {
                 explodedScene(mesh, parts, explodeVectors, explodeFactor(effectiveStep)).mesh.mesh
@@ -542,7 +573,14 @@ fun FrameWindowScope.DesktopApp(
             }
         }
     val canvasSection: State<CanvasSection?> =
-        rememberUpdatedState(remember(cut, sectionCentre) { cut?.let { CanvasSection(it.capFlags, sectionCentre) } })
+        rememberUpdatedState(
+            remember(cut, sectionCentre, movedPose != null) {
+                when {
+                    movedPose != null -> CanvasSection(null, sectionCentre)
+                    else -> cut?.let { CanvasSection(it.capFlags, sectionCentre) }
+                }
+            },
+        )
     val sectionUncapped =
         remember(cut, parts) { cut?.uncapped?.map { parts?.parts?.getOrNull(it)?.name ?: "model" }.orEmpty() }
     val selection = remember { mutableStateOf(SelectionState()) }
@@ -1316,6 +1354,8 @@ fun FrameWindowScope.DesktopApp(
             editorDirty = editorView.dirty,
             draftOfferOpen = editorView.draftOffer != null,
             aiPanelShown = isAiPanelShown(aiVisible, knowledgeOpen, aiWindowWideEnough),
+            motionPresent = motionModel?.freedoms?.isNotEmpty() == true,
+            motionSet = motionSelection.value != null,
             aiWindowWideEnough = aiWindowWideEnough,
             exportRunning = exportRunning,
             geometryShown = display?.mesh != null,
@@ -1555,6 +1595,7 @@ fun FrameWindowScope.DesktopApp(
             ViewAction.HIDE -> applyVisibility(target, VisibilityMachine::toggleHidden)
             ViewAction.ISOLATE -> applyVisibility(target, VisibilityMachine::isolate)
             ViewAction.SHOW_ALL -> visibilityState = VisibilityMachine.showAll(visibilityState)
+            ViewAction.RESET_MOTION -> motionHolder.value = motionHolder.value.copy(value = null)
             ViewAction.SECTION_OFF, ViewAction.SECTION_X, ViewAction.SECTION_Y, ViewAction.SECTION_Z,
             ViewAction.SECTION_BOX, ViewAction.SECTION_CONTOUR, ViewAction.SECTION_FLIP,
             -> {
@@ -2163,6 +2204,7 @@ fun FrameWindowScope.DesktopApp(
                                         MaterialTheme.colorScheme.background,
                                         Modifier.align(Alignment.TopEnd).padding(ViewerOverlayLayout.MARGIN_DP.dp),
                                         action = showInScriptUi(it.name, parts?.parts?.indexOf(it) ?: -1),
+                                        note = motionNote(motionValue),
                                         opacity =
                                             stepOpacityLine(
                                                 it,
@@ -2179,6 +2221,7 @@ fun FrameWindowScope.DesktopApp(
                                         MaterialTheme.colorScheme.background,
                                         Modifier.align(Alignment.TopEnd).padding(ViewerOverlayLayout.MARGIN_DP.dp),
                                         action = ShowInScriptUi(enabled = false, disabledReason = reason),
+                                        note = motionNote(motionValue),
                                     )
                                 }
                                 menuRequest.value?.takeIf { it.origin == MenuOrigin.Viewer }?.let { req ->
@@ -2199,6 +2242,7 @@ fun FrameWindowScope.DesktopApp(
                                         MaterialTheme.colorScheme.background,
                                         Modifier.align(Alignment.TopEnd).padding(ViewerOverlayLayout.MARGIN_DP.dp),
                                         action = showInScriptUi(it.name, -1),
+                                        note = motionNote(motionValue),
                                     )
                                 }
                                 if (showProgress) {
@@ -2206,6 +2250,22 @@ fun FrameWindowScope.DesktopApp(
                                         Modifier.fillMaxWidth().height(2.dp).align(Alignment.TopCenter),
                                     )
                                 }
+                            }
+                            motionModel?.let { motion ->
+                                val aiShown =
+                                    isAiPanelShown(aiVisible, knowledgeOpen, isAiWindowWideEnough(windowWidth.value))
+                                val featuresLoaded = featureTree !is FeatureTreeState.Empty
+                                MotionBar(
+                                    motion = motion,
+                                    selection = motionSelection,
+                                    pause = motionPaused,
+                                    remedy = { width ->
+                                        motionRemedy(width, aiShown, showTree, featuresLoaded, viewerWidth.value)
+                                    },
+                                    onSelect = { motionHolder.value = it },
+                                    canvasFocus = canvasFocus,
+                                    remedyDetail = motionRemedyDetail(aiShown, showTree),
+                                )
                             }
                         }
                         if (isAiPanelShown(aiVisible, knowledgeOpen, isAiWindowWideEnough(windowWidth.value))) {
@@ -2281,6 +2341,7 @@ fun FrameWindowScope.DesktopApp(
                                 sectionStatusText(effectiveSection, sectionRun.computing, sectionRun.failed),
                                 sectionWarningText(cut),
                                 uncappedDetail(sectionUncapped),
+                                motionStatus(motionFreedom, motionValue),
                             ),
                         previewLabel =
                             previewOriginLabel(
@@ -2400,6 +2461,13 @@ private fun ToolbarDivider() {
 }
 
 /** The run status as segments (ADR-0094); the state text is made here, the status package only gets plain values. */
+private fun motionNote(value: Double?): String? = value?.let { MotionText.AT_START }
+
+private fun motionStatus(
+    freedom: MotionFreedom?,
+    value: Double?,
+): String = if (freedom == null || value == null) "" else "Moved view: ${MotionText.driver(freedom, value)}"
+
 private fun statusSegmentsFor(
     state: DesktopState,
     knowledgeLabel: String?,
@@ -2411,6 +2479,7 @@ private fun statusSegmentsFor(
     section: String,
     sectionWarning: String,
     sectionDetail: String,
+    motion: String,
 ): List<StatusSegment> {
     val ok = state as? DesktopState.Ok
     val runState =
@@ -2438,6 +2507,7 @@ private fun statusSegmentsFor(
         section = section,
         sectionWarning = sectionWarning,
         sectionDetail = sectionDetail,
+        motion = motion,
     )
 }
 

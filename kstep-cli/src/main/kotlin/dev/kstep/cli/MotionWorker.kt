@@ -1,6 +1,5 @@
 package dev.kstep.cli
 
-import dev.kstep.generated.ap242v1.NextAssemblyUsageOccurrence
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.geometry.BoundingBox
 import dev.kstep.geometry.OcctAvailability
@@ -20,18 +19,17 @@ import dev.kstep.shape.RigidPlacement
 import dev.kstep.shape.RotationSymmetry
 import dev.kstep.shape.ShapeAssignment
 import dev.kstep.shape.UncheckedPart
-import dev.kstep.shape.UsagePlacement
 import dev.kstep.shape.Vec3
 import dev.kstep.shape.kinematics.JointKind
 import dev.kstep.shape.kinematics.JointPosition
 import dev.kstep.shape.kinematics.KinematicsException
-import dev.kstep.shape.kinematics.Link
-import dev.kstep.shape.kinematics.Mechanism
+import dev.kstep.shape.kinematics.MovingInstance
 import dev.kstep.shape.kinematics.SolvedPosition
 import dev.kstep.shape.kinematics.Travel
 import dev.kstep.shape.kinematics.TravelBody
 import dev.kstep.shape.kinematics.TravelException
 import dev.kstep.shape.kinematics.TravelProof
+import dev.kstep.shape.kinematics.movingInstances
 import dev.kstep.shape.toGeometryPlacement
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
 import kotlinx.serialization.json.buildJsonObject
@@ -41,7 +39,6 @@ import java.io.IOException
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.IdentityHashMap
 import kotlin.system.exitProcess
 
 private const val FAILED = 1
@@ -197,63 +194,6 @@ private fun travelOf(
         fail(e.code, e.message)
     } catch (e: KinematicsException) {
         fail(e.code, e.message)
-    }
-}
-
-/** Where one instance is during a travel: [world] . motion of its link . [rest]. */
-internal class MovingInstance(
-    /** The link of the moving mechanism that carries the instance, `null` if none does. */
-    val link: Link?,
-    /** The placements above the component of the mechanism. */
-    val world: RigidPlacement,
-    private val rest: RigidPlacement,
-    /** The place(...) position, as the expansion composed it. */
-    val reference: RigidPlacement,
-) {
-    fun pose(position: SolvedPosition): RigidPlacement {
-        val motion = link?.let { position.motionOf(it) }
-        return if (motion == null || motion.isIdentity) reference else chain(chain(world, motion), rest)
-    }
-}
-
-private fun chain(
-    outer: RigidPlacement,
-    inner: RigidPlacement,
-): RigidPlacement =
-    when {
-        inner.isIdentity -> outer
-        outer.isIdentity -> inner
-        else -> outer.then(inner)
-    }
-
-/** For each instance its link in [mechanism] and the placements on both sides of the component that moves. */
-internal fun movingInstances(
-    instances: List<PlacedInstance>,
-    placements: List<UsagePlacement>,
-    mechanism: Mechanism,
-): List<MovingInstance> {
-    val linkOf = IdentityHashMap<NextAssemblyUsageOccurrence, Link>()
-    for (link in mechanism.links) link.usages.forEach { linkOf[it] = link }
-    val placementOf = IdentityHashMap<NextAssemblyUsageOccurrence, RigidPlacement>()
-    placements.forEach { placementOf[it.usage] = it.placement }
-
-    fun composed(usages: List<NextAssemblyUsageOccurrence>): RigidPlacement =
-        usages.fold(RigidPlacement.IDENTITY) { outer, usage ->
-            chain(outer, placementOf[usage] ?: RigidPlacement.IDENTITY)
-        }
-    return instances.map { instance ->
-        val path = instance.usagePath
-        val index = path.indexOfFirst { linkOf.containsKey(it) }
-        if (index < 0) {
-            MovingInstance(null, RigidPlacement.IDENTITY, instance.placement, instance.placement)
-        } else {
-            MovingInstance(
-                linkOf[path[index]],
-                composed(path.subList(0, index)),
-                composed(path.subList(index, path.size)),
-                instance.placement,
-            )
-        }
     }
 }
 

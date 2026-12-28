@@ -1,0 +1,61 @@
+= ADR-0225: Motion of mechanisms in the desktop (view only)
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run.
+
+Builds on <<ADR-0218-joints-and-position.adoc#,ADR-0218>>, <<ADR-0219-travel-check.adoc#,ADR-0219>> and
+<<ADR-0152-exploded-view.adoc#,ADR-0152>>.
+
+== Context
+
+A script can declare a mechanism, `kstep render --at` can render one position and `kstep motion` can check the travel.
+The desktop could not show a movement.
+
+== Decisions
+
+D1. The render worker precomputes the motion. For the desktop preview (GLB, start position, `includeParts`) the result
+JSON has a key `motion`: per freedom the joint, the coupled joints with their ratio, the groups of parts that move alike,
+and up to 361 stops with one 3x4 matrix per group. The desktop only applies matrices; it has no kinematics and runs no
+script again. The public `kstep render` JSON and the MCP render (PNG and SVG only) are unchanged.
+
+D2. Stops are multiples of 1, 2 or 5 times a power of ten, with both ends and exactly one stop at 0. There is no
+interpolation. A position that the solver or the placement limits refuse refuses the whole freedom; the other freedoms
+stay. No number and no message of the failure is passed on.
+
+D3. Limits: 4 freedoms, 32 groups, 4096 parts, about 300000 matrix values per model, translations up to 1e7 mm. The
+`motion` block is left out above 6 MiB or if the result would exceed 15 MiB.
+
+D4. The block is hostile input. The desktop takes it as a whole or not at all and then shows no motion bar; one log
+line without values is written.
+
+D5. Nothing is offered when the script has no mechanism, no usable range, or ran with withheld values. The desktop never
+loads values files, and a script that reads values ends with `KSTEP-N-015` (ADR-0205); the withholds check is a second
+safeguard.
+
+D6. View only. The exported files, the measurements of the inspection panel, the assembly tree and MCP keep the start
+position. While a value is chosen, the status line shows `Moved view: <joint> <value>` and the inspection panel shows
+`Values at the start position`. Picking uses the shown geometry. The image centre and the scale stay those of the start
+position.
+
+D7. A section view or an exploded view above 0 % pauses the motion: the start position is shown, the chosen value is
+kept and the bar says why. A narrow column does not pause the motion.
+
+D8. The bar sits below the canvas. From 240 dp it has the value, a slider, Reset and hints. From 96 to 239 dp it has the
+value, one way to make room and Reset. Below 96 dp it draws nothing. *View > Reset Motion* is listed for a model with a
+mechanism and works in every width; it has no shortcut.
+
+D9. A re-run of the same file keeps joint and value (nearest stop); another file starts at the start position. A range
+always contains 0, so there is no "0 outside the range".
+
+== Not included
+
+Animation, video, an MCP tool, a collision check (the carriage of the linear axis example penetrates the stop block at
+`slide` = 250; use `kstep motion` or `kstep interference`), imported STEP files, motion together with a section or the
+exploded view, several freedoms at once.
+
+== Not verified
+
+Linux, Windows, CI, a real screen reader, the menu entry on screen, the drag speed of large models (the picking index is
+rebuilt at every stop).

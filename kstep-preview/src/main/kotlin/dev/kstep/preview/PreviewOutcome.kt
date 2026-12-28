@@ -121,6 +121,8 @@ sealed interface PreviewOutcome {
         val positionMechanism: String? = null,
         /** The run read values of a values file (ADR-0205); nothing derived from the model may be shown (ADR-0222). */
         val withholds: Boolean = false,
+        /** The precomputed motion (ADR-0225); non-null only when asked for and a mechanism can be shown. */
+        val motion: PreviewMotion? = null,
     ) : PreviewOutcome
 
     /** The requested position was refused (ADR-0218); nothing was rendered. [message] is cleaned for display. */

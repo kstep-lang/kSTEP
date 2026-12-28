@@ -488,6 +488,23 @@ internal object KstepEditViewIcons {
                         verticalLineTo(11.5f)
                     },
                 )
+            // A slide on its rail, moved back to the stop at the left.
+            MenuIconId.RESET_MOTION ->
+                listOf(
+                    {
+                        moveTo(2.5f, 3.5f)
+                        verticalLineTo(12.5f)
+                        moveTo(2.5f, 12.5f)
+                        horizontalLineTo(13.5f)
+                    },
+                    {
+                        moveTo(13.5f, 6.5f)
+                        horizontalLineTo(5.5f)
+                        moveTo(8.5f, 3.5f)
+                        lineTo(5.5f, 6.5f)
+                        lineTo(8.5f, 9.5f)
+                    },
+                )
             else -> error("Not an Edit, View or Help icon: $id")
         }
 

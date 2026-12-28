@@ -158,6 +158,9 @@ class Travel private constructor(
             return build(mechanism, parameter, freedoms)
         }
 
+        /** The joint that names each independent freedom of [mechanisms], in declaration order (ADR-0225). */
+        fun freedomJoints(mechanisms: List<Mechanism>): List<Joint> = freedoms(mechanisms).map { it.joint }
+
         private fun freedoms(mechanisms: List<Mechanism>): List<Freedom> {
             val found = ArrayList<Freedom>()
             for (mechanism in mechanisms) {

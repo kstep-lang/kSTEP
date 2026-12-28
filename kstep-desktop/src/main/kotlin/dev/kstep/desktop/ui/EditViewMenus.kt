@@ -50,7 +50,7 @@ internal fun MenuScope.viewMenuItems(
     ctx: MenuContext,
     onView: (ViewAction) -> Unit,
 ) {
-    for (entry in viewMenu()) {
+    for (entry in viewMenu(ctx.motionPresent)) {
         when (entry) {
             is MenuEntry.Separator -> Separator()
             is MenuEntry.ViewItem -> viewItem(entry.action, os, ctx, onView)

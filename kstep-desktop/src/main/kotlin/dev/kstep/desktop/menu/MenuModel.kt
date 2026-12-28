@@ -140,6 +140,7 @@ enum class ViewAction(
     HIDE("Toggle Hidden", KeyHint('V', false)),
     ISOLATE("Isolate", KeyHint('I', false)),
     SHOW_ALL("Show All", KeyHint('V', true)),
+    RESET_MOTION("Reset Motion", null),
 
     /** The section view (ADR-0155): one check item per mode, no key. */
     SECTION_OFF("Section Off", null),
@@ -223,6 +224,7 @@ fun shortcutOf(
         ViewAction.HIDE,
         ViewAction.ISOLATE,
         ViewAction.SHOW_ALL,
+        ViewAction.RESET_MOTION,
         ViewAction.SECTION_OFF,
         ViewAction.SECTION_X,
         ViewAction.SECTION_Y,
@@ -313,6 +315,10 @@ data class MenuContext(
     val sectionAvailable: Boolean = false,
     /** Why the section on screen cannot be saved as a STEP view (ADR-0156), or `null` if it can. */
     val sectionExportRefusal: String? = SectionViewExport.NO_SECTION,
+    /** The shown model has a mechanism that can be moved (ADR-0225). */
+    val motionPresent: Boolean = false,
+    /** A value away from the start position is chosen. */
+    val motionSet: Boolean = false,
 )
 
 object MenuReasons {
@@ -346,6 +352,7 @@ object MenuReasons {
     const val AI_NEEDS_WIDTH = "Widen the window to at least $AI_MIN_WINDOW_DP pixels"
     const val EXPORT_RUNNING = "An export is running"
     const val NO_GEOMETRY = "No geometry to show"
+    const val NO_MOTION_SET = "The mechanism is at its start position"
     const val NO_PROMPT_HISTORY = "No prompt history yet"
     const val NO_SECTION = "No section active"
     const val NO_GEOMETRY_TO_CUT = "No geometry"
@@ -499,6 +506,8 @@ fun stateOf(
                 ctx.sectionMode == SectionMode.Box -> disabled(MenuReasons.SECTION_BOX_HAS_NO_SIDE)
                 else -> ENABLED
             }
+        // ADR-0225: listed only while the model has a mechanism that can be moved.
+        ViewAction.RESET_MOTION -> if (ctx.motionSet) ENABLED else disabled(MenuReasons.NO_MOTION_SET)
         ViewAction.AI_PANEL ->
             when {
                 ctx.knowledgeOpen -> disabled(MenuReasons.KNOWLEDGE_UNAVAILABLE)
@@ -640,8 +649,8 @@ fun editMenu(): List<MenuEntry> =
         MenuEntry.EditItem(EditAction.GO_TO_LINE),
     )
 
-fun viewMenu(): List<MenuEntry> =
-    listOf(
+fun viewMenu(motionPresent: Boolean = false): List<MenuEntry> =
+    listOfNotNull(
         MenuEntry.ViewItem(ViewAction.RUN),
         MenuEntry.ViewItem(ViewAction.RUN_UNSAVED),
         MenuEntry.Separator,
@@ -658,6 +667,7 @@ fun viewMenu(): List<MenuEntry> =
         MenuEntry.ViewItem(ViewAction.HIDE),
         MenuEntry.ViewItem(ViewAction.ISOLATE),
         MenuEntry.ViewItem(ViewAction.SHOW_ALL),
+        MenuEntry.ViewItem(ViewAction.RESET_MOTION).takeIf { motionPresent },
         MenuEntry.Separator,
         MenuEntry.ViewItem(ViewAction.SECTION_OFF),
         MenuEntry.ViewItem(ViewAction.SECTION_X),

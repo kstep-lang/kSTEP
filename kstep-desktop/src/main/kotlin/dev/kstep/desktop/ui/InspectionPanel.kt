@@ -62,6 +62,7 @@ internal fun InspectionPanel(
     action: ShowInScriptUi? = null,
     probe: ((String, Rect) -> Unit)? = null,
     opacity: String? = null,
+    note: String? = null,
 ) {
     Column(
         modifier
@@ -87,6 +88,7 @@ internal fun InspectionPanel(
             )
         }
         action?.let { ShowInScriptButton(it, probe) }
+        note?.let { Note(it) }
         Line("Triangles", InspectionText.triangles(part.triangleCount))
         Line("Size", InspectionText.size(part))
         Line("Centroid", InspectionText.point(part.centroid))
@@ -115,6 +117,7 @@ internal fun GroupInspectionPanel(
     modifier: Modifier = Modifier,
     action: ShowInScriptUi? = null,
     probe: ((String, Rect) -> Unit)? = null,
+    note: String? = null,
 ) {
     Column(
         modifier
@@ -140,6 +143,7 @@ internal fun GroupInspectionPanel(
             )
         }
         action?.let { ShowInScriptButton(it, probe) }
+        note?.let { Note(it) }
         Line("Parts", GroupInspection.partsLine(info))
         Line("Triangles", GroupInspection.triangles(info))
         Line("Size", GroupInspection.size(info))
@@ -160,6 +164,7 @@ internal fun MultiInspectionPanel(
     modifier: Modifier = Modifier,
     action: ShowInScriptUi? = null,
     probe: ((String, Rect) -> Unit)? = null,
+    note: String? = null,
 ) {
     Column(
         modifier
@@ -171,11 +176,18 @@ internal fun MultiInspectionPanel(
     ) {
         Text(MultiInspection.title(info), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
         action?.let { ShowInScriptButton(it, probe) }
+        note?.let { Note(it) }
         Line("Triangles", MultiInspection.triangles(info))
         Line("Combined size", MultiInspection.size(info))
         names.forEach { Text(it, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         action?.let { ShowInScriptMessageLine(it, probe) }
     }
+}
+
+/** A remark on the values below, such as that they are those of the start position (ADR-0225). */
+@Composable
+private fun Note(text: String) {
+    Text(text, color = DIM, fontSize = 11.sp)
 }
 
 /** The button right below the title, so it never moves when the message below appears (ADR-0094). */

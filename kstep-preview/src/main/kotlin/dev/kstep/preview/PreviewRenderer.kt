@@ -49,6 +49,7 @@ import dev.kstep.shape.ShapeExportException
 import dev.kstep.shape.kinematics.KinematicsException
 import dev.kstep.shape.kinematics.SolvedPosition
 import dev.kstep.shape.toGeometryPlacement
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.ByteArrayOutputStream
 import java.util.IdentityHashMap
 import javax.imageio.ImageIO
@@ -71,6 +72,8 @@ private class ProducedBytes(
     val meshExport: MeshExportResult? = null,
     val parts: List<RenderedPart>? = null,
     val tree: RenderedAssemblyTree? = null,
+    /** For each source span the index of its part, `-1` for a vanished one. */
+    val partOfSpan: IntArray? = null,
 )
 
 /** One part's range in the SOURCE mesh (before the GLB writer drops degenerate triangles). */
@@ -155,6 +158,8 @@ private sealed interface RenderContent {
         val partSpans: List<PartSpan> = emptyList(),
         /** The assembly hierarchy over [partSpans] (ADR-0054); `null` for the single-shape preview. */
         val rawTree: RawAssemblyTree? = null,
+        /** The placed instances of an assembly, span `i` being instance `i`; empty for a single shape. */
+        val instances: List<PlacedInstance> = emptyList(),
     ) : RenderContent
 
     // Carries no lines of its own -- renderBytes computes the summary card's text fresh from
@@ -240,6 +245,8 @@ private fun wantsPreviewMesh(request: PreviewRequest): Boolean {
  * exception), via a `finally` -- unlike the pre-extraction code, no `System.exit` can skip it.
  */
 object PreviewRenderer {
+    private val logger = KotlinLogging.logger {}
+
     fun render(request: PreviewRequest): PreviewOutcome {
         if (request.width < RenderLimits.MIN_DIMENSION_PX ||
             request.width > RenderLimits.MAX_DIMENSION_PX ||
@@ -464,6 +471,13 @@ object PreviewRenderer {
                 )
             }
 
+        val motion =
+            if (request.includeMotion && request.at == null && position == null) {
+                motionOf(format, content, model, produced, display)
+            } else {
+                null
+            }
+
         return PreviewOutcome.Rendered(
             bytes = bytes,
             format = format,
@@ -485,7 +499,35 @@ object PreviewRenderer {
             position = position,
             positionMechanism = position?.let { display.clean(it.mechanism.name) },
             withholds = display.withholds,
+            motion = motion,
         )
+    }
+
+    // ADR-0225: an extra of the desktop preview. It must never fail the preview; no message is logged.
+    private fun motionOf(
+        format: RenderFormat,
+        content: RenderContent,
+        model: KStepModel?,
+        produced: ProducedBytes,
+        display: DisplayText,
+    ): PreviewMotion? {
+        if (format != RenderFormat.GLB || content !is RenderContent.Geometry || model == null) return null
+        val partOfSpan = produced.partOfSpan ?: return null
+        return try {
+            motionFrames(
+                mechanisms = model.mechanisms,
+                roots = model.roots,
+                withBody = model.shapes.map { it.productDefinition },
+                placements = model.placements,
+                instances = content.instances,
+                partOfInstance = partOfSpan,
+                partCount = produced.parts?.size ?: 0,
+                withholds = display.withholds,
+            )
+        } catch (e: RuntimeException) {
+            logger.warn { "the motion of the preview was not prepared (${e::class.simpleName})" }
+            null
+        }
     }
 
     private fun withShownWarnings(
@@ -804,6 +846,7 @@ object PreviewRenderer {
             exportParts = exportParts,
             partSpans = spans,
             rawTree = buildAssemblyTree(chains),
+            instances = instances,
         )
     }
 
@@ -907,7 +950,13 @@ object PreviewRenderer {
                         null
                     }
                 val tree = mapped?.let { (content as RenderContent.Geometry).rawTree?.reindexed(it.second) }
-                ProducedBytes(result.bytes, glb = result, parts = mapped?.first, tree = tree)
+                ProducedBytes(
+                    result.bytes,
+                    glb = result,
+                    parts = mapped?.first,
+                    tree = tree,
+                    partOfSpan = mapped?.second,
+                )
             }
             RenderFormat.STL, RenderFormat.THREE_MF -> {
                 // ADR-0049 D9: a printer file is NEVER a text card or an empty model -- no geometry means no bytes.

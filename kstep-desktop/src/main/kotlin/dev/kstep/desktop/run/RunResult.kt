@@ -1,6 +1,7 @@
 package dev.kstep.desktop.run
 
 import dev.kstep.desktop.export.ScriptExportTarget
+import dev.kstep.desktop.model.MotionModel
 import dev.kstep.desktop.model.PartTable
 import dev.kstep.desktop.pick.AssemblyTree
 import dev.kstep.geometry.ColoredMesh
@@ -35,6 +36,8 @@ data class DesktopModel(
      * Known for every successful run, also for a script without geometry, so the export dialog can offer DXF/SVG.
      */
     val sketchCount: Int = 0,
+    /** The precomputed motion (ADR-0225); null without one. Only read with a valid part list. */
+    val motion: MotionModel? = null,
 )
 
 /** The end of one run of the render worker. */

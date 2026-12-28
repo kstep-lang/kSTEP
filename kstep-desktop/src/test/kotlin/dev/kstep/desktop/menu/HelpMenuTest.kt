@@ -55,13 +55,14 @@ class HelpMenuTest :
                 groups[0].rows.map { it.label } shouldContainExactly
                     FileAction.entries.filter { it.shortcut != null }.map { it.label }
                 groups[1].rows.map { it.label } shouldContainExactly EditAction.entries.map { it.label }
-                // Soft Wrap, Preview Unsaved Changes, MCP Server and the section entries have no key, so they are not in the overview
+                // Soft Wrap, Preview Unsaved Changes, MCP Server, Reset Motion and the section entries have no key, so they are not in the overview
                 groups[2].rows.map { it.label } shouldContainExactly
                     ViewAction.entries
                         .filter {
                             it != ViewAction.SOFT_WRAP &&
                                 it != ViewAction.PREVIEW_UNSAVED &&
                                 it != ViewAction.MCP_SERVER &&
+                                it != ViewAction.RESET_MOTION &&
                                 !it.name.startsWith("SECTION_") &&
                                 it != ViewAction.AI_PANEL
                         }.map { it.label }

@@ -11,6 +11,7 @@ import dev.kstep.desktop.ai.AiErrorCodes
 import dev.kstep.desktop.export.ScriptExportTarget
 import dev.kstep.desktop.model.GlbMeshReader
 import dev.kstep.desktop.model.GlbReadException
+import dev.kstep.desktop.model.MotionModel
 import dev.kstep.desktop.model.PartTable
 import dev.kstep.desktop.model.TooManyTrianglesException
 import dev.kstep.desktop.pick.AssemblyTree
@@ -529,6 +530,11 @@ class WorkerRunner(
             val scriptTargets = (declared as? ExportTargetsResult.Valid)?.targets.orEmpty()
             val allNotes =
                 if (declared is ExportTargetsResult.Invalid) notes + ExportTargetsParser.IGNORED_NOTICE else notes
+            // ADR-0225: only for a valid part list; a broken block is dropped silently except for one log line.
+            val motion = table?.let { parts -> partsJson?.let { MotionParser.parse(it, parts) } }
+            if (motion == null && table != null && partsJson?.get("motion") != null) {
+                logger.warn { "the worker's motion data was ignored" }
+            }
             RunResult.Success(
                 model(
                     mesh,
@@ -540,6 +546,7 @@ class WorkerRunner(
                     warnings,
                     tree,
                     scriptTargets,
+                    motion,
                 ),
             )
         } catch (e: TooManyTrianglesException) {
@@ -565,6 +572,7 @@ class WorkerRunner(
         warnings: List<DesktopError> = emptyList(),
         tree: AssemblyTree? = null,
         scriptExportTargets: List<ScriptExportTarget> = emptyList(),
+        motion: MotionModel? = null,
     ) = DesktopModel(
         mesh,
         triangles,
@@ -576,6 +584,7 @@ class WorkerRunner(
         warnings,
         tree,
         scriptExportTargets,
+        motion = motion,
     )
 
     /** Warning lines of the render (`kstep render:` prefix, sanitised, at most [MAX_NOTES]) and the discarded stdout lines. */

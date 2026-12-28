@@ -24,8 +24,8 @@ data class FittedStatus(
 
 /**
  * The pure rules of the run status (ADR-0094). The line is made of whole segments; when it is too narrow the least
- * important segments are left out, never cut in the middle. The state, "hidden", "Exploded view", the section and
- * "unsaved changes" are essential and never left out. No Compose here.
+ * important segments are left out, never cut in the middle. The state, "hidden", "Exploded view", the moved view, the
+ * section and "unsaved changes" are essential and never left out. No Compose here.
  */
 object StatusSegments {
     /** A conservative width of one character at 12 sp: better one segment too early than a cut one. */
@@ -48,6 +48,7 @@ object StatusSegments {
         section: String = "",
         sectionWarning: String = "",
         sectionDetail: String = "",
+        motion: String = "",
     ): List<StatusSegment> {
         val all =
             listOf(
@@ -70,6 +71,8 @@ object StatusSegments {
                     if (explodedPercent > 0) "Exploded view $explodedPercent %" else "",
                     SegmentPriority.ESSENTIAL,
                 ),
+                // essential: a moved picture must never look like the modelled position (ADR-0225)
+                StatusSegment(motion, SegmentPriority.ESSENTIAL),
                 // essential: a cut picture must never look like the whole model (ADR-0155)
                 StatusSegment(section, SegmentPriority.ESSENTIAL),
                 StatusSegment(sectionWarning, SegmentPriority.HIGH, detail = sectionDetail),

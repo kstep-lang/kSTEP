@@ -70,6 +70,7 @@ fun runRender(
             validateModel = command.validate,
             standardValues = standardValues,
             at = command.at,
+            includeMotion = includeParts,
         )
     // ImageIO.write has no registered PNG writer on some stripped-down jlink runtime images (see
     // PreviewEncodingException's own KDoc) -- caught here so that failure mode degrades into the
@@ -308,6 +309,18 @@ internal fun successJson(
     outcome: PreviewOutcome.Rendered,
     toleranceMm: Double?,
     includeParts: Boolean = false,
+): JsonObject {
+    val document = successDocument(outPath, outcome, toleranceMm, includeParts)
+    // ADR-0225: desktop worker only, and only while the document stays within the limits of the worker.
+    val motion = outcome.motion?.takeIf { includeParts } ?: return document
+    return withMotion(document, motion)
+}
+
+private fun successDocument(
+    outPath: String,
+    outcome: PreviewOutcome.Rendered,
+    toleranceMm: Double?,
+    includeParts: Boolean,
 ): JsonObject =
     buildJsonObject {
         put("status", "success")

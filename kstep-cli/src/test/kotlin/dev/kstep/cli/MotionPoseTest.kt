@@ -21,6 +21,7 @@ import dev.kstep.shape.kinematics.Link
 import dev.kstep.shape.kinematics.Mechanism
 import dev.kstep.shape.kinematics.MechanismPlacements
 import dev.kstep.shape.kinematics.Travel
+import dev.kstep.shape.kinematics.movingInstances
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.doubles.shouldBeLessThan
 import io.kotest.matchers.shouldBe

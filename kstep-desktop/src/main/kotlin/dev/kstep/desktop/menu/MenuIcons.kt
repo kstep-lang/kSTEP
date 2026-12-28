@@ -60,6 +60,7 @@ enum class MenuIconId {
     SECTION_CONTOUR,
     SECTION_FLIP,
     EXPORT_SECTION,
+    RESET_MOTION,
 }
 
 /** The icon of a File action. Exhaustive: a new [FileAction] does not compile without an icon. */
@@ -115,6 +116,7 @@ fun iconOf(action: ViewAction): MenuIconId =
         ViewAction.HIDE -> MenuIconId.HIDE
         ViewAction.ISOLATE -> MenuIconId.ISOLATE
         ViewAction.SHOW_ALL -> MenuIconId.SHOW_ALL
+        ViewAction.RESET_MOTION -> MenuIconId.RESET_MOTION
         ViewAction.SECTION_OFF -> MenuIconId.SECTION_OFF
         ViewAction.SECTION_X -> MenuIconId.SECTION_X
         ViewAction.SECTION_Y -> MenuIconId.SECTION_Y
