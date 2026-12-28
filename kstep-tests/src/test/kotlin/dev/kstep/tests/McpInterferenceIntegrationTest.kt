@@ -53,7 +53,7 @@ class McpInterferenceIntegrationTest :
                             start = { built ->
                                 val at = built.indexOf("-cp")
                                 val broken = "-Dkstep.occt.bridge.library=/nonexistent/libkstep-none"
-                                ProcessBuilder(built.take(at) + broken + built.drop(at)).start()
+                                ProcessBuilder(built.take(at) + SHORT_LIVED_JVM_ARGS + broken + built.drop(at)).start()
                             },
                         )
                     },

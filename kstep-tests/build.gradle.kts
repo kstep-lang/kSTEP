@@ -82,8 +82,18 @@ ktlint {
     }
 }
 
+// Most of this module's test time is spent waiting on CLI child JVMs. Forks are separate processes, classes are
+// distributed among them, cases inside one JVM stay sequential. Override: -Pkstep.test.forks=N (1 = old behaviour).
+val testForks: Int =
+    providers
+        .gradleProperty("kstep.test.forks")
+        .map { it.toInt() }
+        .getOrElse(if (Runtime.getRuntime().availableProcessors() >= 3) 2 else 1)
+require(testForks >= 1) { "kstep.test.forks must be >= 1" }
+
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    maxParallelForks = testForks
     // OcctBridgeSmokeTest reads this at runtime: when "true", the test suite hard-fails if the
     // native OCCT bridge is NOT available (dev.kstep.geometry.OcctKernel.availability() reports
     // Unavailable), instead of silently skipping the OCCT-gated tests. Off by default so

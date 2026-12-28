@@ -26,7 +26,8 @@ class CliPrintJobIntegrationTest :
             val java = File(File(System.getProperty("java.home"), "bin"), "java").absolutePath
             val output = File(workDir, "piped.txt")
             val command =
-                listOf(java, "-cp", System.getProperty("java.class.path"), "dev.kstep.cli.MainKt") + args
+                listOf(java) + SHORT_LIVED_JVM_ARGS +
+                    listOf("-cp", System.getProperty("java.class.path"), "dev.kstep.cli.MainKt") + args
             val process =
                 ProcessBuilder(command)
                     .directory(workDir)

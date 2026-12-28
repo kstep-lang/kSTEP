@@ -105,18 +105,21 @@ class McpValueLeakTest :
 
         val process =
             ProcessBuilder(
-                File(File(System.getProperty("java.home"), "bin"), "java").absolutePath,
-                "-Dorg.slf4j.simpleLogger.defaultLogLevel=debug",
-                "-cp",
-                System.getProperty("java.class.path"),
-                "dev.kstep.cli.MainKt",
-                "mcp",
-                "--allow-scripts",
-                "--allow-pmi-read",
-                "--allow-drawing",
-                "--allow-measure",
-                "--allow-render",
-                "--allow-standards-list",
+                listOf(File(File(System.getProperty("java.home"), "bin"), "java").absolutePath) +
+                    SHORT_LIVED_JVM_ARGS +
+                    listOf(
+                        "-Dorg.slf4j.simpleLogger.defaultLogLevel=debug",
+                        "-cp",
+                        System.getProperty("java.class.path"),
+                        "dev.kstep.cli.MainKt",
+                        "mcp",
+                        "--allow-scripts",
+                        "--allow-pmi-read",
+                        "--allow-drawing",
+                        "--allow-measure",
+                        "--allow-render",
+                        "--allow-standards-list",
+                    ),
             ).directory(workDir)
                 .redirectError(errors)
                 .start()

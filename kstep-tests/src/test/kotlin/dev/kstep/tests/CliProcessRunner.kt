@@ -9,6 +9,10 @@ data class CliInvocationResult(
     val stderr: String,
 )
 
+/** Flags for short-lived child JVMs started by tests: C1 only and a serial GC roughly halve their CPU time. */
+internal val SHORT_LIVED_JVM_ARGS: List<String> =
+    listOf("-XX:TieredStopAtLevel=1", "-XX:ReservedCodeCacheSize=128m", "-XX:+UseSerialGC")
+
 /**
  * Subprocess-level `kstep-cli` invocation shared by [CliExportIntegrationTest] and
  * [CliRenderIntegrationTest] -- runs a genuine child `java dev.kstep.cli.MainKt` process rather
@@ -44,6 +48,7 @@ class CliProcessRunner(
             val command =
                 buildList {
                     add(javaBin)
+                    addAll(SHORT_LIVED_JVM_ARGS)
                     addAll(jvmArgs)
                     add("-cp")
                     add(classpath)
