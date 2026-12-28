@@ -211,7 +211,7 @@ internal object ValidationPropertyReader {
     private fun productName(product: Part21SimpleInstance): String? =
         text(product, 1)?.takeIf { it.isNotEmpty() } ?: text(product, 0)
 
-    private fun nameOfDefinition(
+    internal fun nameOfDefinition(
         byId: Map<Int, Part21EntityInstance>,
         id: Int,
     ): String? {

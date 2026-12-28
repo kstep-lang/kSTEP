@@ -7,6 +7,16 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0224)
+
+* `kstep import` reads the mechanisms of an AP242 file: links with their components, prismatic, revolute and screw joints
+  with position, axis, ranges and pitch. A text block and the JSON key `kinematics` with a status (`read`, `none`,
+  `unsupported`, `invalid`, `not_read`), warnings for what was not read. The exit code does not change.
+* API: `ImportedStepModel.kinematics`, `ImportedKinematics`, `ImportedMechanism`, `ImportedLink`, `ImportedJoint`,
+  `KinematicsReadStatus`.
+* Only files of kSTEP and hand-built variants were read, no other CAD or CAE system; local tests on macOS arm64 only; CI
+  not run.
+
 === Added (experimental, ADR-0223)
 
 * `kstep export <script> --validation-properties` (also with `--target step` and `--all-targets`) writes volume, surface

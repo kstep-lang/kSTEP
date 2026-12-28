@@ -89,6 +89,7 @@ class OcctCliImportIntegrationTest :
             hMax.zip(listOf(30.0, 15.0, 15.0)).forEach { (a, b) -> a shouldBe (b plusOrMinus 1e-4) }
             halter["placement"]!!.jsonObject["rigid"]!!.jsonPrimitive.boolean shouldBe true
             (json["warnings"] is JsonArray) shouldBe true
+            json["kinematics"]!!.jsonObject["status"]!!.jsonPrimitive.content shouldBe "none"
         }
 
         "the text report lists structure, parts, occurrences and totals".config(enabled = available) {
@@ -99,6 +100,7 @@ class OcctCliImportIntegrationTest :
             result.stdout shouldContain "NAUO-B -> Halter [BRK-001]"
             result.stdout shouldContain "t=(30,5,10) Rz90"
             result.stdout shouldContain "Total: 4 occurrences, volume 17384.000 mm3"
+            result.stdout shouldContain "Kinematics: none in the file"
         }
 
         "validation properties: exit 0 when they pass, a deviation fails only with --validate".config(

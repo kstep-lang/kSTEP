@@ -5,6 +5,7 @@ import dev.kstep.step21.Part21EntityInstance
 import dev.kstep.step21.Part21InstancePart
 import dev.kstep.step21.Part21SimpleInstance
 import dev.kstep.step21.Part21Value
+import kotlin.math.PI
 
 /** What [Ap242Units.millimetreUnit] found in a geometric representation context. */
 internal sealed interface MillimetreLookup {
@@ -91,7 +92,23 @@ internal object Ap242Units {
     fun contextLengthFactorToMm(
         byId: Map<Int, Part21EntityInstance>,
         contextId: Int,
-    ): Double? {
+    ): Double? = singleContextUnit(byId, contextId, "LENGTH_UNIT")?.let { lengthFactorToMm(byId, it) }
+
+    /**
+     * Degrees per plane angle unit of a representation context; `null` for none, several or an unresolved one. An SI
+     * radian without prefix, or a conversion based unit on such a radian (one level).
+     */
+    fun contextAngleFactorToDegrees(
+        byId: Map<Int, Part21EntityInstance>,
+        contextId: Int,
+    ): Double? = singleContextUnit(byId, contextId, "PLANE_ANGLE_UNIT")?.let { angleFactorToDegrees(byId, it) }
+
+    // The one unit of the context that has a part named [marker]; null for none, several or a malformed list.
+    private fun singleContextUnit(
+        byId: Map<Int, Part21EntityInstance>,
+        contextId: Int,
+        marker: String,
+    ): Int? {
         val context = byId[contextId] as? Part21ComplexInstance ?: return null
         val units =
             boundedParts(context)?.firstOrNull { it.entityName == "GLOBAL_UNIT_ASSIGNED_CONTEXT" } ?: return null
@@ -103,12 +120,43 @@ internal object Ap242Units {
             val unitId = (item as? Part21Value.Ref)?.id ?: return null
             val unit = byId[unitId] as? Part21ComplexInstance ?: return null
             val parts = boundedParts(unit) ?: return null
-            if (parts.none { it.entityName == "LENGTH_UNIT" }) continue
+            if (parts.none { it.entityName == marker }) continue
             if (found != null) return null
             found = unitId
         }
-        return found?.let { lengthFactorToMm(byId, it) }
+        return found
     }
+
+    private fun angleFactorToDegrees(
+        byId: Map<Int, Part21EntityInstance>,
+        unitId: Int,
+    ): Double? {
+        val unit = byId[unitId] as? Part21ComplexInstance ?: return null
+        if (boundedParts(unit)?.none { it.entityName == "PLANE_ANGLE_UNIT" } != false) return null
+        if (isSiRadian(unit)) return DEGREES_PER_RADIAN
+        val conversion = unit.parts.firstOrNull { it.entityName == "CONVERSION_BASED_UNIT" } ?: return null
+        val measureId = (conversion.args.getOrNull(1) as? Part21Value.Ref)?.id ?: return null
+        val args =
+            when (val measure = byId[measureId]) {
+                is Part21SimpleInstance -> measure.args
+                is Part21ComplexInstance ->
+                    boundedParts(measure)?.firstOrNull { it.entityName == "MEASURE_WITH_UNIT" }?.args ?: return null
+                null -> return null
+            }
+        val typed = args.getOrNull(0) as? Part21Value.Typed ?: return null
+        if (typed.keyword != "PLANE_ANGLE_MEASURE" && typed.keyword != "POSITIVE_PLANE_ANGLE_MEASURE") return null
+        val value = (typed.args.singleOrNull() as? Part21Value.Num)?.let(::number) ?: return null
+        val baseId = (args.getOrNull(1) as? Part21Value.Ref)?.id ?: return null
+        val base = byId[baseId] as? Part21ComplexInstance ?: return null
+        if (boundedParts(base)?.none { it.entityName == "PLANE_ANGLE_UNIT" } != false) return null
+        if (!isSiRadian(base)) return null
+        val factor = value * DEGREES_PER_RADIAN
+        return factor.takeIf { it.isFinite() && it > 0.0 }
+    }
+
+    private fun isSiRadian(unit: Part21ComplexInstance): Boolean =
+        unit.parts.firstOrNull { it.entityName == "SI_UNIT" }?.args ==
+            listOf(Part21Value.Unset, Part21Value.Enumeration("RADIAN"))
 
     /** The parts of [instance], or `null` if there are too many for a unit, measure or context. */
     fun boundedParts(instance: Part21ComplexInstance): List<Part21InstancePart>? =
@@ -132,6 +180,7 @@ internal object Ap242Units {
     private const val MAX_PARTS = 16
     private const val MAX_NUMBER_LENGTH = 64
     private const val MILLIMETRES_PER_METRE = 1000.0
+    private const val DEGREES_PER_RADIAN = 180.0 / PI
 
     // millimetres per prefixed metre, written out so that the millimetre is exactly 1.0
     private val SI_PREFIX_TO_MM =

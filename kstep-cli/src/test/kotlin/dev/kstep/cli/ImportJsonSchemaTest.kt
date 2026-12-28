@@ -6,12 +6,17 @@ import dev.kstep.geometry.StepLengthUnitInfo
 import dev.kstep.geometry.StepReadStats
 import dev.kstep.geometry.XcafNodeKind
 import dev.kstep.geometry.select.Point3
+import dev.kstep.shape.Vec3
 import dev.kstep.shape.importer.CheckedCentroid
 import dev.kstep.shape.importer.CheckedValue
 import dev.kstep.shape.importer.ImportPresentation
 import dev.kstep.shape.importer.ImportedBody
 import dev.kstep.shape.importer.ImportedEdgeStyle
 import dev.kstep.shape.importer.ImportedFaceStyle
+import dev.kstep.shape.importer.ImportedJoint
+import dev.kstep.shape.importer.ImportedKinematics
+import dev.kstep.shape.importer.ImportedLink
+import dev.kstep.shape.importer.ImportedMechanism
 import dev.kstep.shape.importer.ImportedOccurrence
 import dev.kstep.shape.importer.ImportedPart
 import dev.kstep.shape.importer.ImportedPlacement
@@ -22,10 +27,12 @@ import dev.kstep.shape.importer.ImportedRoot
 import dev.kstep.shape.importer.ImportedStepModel
 import dev.kstep.shape.importer.ImportedTotals
 import dev.kstep.shape.importer.ImportedValidationProperties
+import dev.kstep.shape.importer.KinematicsReadStatus
 import dev.kstep.shape.importer.PartValidation
 import dev.kstep.shape.importer.StepPrescan
 import dev.kstep.shape.importer.StructureSource
 import dev.kstep.shape.importer.ValidationStatus
+import dev.kstep.shape.kinematics.JointKind
 import dev.kstep.shape.pmi.PmiDatumToleranceKind
 import dev.kstep.shape.pmi.PmiFormKind
 import dev.kstep.shape.pmi.PmiRead
@@ -57,6 +64,7 @@ class ImportJsonSchemaTest :
             presentation: ImportPresentation? = null,
             unit: StepLengthUnitInfo? = null,
             pmi: ImportedPmi? = null,
+            kinematics: ImportedKinematics? = null,
         ) = ImportedStepModel(
             prescan = StepPrescan(listOf("AUTOMOTIVE_DESIGN"), null, null, mapOf("pmi" to 1)),
             stats = StepReadStats(10, 0, emptyList(), 1),
@@ -71,6 +79,7 @@ class ImportJsonSchemaTest :
             sourceLengthUnit = unit,
             presentation = presentation,
             pmi = pmi,
+            kinematics = kinematics,
         )
 
         fun json(m: ImportedStepModel): JsonObject = importJson(command, m, null, null, validationFailed = false)
@@ -100,6 +109,7 @@ class ImportJsonSchemaTest :
                     "presentation",
                     "pmi",
                     "validationProperties",
+                    "kinematics",
                 )
         }
 
@@ -173,6 +183,129 @@ class ImportJsonSchemaTest :
                     .jsonObject
                     .keys shouldBe setOf("partIndex", "status", "volume", "area", "centroid")
             }
+        }
+
+        fun joint(
+            name: String,
+            status: KinematicsReadStatus,
+            entity: String,
+            kind: JointKind?,
+            lower: Double?,
+            upper: Double?,
+            pitch: Double? = null,
+        ): ImportedJoint {
+            val read = status == KinematicsReadStatus.READ
+            return ImportedJoint(
+                name,
+                status,
+                entity,
+                kind,
+                0,
+                1,
+                Vec3(0.0, 50.0, 40.0).takeIf { read },
+                Vec3(1.0, -0.0, 0.0).takeIf { read },
+                lower,
+                upper,
+                pitch,
+                if (read) null else "this kind of pair is not supported",
+            )
+        }
+
+        fun kinematics(status: KinematicsReadStatus) =
+            ImportedKinematics(
+                status,
+                listOf(
+                    ImportedMechanism(
+                        "X axis",
+                        "AXIS",
+                        status,
+                        listOf(
+                            ImportedLink(0, "ground", true, listOf("U-PLATE", "U-MOTOR")),
+                            ImportedLink(1, "carriage", false, List(20) { "C$it" }),
+                        ),
+                        listOf(
+                            joint(
+                                "slide",
+                                KinematicsReadStatus.READ,
+                                "PRISMATIC_PAIR",
+                                JointKind.PRISMATIC,
+                                0.0,
+                                300.0,
+                            ),
+                            joint("nut", KinematicsReadStatus.READ, "SCREW_PAIR", JointKind.SCREW, null, null, 5.0),
+                            joint("open", KinematicsReadStatus.READ, "REVOLUTE_PAIR", JointKind.REVOLUTE, null, 90.0),
+                            joint("x", KinematicsReadStatus.UNSUPPORTED, "GEAR_PAIR", null, null, null),
+                        ),
+                        null,
+                    ),
+                ),
+                2,
+                listOf("PAIR_VALUE"),
+                null,
+            )
+
+        "the kinematics block has fixed key sets" {
+            val none = json(model(plain))["kinematics"]!!.jsonObject
+            none["status"]!!.jsonPrimitive.content shouldBe "not_read"
+            none["reason"]!!.jsonPrimitive.content shouldBe "not examined"
+            none.keys shouldBe setOf("status", "reason", "unrecognised", "unrecognisedTypes", "mechanisms")
+            importText(command, model(plain), null, null) shouldContain "Kinematics: not read (not examined)"
+
+            val block =
+                json(model(plain, kinematics = kinematics(KinematicsReadStatus.READ)))["kinematics"]!!.jsonObject
+            block.keys shouldBe setOf("status", "unrecognised", "unrecognisedTypes", "mechanisms")
+            val mechanism = block["mechanisms"]!!.jsonArray[0].jsonObject
+            mechanism.keys shouldBe setOf("name", "assembly", "status", "links", "joints")
+            mechanism["links"]!!
+                .jsonArray[0]
+                .jsonObject.keys shouldBe setOf("index", "name", "ground", "components")
+            val joints = mechanism["joints"]!!.jsonArray.map { it.jsonObject }
+            val keys =
+                setOf(
+                    "name",
+                    "status",
+                    "entity",
+                    "kind",
+                    "from",
+                    "to",
+                    "at",
+                    "axis",
+                    "unit",
+                    "lower",
+                    "upper",
+                    "pitchMm",
+                )
+            joints[0].keys shouldBe keys
+            joints[3].keys shouldBe keys + "reason"
+            joints[0]["unit"]!!.jsonPrimitive.content shouldBe "mm"
+            joints[1]["unit"]!!.jsonPrimitive.content shouldBe "deg"
+            joints[3]["unit"] shouldBe JsonNull
+            joints[3]["at"] shouldBe JsonNull
+            joints[0]["at"]!!.jsonObject.keys shouldBe setOf("x", "y", "z")
+        }
+
+        "the kinematics text has one form for each status" {
+            val read = kinematicsText(kinematics(KinematicsReadStatus.READ))
+            read shouldContain "Kinematics: read (1 mechanism(s), 4 joint(s))"
+            read shouldContain "  X axis (assembly AXIS)"
+            read shouldContain "    link ground (ground): U-PLATE, U-MOTOR"
+            read shouldContain ", and 4 more"
+            read shouldContain
+                "    joint slide  prismatic  ground -> carriage  at (0, 50, 40)  axis (1, 0, 0)  range 0..300 mm"
+            read shouldContain "joint nut  screw  ground -> carriage  at (0, 50, 40)  axis (1, 0, 0)  pitch 5 mm"
+            read shouldContain "range ..90 deg"
+            read shouldContain
+                "joint x  GEAR_PAIR  ground -> carriage  unsupported: this kind of pair is not supported"
+            read shouldContain "  not read: 2 other kinematic instance(s): PAIR_VALUE"
+            for (status in listOf(KinematicsReadStatus.UNSUPPORTED, KinematicsReadStatus.INVALID)) {
+                kinematicsText(kinematics(status)) shouldContain "Kinematics: ${status.name.lowercase()} ("
+                jsonKinematics(kinematics(status))["status"]!!.jsonPrimitive.content shouldBe status.name.lowercase()
+            }
+            val empty = ImportedKinematics(KinematicsReadStatus.NONE, emptyList(), 0, emptyList(), null)
+            kinematicsText(empty) shouldBe "Kinematics: none in the file"
+            jsonKinematics(empty)["status"]!!.jsonPrimitive.content shouldBe "none"
+            val unread = ImportedKinematics(KinematicsReadStatus.NOT_READ, emptyList(), 0, emptyList(), "too large")
+            kinematicsText(unread) shouldBe "Kinematics: not read (too large)"
         }
 
         "without PMI data the pmi block says not_read with no items" {

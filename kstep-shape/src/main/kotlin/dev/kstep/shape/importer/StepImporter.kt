@@ -24,6 +24,7 @@ import dev.kstep.step21.Part21Reader
 import dev.kstep.step21.Part21SimpleInstance
 import dev.kstep.step21.Part21Value
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 /**
  * Reads a STEP file back into a kSTEP model (ADR-0030, Welle K).
@@ -400,6 +401,12 @@ object StepImporter {
             } ?: ValidationPropertyCheck.unchecked("the file could not be parsed for validation properties")
         warnings.addAll(validationWarnings(validationProperties))
 
+        deadline?.check()
+        val kinematics =
+            parsed.instances?.let { ImportedKinematicsReader.examine(it, deadline) }
+                ?: ImportedKinematicsReader.notRead(KINEMATICS_NOT_PARSED)
+        warnings.addAll(kinematicsWarnings(kinematics))
+
         val unit = doc.lengthUnitInfo
         when (unit.state) {
             LengthUnitState.MISSING -> warnings.add("the file declares no length unit; OCCT read it as millimetres")
@@ -446,8 +453,48 @@ object StepImporter {
                 presentation = presentation,
                 pmi = pmi,
                 validationProperties = validationProperties,
+                kinematics = kinematics,
             )
         return StepImportResult.Success(model)
+    }
+
+    private const val KINEMATICS_NOT_PARSED = "the file could not be parsed for kinematics (size limit or syntax)"
+
+    private const val MAX_WARNING_TYPES = 16
+
+    // counts and entity names only, no other text of the file and no number of it
+    internal fun kinematicsWarnings(kinematics: ImportedKinematics): List<String> =
+        when (kinematics.status) {
+            KinematicsReadStatus.READ, KinematicsReadStatus.NONE -> emptyList()
+            KinematicsReadStatus.NOT_READ ->
+                listOf(
+                    "kinematics not read: ${kinematics.reason}; it is unknown whether the file contains a mechanism",
+                )
+            KinematicsReadStatus.UNSUPPORTED, KinematicsReadStatus.INVALID ->
+                buildList {
+                    add("kinematics: not fully read (${kinematics.status.name.lowercase(Locale.ROOT)})")
+                    val joints =
+                        kinematics.mechanisms.flatMap { it.joints }.filter { it.status != KinematicsReadStatus.READ }
+                    if (joints.isNotEmpty()) {
+                        val types = joints.mapNotNullTo(LinkedHashSet()) { it.pairEntity }
+                        add("kinematics: ${joints.size} joint(s) not read" + typeList(types.toList(), false))
+                    }
+                    if (kinematics.unrecognised > 0) {
+                        add(
+                            "kinematics: ${kinematics.unrecognised} other kinematic instance(s) not read" +
+                                typeList(kinematics.unrecognisedTypes, kinematics.unrecognisedTypesTruncated),
+                        )
+                    }
+                }
+        }
+
+    private fun typeList(
+        types: List<String>,
+        truncated: Boolean,
+    ): String {
+        if (types.isEmpty()) return ""
+        val more = if (truncated || types.size > MAX_WARNING_TYPES) " and more" else ""
+        return " (types: ${types.take(MAX_WARNING_TYPES).joinToString(", ")}$more)"
     }
 
     // counts only, no text of the file

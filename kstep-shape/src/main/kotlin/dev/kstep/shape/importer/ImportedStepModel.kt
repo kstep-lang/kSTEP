@@ -153,6 +153,8 @@ class ImportedStepModel(
     val pmi: ImportedPmi? = null,
     /** Geometric validation properties compared on import (ADR-0223); `null` when not built by [StepImporter]. */
     val validationProperties: ImportedValidationProperties? = null,
+    /** Kinematics read on import (ADR-0224); `null` when not built by [StepImporter]. */
+    val kinematics: ImportedKinematics? = null,
 ) : AutoCloseable {
     override fun close() {
         parts.forEach { it.shape?.close() }

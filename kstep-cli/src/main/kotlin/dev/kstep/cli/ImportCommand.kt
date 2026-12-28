@@ -564,6 +564,7 @@ internal fun importText(
     }
     pmiText(model.pmi, model.prescan.ignoredCategories["pmi"] ?: 0)?.let { sb.appendLine(it) }
     sb.appendLine(validationPropertiesText(model.validationProperties, model.parts))
+    sb.appendLine(kinematicsText(model.kinematics))
     val volume = model.totals.volume?.let { "volume ${fixed3(it)} mm3, " } ?: ""
     sb.append("Total: ${model.totals.occurrenceCount} occurrences, ${volume}bbox ${box(model.totals.boundingBox)}")
     if (validation != null) {
@@ -876,6 +877,7 @@ internal fun importJson(
         )
         put("pmi", jsonPmi(model.pmi))
         put("validationProperties", jsonValidationProperties(model.validationProperties))
+        put("kinematics", jsonKinematics(model.kinematics))
         put(
             "parts",
             buildJsonArray {

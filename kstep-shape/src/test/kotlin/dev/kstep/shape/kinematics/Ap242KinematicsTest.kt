@@ -1,15 +1,12 @@
 package dev.kstep.shape.kinematics
 
-import dev.kstep.generated.ap242v1.NextAssemblyUsageOccurrence
 import dev.kstep.shape.PlacementFixtures
-import dev.kstep.shape.RigidPlacement
 import dev.kstep.shape.Vec3
 import dev.kstep.step21.Part21ComplexInstance
 import dev.kstep.step21.Part21Document
 import dev.kstep.step21.Part21EncodingException
 import dev.kstep.step21.Part21EntityInstance
 import dev.kstep.step21.Part21Header
-import dev.kstep.step21.Part21InstancePart
 import dev.kstep.step21.Part21ReadMode
 import dev.kstep.step21.Part21Reader
 import dev.kstep.step21.Part21SimpleInstance
@@ -21,85 +18,9 @@ import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.doubles.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
-import java.util.IdentityHashMap
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
-
-private const val CONTEXT_ID = 5
-private const val START = 1000
-
-private fun simple(
-    id: Int,
-    name: String,
-    vararg args: Part21Value,
-) = Part21SimpleInstance(id, name, args.toList())
-
-private fun complex(
-    id: Int,
-    vararg parts: Pair<String, List<Part21Value>>,
-) = Part21ComplexInstance(id, parts.map { Part21InstancePart(it.first, it.second) })
-
-private fun enumeration(name: String) = Part21Value.Enumeration(name)
-
-// A geometric context as OCCT writes it: millimetre, radian, steradian and one uncertainty.
-private fun contextInstances(
-    lengthPrefix: Part21Value = enumeration("MILLI"),
-    angle: Part21Value = Part21Value.Unset,
-): List<Part21EntityInstance> =
-    listOf(
-        complex(
-            1,
-            "LENGTH_UNIT" to emptyList(),
-            "NAMED_UNIT" to listOf(Part21Value.Derived),
-            "SI_UNIT" to listOf(lengthPrefix, enumeration("METRE")),
-        ),
-        complex(
-            2,
-            "NAMED_UNIT" to listOf(Part21Value.Derived),
-            "PLANE_ANGLE_UNIT" to emptyList(),
-            "SI_UNIT" to listOf(angle, enumeration("RADIAN")),
-        ),
-        complex(
-            3,
-            "NAMED_UNIT" to listOf(Part21Value.Derived),
-            "SI_UNIT" to listOf(Part21Value.Unset, enumeration("STERADIAN")),
-            "SOLID_ANGLE_UNIT" to emptyList(),
-        ),
-        simple(4, "UNCERTAINTY_MEASURE_WITH_UNIT"),
-        complex(
-            CONTEXT_ID,
-            "GEOMETRIC_REPRESENTATION_CONTEXT" to listOf(Part21Value.Num("3")),
-            "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT" to listOf(Part21Value.ListValue(listOf(Part21Value.Ref(4)))),
-            "GLOBAL_UNIT_ASSIGNED_CONTEXT" to
-                listOf(Part21Value.ListValue((1..3).map { Part21Value.Ref(it) })),
-            "REPRESENTATION_CONTEXT" to listOf(Part21Value.Str(""), Part21Value.Str("")),
-        ),
-    )
-
-private fun geometricUsages(mechanism: Mechanism): List<NextAssemblyUsageOccurrence> =
-    mechanism.links.flatMap { it.usages }
-
-private fun build(
-    mechanism: Mechanism,
-    context: List<Part21EntityInstance> = contextInstances(),
-): List<Part21EntityInstance> {
-    val usages = IdentityHashMap<NextAssemblyUsageOccurrence, KinematicUsage>()
-    geometricUsages(mechanism).forEachIndexed { i, u ->
-        usages[u] = KinematicUsage(RigidPlacement(Vec3(i.toDouble(), 2.0, 3.0)), 900 + i, 800 + i)
-    }
-    return Ap242Kinematics.build(
-        listOf(mechanism),
-        KinematicsContext(
-            startId = START,
-            byId = context.associateBy { it.id },
-            sharedContextId = CONTEXT_ID,
-            productDefinitionId = { 700 },
-            usageId = { 701 },
-            usages = usages,
-        ),
-    )
-}
 
 /** Reading helpers over the written block. */
 private class Block(

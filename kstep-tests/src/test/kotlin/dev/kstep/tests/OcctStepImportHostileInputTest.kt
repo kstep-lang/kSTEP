@@ -81,6 +81,30 @@ class OcctStepImportHostileInputTest :
             pmi["unrecognised"]!!.jsonPrimitive.content shouldBe count.toString()
         }
 
+        "kinematic entities with hanging and cyclic references are reported, the geometry is unchanged".config(
+            enabled = available,
+            timeout = 120.seconds,
+        ) {
+            val text = String(fixture("box-20x30x40.step").readBytes(), Charsets.ISO_8859_1)
+            val used = Regex("(?m)^#(\\d+)\\s*=").findAll(text).maxOf { it.groupValues[1].toInt() }
+
+            fun id(i: Int) = "#${used + i}"
+            val extra =
+                "${id(1)}=MECHANISM_REPRESENTATION('m',(${id(2)},#999999999),${id(1)},${id(1)});\n" +
+                    "${id(2)}=PAIR_REPRESENTATION_RELATIONSHIP('p','',$,${id(2)},${id(1)},${id(2)});\n" +
+                    "${id(3)}=REVOLUTE_PAIR_VALUE('v',${id(3)},0.);\n"
+            val cut = text.lastIndexOf("ENDSEC;")
+            File(workDir, "broken-kinematics.step").writeBytes(
+                (text.substring(0, cut) + extra + text.substring(cut)).toByteArray(Charsets.ISO_8859_1),
+            )
+            val plain = runner.run("import", "box-20x30x40.step", "--output", "json")
+            val result = runner.run("import", "broken-kinematics.step", "--output", "json")
+            result.exitCode shouldBe 0
+            val json = Json.parseToJsonElement(result.stdout.trim()).jsonObject
+            json["kinematics"]!!.jsonObject["status"]!!.jsonPrimitive.content shouldBe "invalid"
+            json["parts"] shouldBe Json.parseToJsonElement(plain.stdout.trim()).jsonObject["parts"]
+        }
+
         "native hardening: a wrong limits array and unknown handles are IllegalArgument/IllegalState".config(
             enabled = available,
         ) {

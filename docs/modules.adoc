@@ -150,6 +150,7 @@ and `validate_model`. Eleven more are registered only when the matching capabili
   `dev.kstep.shape.kinematics` in `kstep-shape`.
   `export --kinematics` (experimental, ADR-0221) writes the mechanisms into the STEP file with `Ap242Kinematics` of the
   same package.
+  The importer of `kstep-shape` reads them back with `KinematicsReader` (experimental, ADR-0224).
   `export --validation-properties` (experimental, ADR-0223) writes volume, area and centroid of the parts
   (`dev.kstep.shape.validation`); the importer of `kstep-shape` compares them.
   `kstep motion` (experimental, ADR-0219) proves the travel of a mechanism with `TravelProof` of the same package.

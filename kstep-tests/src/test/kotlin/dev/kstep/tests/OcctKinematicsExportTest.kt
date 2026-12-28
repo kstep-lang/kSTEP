@@ -8,6 +8,7 @@ import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.shape.Ap242ShapeExporter
 import dev.kstep.shape.importer.ImportedStepModel
+import dev.kstep.shape.importer.KinematicsReadStatus
 import dev.kstep.shape.importer.StepImportResult
 import dev.kstep.shape.importer.StepImporter
 import dev.kstep.shape.pmi.Ap242Pmi
@@ -16,9 +17,13 @@ import dev.kstep.step21.Part21EntityInstance
 import dev.kstep.step21.Part21ReadMode
 import dev.kstep.step21.Part21Reader
 import dev.kstep.step21.Part21SimpleInstance
+import dev.kstep.step21.Part21Value
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.doubles.plusOrMinus
+import io.kotest.matchers.doubles.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import java.io.File
@@ -106,6 +111,40 @@ private fun count(
     entity: String,
 ): Int = all.count { entity in names(it) }
 
+// Changes one pair of a written file: a one-sided range, a gear pair and a cylindrical pair.
+private fun variants(all: List<Part21EntityInstance>): Map<String, List<Part21EntityInstance>> {
+    fun change(
+        entity: String,
+        transform: (Part21SimpleInstance) -> Part21SimpleInstance,
+    ) = all.map { if (it is Part21SimpleInstance && it.entityName == entity) transform(it) else it }
+
+    fun number(value: String) = Part21Value.Num(value)
+
+    val head = 6
+    val result = LinkedHashMap<String, List<Part21EntityInstance>>()
+    if (all.any { it is Part21SimpleInstance && it.entityName == "PRISMATIC_PAIR_WITH_RANGE" }) {
+        result["one-sided range"] =
+            change("PRISMATIC_PAIR_WITH_RANGE") {
+                it.copy(
+                    args =
+                        it.args.dropLast(2) + Part21Value.Unset + it.args.last(),
+                )
+            }
+        result["gear pair"] =
+            change("PRISMATIC_PAIR_WITH_RANGE") {
+                it.copy(
+                    entityName = "GEAR_PAIR",
+                    args = it.args.take(head) + listOf("10.", "20.", "0.", "0.", "2.").map(::number),
+                )
+            }
+        result["cylindrical pair"] =
+            change("PRISMATIC_PAIR_WITH_RANGE") {
+                it.copy(entityName = "CYLINDRICAL_PAIR", args = it.args.take(head) + List(6) { Part21Value.Derived })
+            }
+    }
+    return result
+}
+
 // Everything before the final ENDSEC of the data section.
 private fun body(text: String): String = text.substring(0, text.lastIndexOf("ENDSEC;"))
 
@@ -177,6 +216,46 @@ class OcctKinematicsExportTest :
                     .toSet() shouldBe
                     setOf("KINEMATIC_LINK_REPRESENTATION_ASSOCIATION")
                 with.stats.unknownEntityCount shouldBe 11
+
+                // kSTEP's own reader (ADR-0224)
+                without.kinematics!!.status shouldBe KinematicsReadStatus.NONE
+                val kinematics = with.kinematics!!
+                kinematics.status shouldBe KinematicsReadStatus.READ
+                kinematics.unrecognised shouldBe 0
+                val mechanism = kinematics.mechanisms.single()
+                mechanism.name shouldBe "X axis"
+                mechanism.links.map { it.name } shouldContainExactlyInAnyOrder
+                    model.mechanisms
+                        .single()
+                        .links
+                        .map { it.name }
+                mechanism.links.sumOf { it.components.size } shouldBe 11
+                mechanism.links
+                    .single { it.isGround }
+                    .components.size shouldBe 8
+                mechanism.joints.size shouldBe 3
+                for ((joint, read) in model.mechanisms
+                    .single()
+                    .joints
+                    .zip(mechanism.joints)) {
+                    read.status shouldBe KinematicsReadStatus.READ
+                    read.name shouldBe joint.id
+                    read.kind shouldBe joint.kind
+                    mechanism.links[read.fromLink!!].name shouldBe joint.from.name
+                    mechanism.links[read.toLink!!].name shouldBe joint.to.name
+                    (read.at!! - joint.at).norm() shouldBeLessThan 1e-6
+                    (read.axis!! - joint.axis).norm() shouldBeLessThan 1e-9
+                    read.pitchMm shouldBe joint.pitchMm
+                    val range = joint.range
+                    if (range == null) {
+                        read.lower shouldBe null
+                        read.upper shouldBe null
+                    } else {
+                        read.lower!! shouldBe (range.start plusOrMinus 1e-9)
+                        read.upper!! shouldBe (range.endInclusive plusOrMinus 1e-9)
+                    }
+                }
+                with.warnings.filter { it.startsWith("kinematics") }.shouldBeEmpty()
             }
 
         "a mechanism of a sub-assembly works beside instance colour and PMI".config(
@@ -190,7 +269,15 @@ class OcctKinematicsExportTest :
             count(instances(with), "KINEMATIC_LINK_REPRESENTATION_ASSOCIATION") shouldBe 2
             count(instances(with), "STYLED_ITEM") shouldBe count(instances(without), "STYLED_ITEM")
             Ap242Pmi.read(with) shouldBe Ap242Pmi.read(without)
-            structureOf(imported(with)) shouldBe structureOf(imported(without))
+            val reimported = imported(with)
+            structureOf(reimported) shouldBe structureOf(imported(without))
+            val kinematics = reimported.kinematics!!
+            kinematics.status shouldBe KinematicsReadStatus.READ
+            val mechanism = kinematics.mechanisms.single()
+            mechanism.assembly shouldBe "UNIT"
+            val slide = mechanism.joints.single()
+            slide.lower shouldBe 0.0
+            slide.upper shouldBe 20.0
         }
 
         // Only with -Pkstep.ap242.schema=<file>: registered conditionally, so without it nothing is skipped. The schema is
@@ -231,6 +318,13 @@ class OcctKinematicsExportTest :
                             }
                         }
                     checker.check(broken) { it > lastOld }.findings.size shouldNotBe 0
+
+                    // the variants the reader tests build by hand have to fit the schema too (ADR-0224)
+                    for ((variant, changed) in variants(all)) {
+                        val findings = checker.check(changed) { it > lastOld }.findings
+                        logger.info { "$name, $variant: ${findings.size} findings" }
+                        findings.shouldBeEmpty()
+                    }
                 }
             }
         }

@@ -2790,7 +2790,8 @@ link:adr/ADR-0221-step-kinematics.adoc[ADR-0221].
 `kstep export axis.kstep.kts --kinematics` (experimental) also writes the mechanism into the STEP file: links, joints
 with ranges and pitch, and which component belongs to which link. Every component of a link needs geometry. `drive` is
 not written, and nothing is written when the run read a value of a values file. OCCT does not know one of the entity
-types (`kstep import` warns); no CAD or CAE system was tried.
+types (`kstep import` warns); no CAD or CAE system was tried. `kstep import` reads the mechanism back (experimental,
+ADR-0224), see xref:usage-import.adoc[Reading a STEP file].
 
 == Validation properties (experimental, ADR-0223)
 

@@ -122,6 +122,37 @@ and one entry per part.
 * Not evaluated: values of assemblies and instances, and values on a single solid (the form OCCT's own writer uses for
   a part that is one solid). A product name that occurs twice cannot be assigned.
 
+=== Kinematics
+
+`kstep import` reads the mechanisms of a file (ADR-0224, experimental), for example of one written with
+`export --kinematics`:
+
+----
+Kinematics: read (1 mechanism(s), 3 joint(s))
+  X axis (assembly Linear axis)
+    link ground (ground): U-PLATE, U-BLOCK-DRIVE, U-BLOCK-FAR, U-ROD-LEFT, U-ROD-RIGHT, U-BUSHING-DRIVE, U-BUSHING-FAR, U-MOTOR
+    link carriage: U-CARRIAGE, U-NUT
+    link spindle: U-SPINDLE
+    joint slide  prismatic  ground -> carriage  at (0, 50, 40)  axis (1, 0, 0)  range 0..200 mm
+    joint spindle  revolute  ground -> spindle  at (0, 50, 40)  axis (1, 0, 0)  range -14400..0 deg
+    joint nut  screw  spindle -> carriage  at (0, 50, 40)  axis (1, 0, 0)  pitch 5 mm
+----
+
+The text report names at most 16 components per link; the JSON document has all of them. The JSON key `kinematics` is
+always present, with `status`, `reason` (if any), `unrecognised`, `unrecognisedTypes` and `mechanisms`; each mechanism
+has `name`, `assembly`, `status`, `links` (`index`, `name`, `ground`, `components`) and `joints` (`name`, `status`,
+`entity`, `kind`, `from`, `to`, `at`, `axis`, `unit`, `lower`, `upper`, `pitchMm`, `reason`). `from` and `to` are link
+indexes; `unit` is `mm` or `deg`, the unit of `lower` and `upper`.
+
+* `read`: all kinematics of the file was read. `none`: the file holds none.
+* `unsupported`: something is not handled (another kind of pair, two different frames, a limit) or was left over.
+  `invalid`: the data contradicts itself. Both give warnings; position, axis, ranges and pitch of such a joint are `null`.
+* `not_read`: the file could not be parsed for kinematics, so it is unknown whether it holds a mechanism.
+* The exit code does not change, also with `--validate`.
+* The warning about unknown `KINEMATIC_LINK_REPRESENTATION_ASSOCIATION` instances is about OCCT, which reads only the
+  geometry; kSTEP's reader handles these instances itself.
+* No file of another CAD or CAE system was tried.
+
 === Error codes
 
 [cols="1,2,4"]

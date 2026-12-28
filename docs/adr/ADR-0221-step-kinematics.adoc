@@ -10,6 +10,8 @@ Builds on <<ADR-0218-joints-and-position.adoc#,ADR-0218>> (joints in scripts). I
 <<ADR-0219-travel-check.adoc#,ADR-0219>>: STEP export of kinematics comes after the linear axis, with its own schema
 check.
 
+Amended by <<ADR-0224-kinematics-import.adoc#,ADR-0224>>: reading on import.
+
 == Context
 
 A script declares a mechanism: links of assembly components, a ground link and prismatic, revolute and screw joints.

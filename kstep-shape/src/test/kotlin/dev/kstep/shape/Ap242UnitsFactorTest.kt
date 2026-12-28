@@ -100,4 +100,55 @@ class Ap242UnitsFactorTest :
             Ap242Units.contextLengthFactorToMm(map(context(2, 3), metre(2), metre(3)), 1) shouldBe null
             Ap242Units.contextLengthFactorToMm(map(context(9)), 1) shouldBe null
         }
+
+        "plane angle units: radian and degree are resolved, a prefix, two units and a cycle are not" {
+            fun radian(
+                id: Int,
+                prefix: Part21Value = Part21Value.Unset,
+            ) = complex(
+                id,
+                "NAMED_UNIT" to listOf(Part21Value.Derived),
+                "PLANE_ANGLE_UNIT" to emptyList(),
+                "SI_UNIT" to listOf(prefix, Part21Value.Enumeration("RADIAN")),
+            )
+
+            fun degree(
+                id: Int,
+                measureId: Int,
+            ) = complex(
+                id,
+                "CONVERSION_BASED_UNIT" to listOf(Part21Value.Str("DEGREE"), Part21Value.Ref(measureId)),
+                "NAMED_UNIT" to listOf(Part21Value.Unset),
+                "PLANE_ANGLE_UNIT" to emptyList(),
+            )
+
+            fun angle(
+                id: Int,
+                baseId: Int,
+            ) = Part21SimpleInstance(
+                id,
+                "PLANE_ANGLE_MEASURE_WITH_UNIT",
+                listOf(
+                    Part21Value.Typed("PLANE_ANGLE_MEASURE", listOf(Part21Value.Num("0.017453292519943295"))),
+                    Part21Value.Ref(baseId),
+                ),
+            )
+
+            fun context(vararg units: Int) =
+                complex(
+                    100,
+                    "GLOBAL_UNIT_ASSIGNED_CONTEXT" to
+                        listOf(Part21Value.ListValue(units.map { Part21Value.Ref(it) })),
+                )
+
+            Ap242Units.contextAngleFactorToDegrees(map(radian(1), context(1)), 100)!! shouldBe
+                (57.29577951308232 plusOrMinus 1e-9)
+            val converted = map(degree(1, 2), angle(2, 3), radian(3), context(1))
+            Ap242Units.contextAngleFactorToDegrees(converted, 100)!! shouldBe (1.0 plusOrMinus 1e-12)
+            val milli = map(radian(1, Part21Value.Enumeration("MILLI")), context(1))
+            Ap242Units.contextAngleFactorToDegrees(milli, 100) shouldBe null
+            Ap242Units.contextAngleFactorToDegrees(map(radian(1), radian(2), context(1, 2)), 100) shouldBe null
+            Ap242Units.contextAngleFactorToDegrees(map(degree(1, 2), angle(2, 1), context(1)), 100) shouldBe null
+            Ap242Units.contextAngleFactorToDegrees(map(metre(1), context(1)), 100) shouldBe null
+        }
     })

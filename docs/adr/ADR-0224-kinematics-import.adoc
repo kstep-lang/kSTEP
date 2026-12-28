@@ -1,0 +1,124 @@
+= ADR-0224: Kinematics import (`kstep import` reads the mechanism from AP242)
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run. Only files written by kSTEP and
+variants built by hand were read; no file of a foreign CAD or CAE system.
+
+Builds on <<ADR-0221-step-kinematics.adoc#,ADR-0221>> (kinematics in the STEP export).
+
+== Context
+
+ADR-0221 writes links, joints and the assignment of components into the STEP file, but `kstep import` did not read them
+back. OCCT does not read them either. The importer has the Part 21 instances of the file already.
+
+== Decisions
+
+D1. Always on and read only: a pure Kotlin reader (`KinematicsReader` in `kstep-shape`) on the parsed Part 21
+instances. No OCCT, no C++, no second parse.
+
+D2. Status of the file: `read`, `none`, `unsupported`, `invalid` or `not_read`, see <<status-rules>>. Every mechanism
+and every joint has a status of its own.
+
+D3. Fail closed by book-keeping. Every instance with a kinematic entity name that was not used for a mechanism is
+counted as unrecognised, its type is named and the file status is at least `unsupported`. This covers orphan pairs,
+pair values, mechanism states, directed topologies and complex instances.
+
+D4. A joint with an unknown kind of pair stays in the list with the entity name, its name, its links (as far as they
+resolve) and the reason.
+
+D5. Axis: local X of the frame for a prismatic joint, local Z for revolute and screw joints. The value is the motion of
+`to` relative to `from`. Both are the assumptions of ADR-0221.
+
+D6. A joint is read only if both of its frames agree (within 1e-6 mm, directions within 1e-9). Otherwise the links have
+coordinates of their own or the reference position is not the value 0, and the joint is `unsupported`. Position and axis
+are given in the coordinates of the link representations; for files of kSTEP these are the assembly coordinates.
+
+D7. Lengths in mm, angles in degrees. Units are resolved from the context, never assumed. The pitch is per turn and
+only converted with the length factor. If the contexts of a joint have different length units, it is `unsupported`.
+
+D8. A one-sided range (`$`) is allowed by the schema, so `lower` and `upper` are nullable one by one. That 0 must lie in
+the range is a rule of the script, not of the import.
+
+D9. The exit code stays 0, also with `--validate`; warnings say what was not read.
+
+D10. No new `KSTEP-K` codes: the result is a finding, not an error.
+
+D11. ADR-0205: `import` reads no values file, and an export that read one writes no kinematics (`KSTEP-K-016`, covered
+by the existing tests). Reasons and warnings still hold only fixed texts, counts and entity names, never numbers of the
+file.
+
+[[status-rules]]
+== Status rules
+
+[cols="1,4",options="header"]
+|===
+| Status | Meaning
+| `read` | Every kinematic instance of the file belongs to a mechanism that was read completely.
+| `none` | The file was parsed and holds no kinematic entity.
+| `unsupported` | Something is valid but not handled, or left over, or above a limit.
+| `invalid` | Something contradicts the layout: a reference that does not resolve, topology and pairs that differ, no or
+  several ground statements, unusable numbers or units.
+| `not_read` | The file could not be parsed (above 12.5 MB or 250000 instances, or a syntax the reader rejects). Whether it
+  holds a mechanism is unknown.
+|===
+
+`invalid` outranks `unsupported`, which outranks `read`. Position, axis, limits and pitch of a joint are `null` unless
+the joint is `read`. A mechanism can be `invalid` while single joints are `read`: check both.
+
+== What is read
+
+`MECHANISM_REPRESENTATION` and its `PAIR_REPRESENTATION_RELATIONSHIP` items; `RIGID_LINK_REPRESENTATION`,
+`KINEMATIC_LINK`, `KINEMATIC_JOINT`; the pairs `REVOLUTE_PAIR`, `PRISMATIC_PAIR` and `SCREW_PAIR`, each with and without
+`_WITH_RANGE`, with `AXIS2_PLACEMENT_3D` frames; `KINEMATIC_TOPOLOGY_STRUCTURE`;
+`KINEMATIC_PROPERTY_MECHANISM_REPRESENTATION` with `PRODUCT_DEFINITION_KINEMATICS` (assembly and ground); and, for the
+components of a link, `CONTEXT_DEPENDENT_KINEMATIC_LINK_REPRESENTATION`, the association and
+`PRODUCT_DEFINITION_RELATIONSHIP_KINEMATICS` with its assembly usage.
+
+The kinematic names are all names that contain `KINEMATIC` and a fixed list of further names of the schema (pairs, pair
+values, link and mechanism representations, paths and motions). There is no suffix rule: `DIMENSION_PAIR` and the like
+are not kinematics.
+
+== Limits
+
+8 mechanisms, 64 joints and 64 links per mechanism, 4096 components per mechanism (the limits of the script): above them
+`unsupported` with a reason, never cut silently. 1024 items per link representation (above: `invalid`). Names are cut to
+256 characters, entity names to 64, the list of unrecognised types to 16. The reader is linear in the number of
+instances, has no recursion and checks the deadline of the import.
+
+== Verification
+
+On macOS arm64 with OCCT 8.0.2:
+
+* Own round trip without OCCT: every reversal of `from`, `to` and axis, a skew axis, a left-handed thread, ranges; hand
+  built variants for other units, unknown pairs, broken references, limits and hostile names.
+* Linear axis and a mechanism of a sub-assembly: export and import give the links, components, joints and values of the
+  script.
+* Schema (the file of ADR-0221, only with `-Pkstep.ap242.schema=<file>`): no finding in the kinematic block, also for a
+  one-sided range, a `GEAR_PAIR` and a `CYLINDRICAL_PAIR`.
+
+== Not checked
+
+* No foreign CAD or CAE system.
+* Of the WHERE and global rules of the schema only those named above.
+* The screw axis and the direction of motion are assumptions.
+* The placement of the components in the kinematic block is not compared with the assembly.
+* Whether the mechanism can be solved or is connected.
+* A kinematic entity whose name is not in the list is not recognised when nothing refers to it.
+
+== Open decisions
+
+Defaults in this version; to be decided by the project owner:
+
+. Whether `--validate` fails for `invalid` or `unsupported` (default: no).
+. The line `Kinematics: none in the file` is always printed (default: yes).
+. Joints with two different frames, likely in files of foreign systems (default: `unsupported`). This is the most
+  important limit to expect there.
+. Limits as in the script (default: yes).
+. Which foreign system that writes AP242 kinematics is available for a check.
+
+== Follow-ups
+
+Motion in the desktop, sliders and playback, an MCP tool, video, a script generated from the file, further kinds of pair,
+pair values and mechanism states, drives, different link coordinates.

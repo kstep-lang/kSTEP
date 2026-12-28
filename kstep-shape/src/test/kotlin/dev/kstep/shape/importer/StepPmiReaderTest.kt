@@ -189,6 +189,11 @@ class StepPmiReaderTest :
             pmi.status shouldBe ImportedPmiStatus.NOT_READ
             pmi.items shouldHaveSize 0
             pmi.reason shouldBe "file exceeds the Part 21 reader size limit"
+            // the full importer says that it is unknown whether such a file holds a mechanism (needs OCCT)
+            (StepImporter.read(big) as? StepImportResult.Success)?.model?.use {
+                it.kinematics!!.status shouldBe KinematicsReadStatus.NOT_READ
+                it.warnings.filter { w -> w.startsWith("kinematics not read") }.size shouldBe 1
+            }
         }
 
         "text that passes the prescan but cannot be parsed is not read, without echoing the file" {
