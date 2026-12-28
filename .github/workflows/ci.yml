@@ -320,9 +320,9 @@ jobs:
   build-native-macos:
     name: check (macos-latest arm64, OCCT + PlaneGCS required)
     runs-on: macos-latest
-    # Real step durations on master (2026-12): check 55-62 min, one slow runner passed 70. Job
-    # timeout > sum of the step timeouts (brew 15 + check 90 + desktop bundle 30), ADR-0184.
-    timeout-minutes: 150
+    # Real step durations on master (2026-12): check 55-62 min, one slow runner passed 70, 84 on 2026-12-28. Job
+    # timeout > sum of the step timeouts (brew 15 + check 105 + desktop bundle 30), ADR-0184.
+    timeout-minutes: 165
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -386,7 +386,7 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/master' }}
 
       - name: ./gradlew clean check (native paths required)
-        timeout-minutes: 90
+        timeout-minutes: 105
         run: |
           ./gradlew clean check --no-build-cache \
             -Pkstep.occt.require=true \
