@@ -1,10 +1,12 @@
 package dev.kstep.mcp.tools
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonUnquotedLiteral
 import kotlinx.serialization.json.booleanOrNull
 import java.nio.file.Path
 
@@ -17,6 +19,9 @@ private const val REPLACEMENT_CHAR = "\uFFFD"
 internal const val TOO_LONG_LABEL = "(name too long)"
 
 private val QUANTITY = Regex("[0-9]{1,10}")
+
+private val REPORT_NUMBER = Regex("[0-9]{1,310}\\.[0-9]{1,330}")
+private val SIGNED_REPORT_NUMBER = Regex("-?[0-9]{1,310}\\.[0-9]{1,330}")
 
 /** Ends the walk: the rebuilding function then returns `null`. */
 internal class BadDocument : RuntimeException() {
@@ -46,6 +51,37 @@ internal fun int(
     val value = p.content.toLong()
     if (value < min || value > max) bad()
     return value
+}
+
+/** A number as the command line writes it: a JSON number with a decimal point, finite. Kept as written. */
+internal class ReportNumber(
+    val text: String,
+    val value: Double,
+) {
+    @OptIn(ExperimentalSerializationApi::class)
+    val json: JsonPrimitive get() = JsonUnquotedLiteral(text)
+}
+
+/** With [signed] a leading minus is allowed. */
+internal fun reportNumber(
+    element: JsonElement?,
+    signed: Boolean = false,
+): ReportNumber {
+    val p = element as? JsonPrimitive ?: bad()
+    val form = if (signed) SIGNED_REPORT_NUMBER else REPORT_NUMBER
+    if (p.isString || !form.matches(p.content)) bad()
+    val value = p.content.toDouble()
+    if (!value.isFinite()) bad()
+    return ReportNumber(p.content, value)
+}
+
+/** The key must be there; `null` for JSON null. */
+internal fun optionalReportNumber(
+    element: JsonElement?,
+    signed: Boolean = false,
+): ReportNumber? {
+    if (element == null) bad()
+    return if (element is JsonNull) null else reportNumber(element, signed)
 }
 
 /** The texts of one document; [tooLong] turns true when one is too long for the answer. */

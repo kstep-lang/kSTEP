@@ -51,7 +51,7 @@ always contains 0, so there is no "0 outside the range".
 
 == Not included
 
-Animation, video, an MCP tool, a collision check (the carriage of the linear axis example penetrates the stop block at
+Animation, video, an MCP tool (added later, see <<ADR-0226-motion-over-mcp.adoc#,ADR-0226>>), a collision check (the carriage of the linear axis example penetrates the stop block at
 `slide` = 250; use `kstep motion` or `kstep interference`), imported STEP files, motion together with a section or the
 exploded view, several freedoms at once.
 

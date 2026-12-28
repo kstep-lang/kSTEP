@@ -291,9 +291,10 @@ needs at least one `sketchShape(...)`, otherwise the tool answers `sketch_requir
 after 120 s (`timeout`). The answer lists each sketch with `status` (`fully_constrained`, `under_constrained`,
 `over_constrained`, `failed`), `degreesOfFreedom` and `curveCount`; failures come as `sketch_failed` (with a `sketch` block),
 `sketch_solver_unavailable`, `model_validation_failed`, `model_validation_unavailable` or `script_failed`. Only the first
-failing sketch is reported. Without `--allow-scripts` the tool does not exist. Since ADR-0186 `read_pmi` and `drawing` have their own flags. Since ADR-0193 and ADR-0199 `--allow-scripts` offers six tools:
+failing sketch is reported. Without `--allow-scripts` the tool does not exist. Since ADR-0186 `read_pmi` and `drawing` have their own flags. Since ADR-0193 and ADR-0199 `--allow-scripts` offers eight tools:
 `run_script` and, experimental, `list_parameters` and `set_parameters` (see <<mcp-parameters>>), `verify` (see
-<<mcp-verify>>), `bill_of_materials` (see <<mcp-bom>>) and `interference` (see <<mcp-interference>>). Each flag may be given once, in any order; a duplicate or unknown flag is a usage error (exit 2).
+<<mcp-verify>>), `bill_of_materials` (see <<mcp-bom>>), `interference` (see <<mcp-interference>>), `motion` and `list_joints` (see
+<<mcp-motion>>). Each flag may be given once, in any order; a duplicate or unknown flag is a usage error (exit 2).
 
 `kstep mcp --allow-pmi-read` offers `read_pmi` (wave 6h, ADR-0164): it reads the semantic PMI (datums, a linear distance,
 diameter, radius and width, flatness, cylindricity, straightness, parallelism, perpendicularity and position) of a STEP file
@@ -1187,6 +1188,45 @@ The report is returned as a whole or not at all, within 64 KiB: `reportOmitted` 
 | `worker_failed` | The process did not start or ended without a result.
 | `invalid_result` | Exit code, status and report do not agree, or the report is not in the documented form.
 |===
+
+[#mcp-motion]
+=== Travel check of a mechanism over MCP (experimental, ADR-0226)
+
+With `kstep mcp --allow-scripts` the tool `motion` checks the travel of a mechanism like <<motion,`kstep motion`>>. It
+*executes the script as local code* in a separate, time-limited process, reads only, writes no file and needs OCCT. The
+arguments are `path` (a `*.kstep.kts` file in the working folder) and `joint` (the id of the joint whose movement is
+checked; needed if there are several). Values files are never loaded. A check can take up to 120 s, so set the request
+timeout of the client to more than that.
+
+----
+{"path": "linear-axis.kstep.kts"}
+
+{"verdict": "clear", "complete": true, "joint": "slide", "unit": "mm", "from": 0.0, "to": 250.0,
+ "findingCount": 0, "unprovenPairCount": 0, "notCheckedPairCount": 0, "uncheckedPartCount": 0,
+ "report": {"schema": "motion-report/0", "...": "the report of kstep motion --format json"}}
+----
+
+The verdicts are `clear` (proven free of collisions over the whole checked travel), `findings`, `unproven` (no finding,
+but a pair is not proven or another joint was held at 0) and `incomplete` (no finding, but parts or pairs were not
+checked). `unproven` and `incomplete` are not `clear`. All four are results, not tool errors. The report is returned as a
+whole or not at all, within 64 KiB (`reportOmitted`, `omittedReason`). A run without a report is a tool error without a
+verdict:
+
+[cols="1,3",options="header"]
+|===
+| `errorKind` | Meaning
+| `malformed_input` | An argument is wrong or unknown, or the file is a values file.
+| `script_failed` | The script does not compile or fails, or it ended the process itself.
+| `motion_error` | The mechanism or assembly cannot be checked, for example no or several movements without `joint`.
+| `geometry_unavailable` | OCCT is not available (`KSTEP-X-004`).
+| `limit_exceeded` | A limit of the check is exceeded, or the script printed too much.
+| `timeout` | The run took longer than 120 s.
+| `worker_failed` | The process did not start or ended without a result.
+| `invalid_result` | Exit code, status and report do not agree, or the report is not in the documented form.
+|===
+
+`list_joints` takes `path` only. It runs the script in the same way (it also needs OCCT), lists id, kind, unit, declared
+range and whether the joint names an independent movement, and checks nothing.
 
 == Measurements and expectations in scripts (ADR-0188)
 
@@ -2695,7 +2735,8 @@ finding the exit code is 5 at best (4 if parts or pairs could not be checked, 3 
 | 5 | No finding, but not proven: a pair or another freedom.
 |===
 
-See link:adr/ADR-0219-travel-check.adoc[ADR-0219] for the proof and its limits.
+See link:adr/ADR-0219-travel-check.adoc[ADR-0219] for the proof and its limits. The same check over MCP:
+<<mcp-motion>>.
 
 [#klipper-config]
 == Klipper configuration template (experimental, ADR-0220)

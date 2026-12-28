@@ -32,8 +32,11 @@ import dev.kstep.shape.kinematics.TravelProof
 import dev.kstep.shape.kinematics.movingInstances
 import dev.kstep.shape.toGeometryPlacement
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import java.io.File
 import java.io.IOException
 import java.io.PrintStream
@@ -45,7 +48,8 @@ private const val FAILED = 1
 
 /**
  * Entry point of the subprocess behind `kstep motion` (ADR-0219). Not a user command: only [MotionRunner] starts it.
- * It writes the report to a private file and prints one status line.
+ * It writes the report to a private file and prints one status line. A second form, `<script> --list-joints`, serves
+ * the MCP tool `list_joints` (ADR-0226): the status line carries the joints, nothing is checked and no file written.
  */
 object MotionWorker {
     const val MAIN_CLASS: String = "dev.kstep.cli.MotionWorker"
@@ -53,21 +57,29 @@ object MotionWorker {
     @JvmStatic
     fun main(args: Array<String>) {
         KotlinLoggingConfiguration.logStartupMessage = false
-        val parsed = parse(args.toList())
-        if (parsed == null) {
+        val listed = parseJointList(args.toList())
+        val parsed = if (listed == null) parse(args.toList()) else null
+        if (listed == null && parsed == null) {
             errLine("kstep motion worker: invalid arguments")
             exitProcess(DesktopExportWorker.USAGE_EXIT_CODE)
         }
-        val (command, report) = parsed
         ImportWatchdog(DesktopExportWorker.ORPHAN_ARM_MILLIS) {
             Runtime.getRuntime().halt(ImportWorkerLaunch.ORPHAN_EXIT_CODE)
         }.start()
         // Taken before the script runs: a script may replace System.out.
         val out = System.out
+        val command = if (listed == null) MOTION else JOINT_LIST
         exitProcess(
             guardAgainstScriptExit({
-                writeErrorStatus(out, "motion", null, "the process was ended before the check was finished")
-            }) { runMotionWork(command, report, out) },
+                writeErrorStatus(out, command, null, "the process was ended before the check was finished")
+            }) {
+                if (listed != null) {
+                    runJointList(listed, out)
+                } else {
+                    val (motion, report) = requireNotNull(parsed)
+                    runMotionWork(motion, report, out)
+                }
+            },
         )
     }
 
@@ -92,6 +104,16 @@ object MotionWorker {
         return CliCommand.Motion(script, joint, json) to Path.of(report)
     }
 
+    /** Exactly `<script> --list-joints`; else `null`. */
+    internal fun parseJointList(args: List<String>): String? =
+        args
+            .takeIf { it.size == 2 && it[1] == LIST_JOINTS }
+            ?.first()
+            ?.takeIf { it.isNotBlank() && !it.startsWith("-") }
+
+    internal const val LIST_JOINTS = "--list-joints"
+    internal const val JOINT_LIST = "motion-joints"
+    private const val MOTION = "motion"
     private const val ARG_COUNT = 5
     private const val ARG_COUNT_JOINT = 7
 }
@@ -106,14 +128,11 @@ internal fun runMotionWork(
 ): Int {
     val start = clock()
     return try {
-        val occt = availability()
-        if (occt is OcctAvailability.Unavailable) {
-            throw AssemblyCheckFailure(
-                KStepInterferenceCodes.OCCT_UNAVAILABLE,
-                "motion check is not available: ${withoutPaths(occt.reason)}",
-            )
-        }
-        val result = checkMotion(command) { clock() - start < CHECK_TIME_BUDGET_NANOS }
+        requireOcct(availability)
+        val result =
+            evaluated(command.scriptPath) { model ->
+                checkMotionModel(model, command.joint) { clock() - start < CHECK_TIME_BUDGET_NANOS }
+            }
         val text = renderMotionReport(command, result)
         try {
             Files.writeString(report, text)
@@ -142,6 +161,87 @@ internal fun runMotionWork(
     }
 }
 
+/** Writes the status line with the joints of the script's mechanisms; 0, or 1 for an error. Checks nothing. */
+internal fun runJointList(
+    scriptPath: String,
+    out: PrintStream,
+    availability: () -> OcctAvailability = OcctKernel::availability,
+): Int =
+    try {
+        requireOcct(availability)
+        val list = evaluated(scriptPath) { jointList(it) }
+        writeStatus(out, list)
+        0
+    } catch (e: AssemblyCheckFailure) {
+        writeErrorStatus(out, MotionWorker.JOINT_LIST, e.code, e.problem, e.details)
+        FAILED
+    }
+
+/** The status line of `list_joints`. [freedom] marks the joint that names an independent movement. */
+internal fun jointList(model: KStepModel): JsonObject {
+    requireShownValues(model)
+    val freedoms = Travel.freedomJoints(model.mechanisms)
+    return buildJsonObject {
+        put("command", MotionWorker.JOINT_LIST)
+        put("status", "success")
+        putJsonArray("mechanisms") {
+            for (mechanism in model.mechanisms) {
+                addJsonObject {
+                    put("name", model.display.clean(mechanism.name))
+                    putJsonArray("joints") {
+                        for (joint in mechanism.joints) {
+                            addJsonObject {
+                                put("id", joint.id)
+                                put("kind", joint.kind.id)
+                                put("unit", joint.kind.unit)
+                                put("from", joint.range?.start)
+                                put("to", joint.range?.endInclusive)
+                                put("freedom", freedoms.any { it === joint })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ADR-0205: nothing is derived from a model that read values which must not be shown.
+private fun requireShownValues(model: KStepModel) {
+    if (model.display.withholds) {
+        throw AssemblyCheckFailure(null, "the script read withheld values; the travel check does not run with them")
+    }
+}
+
+private fun requireOcct(availability: () -> OcctAvailability) {
+    val occt = availability()
+    if (occt is OcctAvailability.Unavailable) {
+        throw AssemblyCheckFailure(
+            KStepInterferenceCodes.OCCT_UNAVAILABLE,
+            "motion check is not available: ${withoutPaths(occt.reason)}",
+        )
+    }
+}
+
+// ADR-0205: no values files, the distances of the report would reveal them.
+private fun <T> evaluated(
+    scriptPath: String,
+    use: (KStepModel) -> T,
+): T {
+    val script = File(scriptPath)
+    if (!script.isFile) throw AssemblyCheckFailure(null, "the script file is not readable")
+    val outcome = KStepScriptHost.evalRecording(script).outcome
+    if (outcome !is KStepScriptOutcome.Success) {
+        val failure = bomScriptFailure(outcome)
+        throw AssemblyCheckFailure(failure.code, failure.problem, failure.details)
+    }
+    return try {
+        use(outcome.model)
+    } finally {
+        closeShapes(outcome.model)
+    }
+}
+
 private fun renderMotionReport(
     command: CliCommand.Motion,
     result: MotionResult,
@@ -152,25 +252,6 @@ private fun renderMotionReport(
     val text = if (command.json) motionJson(result) else motionText(result)
     if (text.toByteArray(Charsets.UTF_8).size > MAX_INTERFERENCE_REPORT_BYTES) tooLarge()
     return text
-}
-
-private fun checkMotion(
-    command: CliCommand.Motion,
-    timeLeft: () -> Boolean,
-): MotionResult {
-    val script = File(command.scriptPath)
-    if (!script.isFile) throw AssemblyCheckFailure(null, "the script file is not readable")
-    // ADR-0205: no values files, the distances of the report would reveal them.
-    val outcome = KStepScriptHost.evalRecording(script).outcome
-    if (outcome !is KStepScriptOutcome.Success) {
-        val failure = bomScriptFailure(outcome)
-        throw AssemblyCheckFailure(failure.code, failure.problem, failure.details)
-    }
-    return try {
-        checkMotionModel(outcome.model, command.joint, timeLeft)
-    } finally {
-        closeShapes(outcome.model)
-    }
 }
 
 private fun travelOf(
@@ -244,14 +325,12 @@ private fun isSymmetric(
         false
     }
 
-private fun checkMotionModel(
+internal fun checkMotionModel(
     model: KStepModel,
     joint: String?,
     timeLeft: () -> Boolean,
 ): MotionResult {
-    if (model.display.withholds) {
-        throw AssemblyCheckFailure(null, "the script read withheld values; the travel check does not run with them")
-    }
+    requireShownValues(model)
     val travel = travelOf(model, joint)
     val shapeOf = shapesByDefinition(model)
     val instances = expandedInstances(model)

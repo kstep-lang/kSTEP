@@ -663,6 +663,16 @@ fun interferenceFailedError(
     roots: List<Path> = emptyList(),
 ): CallToolResult = scriptRunFailedError("interference", errorKind, message, code, details, roots)
 
+/** A `motion` or `list_joints` run without a result (ADR-0226), cleaned like [verifyFailedError]: no verdict at all. */
+fun motionFailedError(
+    errorKind: String,
+    message: String,
+    code: String? = null,
+    details: List<String> = emptyList(),
+    roots: List<Path> = emptyList(),
+    toolName: String = "motion",
+): CallToolResult = scriptRunFailedError(toolName, errorKind, message, code, details, roots)
+
 private fun scriptRunFailedError(
     toolName: String,
     errorKind: String,

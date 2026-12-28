@@ -16,7 +16,7 @@ contacts (a part standing on another) could not be told apart from unwanted ones
 == Decisions
 
 D1. `kstep motion <script.kstep.kts> [--joint <id>] [--format text|json]`. No `--at`, `--clearance`, `--out` or
-`--standard-values`.
+`--standard-values`. The same check over MCP came later, see <<ADR-0226-motion-over-mcp.adoc#,ADR-0226>>.
 
 D2. A *freedom* is a screw coupling or an uncoupled tree joint, over all mechanisms. With one freedom it is chosen by
 itself; its parameter is the prismatic joint of a coupling. With several, `--joint` is needed (`KSTEP-T-002`), the

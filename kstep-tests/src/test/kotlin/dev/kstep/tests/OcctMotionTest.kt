@@ -1,11 +1,18 @@
 package dev.kstep.tests
 
+import dev.kstep.cli.McpMotionRunner
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
+import dev.kstep.mcp.JointListResponse
+import dev.kstep.mcp.MotionFailureKind
+import dev.kstep.mcp.MotionRunRequest
+import dev.kstep.mcp.MotionRunResponse
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -211,6 +218,53 @@ class OcctMotionTest :
             val run = motion(replaced(fitting, contact, contact + "    contact(uSpindle, uCarriage)\n"))
             run.exitCode shouldBe 5
             run.pair("U-SPINDLE", "U-CARRIAGE").value("state") shouldBe "unproven"
+        }
+
+        fun mcp(
+            script: String,
+            joint: String? = null,
+        ): MotionRunResponse {
+            val file = File(workDir, "mcp.kstep.kts")
+            file.writeText(script)
+            return runBlocking { McpMotionRunner().check(MotionRunRequest(file.toPath().toAbsolutePath(), joint)) }
+        }
+
+        "the MCP report of the linear axis is that of the command line"
+            .config(enabled = available, timeout = limit) {
+                val checked = mcp(axis).shouldBeInstanceOf<MotionRunResponse.Checked>()
+                checked.document shouldBe motion(axis).json
+            }
+
+        "over MCP a second movement is an error without joint, else unproven"
+            .config(enabled = available, timeout = limit) {
+                val two = withFeed(shortAxis)
+                val failed = mcp(two).shouldBeInstanceOf<MotionRunResponse.Failed>()
+                failed.kind shouldBe MotionFailureKind.MOTION_ERROR
+                failed.code shouldBe "KSTEP-T-002"
+                val chosen = mcp(two, "feed").shouldBeInstanceOf<MotionRunResponse.Checked>()
+                chosen.document.value("verdict") shouldBe "unproven"
+            }
+
+        "list_joints names slide, spindle and nut with kind and range".config(enabled = available, timeout = limit) {
+            val file = File(workDir, "joints.kstep.kts")
+            file.writeText(axis)
+            val listed =
+                runBlocking { McpMotionRunner().joints(file.toPath().toAbsolutePath()) }
+                    .shouldBeInstanceOf<JointListResponse.Listed>()
+            val joints =
+                listed.document["mechanisms"]!!
+                    .jsonArray
+                    .single()
+                    .jsonObject["joints"]!!
+                    .jsonArray
+                    .map { it.jsonObject }
+                    .associateBy { it.value("id") }
+            joints.keys shouldBe setOf("slide", "spindle", "nut")
+            joints.getValue("slide").value("kind") shouldBe "prismatic"
+            joints.getValue("slide").value("to") shouldBe "250.0"
+            joints.getValue("spindle").value("kind") shouldBe "revolute"
+            joints.getValue("nut").value("kind") shouldBe "screw"
+            joints.filterValues { it.value("freedom") == "true" }.keys shouldBe setOf("slide")
         }
 
         "two runs give the same bytes and interference shows the declaration"

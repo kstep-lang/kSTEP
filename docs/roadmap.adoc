@@ -444,7 +444,8 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   itself; **(First step done, unreleased, ADR-0221)** STEP export of kinematics
   (`export --kinematics`); **(First step done, unreleased, ADR-0224)** reading kinematics on import; open: a check in a
   foreign system, drives; **(First step done, unreleased, ADR-0225)** motion in the desktop (view only, one freedom at a
-  time); open: the same over MCP (wave 9e), animation and video;
+  time); **(First step done, unreleased,
+  ADR-0226)** the travel check and the joints over MCP; open: animation and video;
   **(First step done, unreleased, ADR-0222)** print job preparation and approval (`kstep print-job`); open: a run with a real
   slicer and printer, further slicers, 3MF;
   **(First step done, unreleased, ADR-0223)** geometric validation properties (volume, area, centroid per part), written

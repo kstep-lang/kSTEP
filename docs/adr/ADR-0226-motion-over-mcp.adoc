@@ -1,0 +1,56 @@
+= ADR-0226: Mechanisms over MCP (`motion`, `list_joints`)
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run.
+
+Builds on <<ADR-0219-travel-check.adoc#,ADR-0219>>, <<ADR-0216-interference-check.adoc#,ADR-0216>> and
+<<ADR-0225-desktop-motion.adoc#,ADR-0225>>.
+
+== Context
+
+`kstep motion` checks the travel of a mechanism, but an MCP client could not call it, and it could not ask which joints a
+script declares.
+
+== Decisions
+
+D1. New tool `motion` under `kstep mcp --allow-scripts`, arguments `path` and optional `joint`. No `out`, `format`, `at`,
+`clearance` or `standard_values`.
+
+D2. New tool `list_joints` under the same flag, argument `path`, like `list_parameters` for mechanisms. It uses a second
+argument form of the motion worker (`<script> --list-joints`, no command of the CLI); the joints are in the status line.
+It checks nothing.
+
+D3. The report is `motion-report/0`. The output and exit codes of `kstep motion` do not change.
+
+D4. Both tools share one runner interface and one lock: at most one motion worker per server.
+
+D5. The server treats the report as hostile input. It rebuilds it from known keys, computes the verdict again from the
+rebuilt entries and refuses the whole report on any disagreement. A held joint gives `unproven`, never `clear`.
+
+D6. The report is returned whole or left out, within 64 KiB.
+
+== Limits
+
+* Scripts are local code that runs without an OS sandbox. A malicious script can forge an answer that is formally valid
+  and false. The rebuild only catches answers that are not consistent in themselves.
+* The limits of the travel check (ADR-0219) apply: one freedom per call, 120 s per run.
+
+== Not included
+
+Images or video, positions of the desktop over MCP, imported STEP files, several freedoms at once, `interference` with
+positions over MCP, `export --kinematics` over MCP, the pitch and the drive of a joint in `list_joints`.
+
+== Not verified
+
+Linux, Windows, CI, a real MCP client application, a real report near the limit of 64 KiB.
+
+== Open decisions
+
+O1. `list_joints` is its own tool: yes.
+
+O2. `motion` without `joint` on a mechanism with several freedoms stays an error (`motion_error`, `KSTEP-T-002`), with a
+hint: yes.
+
+O3. A report that is too large is left out entirely: yes.

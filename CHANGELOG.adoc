@@ -7,6 +7,14 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0226)
+
+* MCP tools `motion` (travel check of a mechanism, like `kstep motion`) and `list_joints`, with `kstep mcp
+  --allow-scripts`.
+* API: `MotionCheckRunner`, `MotionRunRequest`, `MotionRunResponse`, `JointListResponse`, `MotionFailureKind`,
+  `McpCapabilities.motionRunner`, `McpMotionRunner`, `motionFailedError`.
+* Tested locally on macOS arm64 only; CI not run. No MCP client application tried.
+
 === Added (experimental, ADR-0225)
 
 * kSTEP Desktop moves a mechanism: a bar below the picture with a slider over precomputed positions and Reset, and

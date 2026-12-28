@@ -161,7 +161,7 @@ internal class InterferenceRunner(
 internal sealed interface InterferenceOutcome {
     /** [document] is the parsed report, only in the JSON format. */
     class Accepted(
-        val verdict: InterferenceVerdict,
+        val exitCode: Int,
         val bytes: ByteArray,
         val document: JsonObject?,
     ) : InterferenceOutcome
@@ -189,7 +189,7 @@ internal fun interferenceNoReport(
 
 internal fun InterferenceOutcome.toEnd(): InterferenceEnd =
     when (this) {
-        is InterferenceOutcome.Accepted -> InterferenceEnd(verdict.exitCode, bytes)
+        is InterferenceOutcome.Accepted -> InterferenceEnd(exitCode, bytes)
         is InterferenceOutcome.WorkerError -> {
             val prefix = code?.let { "$it: " }.orEmpty()
             InterferenceEnd(1, errors = listOf(prefix + message) + details)
@@ -262,7 +262,7 @@ private fun judgeExitedInterference(
     if (read == null || (json && document == null)) {
         return interferenceNoReport(NoReportProblem.INVALID, "the worker left no readable report")
     }
-    return InterferenceOutcome.Accepted(verdict, read.bytes, document)
+    return InterferenceOutcome.Accepted(verdict.exitCode, read.bytes, document)
 }
 
 internal fun interferenceWorkerError(line: JsonObject): InterferenceOutcome {

@@ -18,6 +18,8 @@ bridging to the PlaneGCS 2D geometric constraint solver via JNI; see the
 `docs/adr/ADR-0006-planegcs-constraint-bridge.adoc`. Concretely, as of
 this writing:
 
+* **ADR-0226 (unreleased, experimental):** the MCP tools `motion` and `list_joints` check the travel of a mechanism and
+  list its joints. Tested locally on macOS arm64 only; no MCP client application tried; CI not run.
 * **ADR-0225 (unreleased, experimental):** kSTEP Desktop moves the mechanism of a script with a slider, view only.
   Tested locally on macOS arm64 only; CI not run.
 * **ADR-0224 (unreleased, experimental):** `kstep import` reads the mechanisms of an AP242 file and says what it could

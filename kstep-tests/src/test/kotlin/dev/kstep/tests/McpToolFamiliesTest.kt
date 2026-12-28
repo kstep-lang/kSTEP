@@ -9,8 +9,13 @@ import dev.kstep.mcp.EntityStore
 import dev.kstep.mcp.InterferenceCheckRunner
 import dev.kstep.mcp.InterferenceFailureKind
 import dev.kstep.mcp.InterferenceRunResponse
+import dev.kstep.mcp.JointListResponse
 import dev.kstep.mcp.McpCapabilities
 import dev.kstep.mcp.MeasureResponse
+import dev.kstep.mcp.MotionCheckRunner
+import dev.kstep.mcp.MotionFailureKind
+import dev.kstep.mcp.MotionRunRequest
+import dev.kstep.mcp.MotionRunResponse
 import dev.kstep.mcp.PmiReadResponse
 import dev.kstep.mcp.PmiReader
 import dev.kstep.mcp.RenderRunResponse
@@ -30,6 +35,7 @@ import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.testing.ChannelTransport
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import kotlinx.serialization.json.jsonObject
+import java.nio.file.Path
 
 /** ADR-0186 D2: each opt-in flag registers exactly its own tool family. */
 @OptIn(ExperimentalMcpApi::class)
@@ -44,6 +50,15 @@ class McpToolFamiliesTest :
         val interference =
             InterferenceCheckRunner {
                 InterferenceRunResponse.Failed(InterferenceFailureKind.WORKER_FAILED, "unused")
+            }
+
+        val motion =
+            object : MotionCheckRunner {
+                override suspend fun check(request: MotionRunRequest): MotionRunResponse =
+                    MotionRunResponse.Failed(MotionFailureKind.WORKER_FAILED, "unused")
+
+                override suspend fun joints(scriptPath: Path): JointListResponse =
+                    JointListResponse.Failed(MotionFailureKind.WORKER_FAILED, "unused")
             }
 
         suspend fun toolsOf(server: Server) =
@@ -174,6 +189,40 @@ class McpToolFamiliesTest :
             names shouldNotContain "run_script"
             names shouldNotContain "bill_of_materials"
             names.size shouldBe 21
+        }
+
+        "only the motion runner: just motion and list_joints" {
+            val names = toolsOf(buildServer(EntityStore(), McpCapabilities(motionRunner = motion))).map { it.name }
+            names shouldContain "motion"
+            names shouldContain "list_joints"
+            names shouldNotContain "run_script"
+            names shouldNotContain "interference"
+            names.size shouldBe 22
+        }
+
+        "scripts alone give no motion" {
+            val names = toolsOf(buildServer(EntityStore(), McpCapabilities(scriptRunner = scripts))).map { it.name }
+            names shouldNotContain "motion"
+            names shouldNotContain "list_joints"
+        }
+
+        "all ten capabilities give all ten families" {
+            val caps =
+                McpCapabilities(
+                    scripts,
+                    pmi,
+                    drawing,
+                    { MeasureResponse(null) },
+                    { RenderRunResponse(null, null) },
+                    verify,
+                    true,
+                    bom,
+                    interference,
+                    motion,
+                )
+            val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
+            names shouldContain "motion"
+            names.size shouldBe 33
         }
 
         "scripts alone give no interference" {

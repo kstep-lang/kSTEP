@@ -21,8 +21,10 @@ import dev.kstep.mcp.tools.registerDrawingTool
 import dev.kstep.mcp.tools.registerExportPart21Tool
 import dev.kstep.mcp.tools.registerGetEntityTool
 import dev.kstep.mcp.tools.registerInterferenceTool
+import dev.kstep.mcp.tools.registerJointListTool
 import dev.kstep.mcp.tools.registerListEntitiesTool
 import dev.kstep.mcp.tools.registerMeasureTool
+import dev.kstep.mcp.tools.registerMotionTool
 import dev.kstep.mcp.tools.registerParameterTools
 import dev.kstep.mcp.tools.registerReadPmiTool
 import dev.kstep.mcp.tools.registerRenderTool
@@ -68,6 +70,7 @@ private const val BASE_TOOL_COUNT = 20
  * and `standards_list` when [McpCapabilities.standardsList] is set (ADR-0211) —
  * and `bill_of_materials` when a [BomRunner] is given (ADR-0212) —
  * and `interference` when an [InterferenceCheckRunner] is given (ADR-0216) —
+ * and `motion` and `list_joints` when a [MotionCheckRunner] is given (ADR-0226) —
  * all sharing one [EntityStore], scoped to
  * this [Server] instance for its process lifetime (one store per server, reset only on restart;
  * see [EntityStore]'s own KDoc for why that's the right session boundary given what the
@@ -111,6 +114,8 @@ data class McpCapabilities(
     val bomRunner: BomRunner? = null,
     /** `interference` (ADR-0216), with `--allow-scripts`: runs scripts as local code. */
     val interferenceRunner: InterferenceCheckRunner? = null,
+    /** `motion` and `list_joints` (ADR-0226), with `--allow-scripts`: runs scripts as local code. */
+    val motionRunner: MotionCheckRunner? = null,
 )
 
 /** The server with exactly the tool families of [capabilities] (ADR-0188). */
@@ -211,6 +216,16 @@ fun buildServer(
         toolCount++
     } else {
         logger.info { "interference disabled; start with 'kstep mcp --allow-scripts' to enable" }
+    }
+    val motionRunner = capabilities.motionRunner
+    if (motionRunner != null) {
+        // ADR-0226: both tools share one lock.
+        val serialMotion = SerializingMotionCheckRunner(motionRunner)
+        registerMotionTool(server, serialMotion)
+        registerJointListTool(server, serialMotion)
+        toolCount += 2
+    } else {
+        logger.info { "motion and list_joints disabled; start with 'kstep mcp --allow-scripts' to enable" }
     }
     logger.info { "kSTEP MCP server assembled: $toolCount tools registered" }
     return server

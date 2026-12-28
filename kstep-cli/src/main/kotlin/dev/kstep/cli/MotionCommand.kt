@@ -74,7 +74,10 @@ internal class MotionRunner(
     private val supervisorFactory: (Long, Int) -> ImportWorkerSupervisor =
         { timeout, stdout -> ImportWorkerSupervisor(timeout, maxStdoutBytes = stdout) },
 ) {
-    fun run(command: CliCommand.Motion): InterferenceEnd {
+    fun run(command: CliCommand.Motion): InterferenceEnd = outcome(command).toEnd()
+
+    /** The judged end of one run, for the command line and the MCP tool alike. */
+    fun outcome(command: CliCommand.Motion): InterferenceOutcome {
         val folder =
             try {
                 Files.createTempDirectory("kstep-motion").toRealPath()
@@ -82,7 +85,7 @@ internal class MotionRunner(
                 return interferenceNoReport(
                     NoReportProblem.WORKER,
                     "the private folder of the run could not be created",
-                ).toEnd()
+                )
             }
         try {
             val report = folder.resolve(REPORT_FILE)
@@ -111,6 +114,37 @@ internal class MotionRunner(
 }
 
 /**
+ * Lists the joints of a script in a supervised child JVM (the second form of [MotionWorker], ADR-0226). There is no
+ * report file: the joints are in the status line, which is the document of an accepted outcome.
+ */
+internal class JointListRunner(
+    private val timeoutMillis: Long = DesktopExportWorker.EXPORT_TIMEOUT_MILLIS,
+    private val supervisorFactory: (Long, Int) -> ImportWorkerSupervisor =
+        { timeout, stdout -> ImportWorkerSupervisor(timeout, maxStdoutBytes = stdout) },
+) {
+    fun outcome(scriptPath: String): InterferenceOutcome {
+        val script = File(scriptPath).toPath().toAbsolutePath().normalize()
+        val outcome =
+            supervisorFactory(timeoutMillis, McpScriptRunner.MAX_STDOUT_BYTES).runWith { workerTmp ->
+                ImportWorkerLaunch.command(
+                    listOf(script.toString(), MotionWorker.LIST_JOINTS),
+                    timeoutMillis,
+                    mainClass = MotionWorker.MAIN_CLASS,
+                    tmpDir = workerTmp,
+                    extraJvmOptions = listOf("-Djava.awt.headless=true"),
+                )
+            }
+        if (outcome !is WorkerOutcome.Exited) return unfinished(outcome)
+        val line = lastJsonLine(outcome.stdout)
+        if (line == null || line.text("command") != MotionWorker.JOINT_LIST) return noResult(outcome.exitCode)
+        val status = line.text("status")
+        if (status == "error" && outcome.exitCode == 1) return interferenceWorkerError(line)
+        if (status != "success" || outcome.exitCode != 0) return invalid("the worker returned a contradictory result")
+        return InterferenceOutcome.Accepted(0, ByteArray(0), line)
+    }
+}
+
+/**
  * Judges the end of [MotionWorker]. Fail closed: a report needs a `success` status line whose verdict fits the exit
  * code, and a readable bounded file (in the JSON format with the same schema and verdict). With [joint] the status line
  * and the JSON report must name it.
@@ -120,48 +154,37 @@ internal fun judgeMotionOutcome(
     report: Path,
     json: Boolean,
     joint: String?,
-): InterferenceEnd {
-    val problem =
-        when (outcome) {
-            is WorkerOutcome.TimedOut ->
-                interferenceNoReport(NoReportProblem.TIMEOUT, "the check ran longer than the limit and was stopped")
-            is WorkerOutcome.OutputOverflow ->
-                interferenceNoReport(
-                    NoReportProblem.OUTPUT_LIMIT,
-                    "the script printed more than the limit and was stopped",
-                )
-            is WorkerOutcome.StartFailed ->
-                interferenceNoReport(
-                    NoReportProblem.WORKER,
-                    "the worker could not be started",
-                )
-            is WorkerOutcome.IncompleteOutput ->
-                interferenceNoReport(
-                    NoReportProblem.WORKER,
-                    "the worker did not end cleanly",
-                )
-            is WorkerOutcome.Exited -> return judgeExitedMotion(outcome, report, json, joint)
-        }
-    return problem.toEnd()
-}
+): InterferenceOutcome =
+    if (outcome is WorkerOutcome.Exited) judgeExitedMotion(outcome, report, json, joint) else unfinished(outcome)
 
-private fun invalid(message: String): InterferenceEnd = interferenceNoReport(NoReportProblem.INVALID, message).toEnd()
+// The ends that leave no status line to judge.
+private fun unfinished(outcome: WorkerOutcome): InterferenceOutcome =
+    when (outcome) {
+        is WorkerOutcome.TimedOut ->
+            interferenceNoReport(NoReportProblem.TIMEOUT, "the check ran longer than the limit and was stopped")
+        is WorkerOutcome.OutputOverflow ->
+            interferenceNoReport(NoReportProblem.OUTPUT_LIMIT, "the script printed more than the limit and was stopped")
+        is WorkerOutcome.StartFailed -> interferenceNoReport(NoReportProblem.WORKER, "the worker could not be started")
+        is WorkerOutcome.IncompleteOutput ->
+            interferenceNoReport(NoReportProblem.WORKER, "the worker did not end cleanly")
+        is WorkerOutcome.Exited -> noResult(outcome.exitCode)
+    }
+
+private fun noResult(exitCode: Int): InterferenceOutcome =
+    interferenceNoReport(NoReportProblem.WORKER, "the worker ended without a result (exit code $exitCode)")
+
+private fun invalid(message: String): InterferenceOutcome = interferenceNoReport(NoReportProblem.INVALID, message)
 
 private fun judgeExitedMotion(
     outcome: WorkerOutcome.Exited,
     report: Path,
     json: Boolean,
     joint: String?,
-): InterferenceEnd {
+): InterferenceOutcome {
     val line = lastJsonLine(outcome.stdout)
-    if (line == null || line.text("command") != COMMAND) {
-        return interferenceNoReport(
-            NoReportProblem.WORKER,
-            "the worker ended without a result (exit code ${outcome.exitCode})",
-        ).toEnd()
-    }
+    if (line == null || line.text("command") != COMMAND) return noResult(outcome.exitCode)
     val status = line.text("status")
-    if (status == "error" && outcome.exitCode == 1) return interferenceWorkerError(line).toEnd()
+    if (status == "error" && outcome.exitCode == 1) return interferenceWorkerError(line)
     val verdict = MotionVerdict.entries.firstOrNull { it.id == line.text("verdict") }
     if (status != "success" || verdict == null || verdict.exitCode != outcome.exitCode) {
         return invalid("the worker returned a contradictory result")
@@ -169,10 +192,9 @@ private fun judgeExitedMotion(
     val jointAgrees = if (joint == null) "joint" !in line else line.text("joint") == joint
     if (!jointAgrees) return invalid("the worker did not check the requested joint")
     val read = readBoundedRegularFile(report, MAX_INTERFERENCE_REPORT_BYTES) as? BoundedRead.Ok
-    if (read == null || (json && !agreeingMotionReport(read.bytes, verdict, joint))) {
-        return invalid("the worker left no readable report")
-    }
-    return InterferenceEnd(verdict.exitCode, read.bytes)
+    val document = if (read != null && json) agreeingMotionReport(read.bytes, verdict, joint) else null
+    if (read == null || (json && document == null)) return invalid("the worker left no readable report")
+    return InterferenceOutcome.Accepted(verdict.exitCode, read.bytes, document)
 }
 
 /** Hostile: the depth of the nesting is not limited by the size of the file. */
@@ -180,7 +202,7 @@ private fun agreeingMotionReport(
     bytes: ByteArray,
     verdict: MotionVerdict,
     joint: String?,
-): Boolean {
+): JsonObject? {
     val document =
         try {
             Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)) as? JsonObject
@@ -188,9 +210,12 @@ private fun agreeingMotionReport(
             null
         } catch (_: StackOverflowError) {
             null
-        } ?: return false
-    if (document.text("schema") != MOTION_SCHEMA || document.text("verdict") != verdict.id) return false
-    return joint == null || (document["travel"] as? JsonObject)?.text("joint") == joint
+        }
+    return document?.takeIf {
+        it.text("schema") == MOTION_SCHEMA &&
+            it.text("verdict") == verdict.id &&
+            (joint == null || (it["travel"] as? JsonObject)?.text("joint") == joint)
+    }
 }
 
 /** `kstep motion`: the report on stdout, everything else on stderr. */
