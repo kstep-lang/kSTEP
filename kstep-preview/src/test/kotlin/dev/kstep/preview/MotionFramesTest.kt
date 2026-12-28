@@ -23,6 +23,8 @@ import dev.kstep.shape.kinematics.Link
 import dev.kstep.shape.kinematics.Mechanism
 import dev.kstep.shape.kinematics.MechanismPlacements
 import dev.kstep.shape.kinematics.MechanismSolver
+import dev.kstep.shape.kinematics.Travel
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.doubles.shouldBeLessThan
@@ -325,5 +327,38 @@ class MotionFramesTest :
             val freedoms = scene.frames().shouldNotBeNull().freedoms
             freedoms.shouldHaveSize(4)
             for (freedom in freedoms) freedom.held.shouldHaveSize(64)
+        }
+
+        "even values keep both ends exactly and grow strictly" {
+            for ((from, to) in listOf(0.0 to 250.0, -18000.0 to 0.0, -7.3 to 12.1, 0.1 to 0.3)) {
+                for (count in listOf(2, 3, 150, 600)) {
+                    val values = evenValues(from, to, count)
+                    values.size shouldBe count
+                    values.first() shouldBe from
+                    values.last() shouldBe to
+                    values.toList().zipWithNext().all { (a, b) -> b > a } shouldBe true
+                }
+            }
+            shouldThrow<IllegalArgumentException> { evenValues(0.0, 1.0, 1) }
+            shouldThrow<IllegalArgumentException> { evenValues(1.0, 1.0, 3) }
+        }
+
+        "the even values give the matrices of the desktop stops with the same value" {
+            val scene = screwAxis()
+            val travel = Travel.of(scene.mechanisms, null)
+            val video = motionAtEvenValues(travel, scene.roots, scene.shaped, scene.placements, scene.instances, 3)
+            val desktop =
+                scene
+                    .frames()
+                    .shouldNotBeNull()
+                    .freedoms
+                    .single()
+            video.partGroup.toList() shouldBe desktop.partGroup.toList()
+            video.stops.map { it.v } shouldBe listOf(0.0, 5.0, 10.0)
+            for (stop in video.stops) {
+                val same = desktop.stops.single { it.v == stop.v }
+                stop.matrices.map { it.toList() } shouldBe same.matrices.map { it.toList() }
+                checkAgainstSolver(scene, video, stop)
+            }
         }
     })

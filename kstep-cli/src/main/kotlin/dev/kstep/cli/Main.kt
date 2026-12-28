@@ -303,6 +303,19 @@ val COMMAND_HELP: Map<String, String> =
                                             check: 0 approved, 1 folder not readable, 3 invalid, 4 no approval.
                                             Experimental.
 """,
+        "motion-video" to
+            """  kstep motion-video <script.kstep.kts>    Write pictures of one joint's travel, optionally an MP4 (experimental)
+      --out <new folder>                   Required; an existing path is never replaced
+      --joint <id>                         The freedom to show; needed with more than one, the others stay at 0
+      --frames <n>                         Pictures from one end of the travel to the other, 2..600; default 150
+      --width <px>                         Default 1024
+      --height <px>                        Default 768
+      --ffmpeg <program>                   Also write motion.mp4 with your ffmpeg (a path, not searched in PATH; needs
+                                            an ffmpeg with libx264; --width and --height must be even)
+      --fps <n>                            1..60, default 30; only with --ffmpeg
+                                            Collisions are not checked. Exit 0 written, 1 error (no folder), 2 usage.
+                                            The script and ffmpeg run as local code. Experimental.
+""",
     )
 
 const val USAGE_FOOTER: String =
@@ -543,6 +556,18 @@ sealed interface CliCommand {
         val outPath: String,
     ) : CliCommand
 
+    /** `kstep motion-video <script> --out <new folder>` (ADR-0228): pictures of one joint's travel, optionally an MP4. */
+    data class MotionVideo(
+        val scriptPath: String,
+        val outPath: String,
+        val joint: String?,
+        val frames: Int,
+        val width: Int,
+        val height: Int,
+        val ffmpegPath: String?,
+        val fps: Int,
+    ) : CliCommand
+
     /** `kstep print-job approve <folder>` (ADR-0222). */
     data class PrintJobApprove(
         val folder: String,
@@ -701,6 +726,7 @@ fun resolveCommand(
         "motion" -> resolveMotionCommand(rest)
         "klipper-config" -> resolveKlipperConfigCommand(rest)
         "print-job" -> resolvePrintJobCommand(rest)
+        "motion-video" -> resolveMotionVideoCommand(rest)
         else -> CliCommand.UsageError(null, "unknown command '${shown(command)}'")
     }
 }
@@ -1565,7 +1591,8 @@ fun main(args: Array<String>) {
                 command is CliCommand.Interference ||
                 command is CliCommand.Motion ||
                 command is CliCommand.KlipperConfig ||
-                command is CliCommand.PrintJobPrepare
+                command is CliCommand.PrintJobPrepare ||
+                command is CliCommand.MotionVideo
         )
     ) {
         NativeDist.occtHintOrNull()?.let { errLine(it) }
@@ -1608,6 +1635,7 @@ fun main(args: Array<String>) {
         is CliCommand.Motion -> exitProcess(runMotion(command))
         is CliCommand.KlipperConfig -> exitProcess(runKlipperConfigGuarded(command))
         is CliCommand.PrintJobPrepare -> exitProcess(runPrintJobPrepareGuarded(command))
+        is CliCommand.MotionVideo -> exitProcess(runMotionVideoGuarded(command))
         is CliCommand.PrintJobApprove -> exitProcess(approvePrintJob(Path.of(command.folder)))
         is CliCommand.PrintJobCheck -> exitProcess(checkPrintJobApproval(Path.of(command.folder)))
         is CliCommand.Standards -> {

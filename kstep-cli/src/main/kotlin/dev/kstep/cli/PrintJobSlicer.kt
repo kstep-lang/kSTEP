@@ -1,18 +1,13 @@
 package dev.kstep.cli
 
-import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
-import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.SimpleFileVisitor
-import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
-import java.util.concurrent.atomic.AtomicBoolean
 
 // Running the slicer for `kstep print-job` (ADR-0222): a fixed command line, fixed file names in a private folder, no
 // shell and no PATH search. The user's paths never reach the slicer's command line.
@@ -46,8 +41,6 @@ private const val MAX_PROFILE_BYTES = 1 shl 20
 private const val DIGEST_BUFFER = 64 * 1024
 private const val MAX_SHOWN_KEY = 40
 
-private val BATCH_EXTENSIONS = listOf(".bat", ".cmd")
-
 /** A new digest per call: MessageDigest is not thread-safe. */
 internal fun sha256Of(bytes: ByteArray): String = hexOf(MessageDigest.getInstance("SHA-256").digest(bytes))
 
@@ -78,29 +71,8 @@ internal fun sha256Of(
 }
 
 /** An existing, executable regular file (links are resolved). Never searched in PATH, never a batch file. */
-internal fun slicerProgram(path: String): Path {
-    fun refuse(problem: String): Nothing =
-        throw PrintJobException(PrintJobCodes.SLICER_PROGRAM, "'${shown(path)}' $problem")
-
-    fun isBatch(name: String): Boolean {
-        // Windows ignores trailing dots and blanks of a file name.
-        val trimmed = name.trimEnd('.', ' ').lowercase()
-        return BATCH_EXTENSIONS.any { trimmed.endsWith(it) }
-    }
-    val real =
-        try {
-            Path.of(path).toAbsolutePath().toRealPath()
-        } catch (_: IOException) {
-            refuse("is not a program file (give the path of the slicer; PATH is not searched)")
-        } catch (_: InvalidPathException) {
-            refuse("is not a valid path")
-        }
-    // ProcessBuilder runs a batch file through cmd.exe, a shell.
-    if (isBatch(path) || isBatch(real.fileName.toString())) refuse("is a batch file, which would run in a shell")
-    if (!Files.isRegularFile(real)) refuse("is not a program file")
-    if (!Files.isExecutable(real)) refuse("is not executable")
-    return real
-}
+internal fun slicerProgram(path: String): Path =
+    externalProgram(path, "the slicer") { throw PrintJobException(PrintJobCodes.SLICER_PROGRAM, it) }
 
 internal class SlicerProfile(
     val bytes: ByteArray,
@@ -200,96 +172,11 @@ internal class SlicerRunner(
         work: Path,
         onStarted: (Process) -> Unit,
     ): SlicerResult {
-        val tooLarge = AtomicBoolean(false)
-        var watch: Thread? = null
-        val supervisor =
-            ImportWorkerSupervisor(
-                timeoutMillis = timeoutMillis,
-                maxStdoutBytes = maxLogBytes,
-                maxStderrBytes = maxLogBytes,
-                onStarted = { process ->
-                    onStarted(process)
-                    watch =
-                        Thread({
-                            while (process.isAlive) {
-                                if (sizeOf(work) > maxFileBytes) {
-                                    tooLarge.set(true)
-                                    ImportWorkerSupervisor.kill(process)
-                                }
-                                try {
-                                    Thread.sleep(WATCH_MILLIS)
-                                } catch (_: InterruptedException) {
-                                    return@Thread
-                                }
-                            }
-                        }, "kstep-slicer-size-watch").apply {
-                            isDaemon = true
-                            start()
-                        }
-                },
-                start = { ProcessBuilder(it).directory(work.toFile()).start() },
-            )
-        val outcome =
-            try {
-                supervisor.run(command(program) + SLICER_ARGUMENTS)
-            } finally {
-                watch?.interrupt()
+        val runner =
+            BoundedProgramRunner("the slicer", SLICER_ARGUMENTS, timeoutMillis, maxLogBytes, maxFileBytes, command) {
+                throw PrintJobException(PrintJobCodes.SLICER_RUN, it)
             }
-        if (tooLarge.get() || sizeOf(work) > maxFileBytes) fail("the slicer wrote more than $maxFileBytes bytes")
-        return when (outcome) {
-            is WorkerOutcome.Exited -> {
-                val log = String(outcome.stdout, Charsets.UTF_8) + String(outcome.stderr, Charsets.UTF_8)
-                if (outcome.exitCode != 0) {
-                    fail("the slicer failed (exit code ${outcome.exitCode})" + detail(outcome.stderr, outcome.stdout))
-                }
-                SlicerResult(log, outcome.exitCode)
-            }
-            is WorkerOutcome.TimedOut -> fail("the slicer did not finish within ${timeoutMillis / 1000} seconds")
-            is WorkerOutcome.OutputOverflow -> fail("the slicer printed more than ${outcome.limitBytes} bytes")
-            is WorkerOutcome.IncompleteOutput -> fail("the slicer left a process running that still writes output")
-            is WorkerOutcome.StartFailed -> fail("the slicer could not be started")
-        }
-    }
-
-    private fun detail(
-        stderr: ByteArray,
-        stdout: ByteArray,
-    ): String {
-        val line =
-            diagnosticLine(String(stderr, Charsets.UTF_8)) ?: diagnosticLine(String(stdout, Charsets.UTF_8))
-        return line?.let { ": $it" }.orEmpty()
-    }
-
-    private fun fail(message: String): Nothing = throw PrintJobException(PrintJobCodes.SLICER_RUN, message)
-
-    /** The bytes of all files below [dir]; links are not followed, a file that vanishes counts as nothing. */
-    private fun sizeOf(dir: Path): Long {
-        var total = 0L
-        try {
-            Files.walkFileTree(
-                dir,
-                object : SimpleFileVisitor<Path>() {
-                    override fun visitFile(
-                        file: Path,
-                        attrs: BasicFileAttributes,
-                    ): FileVisitResult {
-                        total += attrs.size()
-                        return FileVisitResult.CONTINUE
-                    }
-
-                    override fun visitFileFailed(
-                        file: Path,
-                        exc: IOException,
-                    ): FileVisitResult = FileVisitResult.CONTINUE
-                },
-            )
-        } catch (_: IOException) {
-            // the folder is being changed; the next look sees it
-        }
-        return total
-    }
-
-    private companion object {
-        const val WATCH_MILLIS = 250L
+        val result = runner.run(program, work, onStarted)
+        return SlicerResult(result.log, result.exitCode)
     }
 }

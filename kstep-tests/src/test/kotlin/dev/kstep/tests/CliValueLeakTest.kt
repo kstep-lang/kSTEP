@@ -246,6 +246,26 @@ class CliValueLeakTest :
             result.stderr shouldNotContain "365.625"
         }
 
+        // ADR-0228: motion-video never loads a values file, so a script that needs one gives no folder.
+        "motion-video with a script that needs values gives no folder and no value".config(timeout = limit) {
+            File(workDir, "m.kstep.kts").writeText(withoutGeometry(secretPitch))
+            val result =
+                runner.run(
+                    "motion-video",
+                    "m.kstep.kts",
+                    "--out",
+                    "movie",
+                    jvmArgs = listOf(DEBUG_LOG),
+                    timeoutSeconds = 150,
+                )
+            result.exitCode shouldBe 1
+            result.stdout shouldBe ""
+            File(workDir, "movie").exists() shouldBe false
+            workDir.list().orEmpty().none { it.startsWith(".movie") } shouldBe true
+            requireNoValueLeak(result.stderr)
+            result.stderr shouldNotContain "365.625"
+        }
+
         // ADR-0222: print-job never loads a values file, so a script that needs one gives no job folder.
         "print-job with a script that needs values gives no folder and no value".config(timeout = limit) {
             File(workDir, "p.kstep.kts").writeText(withoutGeometry(secretPitch))

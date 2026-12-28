@@ -1,0 +1,130 @@
+= ADR-0228: `kstep motion-video`, pictures and video of the motion of a mechanism
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run.
+
+Builds on <<ADR-0219-travel-check.adoc#,ADR-0219>> and <<ADR-0225-desktop-motion.adoc#,ADR-0225>>.
+
+== Context
+
+The motion of a mechanism can be seen in kSTEP Desktop (ADR-0225, ADR-0227), but it cannot be passed on. The roadmap
+item "kinematics with video export" names a video. This is its first step: a command that writes the pictures and, on
+request, lets an ffmpeg of the user make an MP4 of them.
+
+Facts that shaped the design:
+
+* The desktop stops follow a 1-2-5 raster with unequal end pieces; a video made of them would stutter.
+* Merging the meshes of all poses to frame the camera would need several gigabytes for large models.
+* kSTEP bundles no video encoder and adds no dependency.
+
+== Decisions
+
+D1. `kstep motion-video <script.kstep.kts> --out <new folder> [--joint <id>] [--frames <n>] [--width <px>]
+[--height <px>] [--ffmpeg <program> [--fps <n>]]`. The script runs in the CLI process (as `print-job` and
+`klipper-config` do), guarded against a script that ends the process.
+
+D2. One freedom per run. With several, `--joint` is needed; the others stay at 0 and are named in the output.
+
+D3. The travel runs once, from one end to the other, at `--frames` evenly spaced values, both ends included.
+
+D4. One camera for all pictures: the box of every pose in the screen plane is united first, then every pose is drawn
+with that box. Nothing is cut off and resting parts keep their pixels. Only one posed mesh and one picture are in
+memory at a time.
+
+D5. The folder holds `frame-0001.png` ... `frame-NNNN.png` and, with `--ffmpeg`, `motion.mp4`; nothing else. No log is
+kept, as logs can hold paths.
+
+D6. The folder is new. It is built next to the target as a hidden staging folder and renamed at the end; an existing
+path is never replaced, a link is never followed. Every failure removes the staging folder.
+
+D7. ffmpeg is named by the user (a path, never searched in `PATH`, never a batch file) and runs without a shell, in an
+empty folder, with a fixed command line of relative names:
+
+----
+<ffmpeg> -hide_banner -nostdin -loglevel error -xerror -n
+  -f image2 -framerate <fps> -start_number 1 -i ../frame-%04d.png
+  -frames:v <n> -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart -f mp4 motion.mp4
+----
+
+`FFREPORT` is removed from its environment. A path of the user with `%` or a leading `-` therefore never reaches
+ffmpeg.
+
+D8. The exit code of ffmpeg alone proves nothing: it can leave a playable partial file. The video is accepted only if
+ffmpeg ended with 0, its folder holds exactly `motion.mp4`, a regular non-empty file whose first box is `ftyp`.
+
+D9. With withheld values (ADR-0205) nothing is measured, drawn or written. The command loads no values file.
+
+== Command line sources
+
+The options of ffmpeg were read on 2026-12-28 on ffmpeg.org.
+
+[cols="1,2",options="header"]
+|===
+| Source | Used for
+| `ffmpeg.html` | `-n`, `-nostdin`, `-loglevel`, `-xerror`, `-frames`, `-pix_fmt`, `-an`, `FFREPORT`
+| `ffmpeg-formats.html` | the image2 demuxer (`framerate`, `start_number`, `%0Nd`), `faststart`
+| `ffmpeg-codecs.html` | libx264, only in builds with `--enable-libx264`
+| trac.ffmpeg.org, "Slideshow" | `yuv420p` for wide playback
+|===
+
+== Codes and exit codes
+
+Exit 0 written, 1 error (no folder), 2 usage. There is no `--format json`.
+
+[cols="1,3",options="header"]
+|===
+| Code | Meaning
+| `KSTEP-F-001` | The script failed or gives no geometry, OCCT is missing, or the motion cannot be drawn (no assembly, more than 32 groups or 4096 parts, placement limit).
+| `KSTEP-F-002` | Withheld values.
+| `KSTEP-F-003` | The ffmpeg program.
+| `KSTEP-F-004` | The ffmpeg run, also a build without libx264.
+| `KSTEP-F-005` | The output folder, the total size or the time budget.
+|===
+
+`KSTEP-T-*` and `KSTEP-K-*` of the travel and the solver pass through unchanged, also the one for no moving part.
+
+== Limits
+
+* 2 to 600 pictures (default 150, 5 s at 30 frames per second), 16 to 4096 px per side, default 1024 x 768.
+* Width times height at most 8 000 000; width times height times pictures at most 1 500 000 000.
+* With `--ffmpeg` both sides must be even (`yuv420p`).
+* 1 to 60 frames per second, only with `--ffmpeg`.
+* All PNG files together at most 1 GiB; drawing them, with the script, at most 30 minutes, checked before each file.
+* ffmpeg: at most 10 minutes, 1 MiB of output, 1 GiB in its folder. Its process tree is ended on failure and Ctrl-C.
+
+== One run with ffmpeg
+
+By hand on macOS arm64 with ffmpeg 9.1 (Homebrew, a GPL build with libx264) on
+`linear-axis.kstep.kts` with the defaults: exit 0, 151 entries, `ffprobe -count_frames` reported h264, `yuv420p`,
+1024 x 768, 30 frames per second, 150 frames. The first, middle and last PNG were looked at: the carriage moves from one
+end to the other, the bed and the spindle stay in place. A second run into the same folder was refused with
+`KSTEP-F-005`. The video itself was not watched. With the same arguments and an existing `motion.mp4`, ffmpeg ended
+with 239 and left the file alone.
+
+== Not tested
+
+* The automatic tests never start a real ffmpeg; they use a stand-in program.
+* Other ffmpeg versions, LGPL builds, Linux, Windows and CI.
+* Playback of the video in a player or a browser.
+* Ctrl-C during a run.
+* Large assemblies.
+
+== Remaining limits
+
+* Fast rotation looks wrong: the spindle of the example makes 50 turns over 150 pictures, about 120 degrees per picture.
+* The colour matrix of the MP4 is not tagged.
+* Collisions are not checked; `kstep motion` does that.
+* The script and ffmpeg run as local code without a sandbox. kSTEP itself uses no network.
+* Between the check that the target does not exist and the rename a small window remains, as in ADR-0222.
+
+== Open decisions
+
+The proposals below are implemented; the user can still change them.
+
+. The command name `motion-video` (alternative: `motion-frames`). Hard to change later.
+. The travel runs once, not back and forth as in the desktop.
+. The encoder is fixed to libx264; a build without it fails with a clear message.
+. The defaults and limits above.
+. One freedom per run.

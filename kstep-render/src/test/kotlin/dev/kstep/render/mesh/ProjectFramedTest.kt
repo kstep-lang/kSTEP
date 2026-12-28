@@ -111,4 +111,59 @@ class ProjectFramedTest :
             a.sameMappingAs(b) shouldBe true
             a.sameMappingAs(c) shouldBe false
         }
+
+        fun colored(m: TriangleMesh) = MeshComposition.mergeColored(listOf(PlacedMesh(m, color = MeshColor.NEUTRAL)))
+
+        fun moved(
+            dx: Double,
+            dz: Double,
+        ): TriangleMesh {
+            val c = coords.copyOf()
+            for (i in c.indices step 3) {
+                c[i] += dx
+                c[i + 2] += dz
+            }
+            return TriangleMesh(c)
+        }
+
+        "a box projection of one pose equals the auto-fit projection" {
+            for (camera in listOf(Camera.ISOMETRIC, Camera.of(30.0, 20.0))) {
+                val box = MeshProjection.screenBox(mesh, camera).shouldNotBeNull()
+                MeshProjection.project(colored(mesh), 400.0, 300.0, box, camera) shouldBe
+                    MeshProjection.project(colored(mesh), 400.0, 300.0, camera)
+            }
+        }
+
+        "with the union of the boxes every pose stays inside the picture with its margin" {
+            val poses = listOf(mesh, moved(100.0, 0.0), moved(-40.0, 70.0))
+            val box = poses.map { MeshProjection.screenBox(it).shouldNotBeNull() }.reduce(ScreenBox::union)
+            val marginX = 400.0 * MeshProjection.MARGIN_FRACTION
+            val marginY = 300.0 * MeshProjection.MARGIN_FRACTION
+            for (pose in poses) {
+                for (t in MeshProjection.project(colored(pose), 400.0, 300.0, box)) {
+                    for (x in listOf(t.ax, t.bx, t.cx)) x shouldBe (200.0 plusOrMinus 200.0 - marginX + 1e-9)
+                    for (y in listOf(t.ay, t.by, t.cy)) y shouldBe (150.0 plusOrMinus 150.0 - marginY + 1e-9)
+                }
+            }
+        }
+
+        "a resting triangle has identical pixels in every picture of one box" {
+            val other = coords.copyOf()
+            for (i in 27 until 36 step 3) other[i] += 55.0
+            val box =
+                MeshProjection
+                    .screenBox(mesh)
+                    .shouldNotBeNull()
+                    .union(MeshProjection.screenBox(TriangleMesh(other)).shouldNotBeNull())
+            val a = MeshProjection.project(colored(mesh), 400.0, 300.0, box)
+            val b = MeshProjection.project(colored(TriangleMesh(other)), 400.0, 300.0, box)
+            a.single { it.sourceIndex == 0 } shouldBe b.single { it.sourceIndex == 0 }
+            (a.single { it.sourceIndex == 3 } == b.single { it.sourceIndex == 3 }) shouldBe false
+        }
+
+        "an empty and a fully culled mesh have no screen box" {
+            MeshProjection.screenBox(TriangleMesh(DoubleArray(0))).shouldBeNull()
+            val backFacing = TriangleMesh(doubleArrayOf(0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 10.0, 0.0, 0.0))
+            MeshProjection.screenBox(backFacing).shouldBeNull()
+        }
     })

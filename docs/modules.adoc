@@ -154,6 +154,8 @@ and `validate_model`. Thirteen more are registered only when the matching capabi
   `export --validation-properties` (experimental, ADR-0223) writes volume, area and centroid of the parts
   (`dev.kstep.shape.validation`); the importer of `kstep-shape` compares them.
   `kstep motion` (experimental, ADR-0219) proves the travel of a mechanism with `TravelProof` of the same package.
+  `kstep motion-video` (experimental, ADR-0228) draws the travel of one freedom with `kstep-preview` and can run an
+  ffmpeg named by the user.
   `kstep klipper-config` (experimental, ADR-0220) writes a template from the axes of `ScrewDrives` of the same package.
   `kstep print-job` (experimental, ADR-0222) exports one part as STL with `kstep-preview` and runs a slicer named by
   the user as a supervised process.

@@ -153,7 +153,8 @@ private fun stopsWithStep(
     return values.toDoubleArray()
 }
 
-private class Refused(
+/** A freedom that is refused; no message, the reason is the whole information. */
+internal class Refused(
     val reason: MotionRefusal,
 ) : RuntimeException()
 
@@ -192,7 +193,10 @@ internal fun motionFrames(
             val travel = Travel.of(mechanisms, joint.id)
             val moving = movingInstances(instances, placements, travel.mechanism)
             freedoms +=
-                freedomFrames(travel, moving, roots, withBody, placements, partOfInstance, partCount, count)
+                freedomFrames(travel, moving, roots, withBody, placements, partOfInstance, partCount) { groups ->
+                    val maxStops = min(MAX_STOPS, VALUE_BUDGET / (MATRIX_VALUES * groups * count))
+                    motionStops(travel.from, travel.to, maxStops)
+                }
         } catch (e: Refused) {
             refuse(e.reason)
         } catch (e: TravelException) {
@@ -222,6 +226,52 @@ internal fun motionFrames(
     return PreviewMotion(freedoms, refused)
 }
 
+/** [count] evenly spaced values from [from] to [to], both included exactly. */
+internal fun evenValues(
+    from: Double,
+    to: Double,
+    count: Int,
+): DoubleArray {
+    require(count >= 2) { "at least two values are needed, got $count" }
+    require(from.isFinite() && to.isFinite() && to > from) { "the travel must be finite and increasing" }
+    val last = count - 1
+    return DoubleArray(count) { i ->
+        when (i) {
+            0 -> from
+            last -> to
+            // Never overflows for a finite travel and never leaves it.
+            else -> (from + (to - from) * (i.toDouble() / last)).coerceIn(from, to)
+        }
+    }
+}
+
+/**
+ * One freedom at [count] even values for `kstep motion-video` (ADR-0228). Refusals are thrown, not collected;
+ * [instances] are the drawn instances in span order, instance `i` being part `i`. The value budget of the desktop
+ * transport does not apply here.
+ */
+@Suppress("LongParameterList")
+internal fun motionAtEvenValues(
+    travel: Travel,
+    roots: List<Any>,
+    withBody: List<ProductDefinition>,
+    placements: List<UsagePlacement>,
+    instances: List<PlacedInstance>,
+    count: Int,
+): PreviewFreedom {
+    if (instances.size !in 1..MAX_PARTS) throw Refused(MotionRefusal.TOO_LARGE)
+    val moving = movingInstances(instances, placements, travel.mechanism)
+    return freedomFrames(
+        travel,
+        moving,
+        roots,
+        withBody,
+        placements,
+        IntArray(instances.size) { it },
+        instances.size,
+    ) { evenValues(travel.from, travel.to, count) }
+}
+
 private class GroupKey(
     val link: Link,
     val world: RigidPlacement,
@@ -236,7 +286,7 @@ private fun freedomFrames(
     placements: List<UsagePlacement>,
     partOfInstance: IntArray,
     partCount: Int,
-    freedomCount: Int,
+    values: (groups: Int) -> DoubleArray,
 ): PreviewFreedom {
     val partGroup = IntArray(partCount) { -1 }
     // One instance stands for its group: all of them move by the same matrix.
@@ -260,11 +310,10 @@ private fun freedomFrames(
     }
     if (keys.isEmpty()) throw Refused(MotionRefusal.NO_PARTS)
 
-    val maxStops = min(MAX_STOPS, VALUE_BUDGET / (MATRIX_VALUES * keys.size * freedomCount))
-    val values = motionStops(travel.from, travel.to, maxStops)
-    if (values.size < 2) throw Refused(MotionRefusal.NO_TRAVEL)
+    val parameters = values(keys.size)
+    if (parameters.size < 2) throw Refused(MotionRefusal.NO_TRAVEL)
     val stops =
-        values.map { v ->
+        parameters.map { v ->
             val solved: SolvedPosition? =
                 if (v == 0.0) {
                     null

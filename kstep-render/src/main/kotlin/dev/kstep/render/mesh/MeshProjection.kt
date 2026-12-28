@@ -6,6 +6,18 @@ import dev.kstep.geometry.TriangleMesh
 import kotlin.math.max
 import kotlin.math.min
 
+/** The box of the drawn (front-facing) triangles in the screen plane, at scale 1 and before centring (ADR-0228). */
+class ScreenBox(
+    val minX: Double,
+    val minY: Double,
+    val maxX: Double,
+    val maxY: Double,
+) {
+    /** The smallest box that holds this one and [other]. */
+    fun union(other: ScreenBox): ScreenBox =
+        ScreenBox(min(minX, other.minX), min(minY, other.minY), max(maxX, other.maxX), max(maxY, other.maxY))
+}
+
 /**
  * Pure data transformation `TriangleMesh -> List<ProjectedTriangle>`. Knows nothing about
  * Compose (see this file's package -- `dev.kstep.render.mesh` -- and
@@ -248,11 +260,11 @@ object MeshProjection {
         ).coerceIn(0.0, 1.0)
     }
 
-    /** The middle of the front-facing silhouette of [mesh], the same rule as in [projectInternal]; `null` when empty. */
-    private fun silhouetteCentre(
+    /** The box of the front-facing silhouette of [mesh], the same rule as in [projectInternal]; `null` when empty. */
+    private fun screenBoxOf(
         mesh: TriangleMesh,
         basis: ScreenBasis,
-    ): Pair<Double, Double>? {
+    ): ScreenBox? {
         var minX = Double.POSITIVE_INFINITY
         var maxX = Double.NEGATIVE_INFINITY
         var minY = Double.POSITIVE_INFINITY
@@ -275,8 +287,64 @@ object MeshProjection {
                 maxY = max(maxY, y)
             }
         }
-        return if (minX <= maxX && minY <= maxY) (minX + maxX) / 2.0 to (minY + maxY) / 2.0 else null
+        return if (minX <= maxX && minY <= maxY) ScreenBox(minX, minY, maxX, maxY) else null
     }
+
+    private fun ScreenBox.centre(): Pair<Double, Double> = (minX + maxX) / 2.0 to (minY + maxY) / 2.0
+
+    /** The scale that fits a silhouette box of [bboxWidth] x [bboxHeight] into the canvas, with the margin. */
+    private fun autoFitScale(
+        bboxWidth: Double,
+        bboxHeight: Double,
+        canvasWidth: Double,
+        canvasHeight: Double,
+    ): Double {
+        val widthFits = bboxWidth > DEGENERATE_LENGTH
+        val heightFits = bboxHeight > DEGENERATE_LENGTH
+        return when {
+            !widthFits && !heightFits -> 1.0
+            !heightFits -> (canvasWidth * (1.0 - 2.0 * MARGIN_FRACTION)) / bboxWidth
+            !widthFits -> (canvasHeight * (1.0 - 2.0 * MARGIN_FRACTION)) / bboxHeight
+            else ->
+                min(
+                    (canvasWidth * (1.0 - 2.0 * MARGIN_FRACTION)) / bboxWidth,
+                    (canvasHeight * (1.0 - 2.0 * MARGIN_FRACTION)) / bboxHeight,
+                )
+        }
+    }
+
+    /**
+     * The box of the drawn (front-facing) triangles of [mesh] in the screen plane of [camera], at scale 1 and before
+     * centring (ADR-0228); `null` when nothing would be drawn.
+     */
+    fun screenBox(
+        mesh: TriangleMesh,
+        camera: Camera = Camera.ISOMETRIC,
+    ): ScreenBox? = screenBoxOf(mesh, basisFor(camera))
+
+    /**
+     * [project] with a given [box] instead of the box of the drawn mesh: scale and centre come from [box], so that a
+     * sequence of pictures of one moving model keeps one camera (ADR-0228). With the box of [coloredMesh] itself the
+     * result equals the auto-fit [project].
+     */
+    fun project(
+        coloredMesh: ColoredMesh,
+        canvasWidth: Double,
+        canvasHeight: Double,
+        box: ScreenBox,
+        camera: Camera = Camera.ISOMETRIC,
+    ): List<ProjectedTriangle> =
+        projectInternal(
+            coloredMesh.mesh,
+            canvasWidth,
+            canvasHeight,
+            camera,
+            requestedScale = autoFitScale(box.maxX - box.minX, box.maxY - box.minY, canvasWidth, canvasHeight),
+            panX = 0.0,
+            panY = 0.0,
+            centre = box.centre(),
+            colorAt = coloredMesh::colorAt,
+        ).triangles
 
     private fun projectInternal(
         mesh: TriangleMesh,
@@ -286,7 +354,7 @@ object MeshProjection {
         requestedScale: Double?,
         panX: Double,
         panY: Double,
-        centerOn: TriangleMesh? = null,
+        centre: Pair<Double, Double>? = null,
         colorAt: (Int) -> MeshColor,
     ): ProjectionResult {
         require(canvasWidth > 0.0 && canvasHeight > 0.0) {
@@ -401,29 +469,14 @@ object MeshProjection {
 
         if (raw.isEmpty()) return ProjectionResult(emptyList(), requestedScale ?: 1.0)
 
-        val bboxWidth = maxX - minX
-        val bboxHeight = maxY - minY
-        val widthFits = bboxWidth > DEGENERATE_LENGTH
-        val heightFits = bboxHeight > DEGENERATE_LENGTH
-        val autoFitScale =
-            when {
-                !widthFits && !heightFits -> 1.0
-                !heightFits -> (canvasWidth * (1.0 - 2.0 * MARGIN_FRACTION)) / bboxWidth
-                !widthFits -> (canvasHeight * (1.0 - 2.0 * MARGIN_FRACTION)) / bboxHeight
-                else ->
-                    min(
-                        (canvasWidth * (1.0 - 2.0 * MARGIN_FRACTION)) / bboxWidth,
-                        (canvasHeight * (1.0 - 2.0 * MARGIN_FRACTION)) / bboxHeight,
-                    )
-            }
+        val autoFitScale = autoFitScale(maxX - minX, maxY - minY, canvasWidth, canvasHeight)
         val effectiveScale = requestedScale ?: autoFitScale
         // Centering is ALWAYS computed from the current projected silhouette's bounding box,
         // regardless of whether the caller passed an explicit scale or left it to auto-fit -- a
         // caller-supplied zoom scale changes how large the silhouette appears, not where its own
         // center sits on screen.
-        val reference = centerOn?.let { silhouetteCentre(it, basis) }
-        val centerX = reference?.first ?: ((minX + maxX) / 2.0)
-        val centerY = reference?.second ?: ((minY + maxY) / 2.0)
+        val centerX = centre?.first ?: ((minX + maxX) / 2.0)
+        val centerY = centre?.second ?: ((minY + maxY) / 2.0)
         val halfW = canvasWidth / 2.0
         val halfH = canvasHeight / 2.0
         // originX/originY fold panX/panY into the canvas-center origin BEFORE scaling is applied
@@ -610,6 +663,7 @@ object MeshProjection {
             "scale must be null (auto-fit) or a finite, positive value, got $scale"
         }
         require(panX.isFinite() && panY.isFinite()) { "panX/panY must be finite, got ($panX, $panY)" }
+        val centre = centerOn?.let { screenBoxOf(it, basisFor(camera))?.centre() }
         val r =
             projectInternal(
                 coloredMesh.mesh,
@@ -619,7 +673,7 @@ object MeshProjection {
                 scale,
                 panX,
                 panY,
-                centerOn,
+                centre,
                 coloredMesh::colorAt,
             )
         return FramedProjection(r.triangles, r.frame)

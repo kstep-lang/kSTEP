@@ -92,6 +92,8 @@ dependencies {
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
     systemProperty("kstep.expectedVersion", project.version.toString())
+    // MotionVideoExportTest proves that this does not reach the ffmpeg child (ADR-0228).
+    environment("FFREPORT", "file=kstep-test-ffreport.log")
 }
 
 // Bakes the project version into the jar so `kstep --version` works from any launcher (IDE, tests,

@@ -48,6 +48,8 @@ import dev.kstep.shape.ShapeAssignment
 import dev.kstep.shape.ShapeExportException
 import dev.kstep.shape.kinematics.KinematicsException
 import dev.kstep.shape.kinematics.SolvedPosition
+import dev.kstep.shape.kinematics.Travel
+import dev.kstep.shape.kinematics.TravelException
 import dev.kstep.shape.toGeometryPlacement
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.ByteArrayOutputStream
@@ -245,6 +247,10 @@ private fun wantsPreviewMesh(request: PreviewRequest): Boolean {
  * exception), via a `finally` -- unlike the pre-extraction code, no `System.exit` can skip it.
  */
 object PreviewRenderer {
+    /** Fewest and most pictures of one motion sequence (ADR-0228). */
+    const val MIN_MOTION_PICTURES: Int = 2
+    const val MAX_MOTION_PICTURES: Int = 600
+
     private val logger = KotlinLogging.logger {}
 
     fun render(request: PreviewRequest): PreviewOutcome {
@@ -314,6 +320,118 @@ object PreviewRenderer {
             else -> PreviewOutcome.ScriptFailed(outcome, dependencies)
         }
     }
+
+    /**
+     * The pictures of one freedom of the script's mechanisms (ADR-0228), handed to [sink] one by one. Withheld values
+     * are checked before anything is measured; every shape is closed before this returns, on every path. Exceptions of
+     * [sink] are passed on unchanged.
+     */
+    fun renderMotionPictures(
+        request: MotionPicturesRequest,
+        sink: MotionPictureSink,
+    ): MotionPicturesOutcome {
+        if (request.frames !in MIN_MOTION_PICTURES..MAX_MOTION_PICTURES ||
+            request.width !in RenderLimits.MIN_DIMENSION_PX..RenderLimits.MAX_DIMENSION_PX ||
+            request.height !in RenderLimits.MIN_DIMENSION_PX..RenderLimits.MAX_DIMENSION_PX ||
+            request.width.toLong() * request.height > RenderLimits.MAX_TOTAL_PIXELS
+        ) {
+            return MotionPicturesOutcome.Refused(null, "the number or size of the pictures is out of range")
+        }
+        val outcome = evalSource(request.source, emptyMap(), StandardValueFiles.NONE).outcome
+        if (outcome !is KStepScriptOutcome.Success) return MotionPicturesOutcome.ScriptFailed(outcome)
+        val model = outcome.model
+        return try {
+            motionPictures(request, model, sink)
+        } finally {
+            closeShapes(model)
+        }
+    }
+
+    private fun motionPictures(
+        request: MotionPicturesRequest,
+        model: KStepModel,
+        sink: MotionPictureSink,
+    ): MotionPicturesOutcome {
+        val display = model.display
+        // First of all: nothing of a run with withheld values is measured or drawn.
+        if (display.withholds) return MotionPicturesOutcome.Withheld
+
+        fun refused(
+            code: String?,
+            message: String?,
+        ) = MotionPicturesOutcome.Refused(code, display.clean(message.orEmpty()))
+
+        val content: RenderContent.Geometry
+        val warnings: List<String>
+        val travel: Travel
+        val freedom: PreviewFreedom
+        try {
+            travel = Travel.of(model.mechanisms, request.joint)
+            val resolved =
+                resolveContent(model, OcctKernel.availability(), request.width, request.height, null, preview = true)
+            content =
+                resolved.first as? RenderContent.Geometry ?: return refused(
+                    null,
+                    (resolved.first as? RenderContent.Notice)?.let { noticeReason(it.reason) }
+                        ?: "the script gives no geometry",
+                )
+            warnings = resolved.second
+            if (content.instances.isEmpty()) {
+                return refused(null, "the script places no assembly, so there is nothing that could move")
+            }
+            freedom =
+                motionAtEvenValues(
+                    travel,
+                    model.roots,
+                    model.shapes.map { it.productDefinition },
+                    model.placements,
+                    content.instances,
+                    request.frames,
+                )
+        } catch (e: TravelException) {
+            return refused(e.code, e.message)
+        } catch (e: KinematicsException) {
+            return refused(e.code, e.message)
+        } catch (e: ShapeExportException) {
+            return refused(null, e.message)
+        } catch (e: Refused) {
+            return refused(null, motionRefusalText(e.reason))
+        } catch (e: IllegalArgumentException) {
+            return refused(null, "a position could not be computed")
+        } catch (e: IllegalStateException) {
+            return refused(null, "a position could not be computed")
+        }
+        val base = content.colored ?: MeshComposition.mergeColored(listOf(PlacedMesh(content.mesh)))
+        try {
+            writeMotionPictures(base, content.partSpans, freedom, request.width, request.height, sink)
+        } catch (e: Refused) {
+            return refused(null, motionRefusalText(e.reason))
+        }
+        return MotionPicturesOutcome.Done(
+            joint = freedom.joint,
+            unit = freedom.unit,
+            from = travel.from,
+            to = travel.to,
+            frames = freedom.stops.size,
+            held = freedom.held,
+            warnings = warnings.map(display::clean),
+        )
+    }
+
+    private fun noticeReason(reason: String): String =
+        if (reason == RenderFallbackReasons.OCCT_UNAVAILABLE) {
+            "the geometry kernel (OCCT) is not available"
+        } else {
+            "the geometry of the script could not be drawn ($reason)"
+        }
+
+    private fun motionRefusalText(reason: MotionRefusal): String =
+        when (reason) {
+            MotionRefusal.TOO_LARGE -> "the motion is too large: at most 4096 parts and 32 groups of moving parts"
+            MotionRefusal.PLACEMENT_LIMIT -> "a position is outside the placement limits"
+            MotionRefusal.NO_PARTS -> "no drawn part moves"
+            MotionRefusal.NO_RANGE, MotionRefusal.NO_TRAVEL -> "the joint has no travel"
+        }
 
     private fun evalSource(
         source: PreviewSource,

@@ -31,6 +31,7 @@ class UsageErrorTest :
                     "motion",
                     "klipper-config",
                     "print-job",
+                    "motion-video",
                 )
             for (cmd in COMMAND_HELP.keys) {
                 for (flag in listOf("--help", "-h")) {
@@ -183,8 +184,12 @@ class UsageErrorTest :
             // ADR-0222 adds the print-job block and one footer line about its exit codes.
             val printJobBlock = COMMAND_HELP.getValue("print-job")
             USAGE_TEXT.split(printJobBlock).size shouldBe 2
+            // ADR-0228 adds the motion-video block, without a footer line.
+            val motionVideoBlock = COMMAND_HELP.getValue("motion-video")
+            USAGE_TEXT.split(motionVideoBlock).size shouldBe 2
             val old =
                 USAGE_TEXT
+                    .replace(motionVideoBlock, "")
                     .replace(printJobBlock, "")
                     .replace(klipperBlock, "")
                     .replace(motionBlock, "")

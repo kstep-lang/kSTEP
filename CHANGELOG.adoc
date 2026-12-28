@@ -7,6 +7,16 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0228)
+
+* `kstep motion-video <script> --out <new folder>` writes PNG pictures of one joint's travel with one fixed camera, and
+  with `--ffmpeg <program>` an MP4 made by your own ffmpeg (needs libx264; not bundled). Codes `KSTEP-F-001` to
+  `F-005`. No collision check.
+* API: `PreviewRenderer.renderMotionPictures` with `MotionPicturesRequest`, `MotionPictureSink` and
+  `MotionPicturesOutcome`; `MeshProjection.screenBox`, `ScreenBox` and a `project` overload that takes it.
+* Tested locally on macOS arm64 only; CI not run. The automatic tests use a stand-in for ffmpeg; one run by hand with
+  ffmpeg 9.1.
+
 === Added (experimental, ADR-0227)
 
 * kSTEP Desktop plays and pauses the motion of a mechanism: a button beside the slider runs back and forth over the

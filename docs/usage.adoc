@@ -2743,6 +2743,29 @@ finding the exit code is 5 at best (4 if parts or pairs could not be checked, 3 
 See link:adr/ADR-0219-travel-check.adoc[ADR-0219] for the proof and its limits. The same check over MCP:
 <<mcp-motion>>.
 
+[#motion-video]
+== Pictures and video of a motion (experimental, ADR-0228)
+
+----
+kstep motion-video <script.kstep.kts> --out <new folder> [--joint <id>] [--frames <n>]
+    [--width <px>] [--height <px>] [--ffmpeg <program> [--fps <n>]]
+----
+
+`kstep motion-video` draws one freedom of a `mechanism { }` from one end of its travel to the other and writes
+`frame-0001.png` and following into a new folder. All pictures share one camera, so nothing is cut off and resting
+parts do not move on screen. With several freedoms `--joint` is needed; the others stay at 0.
+
+With `--ffmpeg <program>` your own ffmpeg also writes `motion.mp4` (H.264). The program is a path; `PATH` is not
+searched, and kSTEP ships no ffmpeg. The build must include libx264, and `--width` and `--height` must be even.
+
+Defaults: 150 pictures, 1024 x 768, 30 frames per second. At most 600 pictures, and width times height times pictures
+at most 1 500 000 000. Exit codes: 0 written, 1 error without a folder, 2 usage. Errors carry `KSTEP-F-001` to
+`F-005`; codes of the travel (`KSTEP-T-002` and others) are passed on.
+
+Collisions are *not* checked, use <<motion,`kstep motion`>>. Fast rotation can look as if it turned the wrong way. The
+script and ffmpeg run as local code. Tried once with ffmpeg 9.1 on macOS:
+link:adr/ADR-0228-motion-video.adoc[ADR-0228].
+
 [#klipper-config]
 == Klipper configuration template (experimental, ADR-0220)
 
@@ -2788,6 +2811,10 @@ the STL, the profile, the G-code, the slicer's log and `report.json`. All option
 flat configuration that sets bed shape, height, nozzle, filament, layer height, G-code flavour and temperatures; a
 profile with `post_process` or a print host key or password is refused. The slicer program is a path; `PATH` is not
 searched.
+
+Export the complete configuration from PrusaSlicer (_File > Export > Export Config_). A single vendor preset is not
+enough: it may not name settings such as `nozzle_diameter` or `filament_diameter` and is then refused with
+`KSTEP-J-004`.
 
 The report lists eight checks as `passed`, `failed` or `not_checked` and what is not covered at all. Only the listed
 checks are made: this does *not* say that a job is safe to print.
