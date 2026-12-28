@@ -37,10 +37,18 @@ class MotionWiringSourceTest :
         }
 
         "status, inspector note, menu and bar are wired".config(timeout = 60.seconds) {
-            app shouldContain "motionStatus(motionFreedom, motionValue)"
-            app.split("note = motionNote(motionValue)").size - 1 shouldBe 3
+            app shouldContain "motionStatus(motionFreedom, motionValue, motionPlaying)"
+            app.split("note = motionNote(motionMoving)").size - 1 shouldBe 3
             app shouldContain "ViewAction.RESET_MOTION ->"
             app shouldContain "MotionBar("
             app shouldContain "CanvasSection(null, sectionCentre)"
+        }
+
+        "playing is wired: per run, minimize, View menu and bar".config(timeout = 60.seconds) {
+            app shouldContain "rememberMotionPlayer(openCount, state.generation)"
+            app shouldContain "StopOnMinimize("
+            app shouldContain "resetMotion(motionHolder, motionPlayer)"
+            app shouldContain "player = motionPlayer"
+            app shouldContain "motionSet = motionSelection.value != null || motionPlaying"
         }
     })

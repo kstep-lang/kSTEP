@@ -61,6 +61,7 @@ class MotionBarSceneTest :
             var paused by mutableStateOf(pause)
             var height = -1
             val canvas = FocusRequester()
+            val player = MotionPlayer()
             var canvasFocused = false
             val scene = ImageComposeScene(width = 900, height = 700, density = Density(1f))
             val clock = SceneClock(scene)
@@ -78,6 +79,7 @@ class MotionBarSceneTest :
                                     remedy = { "Close AI panel" },
                                     onSelect = { selection = it },
                                     canvasFocus = canvas,
+                                    player = player,
                                 )
                             }
                         }
@@ -269,6 +271,50 @@ class MotionBarSceneTest :
             bar.clock.pressKey(Key.Enter)
             bar.selection.value shouldBe null
             bar.focused(bar.slider).shouldBeTrue()
+            bar.scene.close()
+        }
+
+        "the play button is in the slider row, only in the full bar".config(timeout = 90.seconds) {
+            for (width in listOf(95, 96, 160, 239)) {
+                val bar = Bar(width, value = 50.0)
+                bar.described("Play motion").shouldBeNull()
+                bar.scene.close()
+            }
+            for (width in listOf(240, 320, 640)) {
+                val bar = Bar(width, value = 50.0)
+                val play = bar.described("Play motion").shouldNotBeNull()
+                val slider = bar.slider.shouldNotBeNull()
+                play.boundsInRoot.top shouldBe slider.boundsInRoot.top
+                play.boundsInRoot.height shouldBe slider.boundsInRoot.height
+                play.boundsInRoot.right shouldBeLessThanOrEqual slider.boundsInRoot.left
+                bar.scene.close()
+            }
+        }
+
+        "playing changes neither the height nor cuts a text".config(timeout = 90.seconds) {
+            for (width in listOf(240, 320, 640)) {
+                val bar = Bar(width)
+                val height = bar.height
+                bar.player.play()
+                repeat(8) {
+                    bar.clock.advance(400)
+                    bar.height shouldBe height
+                    if (width == 240) bar.overflow() shouldBe emptyList()
+                }
+                bar.player.stop()
+                bar.clock.advance(300)
+                bar.height shouldBe height
+                bar.scene.close()
+            }
+        }
+
+        "the slider keeps 96 px beside long limits".config(timeout = 90.seconds) {
+            val long = MotionScenes.linearAxis(values = listOf(-18000.0, -9000.0, 0.0), unit = "deg")
+            val bar = Bar(240, model = MotionScenes.model(long))
+            bar.clock.nodeWithText("−18000").shouldNotBeNull()
+            bar.clock.nodeWithText("0 deg").shouldNotBeNull()
+            bar.slider!!.size.width shouldBeGreaterThanOrEqual 96
+            bar.overflow() shouldBe emptyList()
             bar.scene.close()
         }
 

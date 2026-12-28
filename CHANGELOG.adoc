@@ -7,6 +7,15 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0227)
+
+* kSTEP Desktop plays and pauses the motion of a mechanism: a button beside the slider runs back and forth over the
+  range (5 s one way, 400 ms rest at the ends). Nothing plays by itself; every action on the position, a section or
+  exploded view, a narrow bar, a minimized window, another file and a new run stop it. View only.
+* Fixed in `ShapeCanvas`: orbit, pan and click no longer break when the host replaces the picking instance during a
+  gesture.
+* Tested locally on macOS arm64 only; CI not run. Not tried in a real window or with a screen reader.
+
 === Added (experimental, ADR-0226)
 
 * MCP tools `motion` (travel check of a mechanism, like `kstep motion`) and `list_joints`, with `kstep mcp

@@ -3,6 +3,8 @@ package dev.kstep.desktop.ui
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -29,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -46,6 +49,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -80,13 +85,16 @@ internal fun rememberMotionSelection(openCount: Int): MutableState<MotionSelecti
 private class MotionFocus {
     val slider = FocusRequester()
     val reset = FocusRequester()
+    val play = FocusRequester()
     var within = false
     var onReset = false
+    var onPlay = false
 }
 
 /**
  * The motion of one freedom (ADR-0225): the value, a slider over the precomputed stops and Reset. It measures its own
- * width; narrow columns get the value, one way to make room and Reset.
+ * width; narrow columns get the value, one way to make room and Reset. The full bar can also play the motion
+ * (ADR-0227); every action of the user on the position stops it.
  */
 @Suppress("LongParameterList")
 @Composable
@@ -97,6 +105,7 @@ internal fun MotionBar(
     remedy: (widthDp: Float) -> String,
     onSelect: (MotionSelection) -> Unit,
     canvasFocus: FocusRequester,
+    player: MotionPlayer,
     remedyDetail: String = "",
 ) {
     val freedom = freedomOf(motion, selection) ?: return
@@ -107,11 +116,17 @@ internal fun MotionBar(
         val width = maxWidth
         val compact = width < MOTION_BAR_FULL_DP
         val hidden = width < MOTION_BAR_MIN_DP
-        val active = selection.value != null
+        val playing = player.playing && !compact && pause == null
+        // also while playing through the start position: Reset keeps its state and the focus
+        val active = selection.value != null || playing
         FocusAfterSwitch(compact, hidden, active && !hidden, pause, focus, canvasFocus)
+        LaunchedEffect(player, pause, compact) { if (pause != null || compact) player.stop() }
+        DisposableEffect(player) { onDispose { player.stop() } }
+        if (playing) PlayLoop(player, freedom, selection.value, onSelect)
         if (hidden) return@BoxWithConstraints
         val reset = {
             val hadFocus = focus.onReset
+            player.reset()
             onSelect(MotionSelection(freedom.joint, null))
             if (hadFocus) {
                 val target = if (compact || pause != null) canvasFocus else focus.slider
@@ -123,7 +138,7 @@ internal fun MotionBar(
             if (compact) {
                 CompactBar(freedom, selection, pause, remedy(width.value), remedyDetail, active, focus, reset)
             } else {
-                FullBar(motion, freedom, selection, pause, active, focus, onSelect, reset)
+                FullBar(motion, freedom, selection, pause, active, focus, canvasFocus, player, onSelect, reset)
             }
         }
     }
@@ -159,7 +174,7 @@ private fun FocusAfterSwitch(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun WithTooltip(
+internal fun WithTooltip(
     full: String,
     content: @Composable () -> Unit,
 ) {
@@ -262,12 +277,25 @@ private fun FullBar(
     pause: MotionPause?,
     active: Boolean,
     focus: MotionFocus,
+    canvasFocus: FocusRequester,
+    player: MotionPlayer,
     onSelect: (MotionSelection) -> Unit,
     onReset: () -> Unit,
 ) {
     val value = selection.value
     val paused = pause != null && value != null
-    // Reset is composed last, so Tab goes selector, slider, Reset; it is placed at the top right.
+    val playing = player.playing && pause == null
+    val choose: (MotionSelection) -> Unit = {
+        player.reset()
+        onSelect(it)
+    }
+    // Read in the composition, before the button is disabled and loses the focus.
+    val playHadFocus = remember(pause != null) { focus.onPlay }
+    LaunchedEffect(pause != null) {
+        if (pause != null && playHadFocus) runCatching { canvasFocus.requestFocus() }
+    }
+    DisposableEffect(focus) { onDispose { focus.onPlay = false } }
+    // Reset is composed last, so Tab goes selector, play, slider, Reset; it is placed at the top right.
     Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
         Column(Modifier.fillMaxWidth()) {
             Row(
@@ -280,7 +308,7 @@ private fun FullBar(
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                 )
-                if (motion.freedoms.size > 1) JointSelector(motion, freedom, pause == null, onSelect)
+                if (motion.freedoms.size > 1) JointSelector(motion, freedom, pause == null, choose)
             }
             Line(
                 if (paused) MotionText.PAUSED else MotionText.valueLine(freedom, value),
@@ -288,8 +316,25 @@ private fun FullBar(
                 2,
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                PlayButton(
+                    playing = playing,
+                    pause = pause,
+                    focus = focus.play,
+                    // a disabled button reports the loss of the focus; the value above was read before that
+                    onFocus = { focus.onPlay = it },
+                    onToggle = { if (player.playing) player.stop() else player.play() },
+                )
                 Bound(MotionText.number(freedom.from))
-                MotionSlider(freedom, value, pause, focus, Modifier.weight(1f).padding(horizontal = 4.dp), onSelect)
+                MotionSlider(
+                    freedom,
+                    value,
+                    pause,
+                    playing,
+                    focus,
+                    Modifier.weight(1f).padding(horizontal = 4.dp),
+                    player::reset,
+                    choose,
+                )
                 Bound("${MotionText.number(freedom.to)} ${freedom.unit}")
             }
             Line(pause?.reason ?: MotionText.VIEW_ONLY, pause?.reason ?: MotionText.VIEW_ONLY, 2)
@@ -361,10 +406,13 @@ private fun MotionSlider(
     freedom: MotionFreedom,
     value: Double?,
     pause: MotionPause?,
+    playing: Boolean,
     focus: MotionFocus,
     modifier: Modifier,
+    onPress: () -> Unit,
     onSelect: (MotionSelection) -> Unit,
 ) {
+    val press by rememberUpdatedState(onPress)
     val last = freedom.stops.lastIndex
     // The value is the stop index; a value of another freedom or model cannot give an index out of range.
     val index = if (value == null) freedom.startIndex else freedom.nearestStop(value)
@@ -390,7 +438,14 @@ private fun MotionSlider(
             modifier
                 .height(SLIDER_HEIGHT)
                 .focusRequester(focus.slider)
-                .onPreviewKeyEvent { event ->
+                .pointerInput(Unit) {
+                    // A press stops the playing at once: a press on the thumb changes no value, so
+                    // onValueChange stays silent while the button is held. Nothing is consumed here.
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        press()
+                    }
+                }.onPreviewKeyEvent { event ->
                     val target =
                         when (event.key) {
                             Key.DirectionRight, Key.DirectionUp -> index + 1
@@ -409,7 +464,12 @@ private fun MotionSlider(
                     }
                 }.semantics {
                     contentDescription = "Motion of joint ${freedom.joint}"
-                    stateDescription = MotionText.sliderState(freedom, value, pause)
+                    stateDescription =
+                        if (playing) {
+                            MotionText.playingSliderState(freedom)
+                        } else {
+                            MotionText.sliderState(freedom, value, pause)
+                        }
                 },
         enabled = active,
         valueRange = 0f..last.toFloat(),

@@ -1,0 +1,63 @@
+= ADR-0227: Play and pause the motion of a mechanism in the desktop
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run.
+
+Builds on and amends <<ADR-0225-desktop-motion.adoc#,ADR-0225>>.
+
+== Context
+
+The motion bar of ADR-0225 shows one position at a time. Seeing a mechanism move meant dragging the slider by hand.
+While adding this, a fault showed up: `ShapeCanvas` restarted its pointer gesture whenever the host passed a new
+picking instance, which the desktop does at every position, so orbit and click broke while the picture moved.
+
+== Decisions
+
+D1. The full bar (from 240 dp) has a play or pause button at the left of the slider, 32 by 32 dp, with a drawn
+triangle or two bars. The compact form has none. It is reached by Tab between the joint selector and the slider, works
+with Enter and Space and has a tooltip and a state for the screen reader.
+
+D2. Playing goes back and forth over the whole range: 5 s one way, 400 ms rest at each end. It moves the selection
+over the precomputed stops only; there is no interpolation and nothing new comes from the worker. The time of one frame
+is limited to 100 ms. It starts at the shown position; at an end it goes away from that end.
+
+D3. Nothing plays by itself. It stops with the pause button (the direction is kept), and with every action on the
+position: the slider, the choice of a joint, Reset and *View > Reset Motion* (the next start goes forward). It also
+stops for a section view, an exploded view, a bar narrower than 240 dp, a minimized window, another file and the start
+of every new run, also one of the auto preview. It does not start again by itself.
+
+D4. While playing, the status line says `Playing motion: <joint>` and does not change, the slider says `Playing` and
+its range, the inspection note and *Reset Motion* stay also at the start position, and Reset keeps the focus.
+
+D5. `ShapeCanvas` restarts its pointer gesture only when picking appears or disappears, and reads the current instance.
+
+D6. No menu entry, no shortcut, no icon file, no MCP control. Export, measurements, the tree and MCP keep the start
+position, as in ADR-0225.
+
+D7. There is no query of a "reduced motion" setting of the system; the picture moves only on request.
+
+== Not included
+
+Export of video or images, a speed control, control over MCP, a collision display, imported STEP files, playing in the
+compact form, several drives at once, interpolation.
+
+== Remaining limits
+
+* 5 s for one way makes the spindle of the linear axis example turn 50 times; it can look as if it turned the wrong
+  way. The hint of ADR-0225 says so.
+* The picking index is rebuilt at every position. The hover of a resting pointer may not be updated while playing.
+* The slider changes its value while playing, so a screen reader that follows the value may announce it.
+* With all four hints the bar is 216 px high at 240 dp (200 px at 320 and 640 dp), the same as before this change.
+
+== Not verified
+
+A real window, a screen reader, minimizing on any platform (including hiding with Cmd+H and covering the window),
+Linux, Windows, CI, the speed with large models (moved scene, picking index and recomposition of the window at every
+position). The wiring in `DesktopApp` is checked against its source text only.
+
+== Open trade-offs
+
+The values of D2 (5 s), the symbol instead of the words "Play" and "Pause", and stopping at the start of every run are
+proposals; no user has tried them.

@@ -11,6 +11,10 @@ object MotionText {
     const val VIEW_ONLY = "View only. Collisions are not checked."
     const val PAUSED = "Paused · start position shown"
     const val AT_START = "Values at the start position"
+    const val PLAY = "Play motion"
+    const val PAUSE_PLAY = "Pause motion"
+    const val PLAYING = "Playing"
+    const val NOT_PLAYING = "Not playing"
 
     private const val DECIMALS = 3
     private const val ID_CHARS = 16
@@ -67,6 +71,12 @@ object MotionText {
 
     fun range(freedom: MotionFreedom): String =
         "range ${number(freedom.from)} to ${number(freedom.to)} ${spokenUnit(freedom.unit)}"
+
+    /** The status line while playing: constant, so it is not read out at every position. */
+    fun playingStatus(freedom: MotionFreedom): String = "Playing motion: ${id(freedom.joint)}"
+
+    /** What the screen reader says about the slider while it moves by itself. */
+    fun playingSliderState(freedom: MotionFreedom): String = "Playing, ${range(freedom)}"
 
     private fun spokenUnit(unit: String): String = if (unit == "deg") "degrees" else unit
 

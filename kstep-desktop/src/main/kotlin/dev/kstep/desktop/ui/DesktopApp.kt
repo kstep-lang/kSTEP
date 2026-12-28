@@ -531,12 +531,18 @@ fun FrameWindowScope.DesktopApp(
     val motionHolder = rememberMotionSelection(openCount)
     // fitted during composition: the write back below would be one frame late
     val motionSelection = reconcile(motionHolder.value, motionModel)
+    // Playing (ADR-0227): stopped by another file and by the start of every run, also an automatic one.
+    val motionPlayer = rememberMotionPlayer(openCount, state.generation)
+    StopOnMinimize(window, window::addWindowListener, window::removeWindowListener, motionPlayer)
     LaunchedEffect(display?.generation) {
         if (display != null) motionHolder.value = reconcile(motionHolder.value, display.motion)
     }
     val motionPaused = motionPause(effectiveSection.active, effectiveStep)
     val motionFreedom = freedomOf(motionModel, motionSelection)
     val motionValue = motionSelection.value.takeIf { motionPaused == null }
+    // Playing passes through the start position: what says "moved" must not flicker there.
+    val motionPlaying = motionPlayer.playing && motionPaused == null
+    val motionMoving = motionValue != null || motionPlaying
     val movedPose =
         remember(display?.mesh, parts, motionFreedom, motionValue) {
             val mesh = display?.mesh
@@ -1355,7 +1361,7 @@ fun FrameWindowScope.DesktopApp(
             draftOfferOpen = editorView.draftOffer != null,
             aiPanelShown = isAiPanelShown(aiVisible, knowledgeOpen, aiWindowWideEnough),
             motionPresent = motionModel?.freedoms?.isNotEmpty() == true,
-            motionSet = motionSelection.value != null,
+            motionSet = motionSelection.value != null || motionPlaying,
             aiWindowWideEnough = aiWindowWideEnough,
             exportRunning = exportRunning,
             geometryShown = display?.mesh != null,
@@ -1595,7 +1601,7 @@ fun FrameWindowScope.DesktopApp(
             ViewAction.HIDE -> applyVisibility(target, VisibilityMachine::toggleHidden)
             ViewAction.ISOLATE -> applyVisibility(target, VisibilityMachine::isolate)
             ViewAction.SHOW_ALL -> visibilityState = VisibilityMachine.showAll(visibilityState)
-            ViewAction.RESET_MOTION -> motionHolder.value = motionHolder.value.copy(value = null)
+            ViewAction.RESET_MOTION -> resetMotion(motionHolder, motionPlayer)
             ViewAction.SECTION_OFF, ViewAction.SECTION_X, ViewAction.SECTION_Y, ViewAction.SECTION_Z,
             ViewAction.SECTION_BOX, ViewAction.SECTION_CONTOUR, ViewAction.SECTION_FLIP,
             -> {
@@ -2204,7 +2210,7 @@ fun FrameWindowScope.DesktopApp(
                                         MaterialTheme.colorScheme.background,
                                         Modifier.align(Alignment.TopEnd).padding(ViewerOverlayLayout.MARGIN_DP.dp),
                                         action = showInScriptUi(it.name, parts?.parts?.indexOf(it) ?: -1),
-                                        note = motionNote(motionValue),
+                                        note = motionNote(motionMoving),
                                         opacity =
                                             stepOpacityLine(
                                                 it,
@@ -2221,7 +2227,7 @@ fun FrameWindowScope.DesktopApp(
                                         MaterialTheme.colorScheme.background,
                                         Modifier.align(Alignment.TopEnd).padding(ViewerOverlayLayout.MARGIN_DP.dp),
                                         action = ShowInScriptUi(enabled = false, disabledReason = reason),
-                                        note = motionNote(motionValue),
+                                        note = motionNote(motionMoving),
                                     )
                                 }
                                 menuRequest.value?.takeIf { it.origin == MenuOrigin.Viewer }?.let { req ->
@@ -2242,7 +2248,7 @@ fun FrameWindowScope.DesktopApp(
                                         MaterialTheme.colorScheme.background,
                                         Modifier.align(Alignment.TopEnd).padding(ViewerOverlayLayout.MARGIN_DP.dp),
                                         action = showInScriptUi(it.name, -1),
-                                        note = motionNote(motionValue),
+                                        note = motionNote(motionMoving),
                                     )
                                 }
                                 if (showProgress) {
@@ -2264,6 +2270,7 @@ fun FrameWindowScope.DesktopApp(
                                     },
                                     onSelect = { motionHolder.value = it },
                                     canvasFocus = canvasFocus,
+                                    player = motionPlayer,
                                     remedyDetail = motionRemedyDetail(aiShown, showTree),
                                 )
                             }
@@ -2341,7 +2348,7 @@ fun FrameWindowScope.DesktopApp(
                                 sectionStatusText(effectiveSection, sectionRun.computing, sectionRun.failed),
                                 sectionWarningText(cut),
                                 uncappedDetail(sectionUncapped),
-                                motionStatus(motionFreedom, motionValue),
+                                motionStatus(motionFreedom, motionValue, motionPlaying),
                             ),
                         previewLabel =
                             previewOriginLabel(
@@ -2460,14 +2467,21 @@ private fun ToolbarDivider() {
     )
 }
 
-/** The run status as segments (ADR-0094); the state text is made here, the status package only gets plain values. */
-private fun motionNote(value: Double?): String? = value?.let { MotionText.AT_START }
+private fun motionNote(moving: Boolean): String? = MotionText.AT_START.takeIf { moving }
 
 private fun motionStatus(
     freedom: MotionFreedom?,
     value: Double?,
-): String = if (freedom == null || value == null) "" else "Moved view: ${MotionText.driver(freedom, value)}"
+    playing: Boolean,
+): String =
+    when {
+        freedom == null -> ""
+        playing -> MotionText.playingStatus(freedom)
+        value == null -> ""
+        else -> "Moved view: ${MotionText.driver(freedom, value)}"
+    }
 
+/** The run status as segments (ADR-0094); the state text is made here, the status package only gets plain values. */
 private fun statusSegmentsFor(
     state: DesktopState,
     knowledgeLabel: String?,

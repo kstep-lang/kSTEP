@@ -2342,6 +2342,11 @@ collisions are not checked (use `kstep motion` or `kstep interference`). A secti
 In a column narrower than 240 pixels the bar has no slider and says how to make room; below 96 pixels it is hidden.
 Imported STEP files have no motion.
 
+Playing (ADR-0227, experimental): the button left of the slider plays the motion back and forth over its range, 5 s one
+way with a short rest at each end, and pauses it (Tab, then `Enter` or `Space`). Nothing plays by itself. The slider,
+the choice of a joint, *Reset* and *View > Reset Motion* stop it, as do a section or exploded view, a column narrower
+than 240 pixels, a minimized window, another file and every new run of the script. It does not start again by itself.
+
 A script without a `shape(...)` shows "Script has no shape(...)"; without the native bridge the window shows the OCCT notice
 with an install hint for the current operating system.
 

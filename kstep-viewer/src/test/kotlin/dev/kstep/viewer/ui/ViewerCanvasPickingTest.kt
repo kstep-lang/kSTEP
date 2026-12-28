@@ -176,6 +176,62 @@ class ViewerCanvasPickingTest :
             }
         }
 
+        // ADR-0227: a moving mechanism gives the canvas a new picking at every position
+        fun withSwappingCanvas(
+            first: RecordingPicking,
+            state: androidx.compose.runtime.MutableState<ViewerCameraState>,
+            block: androidx.compose.ui.test.DesktopComposeUiTest.(
+                androidx.compose.runtime.MutableState<CanvasPicking?>,
+            ) -> Unit,
+        ) {
+            val current = mutableStateOf<CanvasPicking?>(first)
+            runDesktopComposeUiTest(width = SIZE, height = SIZE) {
+                setContent {
+                    ShapeCanvas(square, Modifier.size(SIZE.dp), state, null, noHighlight, current.value)
+                }
+                waitForIdle()
+                block(current)
+            }
+        }
+
+        "a drag goes on orbiting while the picking instance is replaced" {
+            val first = RecordingPicking()
+            val state = mutableStateOf(ViewerCameraState.HOME)
+            withSwappingCanvas(first, state) { current ->
+                onRoot().performMouseInput {
+                    press()
+                    moveBy(Offset(30f, 0f))
+                }
+                waitForIdle()
+                repeat(2) {
+                    current.value = RecordingPicking()
+                    waitForIdle()
+                    val before = state.value
+                    onRoot().performMouseInput { moveBy(Offset(30f, 0f)) }
+                    waitForIdle()
+                    state.value shouldNotBe before
+                }
+                onRoot().performMouseInput { release() }
+                waitForIdle()
+                first.dragStarts shouldBe 1
+            }
+        }
+
+        "a press that ends after a replacement clicks the new picking only" {
+            val first = RecordingPicking()
+            val second = RecordingPicking()
+            withSwappingCanvas(first, mutableStateOf(ViewerCameraState.HOME)) { current ->
+                onRoot().performMouseInput { press() }
+                waitForIdle()
+                current.value = second
+                waitForIdle()
+                onRoot().performMouseInput { release() }
+                waitForIdle()
+                first.clicks shouldBe 0
+                second.clicks shouldBe 1
+            }
+        }
+
         "Escape reaches the host while the canvas has the focus" {
             val picking = RecordingPicking()
             withCanvas(picking) {

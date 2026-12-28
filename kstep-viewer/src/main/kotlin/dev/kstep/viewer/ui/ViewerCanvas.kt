@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -519,6 +520,9 @@ private fun ShapeCanvasInternal(
     section: State<CanvasSection?>? = null,
 ) {
     val frameHolder = remember { FrameHolder() }
+    // The host may replace [picking] at any time (a moving mechanism does so per position, ADR-0227): the gesture
+    // below is not restarted for that, so it reads the current instance.
+    val currentPicking by rememberUpdatedState(picking)
     DisposableEffect(frameHolder) { onDispose { frameHolder.close() } }
     // Written 120 ms after the last camera change, read in the draw lambda only: a redraw, no recomposition.
     val settleTick = remember { mutableIntStateOf(0) }
@@ -582,7 +586,7 @@ private fun ShapeCanvasInternal(
             Modifier
                 .fillMaxSize()
                 .onSizeChanged { canvasSize = it }
-                .pointerInput(picking) {
+                .pointerInput(picking != null) {
                     // ONE gesture handler for both orbit and pan -- not a second, competing
                     // pointerInput(Unit) block armed with its own detectDragGestures -- so exactly
                     // one of onDrag/onPan runs per drag, decided once at the initial press by
@@ -595,7 +599,7 @@ private fun ShapeCanvasInternal(
                         val down = awaitAnyButtonDown()
                         val isPan =
                             currentEvent.buttons.isTertiaryPressed || currentEvent.keyboardModifiers.isShiftPressed
-                        if (picking != null) {
+                        if (currentPicking != null) {
                             // Escape must reach THIS canvas afterwards, not the script editor.
                             focusRequester.requestFocus()
                             val primary = currentEvent.buttons.isPrimaryPressed && !isPan
@@ -624,7 +628,7 @@ private fun ShapeCanvasInternal(
                                 if (!dragging) {
                                     if ((change.position - down.position).getDistance() <= threshold) continue
                                     dragging = true
-                                    picking.onDragStart()
+                                    currentPicking?.onDragStart()
                                 }
                                 val amount = change.positionChange()
                                 change.consume()
@@ -642,9 +646,14 @@ private fun ShapeCanvasInternal(
                                     }
                             }
                             if (released && !dragging && primary) {
-                                picking.onClick(down.position.x, down.position.y, frameHolder.frame, mods)
+                                currentPicking?.onClick(down.position.x, down.position.y, frameHolder.frame, mods)
                             } else if (released && !dragging && secondary) {
-                                picking.onSecondaryClick(down.position.x, down.position.y, frameHolder.frame, mods)
+                                currentPicking?.onSecondaryClick(
+                                    down.position.x,
+                                    down.position.y,
+                                    frameHolder.frame,
+                                    mods,
+                                )
                             }
                             return@awaitEachGesture
                         }
