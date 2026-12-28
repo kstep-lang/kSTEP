@@ -19,7 +19,7 @@ bridging to the PlaneGCS 2D geometric constraint solver via JNI; see the
 this writing:
 
 * **ADR-0222 (unreleased, experimental):** `kstep print-job` prepares a print job of one part with PrusaSlicer, records
-  the checks and lets a person approve it. Tested with stand-in programs only, never with a real slicer or printer;
+  the checks and lets a person approve it. Tested with stand-in programs and once by hand with PrusaSlicer 2.9.8 and a test profile, never with a printer;
   tested locally on macOS arm64 only; CI not run.
 * **Linear axis example (unreleased, experimental):** `docs/usage-linear-axis.adoc` goes from the parts to the parts
   list, drawing, export files and travel check with one script; an example, not an engineered machine. Tested locally on

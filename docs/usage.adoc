@@ -2746,7 +2746,7 @@ and kSTEP controls no printer.
 
 Exit codes of `prepare`: 0 passed, 1 error without a folder, 2 usage, 3 a check failed, 4 something not checked.
 `check`: 0 approved, 1 folder not readable, 3 invalid, 4 no approval. Start G-code must declare `G90` before it moves,
-and macros or other unknown commands keep a job unchecked. Never tried with a real slicer or printer:
+and macros or other unknown commands keep a job unchecked. Tried once with PrusaSlicer 2.9.8 and a test profile, never with a printer:
 link:adr/ADR-0222-print-job.adoc[ADR-0222].
 
 [#joints]

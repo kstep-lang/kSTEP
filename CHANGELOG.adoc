@@ -14,7 +14,7 @@ minor versions may contain breaking changes.
   of who acted, and nothing enforces it. It does not say that a job is safe to print, and no printer is controlled.
 * Codes `KSTEP-J-001` to `KSTEP-J-008`.
 * API: `PreviewOutcome.Rendered.withholds`, `PrintLimits`, `AxisRange`.
-* Local tests on macOS arm64 only, with stand-in programs; no real slicer and no printer was run; CI not run.
+* Local tests on macOS arm64 only, with stand-in programs, plus one run by hand with PrusaSlicer 2.9.8 and a test profile; no printer was used; CI not run.
 
 === Added (experimental, ADR-0221)
 

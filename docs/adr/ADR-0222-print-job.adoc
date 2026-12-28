@@ -3,8 +3,8 @@
 
 == Status
 
-Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run. *No real slicer and no printer
-was run*: the tests use stand-in programs of this repository.
+Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run. The automated tests use stand-in programs of
+this repository; PrusaSlicer was run once by hand (see <<real-run>>). *No printer was used.*
 
 Builds on <<ADR-0049-mesh-export-stl-3mf.adoc#,ADR-0049>> and <<ADR-0038-import-colours-layers-and-codes.adoc#,ADR-0038>>
 (the supervised subprocess).
@@ -158,8 +158,22 @@ it is bundled or taken over. Only option names and behaviour were used as facts.
 
 == Not tested
 
-No real PrusaSlicer, no printer, no interactive console (the tests replace the terminal and check that a redirected
+No real slicer in the automated tests, no printer, no interactive console (the tests replace the terminal and check that a redirected
 run is refused). Not run on Linux, Windows or in CI.
+
+[[real-run]]
+== One run with PrusaSlicer
+
+By hand on macOS arm64 with PrusaSlicer 2.9.8 and a box of 10 x 20 x 30 mm, with a test profile saved from the factory
+defaults of PrusaSlicer (`--save`), not a profile of a real printer:
+
+* The fixed command line of D4 worked and the required settings of D5 are present in such a profile.
+* With the unchanged defaults the verdict was `incomplete`: the start G-code moves before `G90`, and no bed temperature
+  is set.
+* With `G90` at the beginning of the start G-code and a bed temperature of 60 C all eight checks passed.
+* `approve` with redirected input was refused.
+
+Vendor profiles of real printers were not tried.
 
 == Open decisions
 
