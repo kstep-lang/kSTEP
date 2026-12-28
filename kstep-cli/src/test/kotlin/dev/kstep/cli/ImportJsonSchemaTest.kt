@@ -5,6 +5,9 @@ import dev.kstep.geometry.RgbColor
 import dev.kstep.geometry.StepLengthUnitInfo
 import dev.kstep.geometry.StepReadStats
 import dev.kstep.geometry.XcafNodeKind
+import dev.kstep.geometry.select.Point3
+import dev.kstep.shape.importer.CheckedCentroid
+import dev.kstep.shape.importer.CheckedValue
 import dev.kstep.shape.importer.ImportPresentation
 import dev.kstep.shape.importer.ImportedBody
 import dev.kstep.shape.importer.ImportedEdgeStyle
@@ -18,8 +21,11 @@ import dev.kstep.shape.importer.ImportedPmiStatus
 import dev.kstep.shape.importer.ImportedRoot
 import dev.kstep.shape.importer.ImportedStepModel
 import dev.kstep.shape.importer.ImportedTotals
+import dev.kstep.shape.importer.ImportedValidationProperties
+import dev.kstep.shape.importer.PartValidation
 import dev.kstep.shape.importer.StepPrescan
 import dev.kstep.shape.importer.StructureSource
+import dev.kstep.shape.importer.ValidationStatus
 import dev.kstep.shape.pmi.PmiDatumToleranceKind
 import dev.kstep.shape.pmi.PmiFormKind
 import dev.kstep.shape.pmi.PmiRead
@@ -93,7 +99,80 @@ class ImportJsonSchemaTest :
                     "sourceLengthUnit",
                     "presentation",
                     "pmi",
+                    "validationProperties",
                 )
+        }
+
+        "without a comparison the validationProperties block says unchecked" {
+            val block = json(model(plain))["validationProperties"]!!.jsonObject
+            block["status"]!!.jsonPrimitive.content shouldBe "unchecked"
+            block.keys shouldBe
+                setOf(
+                    "status",
+                    "reason",
+                    "notEvaluated",
+                    "unassigned",
+                    "unrecognised",
+                    "truncated",
+                    "tolerance",
+                    "parts",
+                )
+            block["tolerance"]!!.jsonObject.keys shouldBe
+                setOf("relative", "centroidMm", "centroidRelative", "smallPartMm")
+            importText(command, model(plain), null, null) shouldContain "Validation properties: not examined"
+        }
+
+        "the validation properties block has one form for each of the four states" {
+            fun value(status: ValidationStatus) = CheckedValue(status, 1010.0, 1000.0, 10.0, 5.0, "not stated")
+
+            fun checked(status: ValidationStatus) =
+                ImportedValidationProperties(
+                    status,
+                    listOf(
+                        PartValidation(
+                            0,
+                            status,
+                            value(status),
+                            value(status),
+                            CheckedCentroid(
+                                status,
+                                Point3(1.0, 0.0, 0.0),
+                                Point3(0.0, 0.0, 0.0),
+                                1.0,
+                                0.02,
+                                "not stated",
+                            ),
+                        ),
+                    ),
+                    0,
+                    0,
+                    0,
+                    false,
+                )
+
+            validationPropertiesText(checked(ValidationStatus.PASSED), listOf(plain)) shouldBe
+                "Validation properties: passed (1 part(s), volume, area, centroid)"
+            val deviation = validationPropertiesText(checked(ValidationStatus.DEVIATION), listOf(plain))
+            deviation shouldContain "Validation properties: deviation (1 part(s))"
+            deviation shouldContain
+                "Plain  volume deviation: stated 1010.000000 mm3, computed 1000.000000 mm3, deviation 10.000000, " +
+                "limit 5.000000"
+            deviation shouldContain "Plain  centroid deviation"
+            validationPropertiesText(checked(ValidationStatus.UNCHECKED), listOf(plain)) shouldContain
+                "Plain  area unchecked: not stated"
+            validationPropertiesText(checked(ValidationStatus.PARTIAL), listOf(plain)) shouldContain
+                "Validation properties: partial"
+            val none = ImportedValidationProperties(ValidationStatus.UNCHECKED, emptyList(), 0, 0, 0, false)
+            validationPropertiesText(none, listOf(plain)) shouldBe
+                "Validation properties: none in the file (unchecked)"
+            for (status in ValidationStatus.entries) {
+                val block = jsonValidationProperties(checked(status))
+                block["status"]!!.jsonPrimitive.content shouldBe status.name.lowercase()
+                block["parts"]!!
+                    .jsonArray[0]
+                    .jsonObject
+                    .keys shouldBe setOf("partIndex", "status", "volume", "area", "centroid")
+            }
         }
 
         "without PMI data the pmi block says not_read with no items" {

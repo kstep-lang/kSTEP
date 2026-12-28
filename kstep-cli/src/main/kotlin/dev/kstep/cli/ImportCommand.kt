@@ -35,6 +35,7 @@ import dev.kstep.shape.importer.StepImportValidation
 import dev.kstep.shape.importer.StepImporter
 import dev.kstep.shape.importer.StepInputException
 import dev.kstep.shape.importer.StepInputValidation
+import dev.kstep.shape.importer.ValidationStatus
 import dev.kstep.shape.pmi.PmiDatumToleranceKind
 import dev.kstep.shape.pmi.PmiFormKind
 import dev.kstep.shape.pmi.PmiRead
@@ -235,8 +236,13 @@ internal fun runImportInProcess(command: CliCommand.Import) {
             } else {
                 null
             }
+        // with --validate a deviating validation property (ADR-0223) fails as well; unchecked and partial do not
         val validationFailed =
-            validation != null && !(validation is ImportValidationOutcome.Validated && validation.clean)
+            validation != null &&
+                (
+                    !(validation is ImportValidationOutcome.Validated && validation.clean) ||
+                        model.validationProperties?.status == ValidationStatus.DEVIATION
+                )
         val report =
             if (command.jsonOutput) {
                 importJson(command, model, validation, render, validationFailed).toString()
@@ -557,6 +563,7 @@ internal fun importText(
         sb.appendLine("  $label  ${model.parts[o.partIndex].name}  bbox ${box(o.boundingBox)}$colour")
     }
     pmiText(model.pmi, model.prescan.ignoredCategories["pmi"] ?: 0)?.let { sb.appendLine(it) }
+    sb.appendLine(validationPropertiesText(model.validationProperties, model.parts))
     val volume = model.totals.volume?.let { "volume ${fixed3(it)} mm3, " } ?: ""
     sb.append("Total: ${model.totals.occurrenceCount} occurrences, ${volume}bbox ${box(model.totals.boundingBox)}")
     if (validation != null) {
@@ -868,6 +875,7 @@ internal fun importJson(
             },
         )
         put("pmi", jsonPmi(model.pmi))
+        put("validationProperties", jsonValidationProperties(model.validationProperties))
         put(
             "parts",
             buildJsonArray {

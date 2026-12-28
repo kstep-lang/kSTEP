@@ -12,6 +12,7 @@ import dev.kstep.shape.ShapeExportException
 import dev.kstep.shape.SketchExportException
 import dev.kstep.shape.kinematics.KinematicsException
 import dev.kstep.shape.pmi.PmiException
+import dev.kstep.shape.validation.ValidationPropertyException
 import dev.kstep.step21.Part21EncodingException
 import dev.kstep.step21.Part21LimitExceededException
 import dev.kstep.step21.Part21WriteException
@@ -151,6 +152,8 @@ internal data class GeometryReport(
     val sketchCount: Int = 0,
     /** One summary per written sketch (L3, ADR-0133); empty when no sketch was exported. */
     val sketches: List<SketchSummary> = emptyList(),
+    /** Number of parts that got geometric validation properties (ADR-0223); 0 without the flag. */
+    val validationPropertyParts: Int = 0,
 )
 
 /** The per-sketch line of the success report: name, status and size (ADR-0133). */
@@ -201,6 +204,7 @@ internal fun JsonObjectBuilder.putSketchReport(geometry: GeometryReport?) {
 internal fun mergeGeometry(
     model: KStepModel,
     kinematics: Boolean = false,
+    validationProperties: Boolean = false,
 ): Result<String> =
     try {
         Result.success(
@@ -213,8 +217,11 @@ internal fun mergeGeometry(
                 model.sketches,
                 model.pmi,
                 if (kinematics) model.mechanisms else emptyList(),
+                validationProperties,
             ),
         )
+    } catch (e: ValidationPropertyException) {
+        Result.failure(GeometryExportFailure(e.message ?: "validation properties export failed", e.code))
     } catch (e: KinematicsException) {
         Result.failure(GeometryExportFailure(e.message ?: "kinematics export failed", e.code))
     } catch (e: PmiException) {
@@ -312,6 +319,7 @@ internal fun geometryJson(report: GeometryReport): JsonElement =
                 }
             }
         }
+        if (report.validationPropertyParts > 0) put("validationPropertyParts", report.validationPropertyParts)
         report.unmergedReason?.let { put("reason", it) }
     }
 
@@ -320,11 +328,23 @@ internal fun geometryFailureKind(code: String): String =
     when {
         code == KStepScriptOutcomeCodes.PMI_INVALID -> "pmi_invalid"
         code.startsWith(KINEMATICS_CODE_PREFIX) -> KINEMATICS_EXPORT_FAILED
+        code.startsWith(EXCHANGE_CODE_PREFIX) -> VALIDATION_PROPERTIES_EXPORT_FAILED
         else -> "geometry_export_failed"
     }
 
 internal const val KINEMATICS_EXPORT_FAILED = "kinematics_export_failed"
 private const val KINEMATICS_CODE_PREFIX = "KSTEP-K-"
+internal const val VALIDATION_PROPERTIES_EXPORT_FAILED = "validation_properties_export_failed"
+private const val EXCHANGE_CODE_PREFIX = "KSTEP-E-"
+
+/** The stderr note of `kstep export --validation-properties` (ADR-0223), counts only. */
+internal fun validationPropertiesNote(
+    parts: Int,
+    otherTargets: Boolean = false,
+): String =
+    "kstep export: geometric validation properties of $parts part(s) written to the STEP file (experimental, not " +
+        "checked in another CAD system)" +
+        (if (otherTargets) "; the other targets contain none" else "")
 
 internal fun printGeometryExportError(
     jsonOutput: Boolean,

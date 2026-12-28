@@ -154,6 +154,26 @@ class OcctStepImportHostileInputTest :
             (kind in setOf("read_failed", "not_step", "limit_exceeded")) shouldBe true
         }
 
+        // ADR-0223: statements the reader cannot use never fail the import and never pass.
+        "hostile validation property statements end as unchecked".config(enabled = available) {
+            val base = fixture("box-20x30x40.step").readText()
+            val shape = Regex("#(\\d+)=PRODUCT_DEFINITION_SHAPE").find(base)!!.groupValues[1]
+            val block =
+                "#90000=PROPERTY_DEFINITION('geometric validation property','volume',#$shape);\n" +
+                    "#90001=PROPERTY_DEFINITION_REPRESENTATION(#90000,#90002);\n" +
+                    "#90002=REPRESENTATION('volume',(#90003,#90002,#99999),#90000);\n" +
+                    "#90003=MEASURE_REPRESENTATION_ITEM('volume measure',VOLUME_MEASURE(1.E999),#90002);\n" +
+                    "#90004=PROPERTY_DEFINITION_REPRESENTATION(#90000,#90004);\n"
+            val cut = base.lastIndexOf("ENDSEC;")
+            val result =
+                dev.kstep.shape.importer.StepImporter
+                    .read((base.substring(0, cut) + block + base.substring(cut)).toByteArray())
+            if (result is dev.kstep.shape.importer.StepImportResult.Success) {
+                val checked = result.model.validationProperties!!
+                (checked.status == dev.kstep.shape.importer.ValidationStatus.UNCHECKED) shouldBe true
+            }
+        }
+
         "failing reads of every kind leave no import session and no shape handle behind".config(enabled = available) {
             val sessionsBefore = OcctBridge.nativeImportSessionCount()
             val shapesBefore = OcctBridge.nativeLiveShapeCount()

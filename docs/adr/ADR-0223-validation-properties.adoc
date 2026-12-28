@@ -1,0 +1,112 @@
+= ADR-0223: Geometric validation properties (`kstep export --validation-properties`)
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run. No CAD system
+other than OCCT has read or written the values.
+
+== Context
+
+A STEP file can lose or change geometry on the way to another system. The CAx-IF recommended practice for geometric and
+assembly validation properties lets the writer state volume, surface area and centroid of a part, so that the reader can
+compare them with the geometry it built.
+
+Source: CAx-IF, _Recommended Practices for Geometric and Assembly Validation Properties_, version 4.6, 21 April 2023,
+<https://www.mbx-if.org/home/wp-content/uploads/2024/05/rec_prac_gvp_v46.pdf>. Sections 4.4 and 4.5 (values at part
+level), 4.4 and 4.7.1 to 4.7.3 (names of volume, area and centroid), 4.13 (tolerances). The names agree with OCCT:
+`STEPConstruct_ValidationProps.cxx`, tag `V7_9_2` (`src/STEPConstruct/`), read; tag `V8_0_2`
+(`src/DataExchange/TKDESTEP/STEPConstruct/`), name constants compared.
+
+== Scope
+
+Volume, surface area and centroid of each part (product definition with solids), also of parts used in assemblies.
+
+Not covered: sums of assemblies, centroids of instances, the assembly validation property, values on a
+`SHAPE_ASPECT`, independent areas or curves, bounding box, cloud of points, wetted area, the complex instance form of
+`MEASURE_REPRESENTATION_ITEM`, and parts whose product name is not unique in the file.
+
+== Decisions
+
+D1. Writing is opt-in: `kstep export <script> --validation-properties`, also with `--target step` and `--all-targets`.
+It acts like `--require-geometry`. Without the flag the bytes of the file are unchanged. Reading is always on.
+
+D2. The block comes after PMI and before kinematics. Without `--kinematics` the file without the flag is a byte prefix
+of the file with it, up to the end of the data section; with both flags the ids of the kinematic block move.
+
+D3. Each value has its own `REPRESENTATION` with the context of the shape representation, linked by
+`PROPERTY_DEFINITION` (on the `PRODUCT_DEFINITION_SHAPE`) and `PROPERTY_DEFINITION_REPRESENTATION`. Two derived units
+are written once per file. The reader also accepts a `SHAPE_REPRESENTATION` and an empty representation name.
+
+D4. The export refuses before anything is written (`KSTEP-E-001`) if a part has no solid, has geometry beside its
+solids, has more than 1024 solids, fails the OCCT shape check, has a volume or area that is not finite or not positive,
+or the length unit is not the millimetre; also an assembly with geometry of its own. The messages contain no numbers.
+
+D5. Once a value of a values file was delivered in the run, nothing is measured or written (`KSTEP-E-002`). The STEP
+geometry itself contains such values anyway (a known limit of the export, ADR-0210).
+
+D6. Tolerances (section 4.13 of the practice): volume and area 0.5 % relative to the computed value; centroid distance
+at most 0.02 mm if the diagonal of the bounding box is at most 20 mm, else 0.1 % of the diagonal. A small missing
+feature can stay below 0.5 %: `passed` does not prove that the geometry is the same.
+
+D7. Each value is `passed`, `deviation` or `unchecked`; a part and the file are `passed`, `partial`, `deviation` or
+`unchecked`. A deviation wins. The file is `passed` only if every part with geometry has all three values passed and
+nothing was left out. A missing value is `unchecked`.
+
+D8. `kstep import` without `--validate` stays successful on a deviation and reports it (text, JSON key
+`validationProperties`, warnings). With `--validate` a deviation gives `validation_failed` and exit code 1.
+`unchecked` and `partial` do not change the exit code.
+
+D9. Values are assigned to a part by its product name. A name that is not unique is not assigned, never guessed.
+
+D10. The MCP tool `measure` returns the status and counts only.
+
+== Why not the OCCT classes
+
+* Writing: kSTEP does not use `STEPCAFControl_Writer` (ADR-0009).
+* Reading with `SetPropsMode(true)`: as read in the source, item names are ignored (any point becomes the centroid, any
+  area measure the area) and the last value wins silently. The bridge keeps `SetPropsMode(false)`; there is no C++
+  change in the bridge.
+
+== Test evidence
+
+Measured on macOS arm64 with OCCT 8.0.2:
+
+* A box, a plate with a through hole and a cube with a blind hole: the values agree with the analytic ones and pass.
+* A volume raised by 1 % and a centroid moved by 1 mm are reported as deviations; without the block the file is
+  `unchecked`; values in metres are converted.
+* Together with PMI, instance colour and `--kinematics`: same structure and PMI as without the block.
+* Schema check of the block with `242_mim_lf.exp` (`stepcode/stepcode`, commit
+  `8cc8fc75905a10333e5bf29b6e6a568d737dffa3`, SHA-256
+  `e7e93cf97880fd87d634e4b9ee58400da0a1be6c06a1de76ec13807ecdc15ccb`): 40 instances, no finding, no unchecked type; with
+  one argument removed the checker reports findings.
+* `scripts/interop/verify-validation-properties.sh`: OCCT reads in kSTEP files the values kSTEP wrote; kSTEP passes a
+  file of OCCT's writer with a part of two solids.
+
+== Finding with OCCT's writer
+
+For a part that is a single solid, OCCT 8.0.2's `STEPCAFControl_Writer` attaches the values to a new `SHAPE_ASPECT` of
+that solid, not to the part. kSTEP counts them as `notEvaluated`; such a file is `unchecked`, not `passed`. Only values
+on the part (in the tested case a part of two solids) are compared. This is the most likely limit with foreign files.
+
+== Not checked
+
+* No foreign CAD system, no real foreign file with validation properties.
+* WHERE rules and global rules of the schema are not checked mechanically.
+* OCCT 7.9 (source comparison only), Linux, Windows, Intel Macs; CI not run.
+
+== Open decisions
+
+Defaults in this version; to be decided by the project owner:
+
+. Opt-in or written automatically (default: opt-in).
+. The tolerances (default: D6).
+. A part without a solid: refuse the whole export (default) or leave the part out.
+. A deviation without `--validate`: exit code 0 (default).
+. The code prefix `KSTEP-E-`.
+. Which foreign CAD system is available for a check.
+
+== Follow-ups
+
+Values on the `SHAPE_ASPECT` of a single solid (OCCT's form), assembly sums and instance centroids, bounding box and
+cloud of points.

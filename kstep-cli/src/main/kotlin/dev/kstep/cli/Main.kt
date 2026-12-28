@@ -73,6 +73,8 @@ val COMMAND_HELP: Map<String, String> =
                                             written as wireframe products; sketch-only scripts need no OCCT)
       --kinematics                         Also write the mechanisms into the STEP file (experimental; needs
                                             geometry for every component; drive(...) is not written)
+      --validation-properties              Also write volume, area and centroid of every part into the STEP
+                                            file (experimental; needs geometry)
       --target <step|glb|stl|3mf|dxf|svg|name> Write a target declared in the script's export { } block (the
                                             format or the exact declared file name; repeatable, at most 6;
                                             dxf/svg draw the registered sketches, millimetres)
@@ -352,6 +354,8 @@ sealed interface CliCommand {
         val standardValuePaths: List<String> = emptyList(),
         /** `--kinematics`: write the mechanisms into the STEP file (ADR-0221). */
         val kinematics: Boolean = false,
+        /** `--validation-properties`: write volume, area and centroid of every part (ADR-0223). */
+        val validationProperties: Boolean = false,
     ) : CliCommand
 
     /**
@@ -410,6 +414,8 @@ sealed interface CliCommand {
         val standardValuePaths: List<String> = emptyList(),
         /** See [Export.kinematics]; needs a step target. */
         val kinematics: Boolean = false,
+        /** See [Export.validationProperties]; needs a step target. */
+        val validationProperties: Boolean = false,
     ) : CliCommand
 
     data class Render(
@@ -827,6 +833,7 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
     var requireGeometry = false
     var measure = false
     var kinematics = false
+    var validationProperties = false
     val selectors = ArrayList<String>()
     var allTargets = false
     var outDir: String? = null
@@ -872,6 +879,10 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
             }
             "--kinematics" -> {
                 kinematics = true
+                i += 1
+            }
+            "--validation-properties" -> {
+                validationProperties = true
                 i += 1
             }
             // The value of --target/--out-dir is taken verbatim, also when it starts with "--".
@@ -928,6 +939,7 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
             parameters = parameters,
             standardValuePaths = standardValuePaths,
             kinematics = kinematics,
+            validationProperties = validationProperties,
         )
     }
     if (measure) return notWith("export", "--measure", "--target/--all-targets")
@@ -954,6 +966,7 @@ private fun resolveExportCommand(rest: List<String>): CliCommand {
         parameters = parameters,
         standardValuePaths = standardValuePaths,
         kinematics = kinematics,
+        validationProperties = validationProperties,
     )
 }
 
@@ -1684,7 +1697,10 @@ private fun exportModel(
     // one of this command since ADR-0027: failure report after closing the shapes, stderr notes
     // before the file is written, result report last.
     val produced =
-        when (val step = produceStepText(model, command.requireGeometry, command.kinematics)) {
+        when (
+            val step =
+                produceStepText(model, command.requireGeometry, command.kinematics, command.validationProperties)
+        ) {
             is StepProduction.Ok -> step
             is StepProduction.Failed -> {
                 closeShapes(model)
@@ -1699,6 +1715,7 @@ private fun exportModel(
     val geometry = produced.geometry
     produced.stderrNotes.forEach { errLine(it) }
     kinematicsNote(model, written = command.kinematics)?.let { errLine(it) }
+    geometry?.validationPropertyParts?.takeIf { it > 0 }?.let { errLine(validationPropertiesNote(it)) }
     // Without merged geometry the caller reports the missing native bridge and discards the file.
     val view = command.sectionView?.takeIf { shapeCount == 0 || geometry?.merged == true }
     val text =

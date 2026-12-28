@@ -207,6 +207,13 @@ class UsageErrorTest :
                     "                                            geometry for every component; drive(...) is not written)",
                 )
             kinematicsLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
+            // ADR-0223 adds the two --validation-properties lines to the export block.
+            val validationLines =
+                listOf(
+                    "      --validation-properties              Also write volume, area and centroid of every part into the STEP",
+                    "                                            file (experimental; needs geometry)",
+                )
+            validationLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
             val valueLines =
                 listOf(
                     "      --standard-values <file.json>        rule-values/0 file for a rule skeleton of standards { }; repeatable,",
@@ -220,6 +227,7 @@ class UsageErrorTest :
                         it in valueLines ||
                         it in atLines ||
                         it in kinematicsLines ||
+                        it in validationLines ||
                         it in partsListLines
                 }
             val at = allLines.indexOf(setLines.first())

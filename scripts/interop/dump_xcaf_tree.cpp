@@ -8,6 +8,8 @@
 //   dump_xcaf_tree styles <file.step>      colours (sRGB, as written in the file) and layers of the first free shape
 //                                          and its sub-shapes; faces are 0-based like `kstep import` (ADR-0038)
 //   dump_xcaf_tree units <file.step>       declared length units and conversion factors, bounding box of the free shapes
+//   dump_xcaf_tree props <file.step>       validation properties OCCT reads (volume, area, centroid per label, ADR-0223)
+//   dump_xcaf_tree props-write <out.step>  write a part of two boxes with validation properties through STEPCAFControl_Writer
 //
 // The `reference` mode documents OCCT's own entity convention for placed assemblies (which side
 // of the representation relationship is the component, item order in ITEM_DEFINED_TRANSFORMATION)
@@ -37,6 +39,11 @@
 #include <XCAFApp_Application.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
+#include <XCAFDoc_Area.hxx>
+#include <XCAFDoc_Centroid.hxx>
+#include <XCAFDoc_Volume.hxx>
+#include <BRep_Builder.hxx>
+#include <TopoDS_Compound.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Trsf.hxx>
 #include <Bnd_Box.hxx>
@@ -374,9 +381,87 @@ static int units(const char* path) {
   return 0;
 }
 
+static int printProps(const Handle(XCAFDoc_ShapeTool)& st, const TDF_Label& label) {
+  int found = 0;
+  double value = 0;
+  gp_Pnt centre;
+  Handle(TDataStd_Name) name;
+  std::string text = "?";
+  if (label.FindAttribute(TDataStd_Name::GetID(), name)) text = TCollection_AsciiString(name->Get()).ToCString();
+  if (XCAFDoc_Volume::Get(label, value)) {
+    std::printf("%s volume=%.6f\n", text.c_str(), value);
+    ++found;
+  }
+  if (XCAFDoc_Area::Get(label, value)) {
+    std::printf("%s area=%.6f\n", text.c_str(), value);
+    ++found;
+  }
+  if (XCAFDoc_Centroid::Get(label, centre)) {
+    std::printf("%s centroid=%.6f,%.6f,%.6f\n", text.c_str(), centre.X(), centre.Y(), centre.Z());
+    ++found;
+  }
+  return found;
+}
+
+static int props(const char* path) {
+  Handle(TDocStd_Document) doc;
+  Handle(XCAFApp_Application) app = XCAFApp_Application::GetApplication();
+  app->NewDocument("MDTV-XCAF", doc);
+  STEPCAFControl_Reader reader;
+  reader.SetNameMode(true);
+  reader.SetPropsMode(true);
+  if (reader.ReadFile(path) != IFSelect_RetDone || !reader.Transfer(doc)) {
+    std::cout << "read failed\n";
+    return 1;
+  }
+  Handle(XCAFDoc_ShapeTool) st = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
+  TDF_LabelSequence shapes;
+  st->GetShapes(shapes);
+  int found = 0;
+  for (int i = 1; i <= shapes.Length(); ++i) found += printProps(st, shapes.Value(i));
+  std::printf("SUMMARY shapes=%d values=%d\n", shapes.Length(), found);
+  return 0;
+}
+
+static void addWithProps(const Handle(XCAFDoc_ShapeTool)& st, const TopoDS_Shape& shape, const char* name) {
+  TDF_Label label = st->AddShape(shape, false);
+  TDataStd_Name::Set(label, name);
+  GProp_GProps volume, area;
+  BRepGProp::VolumeProperties(shape, volume);
+  BRepGProp::SurfaceProperties(shape, area);
+  XCAFDoc_Volume::Set(label, volume.Mass());
+  XCAFDoc_Area::Set(label, area.Mass());
+  XCAFDoc_Centroid::Set(label, volume.CentreOfMass());
+}
+
+static int propsWrite(const char* out) {
+  Handle(TDocStd_Document) doc;
+  Handle(XCAFApp_Application) app = XCAFApp_Application::GetApplication();
+  app->NewDocument("MDTV-XCAF", doc);
+  Handle(XCAFDoc_ShapeTool) st = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
+  // One part made of two solids: the writer then puts the values on the part itself. Values of a part that is a single
+  // solid go to a SHAPE_ASPECT of that solid instead, which kSTEP does not compare.
+  TopoDS_Compound two;
+  BRep_Builder builder;
+  builder.MakeCompound(two);
+  builder.Add(two, BRepPrimAPI_MakeBox(40, 30, 10).Shape());
+  builder.Add(two, BRepPrimAPI_MakeBox(gp_Pnt(50, 0, 0), 10, 20, 5).Shape());
+  addWithProps(st, two, "TwoBoxes");
+  Interface_Static::SetCVal("write.step.schema", "AP242DIS");
+  STEPCAFControl_Writer w;
+  w.SetNameMode(true);
+  w.SetPropsMode(true);
+  if (!w.Transfer(doc, STEPControl_AsIs) || w.Write(out) != IFSelect_RetDone) {
+    std::cout << "write failed\n";
+    return 1;
+  }
+  std::cout << "wrote " << out << "\n";
+  return 0;
+}
+
 int main(int argc, char** argv) {
   if (argc != 3) {
-    std::cerr << "usage: dump_xcaf_tree dump <file.step> | reference <out.step> | nested <out.step> | styles <file.step> | units <file.step>\n";
+    std::cerr << "usage: dump_xcaf_tree dump <file.step> | reference <out.step> | nested <out.step> | styles <file.step> | units <file.step> | props <file.step> | props-write <out.step>\n";
     return 2;
   }
   std::string mode = argv[1];
@@ -385,6 +470,8 @@ int main(int argc, char** argv) {
   if (mode == "nested") return nested(argv[2]);
   if (mode == "styles") return styles(argv[2]);
   if (mode == "units") return units(argv[2]);
+  if (mode == "props") return props(argv[2]);
+  if (mode == "props-write") return propsWrite(argv[2]);
   std::cerr << "unknown mode\n";
   return 2;
 }

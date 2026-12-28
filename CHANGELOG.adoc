@@ -7,6 +7,21 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0223)
+
+* `kstep export <script> --validation-properties` (also with `--target step` and `--all-targets`) writes volume, surface
+  area and centroid of every part into the STEP file (CAx-IF geometric validation properties). Without the flag the file
+  is unchanged.
+* `kstep import` compares stated values with the geometry: a text line, the JSON key `validationProperties`, warnings.
+  With `--validate` a deviation gives `validation_failed` (exit code 1). A passed comparison does not prove that the
+  geometry is the same. Values that OCCT's writer attaches to a single solid are not evaluated.
+* The MCP tool `measure` returns status and counts of the comparison.
+* Codes `KSTEP-E-001` (not exportable) and `KSTEP-E-002` (a withheld value was read).
+* API: `Ap242ShapeExporter.export` and `exportToFile` take `validationProperties`; `ImportedStepModel.validationProperties`,
+  `ImportedValidationProperties`, `ValidationStatus`, `ValidationPropertyTolerances`, `ValidationPropertyException`,
+  `KStepExchangeCodes`.
+* Local tests on macOS arm64 only; no CAD system other than OCCT was tried; CI not run.
+
 === Added (experimental, ADR-0222)
 
 * `kstep print-job prepare|approve|check`: slices one part with PrusaSlicer into a new job folder, records what was and

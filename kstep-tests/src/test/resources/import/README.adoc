@@ -32,4 +32,7 @@ limit tests (8 XCAF nodes, 4 components, 3 parts, 18 faces, root assembly "Baugr
 |`structure-only.step` |Same generator: product structure and a `SHAPE_REPRESENTATION` that holds only an axis placement (no B-Rep). Imports as `KSTEP-I-011`.
 |`freecad-loft-1.1.4.step` |Written by FreeCAD 1.1.4 with `scripts/interop/freecad_make_loft.py`: smooth loft through circles of radius 10 (z = 0), 8 (z = 10) and 5 (z = 20),
 labelled `FreeCADLoft`, volume 3987.0608 (FreeCAD's own `Shape.Volume`). Two planar faces and one B-spline face (two circles alone give a cone).
+|`validation-props-occt.step` |Written by `scripts/interop/dump_xcaf_tree.cpp`, mode `props-write` (OCCT 8.0.2 XCAF writer, ADR-0223): one part
+`TwoBoxes` (boxes 40 x 30 x 10 at the origin and 10 x 20 x 5 at x = 50) with volume 13000, area 4500 and centroid as
+geometric validation properties.
 |===

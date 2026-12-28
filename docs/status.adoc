@@ -18,6 +18,9 @@ bridging to the PlaneGCS 2D geometric constraint solver via JNI; see the
 `docs/adr/ADR-0006-planegcs-constraint-bridge.adoc`. Concretely, as of
 this writing:
 
+* **ADR-0223 (unreleased, experimental):** `kstep export --validation-properties` states volume, area and centroid of
+  each part; `kstep import` compares them with the geometry. Only OCCT was tried; tested locally on macOS arm64 only; CI
+  not run.
 * **ADR-0222 (unreleased, experimental):** `kstep print-job` prepares a print job of one part with PrusaSlicer, records
   the checks and lets a person approve it. Tested with stand-in programs and once by hand with PrusaSlicer 2.9.8 and a test profile, never with a printer;
   tested locally on macOS arm64 only; CI not run.

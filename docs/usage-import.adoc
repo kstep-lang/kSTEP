@@ -100,6 +100,28 @@ PMI that is not in this layout, in another unit or of a kind not supported yet i
 (a position counts three, one per part of its complex instance), so it is not the number of items. At most 10000 items are
 imported; `truncated` says that more were left out. The PMI was not verified against files from other CAD systems.
 
+=== Validation properties
+
+`kstep import` compares the volume, surface area and centroid a file states for a part (CAx-IF geometric validation
+properties, ADR-0223) with the geometry it read. The text report has one summary line, and one line for each value that
+did not pass:
+
+----
+Validation properties: passed (2 part(s), volume, area, centroid)
+----
+
+The JSON document has a top-level key `validationProperties`, always present, with `status` (`passed`, `partial`,
+`deviation` or `unchecked`), the counts `notEvaluated`, `unassigned` and `unrecognised`, `truncated`, the `tolerance`
+and one entry per part.
+
+* Volume and area may differ by 0.5 %; the centroid by 0.02 mm for parts with a bounding box diagonal up to 20 mm, else
+  by 0.1 % of the diagonal. A small missing feature can stay below these limits: `passed` does not prove that the
+  geometry is the same.
+* Without `--validate` a deviation is reported and the exit code stays 0; with `--validate` the result is
+  `validation_failed` and the exit code 1. `unchecked` and `partial` do not change the exit code.
+* Not evaluated: values of assemblies and instances, and values on a single solid (the form OCCT's own writer uses for
+  a part that is one solid). A product name that occurs twice cannot be assigned.
+
 === Error codes
 
 [cols="1,2,4"]

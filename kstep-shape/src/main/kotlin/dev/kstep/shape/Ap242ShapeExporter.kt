@@ -1,6 +1,8 @@
 package dev.kstep.shape
 
 import dev.kstep.core.io.AtomicFileWriter
+import dev.kstep.shape.importer.Stated
+import dev.kstep.shape.importer.ValidationPropertyReader
 import dev.kstep.shape.kinematics.Ap242Kinematics
 import dev.kstep.shape.kinematics.KinematicUsage
 import dev.kstep.shape.kinematics.KinematicsContext
@@ -12,6 +14,13 @@ import dev.kstep.shape.pmi.PmiContext
 import dev.kstep.shape.pmi.PmiErrorKind
 import dev.kstep.shape.pmi.PmiException
 import dev.kstep.shape.pmi.PmiRead
+import dev.kstep.shape.validation.Ap242ValidationProperties
+import dev.kstep.shape.validation.KStepExchangeCodes
+import dev.kstep.shape.validation.MeasuredProperties
+import dev.kstep.shape.validation.PartProperties
+import dev.kstep.shape.validation.ValidationPropertyException
+import dev.kstep.shape.validation.ValidationPropertyTarget
+import dev.kstep.shape.validation.measuredProperties
 import dev.kstep.step21.Part21Document
 import dev.kstep.step21.Part21EntityInstance
 import dev.kstep.step21.Part21Header
@@ -104,6 +113,12 @@ object Ap242ShapeExporter {
      *   to which link. Written as the very last block of the file (behind PMI), so a file without it is a byte-for-byte
      *   prefix of the file with it (up to the closing `ENDSEC`). Every component of every link needs geometry.
      *
+     * @param validationProperties geometric validation properties (ADR-0223): volume, surface area and centroid of every
+     *   part, written behind PMI and before the kinematics. Without the flag nothing changes; with it (and without
+     *   mechanisms) the file without them is a byte-for-byte prefix of the file with them (up to the closing `ENDSEC`).
+     *
+     * @throws dev.kstep.shape.validation.ValidationPropertyException if a part has no usable values (checked before any
+     *   OCCT STEP write) or the units are not millimetres.
      * @throws dev.kstep.shape.kinematics.KinematicsException if a mechanism cannot be written (checked before any
      *   OCCT call).
      * @throws PmiException if a PMI item cannot be verified or does not belong to an exported shape.
@@ -123,6 +138,7 @@ object Ap242ShapeExporter {
         sketches: List<SketchAssignment> = emptyList(),
         pmi: List<PartPmi> = emptyList(),
         mechanisms: List<Mechanism> = emptyList(),
+        validationProperties: Boolean = false,
     ): String {
         if (assignments.isEmpty()) throw ShapeExportException("at least one shape assignment is required")
         if (assignments.size > MAX_SHAPES) {
@@ -141,6 +157,8 @@ object Ap242ShapeExporter {
 
         if (sketches.isNotEmpty()) checkSketchesBesideShapes(sketches, assignments)
         val pmiOf = checkPmi(pmi, assignments)
+        // every part is measured before the first OCCT STEP write (ADR-0223): refuse early, write nothing
+        val measured = if (validationProperties) assignments.map { measureForExport(it) } else emptyList()
 
         // sketch products that no root reaches become extra roots AFTER the script roots (ADR-0132)
         val structure =
@@ -186,6 +204,7 @@ object Ap242ShapeExporter {
         val representationOf = java.util.IdentityHashMap<Any, Int>()
         val bridge = mutableListOf<Part21EntityInstance>()
         val pendingPmi = mutableListOf<PendingPmi>()
+        val validationTargets = mutableListOf<ValidationPropertyTarget>()
         var usageRefs: List<UsageEntityRefs> = emptyList()
         for ((index, assignment) in assignments.withIndex()) {
             val partPmi = pmiOf[assignment]
@@ -232,6 +251,10 @@ object Ap242ShapeExporter {
                     )
             }
             representationOf[assignment.productDefinition] = rootRepresentationId
+            if (validationProperties) {
+                validationTargets +=
+                    ValidationPropertyTarget(productDefinitionShapeId, rootRepresentationId, measured[index])
+            }
             bridge +=
                 Ap242ShapeBridgeEntities.productDefinitionShape(
                     productDefinitionShapeId,
@@ -388,6 +411,12 @@ object Ap242ShapeExporter {
             bridge += buildPmiBlock(pendingPmi, structure.instances, geometryAll, bridge)
         }
 
+        // Validation properties come behind PMI and before the kinematics (ADR-0223); without the flag nothing runs.
+        if (validationProperties) {
+            bridge +=
+                buildValidationBlock(validationTargets, ids, assignments, structure.instances, geometryAll, bridge)
+        }
+
         // Kinematics is the last block (ADR-0221); without a mechanism nothing here runs.
         if (mechanisms.isNotEmpty()) {
             val byId = HashMap<Int, Part21EntityInstance>()
@@ -472,6 +501,70 @@ object Ap242ShapeExporter {
             }
         }
         return result
+    }
+
+    // ADR-0223: an assembly with a shape of its own is refused, because an importer does not compare assembly values.
+    private fun measureForExport(assignment: ShapeAssignment): PartProperties =
+        when (val measured = measuredProperties(assignment.shape)) {
+            is MeasuredProperties.Known -> measured.properties
+            is MeasuredProperties.Unusable -> refuseValidationProperties(assignment, measured.reason)
+        }
+
+    private fun refuseValidationProperties(
+        assignment: ShapeAssignment,
+        reason: String,
+    ): Nothing {
+        val name = assignment.shapeName.ifEmpty { assignment.productDefinition.id }
+        val clean = name.map { if (it.isISOControl()) '?' else it }.joinToString("")
+        val shown = if (clean.length <= MAX_ECHOED_NAME) clean else clean.take(MAX_ECHOED_NAME) + "..."
+        throw ValidationPropertyException(
+            KStepExchangeCodes.NOT_EXPORTABLE,
+            "validation properties cannot be written for part '$shown': $reason. Nothing was written.",
+        )
+    }
+
+    private fun buildValidationBlock(
+        targets: List<ValidationPropertyTarget>,
+        productDefinitionIds: List<Int>,
+        assignments: List<ShapeAssignment>,
+        structure: List<Part21EntityInstance>,
+        geometry: List<Part21EntityInstance>,
+        bridge: List<Part21EntityInstance>,
+    ): List<Part21EntityInstance> {
+        val relating =
+            structure
+                .filterIsInstance<Part21SimpleInstance>()
+                .filter { it.entityName == "NEXT_ASSEMBLY_USAGE_OCCURRENCE" }
+                .mapNotNullTo(HashSet()) { (it.args.getOrNull(3) as? Part21Value.Ref)?.id }
+        for ((index, id) in productDefinitionIds.withIndex()) {
+            if (id in relating) refuseValidationProperties(assignments[index], "it is an assembly with its own shape")
+        }
+        val byId = HashMap<Int, Part21EntityInstance>((structure.size + geometry.size + bridge.size) * 2)
+        for (i in structure) byId[i.id] = i
+        for (i in geometry) byId[i.id] = i
+        for (i in bridge) byId[i.id] = i
+        val block = Ap242ValidationProperties.build(targets, addExactId(byId.keys.max(), 1), byId)
+        // Read back what was built, as for PMI: every value must come back bit for bit.
+        val read = ValidationPropertyReader.read(structure + geometry + bridge + block)
+        val complete =
+            read.notEvaluated == 0 &&
+                read.unrecognised == 0 &&
+                !read.truncated &&
+                read.byProductDefinition.size == targets.size &&
+                targets.indices.all { index ->
+                    val stated = read.byProductDefinition[productDefinitionIds[index]] ?: return@all false
+                    val written = targets[index].properties
+                    (stated.volume as? Stated.Value)?.value == written.volume &&
+                        (stated.area as? Stated.Value)?.value == written.area &&
+                        (stated.centroid as? Stated.Value)?.value == written.centroid
+                }
+        if (!complete) {
+            throw ValidationPropertyException(
+                KStepExchangeCodes.NOT_EXPORTABLE,
+                "the validation properties written do not read back as requested; nothing was exported",
+            )
+        }
+        return block
     }
 
     // ADR-0164: cross-checks every face number geometrically, builds the entities, and reads them back before returning.
@@ -677,8 +770,20 @@ object Ap242ShapeExporter {
         sketches: List<SketchAssignment> = emptyList(),
         pmi: List<PartPmi> = emptyList(),
         mechanisms: List<Mechanism> = emptyList(),
+        validationProperties: Boolean = false,
     ): Path {
-        val text = export(header, roots, assignments, placements, usageStyles, sketches, pmi, mechanisms)
+        val text =
+            export(
+                header,
+                roots,
+                assignments,
+                placements,
+                usageStyles,
+                sketches,
+                pmi,
+                mechanisms,
+                validationProperties,
+            )
         return AtomicFileWriter.writeString(target, text)
     }
 

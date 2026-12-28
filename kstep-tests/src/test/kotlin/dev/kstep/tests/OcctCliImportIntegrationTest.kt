@@ -101,6 +101,40 @@ class OcctCliImportIntegrationTest :
             result.stdout shouldContain "Total: 4 occurrences, volume 17384.000 mm3"
         }
 
+        "validation properties: exit 0 when they pass, a deviation fails only with --validate".config(
+            enabled = available,
+        ) {
+            val script = copyResource("export-placed-assembly.kstep.kts")
+            val step = File(workDir, "gvp.step").apply { delete() }
+            val exported = runner.run("export", script.name, "--validation-properties", "--out", step.name)
+            exported.exitCode shouldBe 0
+            exported.stderr shouldContain "geometric validation properties of"
+
+            val passed = runner.run("import", step.name, "--validate", "--output", "json")
+            passed.exitCode shouldBe 0
+            Json
+                .parseToJsonElement(passed.stdout.trim())
+                .jsonObject["validationProperties"]!!
+                .jsonObject["status"]!!
+                .jsonPrimitive.content shouldBe "passed"
+            runner.run("import", step.name).stdout shouldContain "Validation properties: passed ("
+
+            val text = step.readText()
+            val value = Regex("VOLUME_MEASURE\\(([^)]*)\\)").find(text)!!.groups[1]!!
+            File(workDir, "gvp-changed.step")
+                .writeText(text.replaceRange(value.range, (value.value.toDouble() * 1.01).toString()))
+            val tolerated = runner.run("import", "gvp-changed.step")
+            tolerated.exitCode shouldBe 0
+            tolerated.stdout shouldContain "Validation properties: deviation"
+            val failed = runner.run("import", "gvp-changed.step", "--validate", "--output", "json")
+            failed.exitCode shouldBe 1
+            Json
+                .parseToJsonElement(failed.stdout.trim())
+                .jsonObject["status"]!!
+                .jsonPrimitive.content shouldBe
+                "validation_failed"
+        }
+
         "import never creates a file next to the input".config(enabled = available) {
             val step = exportPlaced()
             val before = workDir.list()!!.toSet()

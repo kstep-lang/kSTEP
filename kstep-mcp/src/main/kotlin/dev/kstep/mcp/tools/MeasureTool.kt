@@ -12,6 +12,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -75,7 +76,9 @@ fun registerMeasureTool(
                 "process; it runs no " +
                 "code. Per part definition (in part coordinates, not placed): volume (mm3), surface area (mm2), " +
                 "bounding box, centroid (volume centroid, or surface centroid for a part without volume), validity " +
-                "(OCCT shape check) and solid count. totals come from the import: placed occurrences, summed volume " +
+                "(OCCT shape check) and solid count. validationProperties (if present) says whether the volume, " +
+                "area and centroid stated in the file fit the geometry (passed, partial, deviation, unchecked). " +
+                "totals come from the import: placed occurrences, summed volume " +
                 "and the bounding box of the assembly. At most 100 parts are returned (partsTruncated says so). " +
                 "Needs the OCCT geometry bridge; without it the tool answers geometry_unavailable.",
         inputSchema = INPUT_SCHEMA,
@@ -122,6 +125,27 @@ private fun errorResult(json: JsonObject): CallToolResult {
     }
 }
 
+private val VALIDATION_STATUSES = setOf("passed", "partial", "deviation", "unchecked")
+
+private val VALIDATION_COUNTS =
+    listOf("partsChecked", "partsDeviating", "notEvaluated", "unassigned", "unrecognised")
+
+// Only the four status words and non-negative integers reach the answer; anything else drops the whole summary.
+private fun cleanValidationProperties(element: JsonElement?): JsonObject? {
+    val source = element as? JsonObject ?: return null
+    val status =
+        (source["status"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it in VALIDATION_STATUSES }
+            ?: return null
+    val counts =
+        VALIDATION_COUNTS.associateWith { key ->
+            (source[key] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { it >= 0 } ?: return null
+        }
+    return buildJsonObject {
+        put("status", status)
+        counts.forEach { (key, value) -> put(key, value) }
+    }
+}
+
 private fun successResult(json: JsonObject): CallToolResult {
     val all =
         (json["parts"] as? JsonArray) ?: return measureFailedError("invalid_result", "the worker result has no parts")
@@ -145,6 +169,7 @@ private fun successResult(json: JsonObject): CallToolResult {
                 }
             put("parts", JsonArray(parts))
             put("partsTruncated", workerTruncated || rawParts.size > parts.size)
+            cleanValidationProperties(json["validationProperties"])?.let { put("validationProperties", it) }
             put(
                 "totals",
                 buildJsonObject {

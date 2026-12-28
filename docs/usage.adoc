@@ -2792,6 +2792,13 @@ with ranges and pitch, and which component belongs to which link. Every componen
 not written, and nothing is written when the run read a value of a values file. OCCT does not know one of the entity
 types (`kstep import` warns); no CAD or CAE system was tried.
 
+== Validation properties (experimental, ADR-0223)
+
+`kstep export part.kstep.kts --validation-properties` writes volume, surface area and centroid of every part into the
+STEP file, so that a receiving system can compare them with the geometry it built. It needs real geometry with solids in
+millimetres (`KSTEP-E-001` otherwise) and writes nothing when the run read a value of a values file (`KSTEP-E-002`).
+`kstep import` compares them, see xref:usage-import.adoc[Reading a STEP file]. No CAD system other than OCCT was tried.
+
 == Exit codes and help
 
 Every command ends with one of the exit codes 0, 1 and 2 (ADR-0189 D1); `kstep verify` (see <<kstep-verify>>) and

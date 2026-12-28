@@ -3,11 +3,13 @@ package dev.kstep.cli
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.shape.importer.ImportedStepModel
+import dev.kstep.shape.importer.ImportedValidationProperties
 import dev.kstep.shape.importer.StepImportErrorKind
 import dev.kstep.shape.importer.StepImportResult
 import dev.kstep.shape.importer.StepImporter
 import dev.kstep.shape.importer.StepInputException
 import dev.kstep.shape.importer.StepInputValidation
+import dev.kstep.shape.importer.ValidationStatus
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -15,6 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.util.Locale
 import kotlin.system.exitProcess
 
 /**
@@ -130,6 +133,7 @@ object MeasureWorker {
                 },
             )
             put("partsTruncated", model.parts.size > MAX_PARTS)
+            model.validationProperties?.let { put("validationProperties", validationSummary(it)) }
             put(
                 "totals",
                 buildJsonObject {
@@ -138,6 +142,17 @@ object MeasureWorker {
                     put("boundingBox", boxJson(model.totals.boundingBox))
                 },
             )
+        }
+
+    /** Status and counts of the comparison (ADR-0223); no text of the file. */
+    private fun validationSummary(checked: ImportedValidationProperties): JsonObject =
+        buildJsonObject {
+            put("status", checked.status.name.lowercase(Locale.ROOT))
+            put("partsChecked", checked.parts.count { it.status != ValidationStatus.UNCHECKED })
+            put("partsDeviating", checked.parts.count { it.status == ValidationStatus.DEVIATION })
+            put("notEvaluated", checked.notEvaluated)
+            put("unassigned", checked.unassigned)
+            put("unrecognised", checked.unrecognised)
         }
 
     /** The file path, or `null` unless the arguments are exactly one non-empty path that is no option and has no control character. */

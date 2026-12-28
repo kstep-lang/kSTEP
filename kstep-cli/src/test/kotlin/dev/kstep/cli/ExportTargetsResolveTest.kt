@@ -33,6 +33,25 @@ class ExportTargetsResolveTest :
                 )
         }
 
+        "--validation-properties is read with and without a target choice" {
+            resolve("a.kstep.kts", "--validation-properties") shouldBe
+                CliCommand.Export(
+                    scriptPath = "a.kstep.kts",
+                    outPath = null,
+                    jsonOutput = false,
+                    validationProperties = true,
+                )
+            resolve("a.kstep.kts", "--validation-properties", "--all-targets") shouldBe
+                CliCommand.ExportTargets(
+                    scriptPath = "a.kstep.kts",
+                    selection = ExportTargetSelection.All,
+                    outDir = null,
+                    force = false,
+                    jsonOutput = false,
+                    validationProperties = true,
+                )
+        }
+
         "--set also applies to declared targets" {
             resolve("a.kstep.kts", "--set", "A.w=2.", "--target", "step") shouldBe
                 CliCommand.ExportTargets(

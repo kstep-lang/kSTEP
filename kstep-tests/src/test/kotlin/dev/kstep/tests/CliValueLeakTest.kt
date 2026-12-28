@@ -201,6 +201,32 @@ class CliValueLeakTest :
                 }
             }
 
+        // ADR-0223: volume, area and centroid could show a value; with a values file nothing is measured or written.
+        "export --validation-properties with a values file gives no file and no value"
+            .config(enabled = OcctKernel.availability() is OcctAvailability.Available, timeout = limit) {
+                File(workDir, "g.kstep.kts")
+                    .writeText(secretPitch.replace(opening, opening + "export { step(\"g.step\") }\n"))
+                for (arguments in listOf(
+                    listOf("--out", "g.step"),
+                    listOf("--out", "g.step", "--output", "json"),
+                    listOf("--all-targets", "--force", "--output", "json"),
+                )) {
+                    val args = listOf("export", "g.kstep.kts", "--validation-properties") + arguments
+                    val result = run(*args.toTypedArray())
+                    result.exitCode shouldBe 1
+                    val shown = result.stdout + result.stderr
+                    // the text report names no code, the JSON document does
+                    val expected =
+                        if ("json" in arguments) "KSTEP-E-002" else "no validation properties are written"
+                    shown shouldContain expected
+                    shown shouldNotContain "365.625"
+                    File(workDir, "g.step").exists() shouldBe false
+                    workDir.walk().none { it.name == "linear-axis.step" } shouldBe true
+                }
+                // control: the same script exports without the flag
+                run("export", "g.kstep.kts", "--out", "g2.step").exitCode shouldBe 0
+            }
+
         // ADR-0220: klipper-config never loads a values file, so a script that needs one gives no template.
         "klipper-config with a script that needs values gives no file and no value".config(timeout = limit) {
             File(workDir, "c.kstep.kts").writeText(withoutGeometry(secretPitch))

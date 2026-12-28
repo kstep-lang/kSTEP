@@ -26,6 +26,7 @@ import dev.kstep.shape.SketchDxfWriter
 import dev.kstep.shape.SketchExportException
 import dev.kstep.shape.SketchSvgWriter
 import dev.kstep.shape.kinematics.KStepKinematicsCodes
+import dev.kstep.shape.validation.KStepExchangeCodes
 import dev.kstep.step21.Part21EncodingException
 import dev.kstep.step21.Part21LimitExceededException
 import dev.kstep.step21.Part21WriteException
@@ -170,11 +171,19 @@ internal fun produceStepText(
     model: KStepModel,
     requireGeometry: Boolean,
     kinematics: Boolean = false,
+    validationProperties: Boolean = false,
 ): StepProduction =
     when (
+        // both refusals come before anything is derived from the model
         val step =
             (if (kinematics) refuseKinematics(model) else null)
-                ?: produceUncleanedStepText(model, requireGeometry || kinematics, kinematics)
+                ?: (if (validationProperties) refuseValidationProperties(model) else null)
+                ?: produceUncleanedStepText(
+                    model,
+                    requireGeometry || kinematics || validationProperties,
+                    kinematics,
+                    validationProperties,
+                )
     ) {
         is StepProduction.Ok -> step
         // ADR-0205: a failure text can quote a name or a string of the script.
@@ -203,10 +212,24 @@ private fun refuseKinematics(model: KStepModel): StepProduction.Failed? {
     return StepProduction.Failed(KINEMATICS_EXPORT_FAILED, code, message, null)
 }
 
+// ADR-0223: derived numbers could reveal a withheld value; nothing is measured at all.
+private fun refuseValidationProperties(model: KStepModel): StepProduction.Failed? =
+    if (model.display.withholds) {
+        StepProduction.Failed(
+            VALIDATION_PROPERTIES_EXPORT_FAILED,
+            KStepExchangeCodes.EXPORT_WITHHELD,
+            "the script read withheld values; no validation properties are written with them. Nothing was written.",
+            null,
+        )
+    } else {
+        null
+    }
+
 private fun produceUncleanedStepText(
     model: KStepModel,
     requireGeometry: Boolean,
     kinematics: Boolean,
+    validationProperties: Boolean,
 ): StepProduction {
     val shapeCount = model.shapes.size
     // Only probe the native bridge when geometry is actually in play.
@@ -232,10 +255,19 @@ private fun produceUncleanedStepText(
             null,
         )
     }
+    // validation properties are those of the solids of a merged file
+    if (validationProperties && plan !is ExportGeometryPlan.Merge && plan !is ExportGeometryPlan.Fail) {
+        return StepProduction.Failed(
+            VALIDATION_PROPERTIES_EXPORT_FAILED,
+            KStepExchangeCodes.NOT_EXPORTABLE,
+            "--validation-properties needs shape(...) geometry. Nothing was written.",
+            null,
+        )
+    }
     return when (plan) {
         is ExportGeometryPlan.Fail -> StepProduction.Failed(plan.errorKind, plan.code, plan.message, null)
         is ExportGeometryPlan.Merge -> {
-            val merged = mergeGeometry(model, kinematics)
+            val merged = mergeGeometry(model, kinematics, validationProperties)
             val text = merged.getOrNull()
             if (text == null) {
                 val failureCode =
@@ -258,6 +290,7 @@ private fun produceUncleanedStepText(
                         usageCount = countPlacedUsages(text),
                         curveCount = model.sketches.sumOf { it.curves.size },
                         sketchCount = model.sketches.size,
+                        validationPropertyParts = if (validationProperties) shapeCount else 0,
                         sketches = sketchSummaries(model),
                     ),
                     emptyList(),
@@ -688,6 +721,9 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
     if (command.kinematics && targets.none { it.format == ScriptExportFormat.STEP }) {
         fail(ExportTargetsErrorKind.INVALID_REQUEST, "--kinematics applies only to a step target")
     }
+    if (command.validationProperties && targets.none { it.format == ScriptExportFormat.STEP }) {
+        fail(ExportTargetsErrorKind.INVALID_REQUEST, "--validation-properties applies only to a step target")
+    }
 
     val outDirPath =
         try {
@@ -744,7 +780,9 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
     val stepTarget = targets.firstOrNull { it.format == ScriptExportFormat.STEP }
     var stepProduction: StepProduction.Ok? = null
     if (stepTarget != null) {
-        when (val step = produceStepText(model, command.requireGeometry, command.kinematics)) {
+        val produced =
+            produceStepText(model, command.requireGeometry, command.kinematics, command.validationProperties)
+        when (val step = produced) {
             is StepProduction.Ok -> stepProduction = step
             is StepProduction.Failed -> {
                 closeShapes(model)
@@ -757,6 +795,9 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
     closeShapes(model)
     if (command.kinematics) {
         kinematicsNote(model, written = true, otherTargets = targets.size > 1)?.let { errLine(it) }
+    }
+    stepProduction?.geometry?.validationPropertyParts?.takeIf { it > 0 }?.let {
+        errLine(validationPropertiesNote(it, otherTargets = targets.size > 1))
     }
 
     val produced = ArrayList<ProducedTarget>()

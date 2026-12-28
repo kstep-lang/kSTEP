@@ -388,6 +388,18 @@ object StepImporter {
         }
         if (pmi.truncated) warnings.add("PMI truncated after ${ImportedPmiReader.MAX_IMPORT_PMI_ITEMS} items")
 
+        deadline?.check()
+        val validationProperties =
+            parsed.instances?.let { instances ->
+                ValidationPropertyCheck.examine(
+                    instances,
+                    parts.filter { it.shape != null },
+                    assemblies.mapTo(HashSet()) { it.name },
+                    deadline,
+                )
+            } ?: ValidationPropertyCheck.unchecked("the file could not be parsed for validation properties")
+        warnings.addAll(validationWarnings(validationProperties))
+
         val unit = doc.lengthUnitInfo
         when (unit.state) {
             LengthUnitState.MISSING -> warnings.add("the file declares no length unit; OCCT read it as millimetres")
@@ -433,9 +445,25 @@ object StepImporter {
                 sourceLengthUnit = unit,
                 presentation = presentation,
                 pmi = pmi,
+                validationProperties = validationProperties,
             )
         return StepImportResult.Success(model)
     }
+
+    // counts only, no text of the file
+    private fun validationWarnings(checked: ImportedValidationProperties): List<String> =
+        buildList {
+            if (checked.status == ValidationStatus.DEVIATION) {
+                val deviating = checked.parts.count { it.status == ValidationStatus.DEVIATION }
+                add("validation properties: $deviating part(s) deviate from the geometry")
+            }
+            if (checked.truncated) {
+                add("validation properties truncated after ${ValidationPropertyReader.MAX_PROPERTIES}")
+            }
+            if (checked.unassigned > 0) {
+                add("validation properties: ${checked.unassigned} could not be assigned to a part, not compared")
+            }
+        }
 
     /**
      * Sum of the part volumes over all occurrences, or `null` if there is no occurrence, an occurrence is

@@ -106,7 +106,8 @@ are not supported.
 
 `-Pkstep.ap242.schema=<file>` names an AP242 EXPRESS schema (`*.exp`) against which `OcctKinematicsExportTest` checks the
 written kinematics (ADR-0221, which names the file used and its checksum). The schema is not shipped with this
-repository; without the property the test is not registered.
+repository; without the property the test is not registered. The same property registers a schema check of the
+validation property block in `OcctValidationPropertiesTest` (ADR-0223).
 `BRepFilletAPI_MakeFillet` (Geometrie Welle 5a) lives in `TKFillet`, from
 the same `libocct-modeling-algorithms-dev` package as `TKPrim`/`TKTopAlgo`
 above — no additional `apt-get` package is required beyond the four already
