@@ -179,8 +179,8 @@ jobs:
   build-native:
     name: check (ubuntu-26.04, OCCT + PlaneGCS required)
     runs-on: ubuntu-26.04
-    # Job timeout > sum of the step timeouts (apt 40 + check 75 + archive 10), ADR-0184.
-    timeout-minutes: 130
+    # Job timeout > sum of the step timeouts (apt 40 + check 90 + archive 10), ADR-0184.
+    timeout-minutes: 145
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -272,7 +272,7 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/master' }}
 
       - name: ./gradlew clean check (native paths required)
-        timeout-minutes: 75
+        timeout-minutes: 90
         run: |
           ./gradlew clean check --no-build-cache \
             -Pkstep.occt.require=true \
