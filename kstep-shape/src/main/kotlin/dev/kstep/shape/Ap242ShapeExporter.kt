@@ -1,6 +1,9 @@
 package dev.kstep.shape
 
 import dev.kstep.core.io.AtomicFileWriter
+import dev.kstep.generated.ap242v1.ProductDefinitionFormation
+import dev.kstep.shape.importer.ImportedApprovalState
+import dev.kstep.shape.importer.RevisionReader
 import dev.kstep.shape.importer.Stated
 import dev.kstep.shape.importer.ValidationPropertyReader
 import dev.kstep.shape.kinematics.Ap242Kinematics
@@ -117,6 +120,12 @@ object Ap242ShapeExporter {
      *   part, written behind PMI and before the kinematics. Without the flag nothing changes; with it (and without
      *   mechanisms) the file without them is a byte-for-byte prefix of the file with them (up to the closing `ENDSEC`).
      *
+     * @param revisionStatuses the release status of revisions (ADR-0232): one `APPROVAL` per entry, assigned to the
+     *   formation of its product definition, at most one per formation. Written directly behind the product structure
+     *   and the geometry, before instance colours, PMI, validation properties and kinematics, so the prefix promises of
+     *   those blocks keep holding. Without entries nothing changes; what is written is read back before the text is
+     *   returned.
+     *
      * @throws dev.kstep.shape.validation.ValidationPropertyException if a part has no usable values (checked before any
      *   OCCT STEP write) or the units are not millimetres.
      * @throws dev.kstep.shape.kinematics.KinematicsException if a mechanism cannot be written (checked before any
@@ -139,6 +148,7 @@ object Ap242ShapeExporter {
         pmi: List<PartPmi> = emptyList(),
         mechanisms: List<Mechanism> = emptyList(),
         validationProperties: Boolean = false,
+        revisionStatuses: List<RevisionStatusAssignment> = emptyList(),
     ): String {
         if (assignments.isEmpty()) throw ShapeExportException("at least one shape assignment is required")
         if (assignments.size > MAX_SHAPES) {
@@ -157,6 +167,7 @@ object Ap242ShapeExporter {
 
         if (sketches.isNotEmpty()) checkSketchesBesideShapes(sketches, assignments)
         val pmiOf = checkPmi(pmi, assignments)
+        Ap242RevisionStatus.check(revisionStatuses)
         // every part is measured before the first OCCT STEP write (ADR-0223): refuse early, write nothing
         val measured = if (validationProperties) assignments.map { measureForExport(it) } else emptyList()
 
@@ -178,6 +189,20 @@ object Ap242ShapeExporter {
                     )
                 }
             }
+
+        val formationIds = java.util.IdentityHashMap<Any, Int>()
+        for (r in revisionStatuses) {
+            val formation = r.productDefinition.formation
+            formationIds[formation] =
+                try {
+                    structure.idOf(formation)
+                } catch (e: NoSuchElementException) {
+                    throw ShapeExportException(
+                        "a revision status is set for a revision that is not reachable from the exported roots",
+                        e,
+                    )
+                }
+        }
 
         // sketch products targeted by a placement or an instance colour take part like solids (ADR-0144, opt-in)
         val placedSketchDefs = PlacedSketches.definitions(sketches, placements, usageStyles)
@@ -349,6 +374,17 @@ object Ap242ShapeExporter {
                 structure.idOf(first.productDefinition.formation.ofProduct),
             )
 
+        // Revision status (ADR-0232) comes before every optional block; without any, nothing here runs.
+        var tailId = productRelatedProductCategoryId
+        if (revisionStatuses.isNotEmpty()) {
+            val block =
+                buildRevisionBlock(revisionStatuses, addExactId(tailId, 1), structure.instances) {
+                    formationIds.getValue(it)
+                }
+            bridge += block
+            tailId = block.maxOf { it.id }
+        }
+
         // Instance colours go behind everything else (ADR-0044, ADR-0046); without any, nothing here runs.
         if (plannedStyles.isNotEmpty()) {
             val everything = (geometryAll + bridge).associateBy { it.id }
@@ -367,7 +403,7 @@ object Ap242ShapeExporter {
                 Ap242InstanceStyleBridge.build(
                     planned = plannedStyles,
                     refs = usageRefs,
-                    startId = addExactId(productRelatedProductCategoryId, 1),
+                    startId = addExactId(tailId, 1),
                     solidIdsOfChild = { solidsOfDefinition[it].orEmpty() },
                     contextIdOf = { sharedContextOf(everything, it) },
                     childOf = childOfRefs,
@@ -377,7 +413,7 @@ object Ap242ShapeExporter {
                 Ap242InstanceStyleBridge.buildSubassembly(
                     planned = plannedStyles,
                     refs = usageRefs,
-                    startId = addExactId(partEntities.maxOfOrNull { it.id } ?: productRelatedProductCategoryId, 1),
+                    startId = addExactId(partEntities.maxOfOrNull { it.id } ?: tailId, 1),
                     leafSolidsOf = { child ->
                         Ap242InstanceStyleBridge.leafSolidsBelow(child, plan) { solidsOfDefinition[it].orEmpty() }
                     },
@@ -394,7 +430,7 @@ object Ap242ShapeExporter {
                         addExactId(
                             subassemblyEntities.maxOfOrNull { it.id }
                                 ?: partEntities.maxOfOrNull { it.id }
-                                ?: productRelatedProductCategoryId,
+                                ?: tailId,
                             1,
                         ),
                     curveIdsOfChild = {
@@ -453,6 +489,33 @@ object Ap242ShapeExporter {
         val merged = Part21Document.concat(structureDoc, geometryAll, bridge)
         val document = merged.copy(header = header.copy(schemaIdentifiers = listOf(AP242_SCHEMA_IDENTIFIER)))
         return document.render()
+    }
+
+    // ADR-0232: built and read back, so a status is never written in a form the importer would not see.
+    private fun buildRevisionBlock(
+        statuses: List<RevisionStatusAssignment>,
+        startId: Int,
+        structure: List<Part21EntityInstance>,
+        formationId: (ProductDefinitionFormation) -> Int,
+    ): List<Part21EntityInstance> {
+        val block = Ap242RevisionStatus.build(statuses, startId, formationId)
+        val read = RevisionReader.read(structure + block)
+        val complete =
+            read.summary.unrecognised == 0 &&
+                !read.summary.truncated &&
+                statuses.all { s ->
+                    val revision = read.byFormation[formationId(s.productDefinition.formation)]
+                    revision != null &&
+                        revision.approvals == 1 &&
+                        revision.approvalState == ImportedApprovalState.READ &&
+                        revision.status == s.status
+                }
+        if (!complete) {
+            throw ShapeExportException(
+                "the revision status written does not read back as requested; nothing was exported",
+            )
+        }
+        return block
     }
 
     private class PendingPmi(
@@ -771,6 +834,7 @@ object Ap242ShapeExporter {
         pmi: List<PartPmi> = emptyList(),
         mechanisms: List<Mechanism> = emptyList(),
         validationProperties: Boolean = false,
+        revisionStatuses: List<RevisionStatusAssignment> = emptyList(),
     ): Path {
         val text =
             export(
@@ -783,6 +847,7 @@ object Ap242ShapeExporter {
                 pmi,
                 mechanisms,
                 validationProperties,
+                revisionStatuses,
             )
         return AtomicFileWriter.writeString(target, text)
     }

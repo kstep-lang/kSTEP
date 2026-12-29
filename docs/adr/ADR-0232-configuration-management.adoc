@@ -1,0 +1,158 @@
+= ADR-0232: Configuration management, first slice: revision and release status of a part
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run. No CAD or PDM
+system other than OCCT has read the result, and no full AP242 schema was checked.
+
+Builds on <<ADR-0191-part-dsl-core-and-product-chain.adoc#,ADR-0191>> (part blocks) and amends it in one point: the
+formation id is `"<id>-F"` only without `revision(...)`.
+
+== Context
+
+Roadmap item 9d is configuration management. A part had no way to state its revision or release status: `part` created
+the formation `"<id>-F"`, and `Approval` and `ApprovalStatus` existed as entities but were assigned to nothing.
+
+== Cut
+
+Each wave is at most about two hours of work. The order is a default.
+
+. *This wave:* revision and release status of a `part`.
+. Status for raw definitions and assemblies (`part` cannot create an assembly without own shape); revision in the parts
+  list and as title block default.
+. Who and when: `APPROVAL_PERSON_ORGANIZATION`, `APPROVAL_DATE_TIME`, `APPROVAL_ROLE`.
+. Revision sequence: several formations per product and `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP` (today
+  `KSTEP-P-011` prevents two products with the same number).
+. Effectivity on assembly usages (date, serial number, lot).
+. Variants: `PRODUCT_CONCEPT`, `CONFIGURATION_ITEM`, `CONFIGURATION_DESIGN`, choosing a configuration.
+. Change request and change order.
+. MCP access and display in the desktop.
+
+== Decisions
+
+D1. The DSL call is the opt-in; there is no CLI flag. Without `revision(...)` the file is byte-identical to before.
+
+D2. The revision is `product_definition_formation.id`; without `revision(...)` it stays `"<id>-F"`, which is therefore
+refused as a revision of that part (`KSTEP-P-023`).
+
+D3. A status is written as an approval of the formation. It is a statement of the script author, not a signature, like
+`waive`: kSTEP checks nobody's authority.
+
+D4. `approval.level` is always `unspecified` (the model's own rule refuses an empty level).
+
+D5. On import an empty formation id or `"<productId>-F"` means "no revision stated".
+
+D6. The block follows `PRODUCT_RELATED_PRODUCT_CATEGORY` and precedes instance colours, PMI, validation properties and
+kinematics, so their byte prefix promises still hold.
+
+D7. Revision texts go into STEP unchanged, like part names. Only the displayed `PartSummary` is cleaned (ADR-0205).
+
+D8. The exporter reads its own block back and writes nothing if the result differs from the input.
+
+== Mapping
+
+[source,kotlin]
+----
+part("BRACKET-1", "Bracket") {
+    revision("B", description = "thicker flange", status = RevisionStatus.APPROVED)
+    result(shape)
+}
+----
+
+[cols="1,2",options="header"]
+|===
+| Model | Entities
+| Revision id and description | `PRODUCT_DEFINITION_FORMATION(id, description, of_product)`
+| Status | one `APPROVAL_STATUS(name)` per distinct status (`not_yet_approved`, `approved`, `disapproved`, `withdrawn`)
+| Approval of a part | `APPROVAL(status, 'unspecified')` and `APPLIED_APPROVAL_ASSIGNMENT(approval, (formation))`
+|===
+
+Evidence for the names:
+
+[cols="2,3",options="header"]
+|===
+| Entity | Source
+| `PRODUCT_DEFINITION_FORMATION`, `APPROVAL`, `APPROVAL_STATUS` | the excerpt `ap242-v1-entities.exp` of the repository
+| `APPLIED_APPROVAL_ASSIGNMENT(assigned_approval, items)` | OCCT 8.0.2 header `StepAP214_AppliedApprovalAssignment` and
+  the name as string in `TKDESTEP`; `StepAP214_ApprovalItem` contains the formation. These are AP214 classes, *not* an
+  AP242 schema.
+| `CC_DESIGN_APPROVAL(assigned_approval, items)` (read only) | OCCT header `StepAP203_CcDesignApproval`, string in the
+  library
+| `EFFECTIVITY`, `PRODUCT_DEFINITION_EFFECTIVITY`, `CONFIGURATION_EFFECTIVITY`, `CONFIGURATION_DESIGN`,
+  `PRODUCT_CONCEPT`, `VERSIONED_ACTION_REQUEST`, `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP` (later waves) | OCCT strings
+| `CONFIGURATION_ITEM` (later) | header only, not found in the string dump
+| Dated, serial and lot effectivity (later) | neither header nor string found, unchecked
+|===
+
+`kstep import` reports `revision` per part and assembly and a `revisions` block; the status is `read`, `unknown`,
+`conflicting` or `none`.
+
+== Codes
+
+* `KSTEP-P-023`: a revision id (64) or description (256) that is blank, too long, has control, format, line separator or
+  surrogate characters, or is the placeholder `"<partId>-F"`.
+* `KSTEP-P-024`: `revision(...)` called twice.
+
+== Limits
+
+* Only `part` blocks; no raw definitions, no assembly without own shape.
+* Without merged geometry (structure only, or sketches only) no status is written; `kstep export` says so. The preview's
+  `--with-step` and the MCP tool `export_part21` write no assignment either.
+* One revision per part; no history, no date, no person.
+* A status is assigned on import only if the product name is unique and the product has exactly one formation;
+  otherwise it is counted as `unassigned`.
+* The reader reads at most 30000 assignments with 1024 items each. When it stops at a limit, a status that would be
+  `read` is reported as `unknown` without text, because a contradicting approval may not have been seen. A stated
+  revision without an approval that was read is `unknown` then, not `none`. An assignment with more than 1024 items is
+  skipped as a whole and counts as such a stop. A part without a stated revision and without an approval that was read
+  has no revision entry; only `truncated` tells about it.
+* A script function named `revision` is hidden inside `part { }`.
+* The title block of a drawing and `kstep drawing --revision` are independent of this revision.
+* *OCCT reader, older than this wave:* a string that holds a quote followed by `);#<n>=`, for example the part name or
+  revision description `a');#99=X('`, is written correctly, but OCCT 8.0.2 reads part of it as an instance. Effects seen:
+  an unknown entity warning, lost part names, and, when `<n>` is a number the file uses, a crash of the reader. `kstep
+  import` contains the crash in its worker ("the file cannot be read safely"), so such a file of kSTEP's own export cannot
+  be imported. Library callers of `StepImporter.read` in their own process are not protected. Not fixed here.
+
+== Verification
+
+* `kstep-shape`: writer and reader without OCCT (`Ap242RevisionStatusTest`, `RevisionReaderTest`).
+* `kstep-tests`: `PartRevisionTest`, `OcctRevisionTest` (byte identity without `revision`, round trip of all statuses,
+  clean `--validate`, same structure and volumes, combination with colour, PMI, validation properties and kinematics,
+  manipulated files, CLI export and import).
+* `kstep-cli`: JSON keys and text lines (`ImportJsonSchemaTest`), the note of an export without geometry.
+* Schema: the block is checked against the shipped excerpt; its only finding is "unknown entity" for
+  `APPLIED_APPROVAL_ASSIGNMENT`. A check against a full document runs only with `-Pkstep.ap242.schema=<file>` and was
+  *not run* for this wave.
+
+== Not checked
+
+* The full AP242 schema, in particular whether the formation is a member of the AP242 SELECT `approval_item`.
+* The status texts come from PDM practice; there is no local source for them.
+* Global rules that may require a date and a person for every approval (known from AP203, unchecked for AP242).
+* No foreign CAD or PDM system. OCCT 7.9, Linux, Windows, Intel Macs; CI not run.
+
+== MCP gaps
+
+* `build_product_definition_formation`, `build_approval` and `export_part21` can write a version and an approval but no
+  assignment.
+* `EntityStore` is keyed by `id`: two parts with revision `A` overwrite each other there.
+* `measure`, `list_parameters`, `set_parameters` and `run_script` do not show the revision. The parameter tools do report
+  `KSTEP-P-023` and `KSTEP-P-024`.
+
+== Open decisions
+
+Defaults in this version; to be decided by the project owner:
+
+. An approval without person and date (default: written, as the script author's statement; the cautious alternative is to
+  allow `APPROVED` only from wave 3).
+. Write the status automatically or behind a CLI flag (default: automatically).
+. Text of `approval.level` (default: `unspecified`).
+. Whether the full schema `242_mim_lf.exp` (named in ADR-0221) is available for a check (default: named as unchecked).
+. Two revisions of one part in one model, that is relaxing `KSTEP-P-011` (default: no, wave 4).
+. Order of the follow-up waves (default: as listed under Cut).
+
+== Follow-ups
+
+The waves 2 to 8 above, and the OCCT reader behaviour with quoted strings.

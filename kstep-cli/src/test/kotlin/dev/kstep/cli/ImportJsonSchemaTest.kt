@@ -6,10 +6,12 @@ import dev.kstep.geometry.StepLengthUnitInfo
 import dev.kstep.geometry.StepReadStats
 import dev.kstep.geometry.XcafNodeKind
 import dev.kstep.geometry.select.Point3
+import dev.kstep.shape.RevisionStatus
 import dev.kstep.shape.Vec3
 import dev.kstep.shape.importer.CheckedCentroid
 import dev.kstep.shape.importer.CheckedValue
 import dev.kstep.shape.importer.ImportPresentation
+import dev.kstep.shape.importer.ImportedApprovalState
 import dev.kstep.shape.importer.ImportedBody
 import dev.kstep.shape.importer.ImportedEdgeStyle
 import dev.kstep.shape.importer.ImportedFaceStyle
@@ -23,12 +25,15 @@ import dev.kstep.shape.importer.ImportedPlacement
 import dev.kstep.shape.importer.ImportedPmi
 import dev.kstep.shape.importer.ImportedPmiItem
 import dev.kstep.shape.importer.ImportedPmiStatus
+import dev.kstep.shape.importer.ImportedRevision
+import dev.kstep.shape.importer.ImportedRevisions
 import dev.kstep.shape.importer.ImportedRoot
 import dev.kstep.shape.importer.ImportedStepModel
 import dev.kstep.shape.importer.ImportedTotals
 import dev.kstep.shape.importer.ImportedValidationProperties
 import dev.kstep.shape.importer.KinematicsReadStatus
 import dev.kstep.shape.importer.PartValidation
+import dev.kstep.shape.importer.RevisionReadStatus
 import dev.kstep.shape.importer.StepPrescan
 import dev.kstep.shape.importer.StructureSource
 import dev.kstep.shape.importer.ValidationStatus
@@ -110,6 +115,7 @@ class ImportJsonSchemaTest :
                     "pmi",
                     "validationProperties",
                     "kinematics",
+                    "revisions",
                 )
         }
 
@@ -400,7 +406,57 @@ class ImportJsonSchemaTest :
                     "layers",
                     "faceStyles",
                     "edgeStyles",
+                    "revision",
                 )
+        }
+
+        "the revisions block and a part revision have one form for every state (ADR-0232)" {
+            val none = json(model(plain))
+            none["revisions"]!!.jsonObject.keys shouldBe
+                setOf("status", "reason", "notEvaluated", "unassigned", "unrecognised", "truncated")
+            none["revisions"]!!.jsonObject["status"]!!.jsonPrimitive.content shouldBe "not_read"
+            none["parts"]!!.jsonArray[0].jsonObject["revision"] shouldBe JsonNull
+            jsonRevisions(ImportedRevisions(RevisionReadStatus.NONE, 0, 0, 0, false, null)).keys shouldBe
+                setOf("status", "notEvaluated", "unassigned", "unrecognised", "truncated")
+            revisionSummaryText(ImportedRevisions(RevisionReadStatus.READ, 0, 0, 0, false, null)) shouldBe null
+            revisionSummaryText(ImportedRevisions(RevisionReadStatus.READ, 1, 2, 3, true, null)) shouldBe
+                "Revisions: 1 approval item(s) not on a revision, 2 revision(s) not assigned to a part, " +
+                "3 approval(s) not recognised, truncated"
+
+            val lines =
+                mapOf(
+                    ImportedApprovalState.NONE to "    revision B",
+                    ImportedApprovalState.READ to "    revision B  status approved (stated in the file)",
+                    ImportedApprovalState.UNKNOWN to "    revision B  status unknown 'released' (stated in the file)",
+                    ImportedApprovalState.CONFLICTING to
+                        "    revision B  status conflicting (2 approvals in the file)",
+                )
+            for ((state, line) in lines) {
+                val revision =
+                    ImportedRevision(
+                        "B",
+                        null,
+                        state,
+                        RevisionStatus.APPROVED.takeIf { state == ImportedApprovalState.READ },
+                        when (state) {
+                            ImportedApprovalState.READ -> "approved"
+                            ImportedApprovalState.UNKNOWN -> "released"
+                            else -> null
+                        },
+                        if (state == ImportedApprovalState.NONE) 0 else 2,
+                    )
+                revisionText(revision) shouldBe line
+                val block = jsonRevision(revision).jsonObject
+                block.keys shouldBe setOf("id", "description", "approval")
+                block["description"] shouldBe JsonNull
+                val approval = block["approval"]!!.jsonObject
+                approval.keys shouldBe setOf("state", "status", "text", "count")
+                approval["state"]!!.jsonPrimitive.content shouldBe state.name.lowercase()
+                val part = ImportedPart(0, "A", null, null, 1.0, null, null, revision = revision)
+                importText(command, model(part), null, null) shouldContain line
+            }
+            revisionText(ImportedRevision(null, null, ImportedApprovalState.NONE, null, null, 0)) shouldBe
+                "    revision (not stated)"
         }
 
         "without styles colour is null and layers, faceStyles and edgeStyles are empty" {

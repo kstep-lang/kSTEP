@@ -502,7 +502,7 @@ fun runScriptFailedError(
 
 /**
  * A `KSTEP-P-nnn` failure of `list_parameters` or `set_parameters` (ADR-0193): [code] `001` to `007` is a
- * `parameter_error`, `010` to `022` a `part_error`. Message and [parameter] are cut and reduced to printable ASCII;
+ * `parameter_error`, `010` to `024` a `part_error`. Message and [parameter] are cut and reduced to printable ASCII;
  * `parameter` is an explicit JSON `null` when no single parameter is affected.
  */
 fun parameterToolError(

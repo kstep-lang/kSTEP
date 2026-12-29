@@ -35,6 +35,7 @@ import dev.kstep.rules.report.RuleStatus
 import dev.kstep.rules.report.Subject
 import dev.kstep.shape.ContactStructure
 import dev.kstep.shape.DeclaredContact
+import dev.kstep.shape.RevisionStatusAssignment
 import dev.kstep.shape.RigidPlacement
 import dev.kstep.shape.Rotation
 import dev.kstep.shape.ShapeAssignment
@@ -158,6 +159,11 @@ data class KStepModel(
     val mechanisms: List<Mechanism> = emptyList(),
     /** The components meant to touch, declared with [KStepModelBuilder.contact] (ADR-0219). Experimental until 1.0. */
     val contacts: List<DeclaredContact> = emptyList(),
+    /**
+     * The release statuses declared with [PartScope.revision] (ADR-0232); written by the STEP export of merged
+     * geometry. Experimental until 1.0.
+     */
+    val revisionStatuses: List<RevisionStatusAssignment> = emptyList(),
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -196,6 +202,7 @@ class KStepModelBuilder internal constructor(
     private val validRoots = mutableListOf<Any>()
     private val collectedViolations = mutableListOf<DslViolation>()
     private val registeredShapes = mutableListOf<ShapeAssignment>()
+    private val registeredRevisionStatuses = mutableListOf<RevisionStatusAssignment>()
     private val registeredPlacements = mutableListOf<UsagePlacement>()
     private val registeredUsageStyles = mutableListOf<UsageStyle>()
     private val registeredPmi = mutableListOf<PartPmi>()
@@ -266,7 +273,8 @@ class KStepModelBuilder internal constructor(
     }
 
     /**
-     * Experimental until 1.0. Creates one part: product, formation `"<id>-F"` and product definition `"<id>-D"` with
+     * Experimental until 1.0. Creates one part: product, formation `"<id>-F"` (with [PartScope.revision] the revision
+     * id, ADR-0232) and product definition `"<id>-D"` with
      * the shared contexts, registered as a root together with the shape the block passes to [PartScope.result]
      * (ADR-0191). What `part` registers itself is all or nothing: a failing block leaves no definition, shape,
      * parameters or reserved part number. Calls the block made on the outer builder (`root`, `shape`, `style`, ...)
@@ -445,10 +453,12 @@ class KStepModelBuilder internal constructor(
         val mass = PartMass.of(scope.material) { shape.measurement }
         val subject = partSubject(id, name)
         val results = scope.pendingRequirements.map { evaluateRequirement(it, subject, shape, mass) }
-        val definition = newPartDefinition(id, name)
+        val revision = scope.revision
+        val definition = newPartDefinition(id, name, revision)
         ruleResults += results
         validRoots += definition
         registeredShapes += ShapeAssignment(definition, shape, scope.shapeName)
+        revision?.status?.let { registeredRevisionStatuses += RevisionStatusAssignment(definition, it) }
         shapeLines += line
         partDefinitions[definition] = shape
         partIds += id
@@ -457,7 +467,7 @@ class KStepModelBuilder internal constructor(
         if (parameters.isNotEmpty()) partsWithParameters++
         declaredParameters += parameters
         val history = scope.history()
-        finishedParts += PartSummary(id, name, history, scope.material, mass, scope.purchased)
+        finishedParts += PartSummary(id, name, history, scope.material, mass, scope.purchased, revision)
         return PartHandle(definition, shape, history, parameters, scope.material, mass)
     }
 
@@ -507,6 +517,7 @@ class KStepModelBuilder internal constructor(
     private fun newPartDefinition(
         id: String,
         partName: String,
+        revision: RevisionInfo?,
     ): ProductDefinition {
         val contexts = partContexts ?: newPartContexts().also { partContexts = it }
         val partProduct =
@@ -514,7 +525,11 @@ class KStepModelBuilder internal constructor(
                 name = partName
                 frameOfReference = setOf(contexts.product)
             }.getOrThrow()
-        val partFormation = productDefinitionFormation("$id-F") { ofProduct = partProduct }.getOrThrow()
+        val partFormation =
+            productDefinitionFormation(revision?.id ?: "$id-F") {
+                ofProduct = partProduct
+                description = revision?.description
+            }.getOrThrow()
         return productDefinition("$id-D") {
             formation = partFormation
             frameOfReference = contexts.definition
@@ -1212,6 +1227,7 @@ class KStepModelBuilder internal constructor(
             parts = finishedParts.toList(),
             mechanisms = registeredMechanisms.toList(),
             contacts = registeredContacts.toList(),
+            revisionStatuses = registeredRevisionStatuses.toList(),
         )
     }
 }

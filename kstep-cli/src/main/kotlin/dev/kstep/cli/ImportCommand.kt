@@ -511,6 +511,7 @@ internal fun importText(
         if (root.kind == XcafNodeKind.ASSEMBLY) {
             val a = model.assemblies[root.index]
             sb.appendLine("  ${a.name}${idSuffix(a.productId)} (assembly)")
+            revisionText(a.revision)?.let { sb.appendLine(it) }
         } else {
             val p = model.parts[root.index]
             sb.appendLine("  ${p.name}${idSuffix(p.productId)} (part)")
@@ -519,6 +520,7 @@ internal fun importText(
     for (a in model.assemblies) {
         if (model.roots.none { it.kind == XcafNodeKind.ASSEMBLY && it.index == a.index }) {
             sb.appendLine("  ${a.name}${idSuffix(a.productId)} (sub-assembly)")
+            revisionText(a.revision)?.let { sb.appendLine(it) }
         }
         for (c in a.components) {
             val childName =
@@ -547,6 +549,7 @@ internal fun importText(
     for (p in model.parts) {
         val volume = p.volume?.let { "${fixed3(it)} mm3" } ?: "n/a"
         sb.appendLine("  ${p.name}  volume $volume  faces ${p.topology?.faces ?: 0}  bbox ${box(p.boundingBox)}")
+        revisionText(p.revision)?.let { sb.appendLine(it) }
         styleText(p)?.let { sb.appendLine("    $it") }
         for (f in p.faceStyles) {
             val parts = listOfNotNull(f.color?.let { "colour ${colourText(it)}" }, layersText(f.layers))
@@ -565,6 +568,7 @@ internal fun importText(
     pmiText(model.pmi, model.prescan.ignoredCategories["pmi"] ?: 0)?.let { sb.appendLine(it) }
     sb.appendLine(validationPropertiesText(model.validationProperties, model.parts))
     sb.appendLine(kinematicsText(model.kinematics))
+    revisionSummaryText(model.revisions)?.let { sb.appendLine(it) }
     val volume = model.totals.volume?.let { "volume ${fixed3(it)} mm3, " } ?: ""
     sb.append("Total: ${model.totals.occurrenceCount} occurrences, ${volume}bbox ${box(model.totals.boundingBox)}")
     if (validation != null) {
@@ -878,6 +882,7 @@ internal fun importJson(
         put("pmi", jsonPmi(model.pmi))
         put("validationProperties", jsonValidationProperties(model.validationProperties))
         put("kinematics", jsonKinematics(model.kinematics))
+        put("revisions", jsonRevisions(model.revisions))
         put(
             "parts",
             buildJsonArray {
@@ -905,6 +910,7 @@ internal fun importJson(
                             put("layers", jsonLayers(p.layers))
                             put("faceStyles", jsonFaceStyles(p.faceStyles))
                             put("edgeStyles", jsonEdgeStyles(p.edgeStyles))
+                            put("revision", jsonRevision(p.revision))
                             p.surfaceTypes?.let { types ->
                                 put("surfaceTypes", buildJsonObject { types.forEach { (k, v) -> put(k, v) } })
                             }
@@ -939,6 +945,7 @@ internal fun importJson(
                             put("index", a.index)
                             put("name", a.name)
                             putNullable("productId", a.productId)
+                            put("revision", jsonRevision(a.revision))
                             put(
                                 "components",
                                 buildJsonArray {

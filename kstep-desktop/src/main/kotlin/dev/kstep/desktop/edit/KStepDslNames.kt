@@ -17,6 +17,7 @@ object KStepDslNames {
             "param",
             "material",
             "purchased",
+            "revision",
             "result",
             "roots",
             "root",

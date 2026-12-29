@@ -153,6 +153,23 @@ indexes; `unit` is `mm` or `deg`, the unit of `lower` and `upper`.
   geometry; kSTEP's reader handles these instances itself.
 * No file of another CAD or CAE system was tried.
 
+=== Revision and status
+
+`kstep import` reads revisions and approvals (ADR-0232, experimental). A part or assembly with a stated revision gets a
+line such as `revision B  status approved (stated in the file)`. An empty formation id or `"<productId>-F"` counts as no
+revision.
+
+In JSON, `parts[].revision` and `assemblies[].revision` are `null` or `{id, description, approval: {state, status, text,
+count}}`; `state` is `read`, `unknown`, `conflicting` or `none`. The key `revisions` is always present: `status` (`read`,
+`none`, `not_read`), `reason` (if any), `notEvaluated` (approval items that are not revisions), `unassigned`,
+`unrecognised` and `truncated`.
+
+A status is assigned only if the product name is unique and the product has exactly one formation. When a limit stops the
+reader (30000 approval assignments, 1024 items in one of them), no status is reported as read and no stated revision as
+`none`; both are `unknown`. A part without a stated revision may then lack an entry although the file assigns an approval
+to it: check `truncated`. `CC_DESIGN_APPROVAL` of AP203 files is read too; no file of another system was
+tried.
+
 === Error codes
 
 [cols="1,2,4"]

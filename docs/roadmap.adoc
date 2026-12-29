@@ -454,6 +454,9 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   slicer and printer, further slicers, 3MF;
   **(First step done, unreleased, ADR-0223)** geometric validation properties (volume, area, centroid per part), written
   on request and compared on import; open: a check in a foreign system, values on single solids, assembly sums;
+  **(First step done, unreleased, ADR-0232)** configuration management: revision and release status of a part; open:
+  assemblies and raw definitions, who and when, revision sequence, effectivity, variants, change requests, MCP and
+  desktop;
   **(Planned next, decided 2026-12-14)**
   kinematics with video export; AP242 PMI (wave 6f-2); electrics and electronics (AP210, harnesses, AP212; later possibly circuit value simulation through an external SPICE solver, only after AP210 and once the exchange with KiCad is settled); buildings via IFC (license
   question first); simulation with external solvers (linear statics, fluid flow, thermodynamics including thermoacoustics and

@@ -4,6 +4,9 @@
 
 Accepted. Experimental until 1.0.
 
+Amended by <<ADR-0232-configuration-management.adoc#,ADR-0232>>: with `revision(...)` the formation id is the revision
+instead of `"<id>-F"`.
+
 == Context
 
 Every part in a script needs contexts, product, formation, product definition, `root(...)` and `shape(...)`. That is about

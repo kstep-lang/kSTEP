@@ -4,6 +4,7 @@ import dev.kstep.generated.ap242v1.ProductContext
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.generated.ap242v1.ProductDefinitionContext
 import dev.kstep.geometry.OcctShape
+import dev.kstep.shape.RevisionStatus
 
 /**
  * Marks the part scopes of the script DSL. It does **not** block access to the outer `stepFile` builder, which carries
@@ -15,8 +16,8 @@ import dev.kstep.geometry.OcctShape
 annotation class KStepDsl
 
 /**
- * Error codes of the `part { }` blocks (ADR-0191), their parameters (ADR-0192), their material (ADR-0194) and their
- * purchase data (ADR-0213). `KSTEP-P-008` and `KSTEP-P-009` are reserved.
+ * Error codes of the `part { }` blocks (ADR-0191), their parameters (ADR-0192), their material (ADR-0194), their
+ * purchase data (ADR-0213) and their revision (ADR-0232). `KSTEP-P-008` and `KSTEP-P-009` are reserved.
  */
 object KStepPartCodes {
     /** An override was not used by the run: no parameter with that key took it. */
@@ -78,6 +79,12 @@ object KStepPartCodes {
 
     /** `purchased(...)` called twice. */
     const val SECOND_PURCHASE = "KSTEP-P-022"
+
+    /** A revision id or description that is not acceptable (ADR-0232). */
+    const val INVALID_REVISION = "KSTEP-P-023"
+
+    /** `revision(...)` called twice. */
+    const val SECOND_REVISION = "KSTEP-P-024"
 }
 
 /**
@@ -110,6 +117,8 @@ data class PartSummary(
     val mass: PartMass = PartMass.NotSpecified(MassReason.NO_MATERIAL),
     /** `null` when the part is not marked as bought (ADR-0213). */
     val purchased: PurchaseInfo? = null,
+    /** `null` when the part declares no revision (ADR-0232). */
+    val revision: RevisionInfo? = null,
 )
 
 /** How a `feature(...)` block ended. Experimental until 1.0. */
@@ -141,7 +150,7 @@ class PartHandle internal constructor(
 /**
  * Receiver of a `part(...)` block. [feature] only labels and records a step (it is neither a geometry `Feature` nor
  * cached); [result] names the one shape of the part; [param] declares a value the host may override; [material] sets
- * what the part is made of; [purchased] marks the part as bought. Experimental until 1.0.
+ * what the part is made of; [purchased] marks the part as bought; [revision] names its revision. Experimental until 1.0.
  */
 @KStepDsl
 class PartScope internal constructor(
@@ -165,6 +174,8 @@ class PartScope internal constructor(
     internal var material: Material? = null
         private set
     internal var purchased: PurchaseInfo? = null
+        private set
+    internal var revision: RevisionInfo? = null
         private set
 
     /**
@@ -263,6 +274,37 @@ class PartScope internal constructor(
         supplier?.let { PartRules.requirePurchaseText("supplier", it, PartRules.MAX_SUPPLIER) }
         orderNumber?.let { PartRules.requirePurchaseText("order number", it, PartRules.MAX_ORDER_NUMBER) }
         purchased = PurchaseInfo(designation, supplier, orderNumber)
+    }
+
+    /**
+     * Names the revision of the part, once (ADR-0232): [id] becomes `product_definition_formation.id` instead of
+     * `"<partId>-F"`, [description] its description. With [status] the STEP export also writes an approval of the
+     * revision that states this status. That is a statement of the script author, not a signature: kSTEP checks
+     * neither who approved nor when, and writes neither. The texts are written to STEP unchanged. A function of your
+     * own named `revision` is hidden inside a `part` block.
+     */
+    fun revision(
+        id: String,
+        description: String? = null,
+        status: RevisionStatus? = null,
+    ) {
+        requireOpen()
+        if (revision != null) {
+            throw PartException(
+                KStepPartCodes.SECOND_REVISION,
+                "part '${PartRules.shown(partId)}': revision(...) may be called only once",
+            )
+        }
+        PartRules.requireRevisionText("id", id, PartRules.MAX_REVISION_ID)
+        description?.let { PartRules.requireRevisionText("description", it, PartRules.MAX_REVISION_DESCRIPTION) }
+        // the importer reads "<partId>-F" as "no revision stated"
+        if (id == "$partId-F") {
+            throw PartException(
+                KStepPartCodes.INVALID_REVISION,
+                "invalid revision id '${PartRules.shown(id)}': '<partId>-F' is reserved for a part without a revision",
+            )
+        }
+        revision = RevisionInfo(id, description, status)
     }
 
     /**
@@ -502,6 +544,8 @@ internal object PartRules {
     const val MAX_DESIGNATION = 256
     const val MAX_SUPPLIER = 128
     const val MAX_ORDER_NUMBER = 128
+    const val MAX_REVISION_ID = 64
+    const val MAX_REVISION_DESCRIPTION = 256
 
     // Control, format (including bidi overrides), line and paragraph separators and lone surrogates.
     private val FORBIDDEN_IN_NAME =
@@ -532,6 +576,15 @@ internal object PartRules {
     ) {
         val problem = nameProblem(value, max) ?: return
         throw PartException(KStepPartCodes.INVALID_PURCHASE, "invalid purchase $what '${shown(value)}': $problem")
+    }
+
+    fun requireRevisionText(
+        what: String,
+        value: String,
+        max: Int,
+    ) {
+        val problem = nameProblem(value, max) ?: return
+        throw PartException(KStepPartCodes.INVALID_REVISION, "invalid revision $what '${shown(value)}': $problem")
     }
 
     private fun nameProblem(

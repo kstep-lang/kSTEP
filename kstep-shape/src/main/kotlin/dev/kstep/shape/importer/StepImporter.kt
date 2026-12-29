@@ -247,6 +247,11 @@ object StepImporter {
         deadline?.check()
         val parsed = enrich(content, warnings)
         val enrichment = parsed.enrichment
+        deadline?.check()
+        val revisions =
+            parsed.instances?.let { RevisionReader.examine(it, deadline) }
+                ?: RevisionReader.notRead("the file could not be parsed for revisions (size limit or syntax)")
+        warnings.addAll(revisionWarnings(revisions.summary))
 
         val denseIndex = denseIndices(nodes)
         val componentsByParent = nodes.filter { it.kind == XcafNodeKind.COMPONENT }.groupBy { it.parentIndex }
@@ -313,6 +318,7 @@ object StepImporter {
                     faceStyles = faceStyles,
                     edgeStyles = edgeStyles,
                     surfaceTypes = shape?.let { OcctKernel.surfaceTypeCounts(it) },
+                    revision = revisions.byProductName[node.name],
                 ),
             )
         }
@@ -331,7 +337,15 @@ object StepImporter {
                         color = instanceColourOf(comp),
                     )
                 }
-            assemblies.add(ImportedAssembly(assemblies.size, node.name, enrichment.productId(node.name), components))
+            assemblies.add(
+                ImportedAssembly(
+                    assemblies.size,
+                    node.name,
+                    enrichment.productId(node.name),
+                    components,
+                    revisions.byProductName[node.name],
+                ),
+            )
         }
 
         val rootNodes = nodes.filter { it.freeRoot && it.kind != XcafNodeKind.COMPONENT }
@@ -454,6 +468,7 @@ object StepImporter {
                 pmi = pmi,
                 validationProperties = validationProperties,
                 kinematics = kinematics,
+                revisions = revisions.summary,
             )
         return StepImportResult.Success(model)
     }
@@ -496,6 +511,21 @@ object StepImporter {
         val more = if (truncated || types.size > MAX_WARNING_TYPES) " and more" else ""
         return " (types: ${types.take(MAX_WARNING_TYPES).joinToString(", ")}$more)"
     }
+
+    // counts only, no text of the file
+    internal fun revisionWarnings(revisions: ImportedRevisions): List<String> =
+        buildList {
+            if (revisions.unrecognised > 0) {
+                add("revisions: ${revisions.unrecognised} approval assignment(s) or item(s) not recognised")
+            }
+            if (revisions.truncated) {
+                add(
+                    "revisions truncated: not all approval assignments were read (limits: " +
+                        "${RevisionReader.MAX_ASSIGNMENTS} assignments, " +
+                        "${RevisionReader.MAX_ITEMS_PER_ASSIGNMENT} items each)",
+                )
+            }
+        }
 
     // counts only, no text of the file
     private fun validationWarnings(checked: ImportedValidationProperties): List<String> =

@@ -457,7 +457,7 @@ class McpPartParametersTest :
             val codes =
                 (1..7).map { "KSTEP-P-00$it" } +
                     listOf("KSTEP-P-010", "KSTEP-P-013", "KSTEP-P-018", "KSTEP-P-019", "KSTEP-P-020") +
-                    listOf("KSTEP-P-021", "KSTEP-P-022")
+                    listOf("KSTEP-P-021", "KSTEP-P-022", "KSTEP-P-023", "KSTEP-P-024")
             for (code in codes) {
                 withClue(code) {
                     val dirty = "[$code] bad \u2028\u202e value\n\tat dev.kstep.X(X.kt:12)"

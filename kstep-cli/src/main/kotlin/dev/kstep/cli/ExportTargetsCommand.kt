@@ -309,6 +309,7 @@ private fun produceUncleanedStepText(
                 )
             } else {
                 val notes = ArrayList<String>()
+                revisionStatusNote(model)?.let { notes += it }
                 plan.ignoredPlacementsNote?.let { notes += "kstep export: $it." }
                 plan.unmergedShapesReason?.let {
                     notes +=
@@ -345,6 +346,7 @@ private fun produceUncleanedStepText(
                     return StepProduction.Failed("runtime_error", null, e.message.orEmpty(), e.toRuntimeError())
                 }
             val notes = ArrayList<String>()
+            revisionStatusNote(model)?.let { notes += it }
             plan.ignoredPlacementsNote?.let { notes += "kstep export: $it." }
             var geometry: GeometryReport? = null
             if (plan.unmergedReason != null) {
@@ -357,6 +359,12 @@ private fun produceUncleanedStepText(
         }
     }
 }
+
+// ADR-0232: only the merged-geometry writer writes approvals; a status is never dropped silently.
+private fun revisionStatusNote(model: KStepModel): String? =
+    model.revisionStatuses.size
+        .takeIf { it > 0 }
+        ?.let { "kstep export: the revision status of $it part(s) was NOT written: it needs merged geometry." }
 
 internal fun stepSuccessText(
     rootCount: Int,

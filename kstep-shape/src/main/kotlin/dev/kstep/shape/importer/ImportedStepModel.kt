@@ -49,6 +49,8 @@ class ImportedPart(
     val edgeStyles: List<ImportedEdgeStyle> = emptyList(),
     /** Count of faces per surface kind (`plane`, `cylinder`, `bsplineSurface`, ...), `null` if not computed. */
     val surfaceTypes: Map<String, Int>? = null,
+    /** Revision and approval status stated in the file (ADR-0232), or `null`. */
+    val revision: ImportedRevision? = null,
 )
 
 /** One body (solid) of a multi-body [ImportedPart]. */
@@ -105,6 +107,8 @@ class ImportedAssembly(
     val name: String,
     val productId: String?,
     val components: List<ImportedComponent>,
+    /** Revision and approval status stated in the file (ADR-0232), or `null`. */
+    val revision: ImportedRevision? = null,
 )
 
 class ImportedRoot(
@@ -155,6 +159,8 @@ class ImportedStepModel(
     val validationProperties: ImportedValidationProperties? = null,
     /** Kinematics read on import (ADR-0224); `null` when not built by [StepImporter]. */
     val kinematics: ImportedKinematics? = null,
+    /** Totals of the revision data (ADR-0232); `null` when not built by [StepImporter]. */
+    val revisions: ImportedRevisions? = null,
 ) : AutoCloseable {
     override fun close() {
         parts.forEach { it.shape?.close() }

@@ -218,6 +218,7 @@ internal fun mergeGeometry(
                 model.pmi,
                 if (kinematics) model.mechanisms else emptyList(),
                 validationProperties,
+                revisionStatuses = model.revisionStatuses,
             ),
         )
     } catch (e: ValidationPropertyException) {

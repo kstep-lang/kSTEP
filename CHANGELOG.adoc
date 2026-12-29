@@ -7,6 +7,18 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0232)
+
+* `part { revision(id, description, status) }` states the revision and release status of a part. The revision becomes the
+  `PRODUCT_DEFINITION_FORMATION` id, a status is written as an approval of it. The status is a statement of the script
+  author, not a signature. Without `revision(...)` the file does not change.
+* `kstep import` reports revision and status per part and assembly, in text and in JSON (`revisions`, `revision`).
+* New codes `KSTEP-P-023` and `KSTEP-P-024`, also reported by the MCP parameter tools.
+* Without merged geometry no status is written; `kstep export` says so.
+* Tested locally on macOS arm64 only; CI not run; no foreign system and no full AP242 schema checked.
+* Known limit, older than this change: OCCT misreads a text such as `a');#99=X('` in a part name or description, up to
+  a failed import (see ADR-0232).
+
 === Added (experimental, ADR-0231)
 
 * `kstep mcp --allow-motion-video [--ffmpeg <program>]` adds the MCP tool `motion_video`: the pictures of

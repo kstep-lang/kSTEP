@@ -1,0 +1,67 @@
+package dev.kstep.cli
+
+import dev.kstep.core.ap242.applicationContext
+import dev.kstep.core.ap242.product
+import dev.kstep.core.ap242.productContext
+import dev.kstep.core.ap242.productDefinition
+import dev.kstep.core.ap242.productDefinitionContext
+import dev.kstep.core.ap242.productDefinitionFormation
+import dev.kstep.core.getOrThrow
+import dev.kstep.script.KStepModel
+import dev.kstep.shape.RevisionStatus
+import dev.kstep.shape.RevisionStatusAssignment
+import dev.kstep.step21.Part21Header
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlin.time.Duration.Companion.seconds
+
+/** ADR-0232: a file without merged geometry carries no status, and the export says so. */
+class ExportRevisionNoteTest :
+    StringSpec({
+        "a structure-only export names the statuses it did not write".config(timeout = 60.seconds) {
+            val application = applicationContext { application = "configuration control" }.getOrThrow()
+            val productCtx =
+                productContext {
+                    name = "engineering"
+                    frameOfReference = application
+                    disciplineType = "mechanical"
+                }.getOrThrow()
+            val definitionCtx =
+                productDefinitionContext {
+                    name = "engineering"
+                    frameOfReference = application
+                    lifeCycleStage = "design"
+                }.getOrThrow()
+            val part =
+                product("A") {
+                    name = "a"
+                    frameOfReference = setOf(productCtx)
+                }.getOrThrow()
+            val revision = productDefinitionFormation("B") { ofProduct = part }.getOrThrow()
+            val definition =
+                productDefinition("A-D") {
+                    formation = revision
+                    frameOfReference = definitionCtx
+                }.getOrThrow()
+            val header =
+                Part21Header(fileName = "x.step", timestamp = "2026-01-01T00:00:00", schemaIdentifiers = listOf("X"))
+            val model = KStepModel(header, listOf(definition), emptyList())
+
+            val plain = produceStepText(model, requireGeometry = false).shouldBeInstanceOf<StepProduction.Ok>()
+            plain.stderrNotes shouldBe emptyList()
+
+            val marked =
+                produceStepText(
+                    model.copy(
+                        revisionStatuses = listOf(RevisionStatusAssignment(definition, RevisionStatus.APPROVED)),
+                    ),
+                    requireGeometry = false,
+                ).shouldBeInstanceOf<StepProduction.Ok>()
+            marked.stderrNotes shouldBe
+                listOf("kstep export: the revision status of 1 part(s) was NOT written: it needs merged geometry.")
+            marked.text shouldBe plain.text
+            marked.text shouldNotContain "APPROVAL"
+        }
+    })
