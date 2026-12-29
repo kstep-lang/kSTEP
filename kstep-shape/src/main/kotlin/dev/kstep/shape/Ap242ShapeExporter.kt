@@ -5,6 +5,7 @@ import dev.kstep.generated.ap242v1.ProductDefinitionFormation
 import dev.kstep.shape.importer.ImportedApprovalDetailState
 import dev.kstep.shape.importer.ImportedApprovalState
 import dev.kstep.shape.importer.ImportedRevision
+import dev.kstep.shape.importer.ImportedSequenceState
 import dev.kstep.shape.importer.RevisionReader
 import dev.kstep.shape.importer.Stated
 import dev.kstep.shape.importer.ValidationPropertyReader
@@ -27,6 +28,7 @@ import dev.kstep.shape.validation.ValidationPropertyException
 import dev.kstep.shape.validation.ValidationPropertyTarget
 import dev.kstep.shape.validation.measuredProperties
 import dev.kstep.step21.Part21Document
+import dev.kstep.step21.Part21EmitResult
 import dev.kstep.step21.Part21EntityInstance
 import dev.kstep.step21.Part21Header
 import dev.kstep.step21.Part21LimitExceededException
@@ -130,6 +132,12 @@ object Ap242ShapeExporter {
      *   those blocks keep holding. Without entries nothing changes; what is written is read back before the text is
      *   returned.
      *
+     * @param revisionSequences the earlier revisions of products (ADR-0236): further formations of the same product
+     *   without definition or geometry, and the relationships that order them. At most one sequence per product, and the
+     *   product may have no other formation in the exported structure. Written directly behind the block of
+     *   [revisionStatuses] and before everything optional, so the prefix promises above keep holding. Without entries
+     *   nothing changes; what is written is read back before the text is returned.
+     *
      * @throws dev.kstep.shape.validation.ValidationPropertyException if a part has no usable values (checked before any
      *   OCCT STEP write) or the units are not millimetres.
      * @throws dev.kstep.shape.kinematics.KinematicsException if a mechanism cannot be written (checked before any
@@ -153,6 +161,7 @@ object Ap242ShapeExporter {
         mechanisms: List<Mechanism> = emptyList(),
         validationProperties: Boolean = false,
         revisionStatuses: List<RevisionStatusAssignment> = emptyList(),
+        revisionSequences: List<RevisionSequence> = emptyList(),
     ): String {
         if (assignments.isEmpty()) throw ShapeExportException("at least one shape assignment is required")
         if (assignments.size > MAX_SHAPES) {
@@ -172,6 +181,7 @@ object Ap242ShapeExporter {
         if (sketches.isNotEmpty()) checkSketchesBesideShapes(sketches, assignments)
         val pmiOf = checkPmi(pmi, assignments)
         Ap242RevisionStatus.check(revisionStatuses)
+        Ap242RevisionSequence.check(revisionSequences)
         // every part is measured before the first OCCT STEP write (ADR-0223): refuse early, write nothing
         val measured = if (validationProperties) assignments.map { measureForExport(it) } else emptyList()
 
@@ -207,6 +217,8 @@ object Ap242ShapeExporter {
                     )
                 }
         }
+
+        val sequenceIds = sequenceTargetIds(revisionSequences, structure)
 
         // sketch products targeted by a placement or an instance colour take part like solids (ADR-0144, opt-in)
         val placedSketchDefs = PlacedSketches.definitions(sketches, placements, usageStyles)
@@ -388,6 +400,19 @@ object Ap242ShapeExporter {
             bridge += block
             tailId = block.maxOf { it.id }
         }
+        // Revision sequences (ADR-0236) directly behind the statuses; without any, nothing here runs.
+        if (revisionSequences.isNotEmpty()) {
+            val block =
+                buildSequenceBlock(
+                    revisionSequences,
+                    addExactId(tailId, 1),
+                    structure.instances,
+                    bridge,
+                    sequenceIds,
+                )
+            bridge += block
+            tailId = block.maxOf { it.id }
+        }
 
         // Instance colours go behind everything else (ADR-0044, ADR-0046); without any, nothing here runs.
         if (plannedStyles.isNotEmpty()) {
@@ -519,6 +544,83 @@ object Ap242ShapeExporter {
         if (!complete) {
             throw ShapeExportException(
                 "the revision status written does not read back as requested; nothing was exported",
+            )
+        }
+        return block
+    }
+
+    private class SequenceIds(
+        val formations: java.util.IdentityHashMap<Any, Int>,
+        val products: java.util.IdentityHashMap<Any, Int>,
+    )
+
+    // ADR-0236: formation and product must be part of the structure, and the product may have no second formation there
+    // (the id of a formation is unique per product). No value is repeated in a message.
+    private fun sequenceTargetIds(
+        sequences: List<RevisionSequence>,
+        structure: Part21EmitResult,
+    ): SequenceIds {
+        val ids = SequenceIds(java.util.IdentityHashMap(), java.util.IdentityHashMap())
+        if (sequences.isEmpty()) return ids
+        val formationsOfProduct = HashMap<Int, Int>()
+        for (i in structure.instances) {
+            if (i !is Part21SimpleInstance || !RevisionReader.isFormation(i)) continue
+            val product = i.args.getOrNull(2) as? Part21Value.Ref ?: continue
+            formationsOfProduct.merge(product.id, 1, Int::plus)
+        }
+        for (s in sequences) {
+            val formation = s.productDefinition.formation
+            try {
+                ids.formations[formation] = structure.idOf(formation)
+                ids.products[formation.ofProduct] = structure.idOf(formation.ofProduct)
+            } catch (e: NoSuchElementException) {
+                throw ShapeExportException(
+                    "a revision sequence is set for a revision that is not reachable from the exported roots",
+                    e,
+                )
+            }
+            if (formationsOfProduct[ids.products.getValue(formation.ofProduct)] != 1) {
+                throw ShapeExportException(
+                    "a revision sequence is set for a product that already has another formation",
+                )
+            }
+        }
+        return ids
+    }
+
+    // ADR-0236: built and read back, like the statuses
+    private fun buildSequenceBlock(
+        sequences: List<RevisionSequence>,
+        startId: Int,
+        structure: List<Part21EntityInstance>,
+        bridge: List<Part21EntityInstance>,
+        ids: SequenceIds,
+    ): List<Part21EntityInstance> {
+        val block =
+            Ap242RevisionSequence.build(
+                sequences,
+                startId,
+                { ids.formations.getValue(it) },
+                { ids.products.getValue(it) },
+            )
+        // the bridge holds the status block; geometry is not needed to read revisions
+        val read = RevisionReader.read(structure + bridge + block)
+        val complete =
+            read.summary.relationshipsUnrecognised == 0 &&
+                read.summary.relationshipsNotEvaluated == 0 &&
+                !read.summary.sequenceTruncated &&
+                sequences.all { s ->
+                    val revision = read.byFormation[ids.formations.getValue(s.productDefinition.formation)]
+                    val sequence = revision?.sequence
+                    sequence != null &&
+                        sequence.state == ImportedSequenceState.READ &&
+                        !sequence.laterStated &&
+                        sequence.earlier.map { it.id to it.description } ==
+                        s.earlier.map { it.id to it.description }
+                }
+        if (!complete) {
+            throw ShapeExportException(
+                "the revision sequence written does not read back as requested; nothing was exported",
             )
         }
         return block
@@ -873,6 +975,7 @@ object Ap242ShapeExporter {
         mechanisms: List<Mechanism> = emptyList(),
         validationProperties: Boolean = false,
         revisionStatuses: List<RevisionStatusAssignment> = emptyList(),
+        revisionSequences: List<RevisionSequence> = emptyList(),
     ): Path {
         val text =
             export(
@@ -886,6 +989,7 @@ object Ap242ShapeExporter {
                 mechanisms,
                 validationProperties,
                 revisionStatuses,
+                revisionSequences,
             )
         return AtomicFileWriter.writeString(target, text)
     }

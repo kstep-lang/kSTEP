@@ -10,7 +10,9 @@ import dev.kstep.core.getOrThrow
 import dev.kstep.script.DeclaredRevision
 import dev.kstep.script.KStepModel
 import dev.kstep.script.RevisionInfo
+import dev.kstep.shape.EarlierRevision
 import dev.kstep.shape.RevisionApprover
+import dev.kstep.shape.RevisionSequence
 import dev.kstep.shape.RevisionStatus
 import dev.kstep.shape.RevisionStatusAssignment
 import dev.kstep.step21.Part21Header
@@ -70,6 +72,15 @@ class ExportRevisionNoteTest :
                 listOf("kstep export: the revision status of 1 part(s) was NOT written: it needs merged geometry.")
             marked.text shouldBe plain.text
             marked.text shouldNotContain "APPROVAL"
+
+            // ADR-0236: earlier revisions are not written without geometry either
+            val sequence = RevisionSequence(definition, listOf(EarlierRevision("Secret")))
+            val sequenced =
+                produceStepText(model.copy(revisionSequences = listOf(sequence)), requireGeometry = false)
+                    .shouldBeInstanceOf<StepProduction.Ok>()
+            sequenced.stderrNotes shouldBe
+                listOf("kstep export: the earlier revisions of 1 part(s) were NOT written: they need merged geometry.")
+            sequenced.text shouldBe plain.text
 
             // ADR-0234: a status declared for an assembly or a raw product definition
             val assembly =

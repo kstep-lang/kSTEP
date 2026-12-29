@@ -3,8 +3,11 @@ package dev.kstep.cli
 import dev.kstep.shape.importer.ImportedApprovalDetailState
 import dev.kstep.shape.importer.ImportedApprovalState
 import dev.kstep.shape.importer.ImportedRevision
+import dev.kstep.shape.importer.ImportedRevisionSequence
 import dev.kstep.shape.importer.ImportedRevisions
+import dev.kstep.shape.importer.ImportedSequenceState
 import dev.kstep.shape.importer.RevisionReadStatus
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -16,8 +19,12 @@ import java.util.Locale
 // The revision block of `kstep import` (ADR-0232), text and JSON. All texts were sanitised by the reader.
 
 private const val NOT_EXAMINED = "not examined"
+private const val MAX_EARLIER_SHOWN = 16
 
-/** The line (two with an approver or a date, ADR-0235) under a part or assembly, or `null` when the file states nothing about its revision. */
+/**
+ * The line under a part or assembly, followed by one for approver and date (ADR-0235) and by those for the sequence of
+ * earlier revisions (ADR-0236), or `null` when the file states nothing about its revision.
+ */
 internal fun revisionText(revision: ImportedRevision?): String? {
     if (revision == null) return null
     val id = revision.id ?: "(not stated)"
@@ -34,8 +41,27 @@ internal fun revisionText(revision: ImportedRevision?): String? {
             ImportedApprovalState.CONFLICTING -> "status conflicting (${revision.approvals} approvals in the file)"
         }
     val line = "    revision $id" + status?.let { "  $it" }.orEmpty()
-    return approvalDetailText(revision)?.let { "$line\n        $it" } ?: line
+    return (listOf(line) + listOfNotNull(approvalDetailText(revision)) + sequenceText(revision.sequence))
+        .joinToString("\n        ")
 }
+
+// ADR-0236: fixed texts for what could not be read; the ids only, never the approver of an earlier revision
+private fun sequenceText(sequence: ImportedRevisionSequence): List<String> =
+    buildList {
+        when (sequence.state) {
+            ImportedSequenceState.NONE -> Unit
+            ImportedSequenceState.READ -> {
+                val shown = sequence.earlier.take(MAX_EARLIER_SHOWN).joinToString(", ") { it.id ?: "(not stated)" }
+                val more = sequence.earlier.size - MAX_EARLIER_SHOWN
+                val rest = if (more > 0) " and $more more" else ""
+                add("earlier revisions $shown$rest (stated in the file)")
+            }
+            ImportedSequenceState.AMBIGUOUS -> add("earlier revisions ambiguous")
+            ImportedSequenceState.INVALID -> add("earlier revisions invalid")
+            ImportedSequenceState.UNREADABLE -> add("earlier revisions unreadable")
+        }
+        if (sequence.laterStated) add("a later revision is stated in the file")
+    }
 
 // ADR-0235: fixed texts for what could not be read; values only for what was read
 private fun approvalDetailText(revision: ImportedRevision): String? {
@@ -81,9 +107,17 @@ internal fun revisionSummaryText(revisions: ImportedRevisions?): String? {
             revisions.unrecognised.takeIf { it > 0 }?.let { "$it approval(s) not recognised" },
             "truncated".takeIf { revisions.truncated },
             "approvers and dates not read".takeIf { revisions.detailsTruncated },
+            counted(revisions.relationshipsNotEvaluated, "formation relationship(s) not a sequence"),
+            counted(revisions.relationshipsUnrecognised, "sequence relationship(s) not recognised"),
+            "revision sequences truncated".takeIf { revisions.sequenceTruncated },
         )
     return if (omitted.isEmpty()) null else "Revisions: ${omitted.joinToString(", ")}"
 }
+
+private fun counted(
+    count: Int,
+    what: String,
+): String? = if (count > 0) "$count $what" else null
 
 /** `parts[].revision` and `assemblies[].revision`: `null` when the file states nothing. */
 internal fun jsonRevision(revision: ImportedRevision?): JsonElement =
@@ -115,6 +149,18 @@ internal fun jsonRevision(revision: ImportedRevision?): JsonElement =
                     }
                 },
             )
+            // ADR-0236: only when the file states something
+            val sequence = revision.sequence
+            if (sequence.state != ImportedSequenceState.NONE || sequence.laterStated) {
+                put(
+                    "sequence",
+                    buildJsonObject {
+                        put("state", sequence.state.name.lowercase(Locale.ROOT))
+                        put("earlier", JsonArray(sequence.earlier.map { jsonRevision(it) }))
+                        put("laterStated", sequence.laterStated)
+                    },
+                )
+            }
         }
     }
 
@@ -138,6 +184,10 @@ internal fun jsonRevisions(revisions: ImportedRevisions?): JsonObject =
         put("unrecognised", revisions?.unrecognised ?: 0)
         put("truncated", revisions?.truncated ?: false)
         if (revisions?.detailsTruncated == true) put("detailsTruncated", true)
+        // ADR-0236: only when there is something to tell
+        revisions?.relationshipsNotEvaluated?.takeIf { it > 0 }?.let { put("relationshipsNotEvaluated", it) }
+        revisions?.relationshipsUnrecognised?.takeIf { it > 0 }?.let { put("relationshipsUnrecognised", it) }
+        if (revisions?.sequenceTruncated == true) put("sequenceTruncated", true)
     }
 
 private fun jsonText(value: String?): JsonElement = if (value == null) JsonNull else JsonPrimitive(value)

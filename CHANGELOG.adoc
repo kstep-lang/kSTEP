@@ -7,6 +7,20 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (ADR-0236, experimental)
+
+* `part { earlierRevision(id, description, replaces) }` and `revision(..., replaces = ...)` state the sequence of
+  earlier revisions, without definition or geometry (`KSTEP-P-027`).
+* `kstep export` writes further `PRODUCT_DEFINITION_FORMATION` instances and
+  `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP`; `kstep import` reports the sequence in text and JSON (`sequence`).
+* Relationship direction and name follow PDM practice without a local source. Tested locally on macOS arm64 with OCCT
+  8.0.2 only; CI not run; no foreign system and no full AP242 schema checked.
+
+=== Changed (ADR-0236)
+
+* `kstep import` now also assigns a revision to a product with several formations when exactly one of them has a product
+  definition.
+
 === Fixed
 
 * PNG drawings treat private use characters as not showable on every platform. Before, the result depended on the

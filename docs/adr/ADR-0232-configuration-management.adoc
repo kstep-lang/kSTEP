@@ -24,8 +24,9 @@ Each wave is at most about two hours of work. The order is a default.
   except a `REV` column of the parts list on the drawing.
 . Who and when: `APPROVAL_PERSON_ORGANIZATION`, `APPROVAL_DATE_TIME`, `APPROVAL_ROLE`. *Done in
   <<ADR-0235-configuration-management-approver-and-date.adoc#,ADR-0235>>,* optional and with a date without time of day.
-. Revision sequence: several formations per product and `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP` (today
-  `KSTEP-P-011` prevents two products with the same number).
+. Revision sequence: several formations per product and `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP`. *Partly done in
+  <<ADR-0236-configuration-management-revision-sequence.adoc#,ADR-0236>>:* earlier revisions without definition and
+  geometry. `KSTEP-P-011` still prevents two products with the same number.
 . Effectivity on assembly usages (date, serial number, lot).
 . Variants: `PRODUCT_CONCEPT`, `CONFIGURATION_ITEM`, `CONFIGURATION_DESIGN`, choosing a configuration.
 . Change request and change order.
@@ -82,7 +83,8 @@ Evidence for the names:
 | `CC_DESIGN_APPROVAL(assigned_approval, items)` (read only) | OCCT header `StepAP203_CcDesignApproval`, string in the
   library
 | `EFFECTIVITY`, `PRODUCT_DEFINITION_EFFECTIVITY`, `CONFIGURATION_EFFECTIVITY`, `CONFIGURATION_DESIGN`,
-  `PRODUCT_CONCEPT`, `VERSIONED_ACTION_REQUEST`, `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP` (later waves) | OCCT strings
+  `PRODUCT_CONCEPT`, `VERSIONED_ACTION_REQUEST` (later waves); `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP` (used since
+  ADR-0236) | OCCT strings
 | `CONFIGURATION_ITEM` (later) | header only, not found in the string dump
 | Dated, serial and lot effectivity (later) | neither header nor string found, unchecked
 |===
@@ -102,10 +104,11 @@ Evidence for the names:
   <<ADR-0234-configuration-management-assemblies-bom-titleblock.adoc#,ADR-0234>>.
 * Without merged geometry (structure only, or sketches only) no status is written; `kstep export` says so. The preview's
   `--with-step` and the MCP tool `export_part21` write no assignment either.
-* One revision per part; no history. An optional approver and date came with
+* One revision per part with definition and geometry; a history of earlier revisions without them came with
+  <<ADR-0236-configuration-management-revision-sequence.adoc#,ADR-0236>>. An optional approver and date came with
   <<ADR-0235-configuration-management-approver-and-date.adoc#,ADR-0235>>.
-* A status is assigned on import only if the product name is unique and the product has exactly one formation;
-  otherwise it is counted as `unassigned`.
+* A status is assigned on import only if the product name is unique and the product has one current formation (the
+  only one, or since ADR-0236 the only one a product definition points to); otherwise it is counted as `unassigned`.
 * The reader reads at most 30000 assignments with 1024 items each. When it stops at a limit, a status that would be
   `read` is reported as `unknown` without text, because a contradicting approval may not have been seen. A stated
   revision without an approval that was read is `unknown` then, not `none`. An assignment with more than 1024 items is
@@ -152,7 +155,7 @@ Defaults in this version; to be decided by the project owner:
 . Write the status automatically or behind a CLI flag (default: automatically).
 . Text of `approval.level` (default: `unspecified`).
 . Whether the full schema `242_mim_lf.exp` (named in ADR-0221) is available for a check (default: named as unchecked).
-. Two revisions of one part in one model, that is relaxing `KSTEP-P-011` (default: no, wave 4).
+. Two revisions of one part in one model, that is relaxing `KSTEP-P-011` (default: no; wave 4, ADR-0236, kept it).
 . Order of the follow-up waves (default: as listed under Cut).
 
 == Follow-ups

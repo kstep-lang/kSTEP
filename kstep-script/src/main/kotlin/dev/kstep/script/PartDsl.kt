@@ -4,6 +4,7 @@ import dev.kstep.generated.ap242v1.ProductContext
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.generated.ap242v1.ProductDefinitionContext
 import dev.kstep.geometry.OcctShape
+import dev.kstep.shape.EarlierRevision
 import dev.kstep.shape.RevisionApprover
 import dev.kstep.shape.RevisionStatus
 import java.time.DateTimeException
@@ -20,7 +21,8 @@ annotation class KStepDsl
 
 /**
  * Error codes of the `part { }` blocks (ADR-0191), their parameters (ADR-0192), their material (ADR-0194), their
- * purchase data (ADR-0213) and their revision (ADR-0232), and of the revision of assemblies (ADR-0234).
+ * purchase data (ADR-0213) and their revision (ADR-0232), of the revision of assemblies (ADR-0234) and of revision
+ * sequences (ADR-0236).
  * `KSTEP-P-008` and `KSTEP-P-009` are reserved.
  */
 object KStepPartCodes {
@@ -102,6 +104,12 @@ object KStepPartCodes {
      * first name, or no real `yyyy-MM-dd` date. The message never repeats a value.
      */
     const val INVALID_APPROVAL = "KSTEP-P-026"
+
+    /**
+     * A revision sequence that is not acceptable (ADR-0236): earlier revisions without `revision(...)`, a repeated or
+     * unknown id, a cycle, a revision without a stated place in the sequence or more than 64 earlier revisions.
+     */
+    const val INVALID_SEQUENCE = "KSTEP-P-027"
 }
 
 /**
@@ -167,7 +175,8 @@ class PartHandle internal constructor(
 /**
  * Receiver of a `part(...)` block. [feature] only labels and records a step (it is neither a geometry `Feature` nor
  * cached); [result] names the one shape of the part; [param] declares a value the host may override; [material] sets
- * what the part is made of; [purchased] marks the part as bought; [revision] names its revision. Experimental until 1.0.
+ * what the part is made of; [purchased] marks the part as bought; [revision] names its revision and [earlierRevision]
+ * the ones before it. Experimental until 1.0.
  */
 @KStepDsl
 class PartScope internal constructor(
@@ -194,6 +203,8 @@ class PartScope internal constructor(
         private set
     internal var revision: RevisionInfo? = null
         private set
+    private var replacedByRevision: String? = null
+    private val earlierRevisions = LinkedHashMap<String, Pair<EarlierRevision, String?>>()
 
     /**
      * Runs [block] immediately and returns its result. An unnamed step is called `feature-<number>`. A failure is
@@ -300,6 +311,8 @@ class PartScope internal constructor(
      * written with it. All of it is a statement of the script author, not a signature: kSTEP does not check who
      * approved or when, and takes neither the user name nor the system date. The texts are written to STEP unchanged
      * and are personal data. A function of your own named `revision` is hidden inside a `part` block.
+     *
+     * [replaces] names the earlier revision ([earlierRevision]) this one follows (ADR-0236).
      */
     fun revision(
         id: String,
@@ -307,6 +320,7 @@ class PartScope internal constructor(
         status: RevisionStatus? = null,
         approver: RevisionApprover? = null,
         approvalDate: String? = null,
+        replaces: String? = null,
     ) {
         requireOpen()
         if (revision != null) {
@@ -317,16 +331,99 @@ class PartScope internal constructor(
         }
         PartRules.requireRevisionText("id", id, PartRules.MAX_REVISION_ID)
         description?.let { PartRules.requireRevisionText("description", it, PartRules.MAX_REVISION_DESCRIPTION) }
-        // the importer reads "<partId>-F" as "no revision stated"
+        requireNoPlaceholder(id)
+        val date = PartRules.requireApproval(status, approver, approvalDate)
+        replaces?.let { PartRules.requireRevisionText("replaced id", it, PartRules.MAX_REVISION_ID) }
+        revision = RevisionInfo(id, description, status, approver, date)
+        replacedByRevision = replaces
+    }
+
+    /**
+     * Names an earlier revision of the part (ADR-0236): [id] and [description] only, without definition or geometry.
+     * [replaces] names the earlier revision it follows. Only [replaces] states the order; neither the ids nor the order
+     * of the calls count. Every earlier revision needs a place in the one sequence that starts at `revision(...)`.
+     * Experimental until 1.0.
+     */
+    fun earlierRevision(
+        id: String,
+        description: String? = null,
+        replaces: String? = null,
+    ) {
+        requireOpen()
+        PartRules.requireRevisionText("id", id, PartRules.MAX_REVISION_ID)
+        description?.let { PartRules.requireRevisionText("description", it, PartRules.MAX_REVISION_DESCRIPTION) }
+        replaces?.let { PartRules.requireRevisionText("replaced id", it, PartRules.MAX_REVISION_ID) }
+        requireNoPlaceholder(id)
+        if (id in earlierRevisions) throw sequenceError("revision '${PartRules.shown(id)}' is named twice")
+        if (earlierRevisions.size >= PartRules.MAX_EARLIER_REVISIONS) {
+            throw sequenceError("at most ${PartRules.MAX_EARLIER_REVISIONS} earlier revisions per part")
+        }
+        earlierRevisions[id] = EarlierRevision(id, description) to replaces
+    }
+
+    /**
+     * The declared revision with its earlier revisions, newest first; called when the block has ended.
+     *
+     * @throws PartException `KSTEP-P-027`
+     */
+    internal fun resolveRevision(): RevisionInfo? {
+        val current = revision
+        if (current == null) {
+            if (earlierRevisions.isEmpty()) return null
+            throw sequenceError("earlierRevision(...) needs revision(...)")
+        }
+        if (current.id in earlierRevisions) {
+            throw sequenceError("revision '${PartRules.shown(current.id)}' is named twice")
+        }
+        replacedByRevision?.let { requireKnownPredecessor(current.id, it, current.id) }
+        for ((id, entry) in earlierRevisions) {
+            val replaced = entry.second ?: continue
+            requireKnownPredecessor(id, replaced, current.id)
+            if (replaced == current.id) {
+                throw sequenceError("the sequence has a cycle: nothing earlier can replace the current revision")
+            }
+        }
+        val visited = hashSetOf(current.id)
+        val ordered = ArrayList<EarlierRevision>(earlierRevisions.size)
+        var next = replacedByRevision
+        while (next != null) {
+            if (!visited.add(next)) throw sequenceError("the sequence has a cycle at '${PartRules.shown(next)}'")
+            val entry = earlierRevisions.getValue(next)
+            ordered += entry.first
+            next = entry.second
+        }
+        val unplaced = earlierRevisions.keys.firstOrNull { it !in visited }
+        if (unplaced != null) {
+            throw sequenceError("revision '${PartRules.shown(unplaced)}' has no stated place in the sequence")
+        }
+        return current.copy(earlier = ordered)
+    }
+
+    private fun requireKnownPredecessor(
+        id: String,
+        replaced: String,
+        currentId: String,
+    ) {
+        if (replaced == id) throw sequenceError("revision '${PartRules.shown(id)}' cannot replace itself")
+        if (replaced != currentId && replaced !in earlierRevisions) {
+            throw sequenceError(
+                "revision '${PartRules.shown(id)}' replaces the unknown revision '${PartRules.shown(replaced)}'",
+            )
+        }
+    }
+
+    // the importer reads "<partId>-F" as "no revision stated"
+    private fun requireNoPlaceholder(id: String) {
         if (id == "$partId-F") {
             throw PartException(
                 KStepPartCodes.INVALID_REVISION,
                 "invalid revision id '${PartRules.shown(id)}': '<partId>-F' is reserved for a part without a revision",
             )
         }
-        val date = PartRules.requireApproval(status, approver, approvalDate)
-        revision = RevisionInfo(id, description, status, approver, date)
     }
+
+    private fun sequenceError(problem: String) =
+        PartException(KStepPartCodes.INVALID_SEQUENCE, "part '${PartRules.shown(partId)}': $problem")
 
     /**
      * Declares a requirement on this part (ADR-0197). The block only declares conditions; they are evaluated after the
@@ -567,6 +664,7 @@ internal object PartRules {
     const val MAX_ORDER_NUMBER = 128
     const val MAX_REVISION_ID = 64
     const val MAX_REVISION_DESCRIPTION = 256
+    const val MAX_EARLIER_REVISIONS = 64
     const val MAX_APPROVER_ID = 64
 
     /** Last name, first name and organization. */

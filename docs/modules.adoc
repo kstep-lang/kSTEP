@@ -155,7 +155,7 @@ with `--ffmpeg <program>` also a video). The maximum is therefore 34 tools. The 
   `export --validation-properties` (experimental, ADR-0223) writes volume, area and centroid of the parts
   (`dev.kstep.shape.validation`); the importer of `kstep-shape` compares them.
   Revision and release status of a part or assembly (experimental, ADR-0232, ADR-0234), with an optional approver and
-  date (ADR-0235), are written by
+  date (ADR-0235) and the sequence of earlier revisions (ADR-0236), are written by
   `Ap242ShapeExporter` and read by the
   `RevisionReader` of the importer in `kstep-shape`.
   `kstep motion` (experimental, ADR-0219) proves the travel of a mechanism with `TravelProof` of the same package.

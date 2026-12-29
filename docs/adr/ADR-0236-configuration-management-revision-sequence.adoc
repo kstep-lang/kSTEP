@@ -1,0 +1,136 @@
+= ADR-0236: Configuration management, fourth slice: the sequence of revisions
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run. No CAD or PDM
+system other than OCCT has read the result, and no full AP242 schema was checked.
+
+Builds on <<ADR-0232-configuration-management.adoc#,ADR-0232>>.
+
+== Context
+
+A part had exactly one revision. A released part usually has a history, and STEP states it with further
+`PRODUCT_DEFINITION_FORMATION` instances of the same `PRODUCT` and a relationship between them.
+
+== Decisions
+
+D1. An earlier revision has an id and an optional description, but no product definition, no geometry, no status, no
+approver and no date. `KSTEP-P-011` is unchanged: two shapes for one part number in one model are still refused.
+
+D2. The script states the order with `replaces`. Neither the ids nor the order of the calls count. One linear chain: no
+branch, no merge, and every earlier revision needs a place in it.
+
+D3. Relating is the earlier revision, related the later one, the name is `sequence`. This follows PDM practice; there is
+no local source (see below). A file written the other way round reads in the other direction; `laterStated` shows it.
+
+D4. The formations have no product definition. On import the current revision is the only formation of a product, or the
+only one a product definition points to. The start of a chain or the "highest" id is never taken as current.
+
+D5. The block is written directly behind the status block of ADR-0232/0235. Without earlier revisions the file is
+byte-identical to before, and that file is a prefix of the new one as long as no later block follows.
+
+D6. The exporter reads its own block back and writes nothing unless ids and descriptions come back exactly. It also
+refuses a product that already has another formation in the model (the schema requires ids unique per product).
+
+D7. STEP gets the original texts. The script report withholds values of a values file in the texts of earlier revisions
+(ADR-0205), like in other shown texts.
+
+== Mapping
+
+[source,kotlin]
+----
+part("BRACKET-1", "Bracket") {
+    revision("C", status = RevisionStatus.APPROVED, replaces = "B")
+    earlierRevision("B", description = "thicker flange", replaces = "A")
+    earlierRevision("A")
+    result(shape)
+}
+----
+
+[cols="1,2",options="header"]
+|===
+| Entity | Arguments
+| `PRODUCT_DEFINITION_FORMATION` (one per earlier revision, newest first) | `id, description or $, of_product`
+| `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP` (one per pair) | `id (running number), 'sequence', '', relating (earlier),
+  related (later)`
+|===
+
+Evidence:
+
+[cols="2,3",options="header"]
+|===
+| Claim | Source
+| `PRODUCT_DEFINITION_FORMATION`, unique `id` per `of_product` | the excerpt `ap242-v1-entities.exp` of the repository
+| Order of the arguments `id, name, description, relating, related` | OCCT 8.0.2 header
+  `StepBasic_ProductDefinitionFormationRelationship` and the name as string in `libTKDESTEP`. An OCCT class, *not* an
+  AP242 schema.
+| Meaning and direction of relating and related, the text `'sequence'`, whether `description` is optional (kSTEP writes
+  `''`) | *no local source*
+|===
+
+== Reading
+
+`kstep import` follows the chain from the current revision only. Its state is `none`, `read`, `ambiguous` (a revision
+has several different predecessors), `invalid` (a cycle, or a broken relationship such as a self reference, another
+product or a missing end) or `unreadable` (a limit). Only `read` lists revisions, newest first. `laterStated` says that
+the file names a later revision than the current one. Relationships with another name are counted as
+`relationshipsNotEvaluated` and not followed; relationships of this name that cannot be followed as
+`relationshipsUnrecognised`. Formations without a relationship are never ordered and count as `unassigned`.
+
+== Codes
+
+* `KSTEP-P-027`: earlier revisions without `revision(...)`, an id named twice, a self reference, an unknown replaced id,
+  a cycle, an earlier revision without a stated place, more than 64 earlier revisions. Texts and the placeholder
+  `"<partId>-F"` are `KSTEP-P-023`.
+
+== Limits
+
+* 64 earlier revisions per part when writing; 256 per chain and 30000 relationships when reading. Beyond the latter every
+  sequence is `unreadable`.
+* Only `part` blocks: no DSL for assemblies and raw definitions.
+* No status, approver or date for earlier revisions. On import they are read like any revision and appear in the JSON
+  report only; the text line names the ids only, so no person name of an earlier revision is printed.
+* The bill of materials, the title block, the desktop and MCP do not show earlier revisions.
+* Without merged geometry nothing of it is written; `kstep export` says so.
+* Another writer may state several predecessors (a merge); kSTEP reports that as `ambiguous`.
+
+== Not checked
+
+* The full AP242 schema.
+* Foreign CAD or PDM systems, in particular the direction of the relationship.
+* OCCT 7.9, Linux, Windows, Intel Macs; CI not run.
+
+== MCP gaps
+
+* `build_product_definition_formation` can build several formations; there is no tool for the relationship.
+* `export_part21` and the preview's `--with-step` write no sequence.
+* `EntityStore` is keyed by `id`: equal revision ids of different parts overwrite each other there.
+* `measure`, `run_script`, the parameter tools, `bill_of_materials` and the desktop do not show earlier revisions.
+  `KSTEP-P-027` over MCP was not tested.
+
+== Open decisions
+
+Defaults in this version; to be decided by the project owner:
+
+. Whether a history without geometry is enough and `KSTEP-P-011` stays (default: yes).
+. Direction and name of the relationship (default: relating = earlier, `sequence`; unproven).
+. Branches and merges (default: refused in the DSL; on import only the chain of the current revision).
+. The DSL names `earlierRevision` and `replaces` (default: so, experimental until 1.0).
+
+== Verification
+
+* `kstep-shape`: `Ap242RevisionSequenceTest`, `RevisionReaderTest`.
+* `kstep-tests`: `PartRevisionTest` (rules of `KSTEP-P-027`), `OcctRevisionSequenceTest` (prefix, round trip, clean
+  `--validate`, same structure and volumes, combination with status, approver, colour, PMI, validation properties and
+  kinematics, manipulated files, direct API calls, CLI).
+* `kstep-cli`: `ImportJsonSchemaTest`, `ExportRevisionNoteTest`.
+* Schema excerpt: the only finding for the block is "unknown entity" for `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP`.
+  The check against a full document runs only with `-Pkstep.ap242.schema=<file>` and was *not run*.
+
+== Follow-ups
+
+* Two revisions of one part with their own definition and shape.
+* DSL for assemblies and raw definitions (`revision(of = ...)`).
+* Status, approver and date of earlier revisions; branches and merges.
+* Display in the bill of materials, the title block, the desktop and MCP.

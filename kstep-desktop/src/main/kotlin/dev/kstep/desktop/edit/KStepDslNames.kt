@@ -18,6 +18,7 @@ object KStepDslNames {
             "material",
             "purchased",
             "revision",
+            "earlierRevision",
             "result",
             "roots",
             "root",

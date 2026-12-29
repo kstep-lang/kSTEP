@@ -36,6 +36,7 @@ import dev.kstep.rules.report.Subject
 import dev.kstep.shape.ContactStructure
 import dev.kstep.shape.DeclaredContact
 import dev.kstep.shape.RevisionApprover
+import dev.kstep.shape.RevisionSequence
 import dev.kstep.shape.RevisionStatus
 import dev.kstep.shape.RevisionStatusAssignment
 import dev.kstep.shape.RigidPlacement
@@ -175,6 +176,11 @@ data class KStepModel(
      * declarations. Look one up with [declaredRevisionOf]. Experimental until 1.0.
      */
     val revisions: List<DeclaredRevision> = emptyList(),
+    /**
+     * The sequences of earlier revisions declared with [PartScope.earlierRevision] (ADR-0236); written by the STEP
+     * export of merged geometry. Like shape names they carry the original texts. Experimental until 1.0.
+     */
+    val revisionSequences: List<RevisionSequence> = emptyList(),
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -215,6 +221,7 @@ class KStepModelBuilder internal constructor(
     private val registeredShapes = mutableListOf<ShapeAssignment>()
     private val registeredRevisionStatuses = mutableListOf<RevisionStatusAssignment>()
     private val registeredRevisions = mutableListOf<DeclaredRevision>()
+    private val registeredRevisionSequences = mutableListOf<RevisionSequence>()
 
     // Formations with a declared revision, by identity (ADR-0234).
     private val revisedFormations = java.util.IdentityHashMap<ProductDefinitionFormation, Boolean>()
@@ -543,6 +550,8 @@ class KStepModelBuilder internal constructor(
             scope.close()
             partRunning = false
         }
+        // before anything is registered, so a refused sequence leaves nothing behind (ADR-0236)
+        val revision = scope.resolveRevision()
         val shape =
             scope.shape
                 ?: throw PartException(
@@ -555,7 +564,6 @@ class KStepModelBuilder internal constructor(
         val mass = PartMass.of(scope.material) { shape.measurement }
         val subject = partSubject(id, name)
         val results = scope.pendingRequirements.map { evaluateRequirement(it, subject, shape, mass) }
-        val revision = scope.revision
         val definition = newPartDefinition(id, name, revision)
         ruleResults += results
         validRoots += definition
@@ -567,6 +575,7 @@ class KStepModelBuilder internal constructor(
         revision?.let {
             registeredRevisions += DeclaredRevision(definition, it, fromPart = true)
             revisedFormations[definition.formation] = true
+            if (it.earlier.isNotEmpty()) registeredRevisionSequences += RevisionSequence(definition, it.earlier)
         }
         shapeLines += line
         partDefinitions[definition] = shape
@@ -1339,6 +1348,7 @@ class KStepModelBuilder internal constructor(
             contacts = registeredContacts.toList(),
             revisionStatuses = registeredRevisionStatuses.toList(),
             revisions = registeredRevisions.toList(),
+            revisionSequences = registeredRevisionSequences.toList(),
         )
     }
 }

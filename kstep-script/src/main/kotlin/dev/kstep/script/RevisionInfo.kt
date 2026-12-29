@@ -1,6 +1,7 @@
 package dev.kstep.script
 
 import dev.kstep.generated.ap242v1.ProductDefinition
+import dev.kstep.shape.EarlierRevision
 import dev.kstep.shape.RevisionApprover
 import dev.kstep.shape.RevisionStatus
 import java.time.LocalDate
@@ -16,6 +17,8 @@ data class RevisionInfo(
     val status: RevisionStatus? = null,
     val approver: RevisionApprover? = null,
     val approvalDate: LocalDate? = null,
+    /** The earlier revisions of a part, newest first (ADR-0236, `earlierRevision(...)`). */
+    val earlier: List<EarlierRevision> = emptyList(),
 ) {
     internal fun cleaned(display: DisplayText): RevisionInfo =
         copy(
@@ -30,6 +33,10 @@ data class RevisionInfo(
                         lastName = a.lastName?.let { display.clean(it) },
                         firstName = a.firstName?.let { display.clean(it) },
                     )
+                },
+            earlier =
+                earlier.map { e ->
+                    EarlierRevision(display.clean(e.id), e.description?.let { display.clean(it) })
                 },
         )
 }

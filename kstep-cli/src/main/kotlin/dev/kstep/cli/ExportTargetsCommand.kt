@@ -311,6 +311,7 @@ private fun produceUncleanedStepText(
             } else {
                 val notes = ArrayList<String>()
                 revisionStatusNote(model)?.let { notes += it }
+                revisionSequenceNote(model)?.let { notes += it }
                 plan.ignoredPlacementsNote?.let { notes += "kstep export: $it." }
                 plan.unmergedShapesReason?.let {
                     notes +=
@@ -348,6 +349,7 @@ private fun produceUncleanedStepText(
                 }
             val notes = ArrayList<String>()
             revisionStatusNote(model)?.let { notes += it }
+            revisionSequenceNote(model)?.let { notes += it }
             plan.ignoredPlacementsNote?.let { notes += "kstep export: $it." }
             var geometry: GeometryReport? = null
             if (plan.unmergedReason != null) {
@@ -378,6 +380,12 @@ private fun revisionStatusNote(model: KStepModel): String? {
     return "kstep export: the revision status of ${statuses.size} $what was NOT written: it needs merged geometry." +
         details
 }
+
+// ADR-0236: like the statuses, a sequence is only written with merged geometry.
+private fun revisionSequenceNote(model: KStepModel): String? =
+    model.revisionSequences.size.takeIf { it > 0 }?.let {
+        "kstep export: the earlier revisions of $it part(s) were NOT written: they need merged geometry."
+    }
 
 internal fun stepSuccessText(
     rootCount: Int,

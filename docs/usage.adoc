@@ -986,7 +986,7 @@ what the script states; kSTEP neither completes nor checks them and does not wri
 <<bom,parts list>>. `purchased(...)` may be called once, and a purchased part must not have components of its own.
 
 [#part-revision]
-=== Revision and release status (ADR-0232, ADR-0234)
+=== Revision and release status (ADR-0232, ADR-0234, ADR-0236)
 
 Experimental. A part block can state its revision and release status:
 
@@ -1053,6 +1053,27 @@ stepFile(fileName = "bracket.step") {
   kSTEP does not log them and takes neither the user name nor the system date. The statement is the script author's, not
   a signature.
 * The parts list, the title block and MCP do not show them.
+
+A part can also state its earlier revisions and their order (ADR-0236):
+
+[source,kotlin]
+----
+stepFile(fileName = "bracket.step") {
+    part("BRACKET-1", "Bracket") {
+        revision("C", status = RevisionStatus.APPROVED, replaces = "B")
+        earlierRevision("B", description = "thicker flange", replaces = "A")
+        earlierRevision("A")
+        result(dev.kstep.geometry.OcctKernel.makeBox(40.0, 30.0, 10.0))
+    }
+}
+----
+
+* An earlier revision has only an id and a description (same limits): no geometry, no status. At most 64 per part.
+* Only `replaces` states the order. It has to form one chain from `revision(...)`; branches, cycles and revisions without
+  a place in it are `KSTEP-P-027`, reported when the block ends.
+* `kstep export` writes it only with merged geometry and says so otherwise. The parts list, the title block and MCP do
+  not show it.
+* `part(...)` with a part number used twice is still refused (`KSTEP-P-011`).
 
 [#mcp-parameters]
 === Parameters over MCP (experimental, ADR-0193)
@@ -1149,6 +1170,8 @@ is the reserved `"<partId>-F"`.
 for a formation shared by two definitions.
 | `KSTEP-P-026` | An approver or approval date without a status, a bad approver text, neither last nor first name, or no
 real `yyyy-MM-dd` date. The message never repeats a value.
+| `KSTEP-P-027` | A sequence of earlier revisions without `revision(...)`, with a repeated or unknown id, a self
+reference, a cycle, a revision without a stated place, or more than 64 earlier revisions.
 |===
 
 [#mcp-verify]

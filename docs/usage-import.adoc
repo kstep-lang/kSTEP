@@ -175,11 +175,21 @@ approver and date records; beyond that every approver and date is `unreadable`, 
 and the status is not affected. When the list of approval assignments is cut off (see below), the
 approver is `unreadable` only if the file has approver records, and the date only if it has date records.
 
-A status is assigned only if the product name is unique and the product has exactly one formation. When a limit stops the
+A status is assigned only if the product name is unique and the product has a current formation: its only one, or, when
+it has several, the only one a product definition points to (ADR-0236). When a limit stops the
 reader (30000 approval assignments, 1024 items in one of them), no status is reported as read and no stated revision as
 `none`; both are `unknown`. A part without a stated revision may then lack an entry although the file assigns an approval
 to it: check `truncated`. `CC_DESIGN_APPROVAL` of AP203 files is read too; no file of another system was
 tried.
+
+*Earlier revisions (ADR-0236, experimental).* When the file orders formations with
+`PRODUCT_DEFINITION_FORMATION_RELATIONSHIP` named `sequence` (relating = earlier), a further line follows, for example
+`earlier revisions B, A (stated in the file)`, newest first, at most 16 ids and then `and N more`. Otherwise it says
+`earlier revisions ambiguous`, `invalid` or `unreadable`, and `a later revision is stated in the file` when the current
+revision has a successor. In JSON the revision then has `sequence: {state, earlier, laterStated}`; `earlier` holds
+revision objects and may contain approver names (personal data). `revisions` gets `relationshipsNotEvaluated`,
+`relationshipsUnrecognised` and `sequenceTruncated` (more than 30000 relationships) only when not zero or `true`. The
+direction follows PDM practice; no file of another system was tried.
 
 === Error codes
 

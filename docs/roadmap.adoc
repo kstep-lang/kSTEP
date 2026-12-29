@@ -456,8 +456,9 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   on request and compared on import; open: a check in a foreign system, values on single solids, assembly sums;
   **(First to third step done, unreleased, ADR-0232, ADR-0234 and ADR-0235)** configuration management: revision and
   release status of parts, assemblies and raw definitions, shown in the parts list and the title block, with an optional
-  approver and date in the STEP file; open: a `REV` column in the parts list of a drawing, several approvers, time of
-  day, revision sequence, effectivity, variants, change requests, MCP and desktop;
+  approver and date in the STEP file; the sequence of earlier revisions of a part without geometry (ADR-0236); open: a
+  `REV` column in the parts list of a drawing, several approvers, time of day, revisions with their own shape, branches
+  and the sequence for assemblies, effectivity, variants, change requests, MCP and desktop;
   **(Planned next, decided 2026-12-14)**
   kinematics with video export; AP242 PMI (wave 6f-2); electrics and electronics (AP210, harnesses, AP212; later possibly circuit value simulation through an external SPICE solver, only after AP210 and once the exchange with KiCad is settled); buildings via IFC (license
   question first); simulation with external solvers (linear statics, fluid flow, thermodynamics including thermoacoustics and

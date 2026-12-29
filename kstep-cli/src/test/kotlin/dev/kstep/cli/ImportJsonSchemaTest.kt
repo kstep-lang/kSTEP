@@ -28,8 +28,10 @@ import dev.kstep.shape.importer.ImportedPmi
 import dev.kstep.shape.importer.ImportedPmiItem
 import dev.kstep.shape.importer.ImportedPmiStatus
 import dev.kstep.shape.importer.ImportedRevision
+import dev.kstep.shape.importer.ImportedRevisionSequence
 import dev.kstep.shape.importer.ImportedRevisions
 import dev.kstep.shape.importer.ImportedRoot
+import dev.kstep.shape.importer.ImportedSequenceState
 import dev.kstep.shape.importer.ImportedStepModel
 import dev.kstep.shape.importer.ImportedTotals
 import dev.kstep.shape.importer.ImportedValidationProperties
@@ -460,6 +462,73 @@ class ImportJsonSchemaTest :
             }
             revisionText(ImportedRevision(null, null, ImportedApprovalState.NONE, null, null, 0)) shouldBe
                 "    revision (not stated)"
+        }
+
+        "a sequence adds keys only when the file states something, with fixed texts per state (ADR-0236)" {
+            fun revision(
+                sequence: ImportedRevisionSequence,
+                id: String? = "C",
+            ) = ImportedRevision(id, null, ImportedApprovalState.NONE, null, null, 0, sequence = sequence)
+
+            fun earlier(id: String?) = ImportedRevision(id, null, ImportedApprovalState.NONE, null, null, 0)
+
+            val none = revision(ImportedRevisionSequence(ImportedSequenceState.NONE))
+            jsonRevision(none).jsonObject.keys shouldBe setOf("id", "description", "approval")
+
+            val read =
+                revision(ImportedRevisionSequence(ImportedSequenceState.READ, listOf(earlier("B"), earlier(null))))
+            revisionText(read) shouldBe
+                "    revision C\n        earlier revisions B, (not stated) (stated in the file)"
+            val block = jsonRevision(read).jsonObject["sequence"]!!.jsonObject
+            block.keys shouldBe setOf("state", "earlier", "laterStated")
+            block["state"]!!.jsonPrimitive.content shouldBe "read"
+            block["earlier"]!!.jsonArray.map { it.jsonObject.keys }.toSet() shouldBe
+                setOf(setOf("id", "description", "approval"))
+
+            val many = List(18) { earlier("r$it") }
+            revisionText(revision(ImportedRevisionSequence(ImportedSequenceState.READ, many)))!! shouldContain
+                "r14, r15 and 2 more (stated in the file)"
+
+            for (state in listOf(
+                ImportedSequenceState.AMBIGUOUS,
+                ImportedSequenceState.INVALID,
+                ImportedSequenceState.UNREADABLE,
+            )) {
+                val word = state.name.lowercase()
+                val broken = revision(ImportedRevisionSequence(state))
+                revisionText(broken) shouldBe "    revision C\n        earlier revisions $word"
+                val json = jsonRevision(broken).jsonObject["sequence"]!!.jsonObject
+                json["state"]!!.jsonPrimitive.content shouldBe word
+                json["earlier"] shouldBe JsonArray(emptyList())
+            }
+
+            val later = revision(ImportedRevisionSequence(ImportedSequenceState.NONE, laterStated = true))
+            revisionText(later) shouldBe "    revision C\n        a later revision is stated in the file"
+            jsonRevision(later)
+                .jsonObject["sequence"]!!
+                .jsonObject["laterStated"]!!
+                .jsonPrimitive.content shouldBe
+                "true"
+
+            val totals =
+                ImportedRevisions(
+                    RevisionReadStatus.READ,
+                    0,
+                    0,
+                    0,
+                    false,
+                    null,
+                    relationshipsNotEvaluated = 1,
+                    relationshipsUnrecognised = 2,
+                    sequenceTruncated = true,
+                )
+            val json = jsonRevisions(totals)
+            json["relationshipsNotEvaluated"]!!.jsonPrimitive.content shouldBe "1"
+            json["relationshipsUnrecognised"]!!.jsonPrimitive.content shouldBe "2"
+            json["sequenceTruncated"]!!.jsonPrimitive.content shouldBe "true"
+            revisionSummaryText(totals) shouldBe
+                "Revisions: 1 formation relationship(s) not a sequence, 2 sequence relationship(s) not recognised, " +
+                "revision sequences truncated"
         }
 
         "approver and date add keys only when the file states something, with fixed texts per state (ADR-0235)" {

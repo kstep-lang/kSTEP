@@ -10,15 +10,19 @@ import java.time.LocalDate
 
 /** The revisions of a file, by product name (for the importer) and by formation instance id (for the writer). */
 internal class RevisionRead(
-    /** Only products whose name is unique and that have exactly one formation. */
+    /**
+     * Only products whose name is unique and that have a current formation: the only formation of the product, or the
+     * only one a product definition points to (ADR-0236).
+     */
     val byProductName: Map<String, ImportedRevision>,
-    /** Every formation that states a revision or has an approval. */
+    /** Every formation that states a revision, has an approval or (the current one) states a sequence. */
     val byFormation: Map<Int, ImportedRevision>,
     val summary: ImportedRevisions,
 )
 
 /**
- * Reads revisions and their approvals (ADR-0232), and the approver and date of the approvals (ADR-0235). Pure, linear in the number of instances, no recursion. Instances
+ * Reads revisions and their approvals (ADR-0232), the approver and date of the approvals (ADR-0235) and the sequence of
+ * earlier revisions (ADR-0236). Pure, linear in the number of instances, no recursion. Instances
  * and texts may be shared by very many others, so every text is shortened before it is copied or normalised and every
  * list is measured before it is walked. No text of the file appears in any reason.
  */
@@ -32,6 +36,13 @@ internal object RevisionReader {
     const val MAX_PERSON_ID_CHARS = 64
     const val MAX_NAME_CHARS = 128
     const val MAX_ROLE_CHARS = 64
+    const val MAX_RELATIONSHIPS = 30_000
+    const val MAX_SEQUENCE = 256
+    private const val MAX_RELATIONSHIP_NAME_CHARS = 32
+    private const val SEQUENCE_NAME = "sequence"
+    private const val RELATIONSHIP = "PRODUCT_DEFINITION_FORMATION_RELATIONSHIP"
+    private const val DEFINITION = "PRODUCT_DEFINITION"
+    private const val DEFINITION_WITH_DOCUMENTS = "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS"
     private const val MAX_NUMBER_CHARS = 10
     private const val MIN_YEAR = 1000
     private const val MAX_YEAR = 9999
@@ -140,6 +151,46 @@ internal object RevisionReader {
         }
     }
 
+    // what the sequence relationships say about the predecessor of one formation, without keeping lists
+    private sealed interface Predecessor {
+        data class One(
+            val id: Int,
+        ) : Predecessor
+
+        data object Several : Predecessor
+
+        data object Broken : Predecessor
+    }
+
+    private class Sequences {
+        val predecessors = HashMap<Int, Predecessor>()
+        val withSuccessor = HashSet<Int>()
+        var notEvaluated = 0
+        var unrecognised = 0
+        var truncated = false
+
+        fun broken(formation: Int) {
+            predecessors[formation] = Predecessor.Broken
+        }
+
+        fun add(
+            later: Int,
+            earlier: Int,
+        ) {
+            when (val known = predecessors[later]) {
+                null -> predecessors[later] = Predecessor.One(earlier)
+                is Predecessor.One -> if (known.id != earlier) predecessors[later] = Predecessor.Several
+                Predecessor.Several, Predecessor.Broken -> Unit
+            }
+            withSuccessor.add(earlier)
+        }
+    }
+
+    private class Chain(
+        val state: ImportedSequenceState,
+        val earlier: List<Int>,
+    )
+
     fun read(
         instances: List<Part21EntityInstance>,
         checkpoint: () -> Unit = {},
@@ -228,17 +279,86 @@ internal object RevisionReader {
             }
         }
 
-        // products and their formations, to attribute a revision to a part
-        val formationsOf = HashMap<Int, Int>()
+        val sequences = sequencesOf(instances, byId, tick)
+
+        // products, their formations and the formations a definition points to, to attribute a revision to a part
+        val formationsOf = HashMap<Int, MutableList<Int>>()
         val productsNamed = HashMap<String, Int>()
+        val defined = HashSet<Int>()
         for (i in instances) {
             tick()
+            definedFormation(byId, i)?.let { defined.add(it) }
             if (i !is Part21SimpleInstance) continue
             if (i.entityName == "PRODUCT") {
                 productName(i)?.let { productsNamed.merge(it, 1, Int::plus) }
             } else if (isFormation(i)) {
-                productOf(byId, i)?.let { formationsOf.merge(it.id, 1, Int::plus) }
+                productOf(byId, i)?.let { formationsOf.getOrPut(it.id) { ArrayList(1) }.add(i.id) }
             }
+        }
+
+        // the current formation of a product; never the start of a chain or the "highest" id
+        val currentOf = HashMap<Int, Int>()
+        for ((product, formations) in formationsOf) {
+            tick()
+            val current =
+                formations.singleOrNull()
+                    ?: formations
+                        .filter {
+                            tick()
+                            it in defined
+                        }.singleOrNull()
+            if (current != null) currentOf[product] = current
+        }
+
+        // walked from the current formations only, so linear in the size of the file
+        val chains = HashMap<Int, Chain>()
+        val coveredByChain = HashSet<Int>()
+        for ((productId, current) in currentOf) {
+            tick()
+            val chain = walk(sequences, current, tick)
+            chains[current] = chain
+            val name = (byId[productId] as? Part21SimpleInstance)?.let { productName(it) }
+            if (name != null && productsNamed[name] == 1) coveredByChain.addAll(chain.earlier)
+        }
+
+        fun revisionAt(
+            formation: Part21SimpleInstance,
+            product: Part21SimpleInstance,
+            sequence: ImportedRevisionSequence,
+        ): ImportedRevision {
+            val found = approvals[formation.id]
+            // a cut-off assignment list hides only what records exist for (or may exist beyond their limit)
+            val approverHidden = detailsTruncated && found != null || truncated && (approverRead || detailsTruncated)
+            val dateHidden = detailsTruncated && found != null || truncated && (dateRead || detailsTruncated)
+            return revisionOf(
+                statedId(text(formation, 0), text(product, 0)),
+                text(formation, 1),
+                found,
+                truncated,
+                approverHidden,
+                dateHidden,
+                sequence,
+            )
+        }
+
+        fun sequenceOf(formationId: Int): ImportedRevisionSequence {
+            val chain = chains[formationId]
+            val later = chain != null && formationId in sequences.withSuccessor
+            if (sequences.truncated) {
+                return ImportedRevisionSequence(ImportedSequenceState.UNREADABLE, laterStated = later)
+            }
+            if (chain == null) return ImportedRevisionSequence(ImportedSequenceState.NONE)
+            val earlier =
+                chain.earlier.map { id ->
+                    tick()
+                    val formation = byId.getValue(id) as Part21SimpleInstance
+                    revisionAt(
+                        formation,
+                        requireNotNull(productOf(byId, formation)),
+                        ImportedRevisionSequence(ImportedSequenceState.NONE),
+                    )
+                }
+            return ImportedRevisionSequence(chain.state, earlier, later)
         }
 
         val byFormation = HashMap<Int, ImportedRevision>()
@@ -248,24 +368,30 @@ internal object RevisionReader {
             tick()
             if (i !is Part21SimpleInstance || !isFormation(i)) continue
             val product = productOf(byId, i) ?: continue
-            val found = approvals[i.id]
-            val id = statedId(text(i, 0), text(product, 0))
-            if (id == null && found == null) continue
-            // a cut-off assignment list hides only what records exist for (or may exist beyond their limit)
-            val approverHidden = detailsTruncated && found != null || truncated && (approverRead || detailsTruncated)
-            val dateHidden = detailsTruncated && found != null || truncated && (dateRead || detailsTruncated)
-            val revision = revisionOf(id, text(i, 1), found, truncated, approverHidden, dateHidden)
+            val current = currentOf[product.id] == i.id
+            val stated =
+                current && (i.id in sequences.predecessors || i.id in sequences.withSuccessor)
+            if (statedId(text(i, 0), text(product, 0)) == null && approvals[i.id] == null && !stated) continue
+            val sequence = sequenceOf(i.id)
+            val revision = revisionAt(i, product, sequence)
             byFormation[i.id] = revision
             val name = productName(product)
-            if (name != null && productsNamed[name] == 1 && formationsOf[product.id] == 1) {
+            if (current && name != null && productsNamed[name] == 1) {
                 byProductName[name] = revision
-            } else {
+            } else if (i.id !in coveredByChain) {
                 unassigned++
             }
         }
 
         val nothing =
-            byFormation.isEmpty() && notEvaluated == 0 && unrecognised == 0 && !truncated && !detailsTruncated
+            byFormation.isEmpty() &&
+                notEvaluated == 0 &&
+                unrecognised == 0 &&
+                !truncated &&
+                !detailsTruncated &&
+                sequences.notEvaluated == 0 &&
+                sequences.unrecognised == 0 &&
+                !sequences.truncated
         return RevisionRead(
             byProductName,
             byFormation,
@@ -277,8 +403,119 @@ internal object RevisionReader {
                 truncated,
                 reason = null,
                 detailsTruncated = detailsTruncated,
+                relationshipsNotEvaluated = sequences.notEvaluated,
+                relationshipsUnrecognised = sequences.unrecognised,
+                sequenceTruncated = sequences.truncated,
             ),
         )
+    }
+
+    // ADR-0236: relating = earlier, related = later. One pass, one map entry per later formation.
+    private fun sequencesOf(
+        instances: List<Part21EntityInstance>,
+        byId: Map<Int, Part21EntityInstance>,
+        tick: () -> Unit,
+    ): Sequences {
+        val result = Sequences()
+        var count = 0
+        for (instance in instances) {
+            tick()
+            if (!isRelationship(instance)) continue
+            if (++count > MAX_RELATIONSHIPS) {
+                result.truncated = true
+                break
+            }
+            if (instance !is Part21SimpleInstance) {
+                result.unrecognised++
+                // the later end, if it can be seen, must not look like a revision without a predecessor
+                (instance as Part21ComplexInstance)
+                    .parts
+                    .firstOrNull {
+                        tick()
+                        it.entityName == RELATIONSHIP
+                    }?.let { formationRef(byId, it.args.getOrNull(4)) }
+                    ?.let { result.broken(it.id) }
+                continue
+            }
+            val name = text(instance, 1)
+            if (name != null && !isSequenceName(name)) {
+                result.notEvaluated++
+                continue
+            }
+            val earlier = formationRef(byId, instance.args.getOrNull(3))
+            val later = formationRef(byId, instance.args.getOrNull(4))
+            val earlierProduct = earlier?.let { productOf(byId, it) }
+            val laterProduct = later?.let { productOf(byId, it) }
+            if (name == null ||
+                earlier == null ||
+                later == null ||
+                earlier.id == later.id ||
+                earlierProduct == null ||
+                laterProduct == null ||
+                earlierProduct.id != laterProduct.id
+            ) {
+                result.unrecognised++
+                later?.let { result.broken(it.id) }
+                continue
+            }
+            result.add(later.id, earlier.id)
+        }
+        return result
+    }
+
+    // a long text is never copied: it is not the name
+    private fun isSequenceName(name: String): Boolean =
+        name.length <= MAX_RELATIONSHIP_NAME_CHARS && name.trim().equals(SEQUENCE_NAME, ignoreCase = true)
+
+    private fun formationRef(
+        byId: Map<Int, Part21EntityInstance>,
+        value: Part21Value?,
+    ): Part21SimpleInstance? {
+        val id = (value as? Part21Value.Ref)?.id ?: return null
+        return (byId[id] as? Part21SimpleInstance)?.takeIf { isFormation(it) }
+    }
+
+    // the formation a product definition points to, also as a part of a complex instance
+    private fun definedFormation(
+        byId: Map<Int, Part21EntityInstance>,
+        instance: Part21EntityInstance,
+    ): Int? {
+        val args =
+            when (instance) {
+                is Part21SimpleInstance ->
+                    instance.args.takeIf {
+                        instance.entityName == DEFINITION || instance.entityName == DEFINITION_WITH_DOCUMENTS
+                    }
+                is Part21ComplexInstance -> instance.parts.firstOrNull { it.entityName == DEFINITION }?.args
+            }
+        return formationRef(byId, args?.getOrNull(2))?.id
+    }
+
+    // iterative, bounded; the visited set ends a cycle
+    private fun walk(
+        sequences: Sequences,
+        start: Int,
+        tick: () -> Unit,
+    ): Chain {
+        val visited = hashSetOf(start)
+        val earlier = ArrayList<Int>()
+        var current = start
+        while (true) {
+            tick()
+            when (val predecessor = sequences.predecessors[current]) {
+                null -> break
+                Predecessor.Broken -> return Chain(ImportedSequenceState.INVALID, emptyList())
+                Predecessor.Several -> return Chain(ImportedSequenceState.AMBIGUOUS, emptyList())
+                is Predecessor.One -> {
+                    if (!visited.add(predecessor.id)) return Chain(ImportedSequenceState.INVALID, emptyList())
+                    if (earlier.size == MAX_SEQUENCE) return Chain(ImportedSequenceState.UNREADABLE, emptyList())
+                    earlier.add(predecessor.id)
+                    current = predecessor.id
+                }
+            }
+        }
+        val state = if (earlier.isEmpty()) ImportedSequenceState.NONE else ImportedSequenceState.READ
+        return Chain(state, earlier)
     }
 
     private fun revisionOf(
@@ -288,6 +525,7 @@ internal object RevisionReader {
         truncated: Boolean,
         approverHidden: Boolean,
         dateHidden: Boolean,
+        sequence: ImportedRevisionSequence,
     ): ImportedRevision {
         val known = found?.let { RevisionStatus.ofStepText(it.normalised) }
         val state =
@@ -331,6 +569,7 @@ internal object RevisionReader {
                     ?.date
                     ?.value
                     .takeIf { dateState == ImportedApprovalDetailState.READ },
+            sequence = sequence,
         )
     }
 
@@ -462,8 +701,14 @@ internal object RevisionReader {
             is Part21ComplexInstance -> instance.parts.any { it.entityName == APPLIED || it.entityName == CC_DESIGN }
         }
 
+    private fun isRelationship(instance: Part21EntityInstance): Boolean =
+        when (instance) {
+            is Part21SimpleInstance -> instance.entityName == RELATIONSHIP
+            is Part21ComplexInstance -> instance.parts.any { it.entityName == RELATIONSHIP }
+        }
+
     // PRODUCT_DEFINITION_FORMATION_RELATIONSHIP shares the prefix but is not a formation.
-    private fun isFormation(instance: Part21SimpleInstance): Boolean =
+    fun isFormation(instance: Part21SimpleInstance): Boolean =
         instance.entityName == FORMATION || instance.entityName.startsWith("${FORMATION}_WITH_")
 
     private fun productOf(

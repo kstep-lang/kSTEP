@@ -89,6 +89,35 @@ private fun read(vararg groups: List<Part21EntityInstance>) = RevisionReader.rea
 
 private fun RevisionRead.of(name: String) = byProductName.getValue(name)
 
+private fun formation(
+    id: Int,
+    revision: String,
+    product: Int = 1,
+): Part21EntityInstance = simple(id, "PRODUCT_DEFINITION_FORMATION", str(revision), Part21Value.Unset, ref(product))
+
+private fun definition(
+    id: Int,
+    formation: Int,
+    entity: String = "PRODUCT_DEFINITION",
+): Part21EntityInstance = simple(id, entity, str("d"), Part21Value.Unset, ref(formation), ref(99))
+
+private fun sequence(
+    id: Int,
+    earlier: Int,
+    later: Int,
+    name: Part21Value = str("sequence"),
+): Part21EntityInstance =
+    simple(id, "PRODUCT_DEFINITION_FORMATION_RELATIONSHIP", str("$id"), name, str(""), ref(earlier), ref(later))
+
+/** Product 1 with current formation 2 ("A", defined by 5), before it 3 ("Z") and before that 4 ("M"). */
+private fun history(): List<Part21EntityInstance> =
+    part(1, "A", revision = "A") +
+        listOf(definition(5, 2), formation(3, "Z"), formation(4, "M"), sequence(10, 3, 2), sequence(11, 4, 3))
+
+private fun RevisionRead.sequence(name: String = "A") = of(name).sequence
+
+private fun RevisionRead.earlierIds(name: String = "A") = sequence(name).earlier.map { it.id }
+
 class RevisionReaderTest :
     StringSpec({
         "the block kSTEP writes, and CC_DESIGN_APPROVAL".config(timeout = limit) {
@@ -621,6 +650,183 @@ class RevisionReaderTest :
 
         "the deadline is checked while the records are read".config(timeout = limit) {
             val records = List(1_000) { simple(1000 + it, "APPROVAL_DATE_TIME", ref(1), ref(2)) }
+            var checks = 0
+            shouldThrow<StepImporter.LimitExceeded> {
+                RevisionReader.read(records) {
+                    if (++checks > 5) throw StepImporter.LimitExceeded("late")
+                }
+            }
+        }
+
+        "a sequence is read newest first whatever the order of the instances and of the ids"
+            .config(timeout = limit) {
+                val instances = history()
+                for (order in listOf(instances, instances.reversed(), instances.shuffled(java.util.Random(7)))) {
+                    val result = read(order)
+                    result.sequence().state shouldBe ImportedSequenceState.READ
+                    result.earlierIds() shouldBe listOf("Z", "M")
+                    result.sequence().laterStated shouldBe false
+                    result.of("A").id shouldBe "A"
+                    result.sequence().earlier.all { it.sequence.state == ImportedSequenceState.NONE } shouldBe true
+                    result.summary.unassigned shouldBe 0
+                    result.summary.status shouldBe RevisionReadStatus.READ
+                    result.summary.relationshipsUnrecognised shouldBe 0
+                    result.summary.relationshipsNotEvaluated shouldBe 0
+                }
+            }
+
+        "of several formations only the one a definition points to is current".config(timeout = limit) {
+            val two = part(1, "A") + formation(3, "C")
+            val one =
+                read(two, listOf(definition(5, 2), definition(6, 2, "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS")))
+            one.of("A").id shouldBe "B"
+            one.summary.unassigned shouldBe 1
+            read(two).byProductName.keys.shouldBeEmpty()
+            read(two, listOf(definition(5, 2), definition(6, 3))).byProductName.keys.shouldBeEmpty()
+            val complex =
+                Part21ComplexInstance(
+                    6,
+                    listOf(
+                        Part21InstancePart("CHARACTERIZED_OBJECT", emptyList()),
+                        Part21InstancePart(
+                            "PRODUCT_DEFINITION",
+                            listOf(str("d"), Part21Value.Unset, ref(3), ref(99)),
+                        ),
+                    ),
+                )
+            read(two, listOf(definition(5, 2), complex)).byProductName.keys.shouldBeEmpty()
+        }
+
+        "a chain without a current formation is neither assigned nor ordered".config(timeout = limit) {
+            val result = read(history().filter { it.id != 5 })
+            result.byProductName.keys.shouldBeEmpty()
+            result.byFormation.values.all { it.sequence.state == ImportedSequenceState.NONE } shouldBe true
+            result.summary.unassigned shouldBe 3
+        }
+
+        "cycles and broken predecessors are invalid".config(timeout = limit) {
+            val base = part(1, "A") + definition(5, 2) + formation(3, "Z") + formation(4, "M")
+            val other = listOf(simple(20, "PRODUCT", str("o"), str("O")), formation(21, "Q", product = 20))
+            val complex =
+                Part21ComplexInstance(
+                    10,
+                    listOf(
+                        Part21InstancePart(
+                            "PRODUCT_DEFINITION_FORMATION_RELATIONSHIP",
+                            listOf(str("1"), str("sequence"), str(""), ref(3), ref(2)),
+                        ),
+                        Part21InstancePart("OTHER", emptyList()),
+                    ),
+                )
+            val cases =
+                mapOf<String, Pair<List<Part21EntityInstance>, Int>>(
+                    "self" to (listOf(sequence(10, 2, 2)) to 1),
+                    "two cycle" to (listOf(sequence(10, 3, 2), sequence(11, 2, 3)) to 0),
+                    "three cycle" to (listOf(sequence(10, 3, 2), sequence(11, 4, 3), sequence(12, 2, 4)) to 0),
+                    "foreign formation" to (other + sequence(10, 21, 2) to 1),
+                    "dangling" to (listOf(sequence(10, 777, 2)) to 1),
+                    "wrong type" to (listOf(sequence(10, 1, 2)) to 1),
+                    "complex" to (listOf(complex) to 1),
+                    "name is no text" to (listOf(sequence(10, 3, 2, name = num("1"))) to 1),
+                    "broken stays broken" to (listOf(sequence(10, 777, 2), sequence(11, 3, 2)) to 1),
+                )
+            for ((name, case) in cases) {
+                withClue(name) {
+                    val result = read(base, case.first)
+                    result.sequence().state shouldBe ImportedSequenceState.INVALID
+                    result.sequence().earlier.shouldBeEmpty()
+                    result.summary.relationshipsUnrecognised shouldBe case.second
+                }
+            }
+        }
+
+        "a relationship that cannot be followed to a formation states nothing".config(timeout = limit) {
+            val base = part(1, "A") + definition(5, 2) + formation(3, "Z")
+            val short = simple(10, "PRODUCT_DEFINITION_FORMATION_RELATIONSHIP", str("1"), str("sequence"))
+            val result = read(base, listOf(short))
+            result.summary.relationshipsUnrecognised shouldBe 1
+            result.sequence().state shouldBe ImportedSequenceState.NONE
+            val named = read(base, listOf(sequence(10, 3, 2, name = str("derived from"))))
+            named.summary.relationshipsNotEvaluated shouldBe 1
+            named.summary.relationshipsUnrecognised shouldBe 0
+            named.sequence().state shouldBe ImportedSequenceState.NONE
+            named.summary.unassigned shouldBe 1
+            // trimmed and in any case, but a long text is not copied and is not the name
+            read(base, listOf(sequence(10, 3, 2, name = str(" Sequence ")))).earlierIds() shouldBe listOf("Z")
+            val long = str("sequence" + " ".repeat(100_000))
+            read(base, listOf(sequence(10, 3, 2, name = long))).summary.relationshipsNotEvaluated shouldBe 1
+        }
+
+        "a repeated relationship is harmless, two different predecessors are ambiguous".config(timeout = limit) {
+            val base = part(1, "A") + definition(5, 2) + formation(3, "Z") + formation(4, "M")
+            read(base, listOf(sequence(10, 3, 2), sequence(11, 3, 2))).earlierIds() shouldBe listOf("Z")
+            val two = read(base, listOf(sequence(10, 3, 2), sequence(11, 4, 2), sequence(12, 3, 2)))
+            two.sequence().state shouldBe ImportedSequenceState.AMBIGUOUS
+            two.sequence().earlier.shouldBeEmpty()
+            two.summary.unassigned shouldBe 2
+        }
+
+        "a later revision is told".config(timeout = limit) {
+            val result = read(history().map { if (it.id == 5) definition(5, 3) else it })
+            result.of("A").id shouldBe "Z"
+            result.earlierIds() shouldBe listOf("M")
+            result.sequence().laterStated shouldBe true
+            result.summary.unassigned shouldBe 1
+        }
+
+        "an approval of an earlier revision does not touch the current one".config(timeout = limit) {
+            val result = read(history(), approval(30, "approved", 3))
+            result.of("A").approvalState shouldBe ImportedApprovalState.NONE
+            result
+                .sequence()
+                .earlier
+                .first()
+                .status shouldBe RevisionStatus.APPROVED
+        }
+
+        "a chain of 256 earlier revisions is read, one more is unreadable".config(timeout = limit) {
+            fun chain(length: Int): List<Part21EntityInstance> =
+                part(1, "A") + definition(5, 2) +
+                    List(length) { formation(1000 + it, "r$it") } +
+                    List(length) { sequence(5000 + it, 1000 + it, if (it == 0) 2 else 999 + it) }
+            val max = RevisionReader.MAX_SEQUENCE
+            read(chain(max)).sequence().earlier.size shouldBe max
+            val over = read(chain(max + 1))
+            over.sequence().state shouldBe ImportedSequenceState.UNREADABLE
+            over.sequence().earlier.shouldBeEmpty()
+        }
+
+        "beyond the relationship limit every sequence is unreadable".config(timeout = limit) {
+            val max = RevisionReader.MAX_RELATIONSHIPS
+            val base = part(1, "A") + definition(5, 2) + formation(3, "Z")
+
+            fun many(count: Int) = List(count) { sequence(1000 + it, 3, 2) }
+            val atLimit = read(base, many(max))
+            atLimit.summary.sequenceTruncated shouldBe false
+            atLimit.earlierIds() shouldBe listOf("Z")
+            val over = read(base, many(max + 1))
+            over.summary.sequenceTruncated shouldBe true
+            over.sequence().state shouldBe ImportedSequenceState.UNREADABLE
+            over.sequence().earlier.shouldBeEmpty()
+            // a revision whose relationship was never read is not "none" either
+            read(base, part(10, "B"), many(max + 1)).sequence("B").state shouldBe ImportedSequenceState.UNREADABLE
+        }
+
+        "long texts shared by many earlier revisions are shortened".config(timeout = limit) {
+            val long = str("x".repeat(100_000))
+            val length = RevisionReader.MAX_SEQUENCE
+            val chain =
+                part(1, "A") + definition(5, 2) +
+                    List(length) { simple(1000 + it, "PRODUCT_DEFINITION_FORMATION", long, long, ref(1)) } +
+                    List(length) { sequence(5000 + it, 1000 + it, if (it == 0) 2 else 999 + it) }
+            val earlier = read(chain).sequence().earlier
+            earlier.size shouldBe length
+            earlier.all { it.id!!.length == RevisionReader.MAX_ID_CHARS } shouldBe true
+            earlier.all { it.description!!.length == RevisionReader.MAX_DESCRIPTION_CHARS } shouldBe true
+        }
+
+        "the deadline is checked while relationships are read".config(timeout = limit) {
+            val records = List(1_000) { sequence(1000 + it, 1, 2) }
             var checks = 0
             shouldThrow<StepImporter.LimitExceeded> {
                 RevisionReader.read(records) {

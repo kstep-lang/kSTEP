@@ -525,6 +525,12 @@ object StepImporter {
                         "${RevisionReader.MAX_ITEMS_PER_ASSIGNMENT} items each)",
                 )
             }
+            if (revisions.relationshipsUnrecognised > 0) {
+                add("revisions: ${revisions.relationshipsUnrecognised} sequence relationship(s) not recognised")
+            }
+            if (revisions.sequenceTruncated) {
+                add("revision sequences not read: more than ${RevisionReader.MAX_RELATIONSHIPS} relationships")
+            }
             if (revisions.detailsTruncated) {
                 add(
                     "revision approvers and dates not read: more than " +
