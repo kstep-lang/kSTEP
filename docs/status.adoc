@@ -18,6 +18,8 @@ bridging to the PlaneGCS 2D geometric constraint solver via JNI; see the
 `docs/adr/ADR-0006-planegcs-constraint-bridge.adoc`. Concretely, as of
 this writing:
 
+* **ADR-0233 (unreleased):** an apostrophe before `)` or `,` in a STEP string is written as `\X\27` and rewritten before
+  OCCT reads a file. Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run.
 * **ADR-0232 (unreleased, experimental):** `part { revision(...) }` states revision and release status; `kstep export`
   writes and `kstep import` reads them. Tested locally on macOS arm64 only; CI not run; no foreign system and no full
   AP242 schema checked.

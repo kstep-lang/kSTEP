@@ -1,0 +1,54 @@
+= ADR-0233: Apostrophe before `)` or `,` in STEP strings, for OCCT's reader
+:toc:
+
+== Status
+
+Implemented (unreleased); tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run. OCCT 7.9.2 and other CAD
+systems are not checked.
+
+Amends <<ADR-0185-part21-string-escapes.adoc#,ADR-0185>> (the canonical spelling) and replaces the "OCCT reader" limit
+of <<ADR-0232-configuration-management.adoc#,ADR-0232>>.
+
+== Context
+
+OCCT's reader ends a string at an apostrophe when only blanks, LF or CR and then `)` or `,` follow, also when that
+apostrophe is the second half of a doubled `''`. TAB, VT and FF do not count. This was measured from outside; OCCT's
+source was not read. So not only contrived texts were affected: `5', 6'` or `a',b` lost names, and `a');#99=X('` could
+displace an instance and end the reading process with SIGSEGV. `\X\27` is decoded to an apostrophe correctly.
+
+== Decisions
+
+=== E1 Writer
+
+`Part21StringCodec` writes an apostrophe as `\X\27` exactly if U+0020 blanks only and then `)` or `,` follow in the
+value. Otherwise it stays `''`. All other strings are byte-identical to before.
+
+=== E2 Reader: rewrite, do not reject
+
+Before OCCT reads a file, the affected `''` pairs are replaced in memory by `\X\27`. Rejecting such files would break
+files that import today with lost names. Files that kSTEP wrote before this change are read correctly by kSTEP.
+
+=== E3 Place
+
+`OcctKernel.readStep` is the only Kotlin caller of the native reader, so library callers of `StepImporter.read` are
+covered. The prescan and kSTEP's own Part 21 reader keep the original bytes. `OcctShape.writeStepFile`, where OCCT writes
+layer names itself, normalizes the written file, only if a layer name is affected. The native bridge is unchanged.
+
+=== E4 No general guard
+
+No check for missing or wrongly typed references: it could break files that import today and is a separate piece of
+work. A crash of the native reader is not only a matter of strings: a file without any apostrophe in which a referenced
+`DIRECTION` is missing can crash it as well.
+
+== Limits
+
+* Files written by kSTEP before this change are still misread by other OCCT-based programs.
+* Foreign files with missing or wrongly typed references can still crash the in-process reader. `kstep import` contains
+  this in its worker process; `StepImporter.read` does not.
+* `\S\''` before `)` or `,` is not rewritten: the first apostrophe belongs to the directive.
+* OCCT 7.9.2 and other CAD systems are not checked.
+
+== Verification
+
+`Part21StringEscapeTest` and `StepQuoteNormalizerTest` (without OCCT), `OcctQuotedTextTest` (real export and import,
+the old spelling with a displaced instance in a subprocess, `writeStepFile` with layer names).

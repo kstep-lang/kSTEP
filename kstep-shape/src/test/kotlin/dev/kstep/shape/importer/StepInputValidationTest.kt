@@ -213,4 +213,15 @@ class StepInputValidationTest :
             scan.headerFileName!!.length shouldBe 256
             scan.headerFileName!! shouldNotContain "\u0007"
         }
+
+        "an apostrophe written as \\X\\27 is read as one in header strings, a literal backslash is not (ADR-0233)" {
+            fun fileName(literal: String): String? {
+                val text = MINIMAL_HEADER.replace("'part.step'", "'$literal'") + FOOTER
+                return StepInputValidation.prescan(text.toByteArray(Charsets.ISO_8859_1)).headerFileName
+            }
+            fileName("a\\X\\27,b") shouldBe "a',b"
+            fileName("a''b\\X\\27)") shouldBe "a'b')"
+            // the text `a\X\27` itself: its backslashes are doubled, and the raw form stays as it was
+            fileName("a\\\\X\\\\27") shouldBe "a\\\\X\\\\27"
+        }
     })

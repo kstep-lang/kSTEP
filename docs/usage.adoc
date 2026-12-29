@@ -1008,8 +1008,6 @@ stepFile(fileName = "bracket.step") {
 * Without `revision(...)` the file is unchanged. `revision(...)` may be called once; a script function of that name is
   hidden inside the block.
 * The revision of a drawing's title block (`kstep drawing --revision`) is independent of it.
-* A description or name with a quote followed by `);#<number>=` is written correctly but misread by OCCT, up to a failed
-  import (ADR-0232).
 
 [#mcp-parameters]
 === Parameters over MCP (experimental, ADR-0193)

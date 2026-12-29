@@ -26,7 +26,8 @@ backslash is a `Part21SyntaxException`; an unacceptable code point or an unavail
 stay rejected: edition 2 carries them only as escapes.
 
 The writer is canonical: printable ASCII verbatim, `'` and `\` doubled, TAB/LF and U+00A0..U+00FF as `\X\hh`, other BMP
-characters in `\X2\` groups, supplementary characters in `\X4\` groups.
+characters in `\X2\` groups, supplementary characters in `\X4\` groups. Since ADR-0233 an apostrophe that only blanks and
+then `)` or `,` follow is written as `\X\27` instead of `''`.
 
 *Policy and symmetry.* Reader and writer share `isPermittedCodePoint`: C0 controls except TAB/LF (so CR is rejected: it would overwrite the terminal line), DEL, C1, the
 bidirectional controls (U+061C, U+200E/F, U+202A..E, U+2066..9) and lone surrogates are rejected in both directions. A decoded NUL or ESC in a layer or product name would reach logs and terminals. Hence "the reader

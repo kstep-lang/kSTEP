@@ -43,8 +43,8 @@ import kotlin.time.Duration.Companion.seconds
 private const val TIMESTAMP = "2026-01-01T00:00:00"
 private const val HOSTILE = "x);a'b;#99=X();"
 
-// a quote directly before `;#n=`: OCCT's own reader mis-reads it in any string (measured with a part name)
-// OCCT may take that for an instance and, with a number that the file uses, crash: keep the number outside the file
+// an apostrophe before `)`: OCCT's own reader ends the string there unless it is written as \X\27 (ADR-0233). The
+// number stays outside the file: with a used one, the old spelling could crash the reader.
 private const val QUOTE_THEN_INSTANCE = "a');#999999=X('"
 private const val ASSIGNMENT = "APPLIED_APPROVAL_ASSIGNMENT"
 
@@ -249,8 +249,7 @@ class OcctRevisionTest :
                 wrong.revisionOf("one")!!.approvalState shouldBe ImportedApprovalState.NONE
             }
 
-        // OCCT loses names and reports an unknown entity for such a text, so only the file itself is checked here
-        "a text that upsets OCCT's reader is still written correctly, and upsets it in a part name too"
+        "a text with an apostrophe before a delimiter comes back from the file and from OCCT"
             .config(enabled = available, timeout = limit) {
                 val asRevision =
                     export(
@@ -268,8 +267,11 @@ class OcctRevisionTest :
                 val named =
                     parts("", "").replace("part(\"A\", \"a\")", "part(\"A\", \"$QUOTE_THEN_INSTANCE\")")
                 val asName = imported(export(evaluate(workDir, "quote-name.kstep.kts", named)))
-                imported(asRevision).stats.unknownEntityTypes shouldBe asName.stats.unknownEntityTypes
-                asName.stats.unknownEntityTypes shouldBe listOf("X")
+                asName.stats.unknownEntityTypes.shouldBeEmpty()
+                asName.parts.first().name shouldBe QUOTE_THEN_INSTANCE
+                val read = imported(asRevision)
+                read.stats.unknownEntityTypes.shouldBeEmpty()
+                read.revisionOf("a")!!.description shouldBe QUOTE_THEN_INSTANCE
             }
 
         "geometry and structure are the same with and without a status".config(enabled = available, timeout = limit) {

@@ -7,6 +7,16 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Fixed (ADR-0233)
+
+* OCCT's reader ended a STEP string at an apostrophe followed by `)` or `,`, also a doubled one. Ordinary texts such as
+  `5', 6'` or `a',b` lost names, and a text such as `a');#99=X('` could fail an import or crash the reader. kSTEP now
+  writes such an apostrophe as `\X\27` and rewrites it in memory before OCCT reads a file, so older and foreign files
+  import correctly too.
+* Files written before this change are still misread by other OCCT-based programs. Missing references can still crash
+  OCCT's reader; `kstep import` contains that in its worker process.
+* Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run.
+
 === Added (experimental, ADR-0232)
 
 * `part { revision(id, description, status) }` states the revision and release status of a part. The revision becomes the
@@ -16,8 +26,6 @@ minor versions may contain breaking changes.
 * New codes `KSTEP-P-023` and `KSTEP-P-024`, also reported by the MCP parameter tools.
 * Without merged geometry no status is written; `kstep export` says so.
 * Tested locally on macOS arm64 only; CI not run; no foreign system and no full AP242 schema checked.
-* Known limit, older than this change: OCCT misreads a text such as `a');#99=X('` in a part name or description, up to
-  a failed import (see ADR-0232).
 
 === Added (experimental, ADR-0231)
 

@@ -109,11 +109,8 @@ Evidence for the names:
   has no revision entry; only `truncated` tells about it.
 * A script function named `revision` is hidden inside `part { }`.
 * The title block of a drawing and `kstep drawing --revision` are independent of this revision.
-* *OCCT reader, older than this wave:* a string that holds a quote followed by `);#<n>=`, for example the part name or
-  revision description `a');#99=X('`, is written correctly, but OCCT 8.0.2 reads part of it as an instance. Effects seen:
-  an unknown entity warning, lost part names, and, when `<n>` is a number the file uses, a crash of the reader. `kstep
-  import` contains the crash in its worker ("the file cannot be read safely"), so such a file of kSTEP's own export cannot
-  be imported. Library callers of `StepImporter.read` in their own process are not protected. Not fixed here.
+* *OCCT reader:* OCCT misread strings with an apostrophe before `)` or `,`, see
+  <<ADR-0233-apostrophe-before-delimiter.adoc#,ADR-0233>>.
 
 == Verification
 
@@ -155,4 +152,4 @@ Defaults in this version; to be decided by the project owner:
 
 == Follow-ups
 
-The waves 2 to 8 above, and the OCCT reader behaviour with quoted strings.
+The waves 2 to 8 above.

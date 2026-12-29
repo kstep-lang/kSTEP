@@ -16,6 +16,7 @@ import dev.kstep.geometry.style.ShapeStyle
 import dev.kstep.geometry.style.StyleErrorKind
 import dev.kstep.geometry.style.StyleException
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.io.IOException
 import java.lang.ref.Cleaner
 import java.lang.ref.Reference
 import java.nio.file.Files
@@ -400,6 +401,7 @@ class OcctShape internal constructor(
                 "OCCT STEP export to $absolute returned IFSelect_ReturnStatus=$status (expected 1/RetDone)",
             )
         }
+        rewriteAffectedLayerNames(absolute, style)
         val raw = numbers ?: return emptyMap()
         if (raw.size != pmiFaces.size + 1) {
             throw OcctGeometryException("OCCT face-number result has an unexpected length ${raw.size}")
@@ -410,6 +412,23 @@ class OcctShape internal constructor(
             if (n > 0) result[face] = n
         }
         return result
+    }
+
+    // OCCT writes layer names itself, in a spelling its own reader may not read back (ADR-0233). Instance numbers, and
+    // so the face numbers, do not change. Without an affected name the file is not touched.
+    private fun rewriteAffectedLayerNames(
+        file: Path,
+        style: ShapeStyle,
+    ) {
+        val layers = style.faces.mapNotNull { it.layer } + listOfNotNull(style.layer)
+        if (layers.none { StepQuoteNormalizer.isAffected(it) }) return
+        try {
+            val written = Files.readAllBytes(file)
+            val normalized = StepQuoteNormalizer.normalize(written)
+            if (normalized !== written) Files.write(file, normalized)
+        } catch (e: IOException) {
+            throw OcctGeometryException("OCCT STEP export could not rewrite $file", e)
+        }
     }
 
     /**

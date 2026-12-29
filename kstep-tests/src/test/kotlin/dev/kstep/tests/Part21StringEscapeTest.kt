@@ -14,6 +14,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.nio.charset.Charset
+import kotlin.time.Duration.Companion.seconds
 
 private fun wrap(data: String): String =
     "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\n" +
@@ -182,5 +183,90 @@ class Part21StringEscapeTest :
                 val written = runCatching { write(v) }
                 if (written.isSuccess) roundTrip(v) shouldBe v
             }
+        }
+
+        // OCCT's reader ends a string at an apostrophe followed by blanks and `)` or `,` (ADR-0233).
+        "an apostrophe before a delimiter is written as \\X\\27" {
+            val expected =
+                mapOf(
+                    "a')" to "a\\X\\27)",
+                    "a',b" to "a\\X\\27,b",
+                    "a'   )" to "a\\X\\27   )",
+                    "a'')" to "a''\\X\\27)",
+                    "')" to "\\X\\27)",
+                    "'," to "\\X\\27,",
+                    "\\')" to "\\\\\\X\\27)",
+                    "\u00C4'),\u03A9'\\,\uD83D\uDE00" to
+                        "\\X\\C4\\X\\27),\\X2\\03A9\\X0\\''\\\\,\\X4\\0001F600\\X0\\",
+                )
+            for ((value, literal) in expected) {
+                write(value) shouldContain "#1=FOO('$literal');"
+                roundTrip(value) shouldBe value
+            }
+        }
+
+        "every other apostrophe is still doubled" {
+            val expected =
+                mapOf(
+                    "O'Brien" to "O''Brien",
+                    "a'" to "a''",
+                    "''" to "''''",
+                    "a';b" to "a'';b",
+                    "a'(b" to "a''(b",
+                    "a'\t)" to "a''\\X\\09)",
+                    "a'\n)" to "a''\\X\\0A)",
+                    "\\X\\27)" to "\\\\X\\\\27)",
+                )
+            for ((value, literal) in expected) {
+                write(value) shouldContain "#1=FOO('$literal');"
+                roundTrip(value) shouldBe value
+            }
+        }
+
+        "random texts round trip and only the affected apostrophes change" {
+            val alphabet =
+                listOf(
+                    "'",
+                    " ",
+                    ")",
+                    ",",
+                    ";",
+                    "#4=X(",
+                    "\\",
+                    "\u00E4",
+                    "\u03A9",
+                    "\uD83D\uDE00",
+                    "\t",
+                    "\n",
+                    "/*",
+                    "a",
+                )
+            val affected = Regex("'(?= *[),])")
+            val random = kotlin.random.Random(233)
+            repeat(3000) {
+                val value = List(random.nextInt(0, 12)) { alphabet.random(random) }.joinToString("")
+                val literal = write(value).substringAfter("#1=FOO('").substringBefore("');\nENDSEC")
+                Regex(Regex.escape("\\X\\27")).findAll(literal).count() shouldBe affected.findAll(value).count()
+                roundTrip(value) shouldBe value
+            }
+        }
+
+        "header texts follow the same rule" {
+            val header = Part21Header("a',b", "t", listOf("S"), author = listOf("x')"), organization = listOf("y' ,"))
+            val text = Part21Document(header, emptyList()).render()
+            text shouldContain "'a\\X\\27,b'"
+            text shouldContain "'x\\X\\27)'"
+            text shouldContain "'y\\X\\27 ,'"
+            val read = Part21Reader.readRawDocument(text).header
+            read.fileName shouldBe "a',b"
+            read.author shouldBe listOf("x')")
+            read.organization shouldBe listOf("y' ,")
+        }
+
+        "a very long run of blanks and apostrophes stays linear".config(timeout = 60.seconds) {
+            val value = "' ".repeat(1_000_000)
+            roundTrip(value) shouldBe value
+            val blanks = "'" + " ".repeat(1_000_000) + ")"
+            roundTrip(blanks) shouldBe blanks
         }
     })

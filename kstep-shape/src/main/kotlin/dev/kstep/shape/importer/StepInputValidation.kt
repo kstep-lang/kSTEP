@@ -368,6 +368,7 @@ object StepInputValidation {
         }
     }
 
+    // Raw text of the literals, except that `''` and `\X\27` (ADR-0233) are an apostrophe.
     private fun stringLiterals(argument: String): List<String> {
         val out = mutableListOf<String>()
         var i = 0
@@ -384,8 +385,16 @@ object StepInputValidation {
                         }
                         break
                     }
-                    sb.append(argument[i])
-                    i++
+                    if (argument.startsWith("\\\\", i)) {
+                        sb.append("\\\\")
+                        i += 2
+                    } else if (argument.startsWith("\\X\\27", i)) {
+                        sb.append('\'')
+                        i += 5
+                    } else {
+                        sb.append(argument[i])
+                        i++
+                    }
                 }
                 out.add(sb.toString())
             }

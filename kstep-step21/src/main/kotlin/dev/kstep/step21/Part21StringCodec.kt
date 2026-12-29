@@ -177,8 +177,9 @@ internal object Part21StringCodec {
     // ---- writing ----------------------------------------------------------------------------------
 
     /**
-     * The literal body (without the surrounding quotes) for [value]: printable ASCII verbatim, `'` doubled,
-     * `\` doubled, TAB/LF and U+00A0..U+00FF as `\X\hh`, other BMP characters grouped into `\X2\..\X0\`,
+     * The literal body (without the surrounding quotes) for [value]: printable ASCII verbatim, `'` doubled
+     * (written as `\X\27` where blanks only and then `)` or `,` follow, ADR-0233), `\` doubled, TAB/LF and
+     * U+00A0..U+00FF as `\X\hh`, other BMP characters grouped into `\X2\..\X0\`,
      * supplementary characters into `\X4\..\X0\`. Hex is upper case. Throws [Part21EncodingException]
      * for exactly the code points [isPermittedCodePoint] rejects; the message names the position, not the text.
      */
@@ -207,7 +208,8 @@ internal object Part21StringCodec {
                 cp in 0x20..0x7E -> {
                     close()
                     if (cp == '\''.code) {
-                        sb.append("''")
+                        // i already points behind the apostrophe
+                        sb.append(if (endsStringForOcct(value, i)) "\\X\\27" else "''")
                     } else if (cp == '\\'.code) {
                         sb.append("\\\\")
                     } else {
@@ -238,6 +240,17 @@ internal object Part21StringCodec {
         }
         close()
         return sb.toString()
+    }
+
+    // OCCT's reader ends the string at such a doubled apostrophe (ADR-0233). The scan stops at the next non-blank, so
+    // every blank is looked at once at most and encode stays linear.
+    private fun endsStringForOcct(
+        value: String,
+        afterApostrophe: Int,
+    ): Boolean {
+        var i = afterApostrophe
+        while (i < value.length && value[i] == ' ') i++
+        return i < value.length && (value[i] == ')' || value[i] == ',')
     }
 
     private fun hex(

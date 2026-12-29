@@ -185,7 +185,7 @@ internal object Part21Renderer {
     }
 
     // Canonical encoding shared with the reader (Part21StringCodec): printable ASCII verbatim, ' and \
-    // doubled, everything else as \X\ / \X2\ / \X4\ escapes. Because every backslash in the output is
+    // doubled (an apostrophe before `)` or `,` is \X\27, ADR-0233), everything else as \X\ / \X2\ / \X4\ escapes. Because every backslash in the output is
     // either doubled or part of a well-formed escape, a value can never change meaning for a conformant
     // reader (no injection across the export boundary); values the reader would reject are rejected here.
     private fun quoteString(value: String): String = "'" + Part21StringCodec.encode(value, "string value") + "'"

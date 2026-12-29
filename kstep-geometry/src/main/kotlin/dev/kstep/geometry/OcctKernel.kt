@@ -1436,9 +1436,11 @@ object OcctKernel {
             "STEP content exceeds ${StepImportLimits.MAX_FILE_BYTES} bytes"
         }
         requireAvailable()
+        // OCCT only: everything else keeps reading the original bytes (ADR-0233). The size limit is about the original.
+        val forOcct = StepQuoteNormalizer.normalize(content)
         val handle =
             try {
-                OcctBridge.nativeReadStepXcaf(content, limits)
+                OcctBridge.nativeReadStepXcaf(forOcct, limits)
             } catch (e: IllegalArgumentException) {
                 if (e.message?.startsWith("limit:") == true) {
                     throw OcctImportLimitException(e.message.orEmpty())
