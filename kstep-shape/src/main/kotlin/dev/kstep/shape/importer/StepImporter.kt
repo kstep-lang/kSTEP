@@ -253,6 +253,11 @@ object StepImporter {
                 ?: RevisionReader.notRead("the file could not be parsed for revisions (size limit or syntax)")
         warnings.addAll(revisionWarnings(revisions.summary))
 
+        val componentNames = nodes.filter { it.kind == XcafNodeKind.COMPONENT }.map { it.name }
+        val effectivity = parsed.instances?.let { EffectivityReader.examine(it, deadline).assign(componentNames) }
+        val effectivityOfName = effectivity?.first.orEmpty()
+        effectivity?.let { warnings.addAll(effectivityWarnings(it.second)) }
+
         val denseIndex = denseIndices(nodes)
         val componentsByParent = nodes.filter { it.kind == XcafNodeKind.COMPONENT }.groupBy { it.parentIndex }
 
@@ -335,6 +340,7 @@ object StepImporter {
                         childIndex = denseIndex[referred.index],
                         local = localPlacement(comp),
                         color = instanceColourOf(comp),
+                        effectivity = effectivityOfName[comp.name],
                     )
                 }
             assemblies.add(
@@ -469,6 +475,7 @@ object StepImporter {
                 validationProperties = validationProperties,
                 kinematics = kinematics,
                 revisions = revisions.summary,
+                effectivities = effectivity?.second,
             )
         return StepImportResult.Success(model)
     }
@@ -536,6 +543,23 @@ object StepImporter {
                     "revision approvers and dates not read: more than " +
                         "${RevisionReader.MAX_APPROVAL_DETAILS} approver and date records",
                 )
+            }
+        }
+
+    // counts only, no text of the file
+    internal fun effectivityWarnings(effectivities: ImportedEffectivities): List<String> =
+        buildList {
+            if (effectivities.status == EffectivityReadStatus.NOT_READ) {
+                add("effectivities not read: ${effectivities.reason}")
+            }
+            if (effectivities.unrecognised > 0) {
+                add("effectivities: ${effectivities.unrecognised} effectivity instance(s) not recognised")
+            }
+            if (effectivities.notEvaluated > 0) {
+                add("effectivities: ${effectivities.notEvaluated} effectivity instance(s) not evaluated")
+            }
+            if (effectivities.truncated) {
+                add("effectivities truncated: more than ${EffectivityReader.MAX_EFFECTIVITIES} effectivity instances")
             }
         }
 

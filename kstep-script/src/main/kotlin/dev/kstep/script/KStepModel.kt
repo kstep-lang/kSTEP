@@ -43,6 +43,7 @@ import dev.kstep.shape.RigidPlacement
 import dev.kstep.shape.Rotation
 import dev.kstep.shape.ShapeAssignment
 import dev.kstep.shape.SketchAssignment
+import dev.kstep.shape.UsageEffectivity
 import dev.kstep.shape.UsagePlacement
 import dev.kstep.shape.UsageStyle
 import dev.kstep.shape.Vec3
@@ -181,6 +182,11 @@ data class KStepModel(
      * export of merged geometry. Like shape names they carry the original texts. Experimental until 1.0.
      */
     val revisionSequences: List<RevisionSequence> = emptyList(),
+    /**
+     * The named effectivities of assembly usages declared with [KStepModelBuilder.effectivity] (ADR-0237), in the order of
+     * the calls; written by the STEP export of merged geometry. Experimental until 1.0.
+     */
+    val usageEffectivities: List<UsageEffectivity> = emptyList(),
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -222,6 +228,10 @@ class KStepModelBuilder internal constructor(
     private val registeredRevisionStatuses = mutableListOf<RevisionStatusAssignment>()
     private val registeredRevisions = mutableListOf<DeclaredRevision>()
     private val registeredRevisionSequences = mutableListOf<RevisionSequence>()
+    private val registeredEffectivities = mutableListOf<UsageEffectivity>()
+
+    // The ids per usage, by identity (ADR-0237).
+    private val effectivityIds = java.util.IdentityHashMap<NextAssemblyUsageOccurrence, LinkedHashSet<String>>()
 
     // Formations with a declared revision, by identity (ADR-0234).
     private val revisedFormations = java.util.IdentityHashMap<ProductDefinitionFormation, Boolean>()
@@ -1138,6 +1148,62 @@ class KStepModelBuilder internal constructor(
     }
 
     /**
+     * Names an effectivity of an assembly usage (ADR-0237). [id] is a name only: kSTEP neither interprets it nor states a
+     * date, serial number or lot. Several different ids per usage are allowed (`KSTEP-P-028`). It takes effect in
+     * `kstep export` when geometry is merged, and the usage must be registered via `root(...)`. Experimental until 1.0.
+     */
+    fun effectivity(
+        usage: NextAssemblyUsageOccurrence,
+        id: String,
+    ) {
+        PartRules.requireEffectivityId(id)
+        if (registeredEffectivities.size >= UsageEffectivity.MAX_TOTAL) {
+            throw PartRules.invalidEffectivity("more than ${UsageEffectivity.MAX_TOTAL} effectivities")
+        }
+        val ids = effectivityIds.getOrPut(usage) { LinkedHashSet() }
+        if (id in ids) {
+            throw PartRules.invalidEffectivity(
+                "assembly usage '${PartRules.shown(usage.id)}' already has the effectivity '${PartRules.shown(id)}'",
+            )
+        }
+        if (ids.size >= UsageEffectivity.MAX_PER_USAGE) {
+            throw PartRules.invalidEffectivity(
+                "assembly usage '${PartRules.shown(usage.id)}' has more than " +
+                    "${UsageEffectivity.MAX_PER_USAGE} effectivities",
+            )
+        }
+        ids.add(id)
+        registeredEffectivities += UsageEffectivity(usage, id)
+    }
+
+    /** [effectivity] for a raw [ValidationResult]: an invalid usage contributes its violations instead of aborting the script. */
+    fun effectivity(
+        usage: ValidationResult<NextAssemblyUsageOccurrence>,
+        id: String,
+    ) {
+        when (usage) {
+            is ValidationResult.Valid -> effectivity(usage.value, id)
+            is ValidationResult.Invalid -> collectedViolations += usage.violations
+        }
+    }
+
+    // ADR-0237: the usage must be a root (by identity), otherwise the export could not write it.
+    private fun requireEffectivityUsages() {
+        if (registeredEffectivities.isEmpty()) return
+        val roots = java.util.IdentityHashMap<Any, Boolean>()
+        validRoots.forEach { roots[it] = true }
+        for (e in registeredEffectivities) {
+            if (!roots.containsKey(e.usage)) {
+                throw PartRules.invalidEffectivity(
+                    "assembly usage '${PartRules.shown(
+                        e.usage.id,
+                    )}' has an effectivity but is not registered with root(...)",
+                )
+            }
+        }
+    }
+
+    /**
      * Positions the component of [usage] relative to its parent assembly: `pParent = R * pChild + t`
      * (translation in millimetres; [rotation] via `Rotation.about(axis, degrees)` or
      * `Rotation.fromAxes`). The placement belongs to the *usage*, not to the part, so one part can be
@@ -1314,6 +1380,7 @@ class KStepModelBuilder internal constructor(
         }
         if (partIds.isNotEmpty()) requireUniquePartNumbers()
         if (collectedViolations.isEmpty()) requireWalkableRevisions()
+        if (collectedViolations.isEmpty()) requireEffectivityUsages()
         val part = declaredDrawing?.part
         if (part != null) {
             require(registeredShapes.any { it.productDefinition === part }) {
@@ -1349,6 +1416,7 @@ class KStepModelBuilder internal constructor(
             revisionStatuses = registeredRevisionStatuses.toList(),
             revisions = registeredRevisions.toList(),
             revisionSequences = registeredRevisionSequences.toList(),
+            usageEffectivities = registeredEffectivities.toList(),
         )
     }
 }

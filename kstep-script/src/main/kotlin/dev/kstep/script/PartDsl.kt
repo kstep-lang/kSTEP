@@ -7,6 +7,7 @@ import dev.kstep.geometry.OcctShape
 import dev.kstep.shape.EarlierRevision
 import dev.kstep.shape.RevisionApprover
 import dev.kstep.shape.RevisionStatus
+import dev.kstep.shape.UsageEffectivity
 import java.time.DateTimeException
 import java.time.LocalDate
 
@@ -110,6 +111,12 @@ object KStepPartCodes {
      * unknown id, a cycle, a revision without a stated place in the sequence or more than 64 earlier revisions.
      */
     const val INVALID_SEQUENCE = "KSTEP-P-027"
+
+    /**
+     * An effectivity of an assembly usage that is not acceptable (ADR-0237): a blank, too long or unprintable id, a
+     * repeated id, too many ids or a usage that is not registered with `root(...)`.
+     */
+    const val INVALID_EFFECTIVITY = "KSTEP-P-028"
 }
 
 /**
@@ -776,6 +783,13 @@ internal object PartRules {
                 "must not contain control or format characters, line separators or lone surrogates"
             else -> null
         }
+
+    fun requireEffectivityId(id: String) {
+        val problem = nameProblem(id, UsageEffectivity.MAX_ID_CHARS) ?: return
+        throw invalidEffectivity("invalid effectivity id '${shown(id)}': $problem")
+    }
+
+    fun invalidEffectivity(message: String) = PartException(KStepPartCodes.INVALID_EFFECTIVITY, message)
 
     fun requireDensity(densityKgPerM3: Double) {
         if (densityKgPerM3.isFinite() && densityKgPerM3 >= MIN_DENSITY && densityKgPerM3 <= MAX_DENSITY) return

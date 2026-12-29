@@ -2,8 +2,10 @@ package dev.kstep.shape
 
 import dev.kstep.core.io.AtomicFileWriter
 import dev.kstep.generated.ap242v1.ProductDefinitionFormation
+import dev.kstep.shape.importer.EffectivityReader
 import dev.kstep.shape.importer.ImportedApprovalDetailState
 import dev.kstep.shape.importer.ImportedApprovalState
+import dev.kstep.shape.importer.ImportedEffectivityState
 import dev.kstep.shape.importer.ImportedRevision
 import dev.kstep.shape.importer.ImportedSequenceState
 import dev.kstep.shape.importer.RevisionReader
@@ -138,6 +140,11 @@ object Ap242ShapeExporter {
      *   [revisionStatuses] and before everything optional, so the prefix promises above keep holding. Without entries
      *   nothing changes; what is written is read back before the text is returned.
      *
+     * @param usageEffectivities named effectivities of assembly usages (ADR-0237): one `PRODUCT_DEFINITION_EFFECTIVITY`
+     *   per entry with the id and the usage, a name only (no date, serial number or lot). Every usage must be part of the
+     *   exported structure; ids are unique per usage. Written directly behind the block of [revisionSequences] and before
+     *   everything optional; without entries nothing changes. What is written is read back before the text is returned.
+     *
      * @throws dev.kstep.shape.validation.ValidationPropertyException if a part has no usable values (checked before any
      *   OCCT STEP write) or the units are not millimetres.
      * @throws dev.kstep.shape.kinematics.KinematicsException if a mechanism cannot be written (checked before any
@@ -162,6 +169,7 @@ object Ap242ShapeExporter {
         validationProperties: Boolean = false,
         revisionStatuses: List<RevisionStatusAssignment> = emptyList(),
         revisionSequences: List<RevisionSequence> = emptyList(),
+        usageEffectivities: List<UsageEffectivity> = emptyList(),
     ): String {
         if (assignments.isEmpty()) throw ShapeExportException("at least one shape assignment is required")
         if (assignments.size > MAX_SHAPES) {
@@ -182,6 +190,7 @@ object Ap242ShapeExporter {
         val pmiOf = checkPmi(pmi, assignments)
         Ap242RevisionStatus.check(revisionStatuses)
         Ap242RevisionSequence.check(revisionSequences)
+        Ap242UsageEffectivity.check(usageEffectivities)
         // every part is measured before the first OCCT STEP write (ADR-0223): refuse early, write nothing
         val measured = if (validationProperties) assignments.map { measureForExport(it) } else emptyList()
 
@@ -219,6 +228,7 @@ object Ap242ShapeExporter {
         }
 
         val sequenceIds = sequenceTargetIds(revisionSequences, structure)
+        val effectivityUsageIds = usageEffectivityIds(usageEffectivities, structure)
 
         // sketch products targeted by a placement or an instance colour take part like solids (ADR-0144, opt-in)
         val placedSketchDefs = PlacedSketches.definitions(sketches, placements, usageStyles)
@@ -409,6 +419,20 @@ object Ap242ShapeExporter {
                     structure.instances,
                     bridge,
                     sequenceIds,
+                )
+            bridge += block
+            tailId = block.maxOf { it.id }
+        }
+
+        // Effectivities (ADR-0237) directly behind the sequences; without any, nothing here runs.
+        if (usageEffectivities.isNotEmpty()) {
+            val block =
+                buildEffectivityBlock(
+                    usageEffectivities,
+                    addExactId(tailId, 1),
+                    structure.instances,
+                    bridge,
+                    effectivityUsageIds,
                 )
             bridge += block
             tailId = block.maxOf { it.id }
@@ -622,6 +646,52 @@ object Ap242ShapeExporter {
             throw ShapeExportException(
                 "the revision sequence written does not read back as requested; nothing was exported",
             )
+        }
+        return block
+    }
+
+    // ADR-0237: every usage must be part of the structure. No value is repeated in a message.
+    private fun usageEffectivityIds(
+        effectivities: List<UsageEffectivity>,
+        structure: Part21EmitResult,
+    ): java.util.IdentityHashMap<Any, Int> {
+        val ids = java.util.IdentityHashMap<Any, Int>()
+        for (e in effectivities) {
+            ids[e.usage] =
+                try {
+                    structure.idOf(e.usage)
+                } catch (ex: NoSuchElementException) {
+                    throw ShapeExportException(
+                        "an effectivity is set for an assembly usage that is not reachable from the exported roots",
+                        ex,
+                    )
+                }
+        }
+        return ids
+    }
+
+    // ADR-0237: built and read back, like the sequences
+    private fun buildEffectivityBlock(
+        effectivities: List<UsageEffectivity>,
+        startId: Int,
+        structure: List<Part21EntityInstance>,
+        bridge: List<Part21EntityInstance>,
+        usageIds: java.util.IdentityHashMap<Any, Int>,
+    ): List<Part21EntityInstance> {
+        val block = Ap242UsageEffectivity.build(effectivities, startId) { usageIds.getValue(it) }
+        val read = EffectivityReader.read(structure + bridge + block)
+        val asked = LinkedHashMap<Int, ArrayList<String>>()
+        for (e in effectivities) asked.getOrPut(usageIds.getValue(e.usage)) { ArrayList() }.add(e.id)
+        val complete =
+            read.summary.unrecognised == 0 &&
+                read.summary.notEvaluated == 0 &&
+                !read.summary.truncated &&
+                asked.all { (usage, ids) ->
+                    val stated = read.byUsage[usage]
+                    stated != null && stated.state == ImportedEffectivityState.READ && stated.ids == ids
+                }
+        if (!complete) {
+            throw ShapeExportException("the effectivity written does not read back as requested; nothing was exported")
         }
         return block
     }
@@ -976,6 +1046,7 @@ object Ap242ShapeExporter {
         validationProperties: Boolean = false,
         revisionStatuses: List<RevisionStatusAssignment> = emptyList(),
         revisionSequences: List<RevisionSequence> = emptyList(),
+        usageEffectivities: List<UsageEffectivity> = emptyList(),
     ): Path {
         val text =
             export(
@@ -990,6 +1061,7 @@ object Ap242ShapeExporter {
                 validationProperties,
                 revisionStatuses,
                 revisionSequences,
+                usageEffectivities,
             )
         return AtomicFileWriter.writeString(target, text)
     }

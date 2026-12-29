@@ -1,6 +1,7 @@
 package dev.kstep.cli
 
 import dev.kstep.core.ap242.applicationContext
+import dev.kstep.core.ap242.nextAssemblyUsageOccurrence
 import dev.kstep.core.ap242.product
 import dev.kstep.core.ap242.productContext
 import dev.kstep.core.ap242.productDefinition
@@ -15,6 +16,7 @@ import dev.kstep.shape.RevisionApprover
 import dev.kstep.shape.RevisionSequence
 import dev.kstep.shape.RevisionStatus
 import dev.kstep.shape.RevisionStatusAssignment
+import dev.kstep.shape.UsageEffectivity
 import dev.kstep.step21.Part21Header
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -81,6 +83,27 @@ class ExportRevisionNoteTest :
             sequenced.stderrNotes shouldBe
                 listOf("kstep export: the earlier revisions of 1 part(s) were NOT written: they need merged geometry.")
             sequenced.text shouldBe plain.text
+
+            // ADR-0237: neither is an effectivity; no id in the note
+            val usage =
+                nextAssemblyUsageOccurrence("U") {
+                    name = "u"
+                    relatingProductDefinition = definition
+                    relatedProductDefinition = definition
+                }.getOrThrow()
+            val effective =
+                produceStepText(
+                    model.copy(
+                        usageEffectivities =
+                            listOf(UsageEffectivity(usage, "Secret"), UsageEffectivity(usage, "Other")),
+                    ),
+                    requireGeometry = false,
+                ).shouldBeInstanceOf<StepProduction.Ok>()
+            effective.stderrNotes shouldBe
+                listOf(
+                    "kstep export: the effectivity of 1 assembly usage(s) was NOT written: it needs merged geometry.",
+                )
+            effective.text shouldBe plain.text
 
             // ADR-0234: a status declared for an assembly or a raw product definition
             val assembly =

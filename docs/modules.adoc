@@ -158,6 +158,8 @@ with `--ffmpeg <program>` also a video). The maximum is therefore 34 tools. The 
   date (ADR-0235) and the sequence of earlier revisions (ADR-0236), are written by
   `Ap242ShapeExporter` and read by the
   `RevisionReader` of the importer in `kstep-shape`.
+  A named effectivity of an assembly usage (experimental, ADR-0237; a name only, no date, serial number or lot) is
+  written by `Ap242ShapeExporter` and read by the `EffectivityReader` of the same importer.
   `kstep motion` (experimental, ADR-0219) proves the travel of a mechanism with `TravelProof` of the same package.
   `kstep motion-video` (experimental, ADR-0228, ADR-0229, ADR-0230) draws the travel of one freedom, an explosion, a
   turntable or a moving section plane with `kstep-preview` and can run an ffmpeg named by the user.

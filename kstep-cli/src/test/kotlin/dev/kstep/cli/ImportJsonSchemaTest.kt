@@ -10,12 +10,18 @@ import dev.kstep.shape.RevisionStatus
 import dev.kstep.shape.Vec3
 import dev.kstep.shape.importer.CheckedCentroid
 import dev.kstep.shape.importer.CheckedValue
+import dev.kstep.shape.importer.EffectivityReadStatus
 import dev.kstep.shape.importer.ImportPresentation
 import dev.kstep.shape.importer.ImportedApprovalDetailState
 import dev.kstep.shape.importer.ImportedApprovalState
 import dev.kstep.shape.importer.ImportedApprover
+import dev.kstep.shape.importer.ImportedAssembly
 import dev.kstep.shape.importer.ImportedBody
+import dev.kstep.shape.importer.ImportedComponent
 import dev.kstep.shape.importer.ImportedEdgeStyle
+import dev.kstep.shape.importer.ImportedEffectivities
+import dev.kstep.shape.importer.ImportedEffectivity
+import dev.kstep.shape.importer.ImportedEffectivityState
 import dev.kstep.shape.importer.ImportedFaceStyle
 import dev.kstep.shape.importer.ImportedJoint
 import dev.kstep.shape.importer.ImportedKinematics
@@ -364,6 +370,98 @@ class ImportJsonSchemaTest :
             text shouldContain "datum A  face #123"
             text shouldContain "distance #12 -> #34  10.000 mm  -0.100/+0.100"
             text shouldContain "parallelism #12  zone 0.050 mm  datums A|B"
+        }
+
+        fun assembled(
+            effectivity: ImportedEffectivity?,
+            effectivities: ImportedEffectivities?,
+        ): ImportedStepModel {
+            val m = model(plain)
+            val component =
+                ImportedComponent(
+                    "U-1",
+                    null,
+                    XcafNodeKind.PART,
+                    0,
+                    rigid,
+                    effectivity = effectivity,
+                )
+            return ImportedStepModel(
+                prescan = m.prescan,
+                stats = m.stats,
+                lengthUnit = m.lengthUnit,
+                structureSource = m.structureSource,
+                parts = m.parts,
+                assemblies = listOf(ImportedAssembly(0, "TOP", null, listOf(component))),
+                roots = listOf(ImportedRoot(XcafNodeKind.ASSEMBLY, 0)),
+                occurrences = m.occurrences,
+                totals = m.totals,
+                warnings = m.warnings,
+                effectivities = effectivities,
+            )
+        }
+
+        fun component(m: ImportedStepModel): JsonObject =
+            json(m)["assemblies"]!!
+                .jsonArray[0]
+                .jsonObject["components"]!!
+                .jsonArray[0]
+                .jsonObject
+
+        fun totals(
+            status: EffectivityReadStatus,
+            reason: String? = null,
+            count: Int = 0,
+        ) = ImportedEffectivities(status, count, count, count, count > 0, reason)
+
+        "without a stated effectivity neither key appears (ADR-0237)" {
+            for (totals in listOf(null, totals(EffectivityReadStatus.NONE))) {
+                val m = assembled(null, totals)
+                component(m).keys shouldBe setOf("name", "usageId", "child", "placement", "colour")
+                json(m).keys shouldBe json(model(plain)).keys
+                importText(command, m, null, null) shouldNotContain "ffectivit"
+            }
+        }
+
+        "each effectivity state has its JSON and text form" {
+            for (state in ImportedEffectivityState.entries) {
+                val ids = if (state == ImportedEffectivityState.READ) listOf("E-1", "E-2") else emptyList()
+                val m = assembled(ImportedEffectivity(state, ids), totals(EffectivityReadStatus.READ))
+                val block = component(m)["effectivity"]!!.jsonObject
+                block.keys shouldBe setOf("state", "ids")
+                block["state"]!!.jsonPrimitive.content shouldBe state.name.lowercase()
+                block["ids"]!!.jsonArray.map { it.jsonPrimitive.content } shouldBe ids
+                val expected =
+                    when (state) {
+                        ImportedEffectivityState.READ -> "effectivity E-1, E-2 (stated in the file)"
+                        ImportedEffectivityState.NOT_EVALUATED -> "effectivity not evaluated"
+                        ImportedEffectivityState.INVALID -> "effectivity invalid"
+                        ImportedEffectivityState.UNREADABLE -> "effectivity unreadable"
+                    }
+                importText(command, m, null, null) shouldContain expected
+            }
+        }
+
+        "at most 16 ids are printed, the JSON holds all" {
+            val ids = (1..20).map { "E$it" }
+            val m =
+                assembled(
+                    ImportedEffectivity(ImportedEffectivityState.READ, ids),
+                    totals(EffectivityReadStatus.READ),
+                )
+            importText(command, m, null, null) shouldContain "E16 and 4 more (stated in the file)"
+            component(m)["effectivity"]!!.jsonObject["ids"]!!.jsonArray.size shouldBe 20
+        }
+
+        "the totals appear when something is stated or reading failed" {
+            val read = assembled(null, totals(EffectivityReadStatus.READ, count = 2))
+            val block = json(read)["effectivities"]!!.jsonObject
+            block.keys shouldBe setOf("status", "notEvaluated", "unassigned", "unrecognised", "truncated")
+            importText(command, read, null, null) shouldContain
+                "Effectivities: 2 not evaluated, 2 usage(s) not assigned to a component, 2 not recognised, truncated"
+            val failed = assembled(null, totals(EffectivityReadStatus.NOT_READ, "why"))
+            json(failed)["effectivities"]!!.jsonObject["reason"]!!.jsonPrimitive.content shouldBe "why"
+            importText(command, failed, null, null) shouldContain "Effectivities: not read (why)"
         }
 
         "the occurrence key set includes colour (ADR-0045), null without a colour" {

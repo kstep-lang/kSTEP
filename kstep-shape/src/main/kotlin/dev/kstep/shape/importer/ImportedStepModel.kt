@@ -100,6 +100,8 @@ class ImportedComponent(
     val local: ImportedPlacement,
     /** The colour of this placed occurrence (an instance colour, ADR-0044); `null` if the usage carries none. */
     val color: RgbColor? = null,
+    /** Named effectivity of the usage stated in the file (ADR-0237), or `null`. */
+    val effectivity: ImportedEffectivity? = null,
 )
 
 class ImportedAssembly(
@@ -161,6 +163,8 @@ class ImportedStepModel(
     val kinematics: ImportedKinematics? = null,
     /** Totals of the revision data (ADR-0232); `null` when not built by [StepImporter]. */
     val revisions: ImportedRevisions? = null,
+    /** Totals of the effectivity data (ADR-0237); `null` when not built by [StepImporter] or the file was not parsed. */
+    val effectivities: ImportedEffectivities? = null,
 ) : AutoCloseable {
     override fun close() {
         parts.forEach { it.shape?.close() }

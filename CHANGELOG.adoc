@@ -7,6 +7,15 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (ADR-0237, experimental)
+
+* `effectivity(usage, id)` names an effectivity of an assembly usage (`KSTEP-P-028`): *a name only, no date, serial
+  number or lot*. kSTEP does not interpret the id.
+* `kstep export` writes `PRODUCT_DEFINITION_EFFECTIVITY` (merged geometry only); `kstep import` reports it in text and
+  JSON (`effectivity` per component, `effectivities`). Files and reports without it are unchanged.
+* The entity follows the OCCT class of the same name. Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run;
+  no foreign system and no full AP242 schema checked.
+
 === Added (ADR-0236, experimental)
 
 * `part { earlierRevision(id, description, replaces) }` and `revision(..., replaces = ...)` state the sequence of

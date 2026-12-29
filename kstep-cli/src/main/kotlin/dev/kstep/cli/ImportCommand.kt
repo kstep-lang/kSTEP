@@ -543,6 +543,7 @@ internal fun importText(
             sb.appendLine(
                 "      ${c.name} -> $childName${idSuffix(childId)}  at ${placementText(c.local)}$instanceColour",
             )
+            effectivityText(c.effectivity)?.let { sb.appendLine(it) }
         }
     }
     sb.appendLine("Parts:")
@@ -569,6 +570,7 @@ internal fun importText(
     sb.appendLine(validationPropertiesText(model.validationProperties, model.parts))
     sb.appendLine(kinematicsText(model.kinematics))
     revisionSummaryText(model.revisions)?.let { sb.appendLine(it) }
+    effectivitySummaryText(model.effectivities)?.let { sb.appendLine(it) }
     val volume = model.totals.volume?.let { "volume ${fixed3(it)} mm3, " } ?: ""
     sb.append("Total: ${model.totals.occurrenceCount} occurrences, ${volume}bbox ${box(model.totals.boundingBox)}")
     if (validation != null) {
@@ -883,6 +885,7 @@ internal fun importJson(
         put("validationProperties", jsonValidationProperties(model.validationProperties))
         put("kinematics", jsonKinematics(model.kinematics))
         put("revisions", jsonRevisions(model.revisions))
+        jsonEffectivities(model.effectivities)?.let { put("effectivities", it) }
         put(
             "parts",
             buildJsonArray {
@@ -972,6 +975,7 @@ internal fun importJson(
                                                 )
                                                 put("placement", jsonPlacement(c.local))
                                                 put("colour", jsonColour(c.color))
+                                                c.effectivity?.let { put("effectivity", jsonEffectivity(it)) }
                                             },
                                         )
                                     }

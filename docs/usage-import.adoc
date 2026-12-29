@@ -191,6 +191,17 @@ revision objects and may contain approver names (personal data). `revisions` get
 `relationshipsUnrecognised` and `sequenceTruncated` (more than 30000 relationships) only when not zero or `true`. The
 direction follows PDM practice; no file of another system was tried.
 
+*Named effectivity (ADR-0237, experimental).* A component whose usage has a `PRODUCT_DEFINITION_EFFECTIVITY` gets a line
+below it, for example `effectivity E-100, E-101 (stated in the file)`, at most 16 ids and then `and N more`. The ids are
+*a name only, no date, serial number or lot*; kSTEP does not interpret them. Otherwise the line says `effectivity not
+evaluated` (another kind of effectivity, such as a configuration effectivity or a complex instance, also beside a named
+one), `invalid` or `unreadable`. In JSON the component then has `effectivity: {state, ids}` and the document
+`effectivities: {status, notEvaluated, unassigned, unrecognised, truncated}`, with `reason` for `not_read`. Both keys are
+absent when the file states no effectivity. An effectivity is assigned to a component only if the name is unique among
+the usages and among the components; otherwise it counts as `unassigned`. When the file cannot be parsed at all, there is
+no `effectivities` key and `revisions.status` is `not_read`. The reader reads at most 30000 effectivity instances and 256
+ids per usage.
+
 === Error codes
 
 [cols="1,2,4"]

@@ -1,0 +1,136 @@
+= ADR-0237: Configuration management, fifth slice: a named effectivity of an assembly usage
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental: *a name only, no date, serial number or lot*. Tested locally on macOS arm64 with
+OCCT 8.0.2 only; CI not run. No CAD or PDM system other than OCCT has read the result, and no full AP242 schema was
+checked.
+
+Builds on <<ADR-0232-configuration-management.adoc#,ADR-0232>>.
+
+== Context
+
+Configuration management needs to say for which units a component is used in an assembly. STEP attaches such a statement
+(effectivity) to the usage. What can be written depends on which entities have a local source.
+
+== Evidence
+
+[cols="2,2,2",options="header"]
+|===
+| Entity | Source | Consequence
+| `PRODUCT_DEFINITION_EFFECTIVITY(id, usage)` | OCCT 8.0.2 header `StepBasic_ProductDefinitionEffectivity`
+  (`Init(id, usage)`, usage a `ProductDefinitionRelationship`), the entity name and the field names `effectivity.id` and
+  `product_definition_effectivity.usage` in this order in the library | written and read
+| `EFFECTIVITY(id)`, `EFFECTIVITY_ASSIGNMENT` | header and string; no link to a usage, or an abstract assignment | not
+  written, only counted on import
+| `CONFIGURATION_EFFECTIVITY(id, usage, configuration)` | header `StepRepr_ConfigurationEffectivity` and string; needs a
+  `CONFIGURATION_DESIGN` | belongs to the variants (later), "not evaluated" on import
+| Dated, serial number and lot effectivity | neither header nor string found; the schema excerpt of the repository
+  declares no effectivity at all | *not delivered*, no DSL parameter
+|===
+
+The header proves an OCCT class, *not* an AP242 schema.
+
+== Decisions
+
+D1. Exactly one kind is delivered: a named effectivity of an assembly usage. It says "effectivity X applies to this
+usage", not which time span, serial numbers or lot are meant. kSTEP does not interpret the id; a time span written into
+it is plain text.
+
+D2. An id is unique per usage, several different ids per usage are allowed. The same id may be used at several usages.
+
+D3. The block is written directly behind the sequence block of ADR-0236 and before the instance colours. Without calls
+nothing changes: the file is byte-identical, and it is a prefix of the file with calls as long as no later block follows.
+
+D4. The exporter reads its own block back and writes nothing unless every usage gives exactly the ids, in order. The
+usage must be part of the written structure. No id appears in a message of the exporter.
+
+D5. On import only the simple `PRODUCT_DEFINITION_EFFECTIVITY` with a text and a `NEXT_ASSEMBLY_USAGE_OCCURRENCE` gives
+an id. Every entity whose name is `EFFECTIVITY`, ends in `_EFFECTIVITY` or is `EFFECTIVITY_ASSIGNMENT` is counted, and
+the usages it refers to directly are not read, also when another statement about them is valid. A complex instance is
+never read as a name only, so a dated statement of another writer cannot appear as one. Precedence per usage:
+`unreadable`, `invalid`, `not_evaluated`, `read`; ids are listed for `read` alone. A repeated id is listed once.
+
+D6. The import knows components by their name only. An effectivity is assigned only if the name occurs exactly once among
+the usages of the file *and* exactly once among the components OCCT reports; otherwise it counts as `unassigned`.
+
+== Rejected: a date over `APPLIED_DATE_ASSIGNMENT`
+
+`APPLIED_DATE_ASSIGNMENT(date, DATE_ROLE, (effectivity))` would be writable (`StepAP214_DateItem` has an effectivity
+case). It is not a dated effectivity: whether the date is the start or the end would depend on the text of a role for
+which there is no local source. Other systems are unlikely to read it as a time span (an assessment, not tested).
+
+== What is missing and why
+
+Date, serial number and lot effectivity, and with them any range check (from, until). There are no values, so there are
+no types, codes or tests for them. Needed is the full AP242 schema: entity names, attributes with their order and type,
+which are optional, the `WHERE` and `UNIQUE` rules, and how they combine with `product_definition_effectivity` (complex
+instance or not). With a local copy the tests can run against it (`-Pkstep.ap242.schema=<file>`; never committed).
+
+== Mapping
+
+[source,kotlin]
+----
+stepFile(fileName = "assembly.step") {
+    // usage is a NextAssemblyUsageOccurrence registered with root(...)
+    effectivity(usage, "E-100")
+}
+----
+
+One `PRODUCT_DEFINITION_EFFECTIVITY('E-100', #usage)` per call, in the order of the calls.
+
+== Codes
+
+`KSTEP-P-028`: a blank id, more than 64 characters, control or format characters, line separators or lone surrogates, an
+id repeated at one usage, more than 64 ids at one usage, more than 30000 in one script, or a usage that is not registered
+with `root(...)`.
+
+== Limits
+
+* Writing: 64 characters per id, 64 ids per usage, 30000 in one file.
+* Reading: 30000 effectivity instances (beyond that every usage seen is `unreadable` and `truncated` is `true`; usages
+  only named by later instances are not listed), 256 ids per usage, ids cut to 64 characters.
+* Only the DSL of the script and `kstep export` with merged geometry write it; the structure-only export says that it did
+  not.
+* The text report prints at most 16 ids per component.
+* A component whose usage name or component name is not unique shows no effectivity (`unassigned`).
+
+== Not checked
+
+* Whether `id` has to be unique.
+* The full AP242 schema.
+* Foreign CAD or PDM systems.
+* How OCCT names a component whose usage has no name, in relation to D6.
+* OCCT 7.9, Linux, Windows, Intel Macs; CI not run.
+
+== MCP gaps
+
+* There is no tool for `PRODUCT_DEFINITION_EFFECTIVITY`; `export_part21` and the preview's `--with-step` write none.
+* `run_script` writes it into a new STEP file with merged geometry (the same export as `kstep export`), but neither it
+  nor `measure`, the parameter tools, `bill_of_materials` or the desktop show effectivities.
+* `KSTEP-P-028` over MCP was not tested.
+
+== Open decisions
+
+Defaults in this version; to be decided by the project owner:
+
+. Whether a name without date, serial number and lot is enough (default: yes).
+. Whether the full AP242 schema can be provided locally; only then can the other three kinds be built.
+. The DSL name `effectivity(usage, id)` (default: so, experimental until 1.0).
+
+== Verification
+
+* `kstep-shape`: `Ap242UsageEffectivityTest`, `EffectivityReaderTest`.
+* `kstep-tests`: `UsageEffectivityDslTest`, `OcctUsageEffectivityTest` (byte identity and prefix, round trip with
+  umlauts and hostile text, clean `--validate`, same structure and volumes, combination with status, sequence, instance
+  colour, PMI, validation properties and kinematics, manipulated files, direct API calls, CLI).
+* `kstep-cli`: `ImportJsonSchemaTest`, `ExportRevisionNoteTest`.
+* Schema excerpt: the only finding for the block is "unknown entity" for `PRODUCT_DEFINITION_EFFECTIVITY`. The check
+  against a full document runs only with `-Pkstep.ap242.schema=<file>` and was *not run*.
+
+== Follow-ups
+
+* Date, serial number and lot effectivity, with range checks.
+* Configuration effectivity together with the variants.
+* Display in the bill of materials, the desktop and MCP.

@@ -27,7 +27,8 @@ Each wave is at most about two hours of work. The order is a default.
 . Revision sequence: several formations per product and `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP`. *Partly done in
   <<ADR-0236-configuration-management-revision-sequence.adoc#,ADR-0236>>:* earlier revisions without definition and
   geometry. `KSTEP-P-011` still prevents two products with the same number.
-. Effectivity on assembly usages (date, serial number, lot).
+. Effectivity on assembly usages (date, serial number, lot). *Partly done in
+  <<ADR-0237-configuration-management-effectivity.adoc#,ADR-0237>>:* a name only, no date, serial number or lot.
 . Variants: `PRODUCT_CONCEPT`, `CONFIGURATION_ITEM`, `CONFIGURATION_DESIGN`, choosing a configuration.
 . Change request and change order.
 . MCP access and display in the desktop.
@@ -82,9 +83,9 @@ Evidence for the names:
   AP242 schema.
 | `CC_DESIGN_APPROVAL(assigned_approval, items)` (read only) | OCCT header `StepAP203_CcDesignApproval`, string in the
   library
-| `EFFECTIVITY`, `PRODUCT_DEFINITION_EFFECTIVITY`, `CONFIGURATION_EFFECTIVITY`, `CONFIGURATION_DESIGN`,
-  `PRODUCT_CONCEPT`, `VERSIONED_ACTION_REQUEST` (later waves); `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP` (used since
-  ADR-0236) | OCCT strings
+| `EFFECTIVITY`, `CONFIGURATION_EFFECTIVITY`, `CONFIGURATION_DESIGN`, `PRODUCT_CONCEPT`,
+  `VERSIONED_ACTION_REQUEST` (later waves); `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP` (used since ADR-0236);
+  `PRODUCT_DEFINITION_EFFECTIVITY` (used since ADR-0237) | OCCT strings
 | `CONFIGURATION_ITEM` (later) | header only, not found in the string dump
 | Dated, serial and lot effectivity (later) | neither header nor string found, unchecked
 |===

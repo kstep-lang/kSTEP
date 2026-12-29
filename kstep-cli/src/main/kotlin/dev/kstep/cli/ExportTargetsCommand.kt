@@ -312,6 +312,7 @@ private fun produceUncleanedStepText(
                 val notes = ArrayList<String>()
                 revisionStatusNote(model)?.let { notes += it }
                 revisionSequenceNote(model)?.let { notes += it }
+                usageEffectivityNote(model)?.let { notes += it }
                 plan.ignoredPlacementsNote?.let { notes += "kstep export: $it." }
                 plan.unmergedShapesReason?.let {
                     notes +=
@@ -350,6 +351,7 @@ private fun produceUncleanedStepText(
             val notes = ArrayList<String>()
             revisionStatusNote(model)?.let { notes += it }
             revisionSequenceNote(model)?.let { notes += it }
+            usageEffectivityNote(model)?.let { notes += it }
             plan.ignoredPlacementsNote?.let { notes += "kstep export: $it." }
             var geometry: GeometryReport? = null
             if (plan.unmergedReason != null) {
@@ -386,6 +388,15 @@ private fun revisionSequenceNote(model: KStepModel): String? =
     model.revisionSequences.size.takeIf { it > 0 }?.let {
         "kstep export: the earlier revisions of $it part(s) were NOT written: they need merged geometry."
     }
+
+// ADR-0237: like the sequences, an effectivity is only written with merged geometry. No id in the note.
+private fun usageEffectivityNote(model: KStepModel): String? {
+    val usages = java.util.IdentityHashMap<Any, Boolean>()
+    model.usageEffectivities.forEach { usages[it.usage] = true }
+    return usages.size.takeIf { it > 0 }?.let {
+        "kstep export: the effectivity of $it assembly usage(s) was NOT written: it needs merged geometry."
+    }
+}
 
 internal fun stepSuccessText(
     rootCount: Int,

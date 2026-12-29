@@ -1075,6 +1075,40 @@ stepFile(fileName = "bracket.step") {
   not show it.
 * `part(...)` with a part number used twice is still refused (`KSTEP-P-011`).
 
+[#usage-effectivity]
+==== Named effectivity of an assembly usage (ADR-0237, experimental)
+
+`effectivity(usage, id)` states that the effectivity `id` applies to one assembly usage. It is *a name only, no date,
+serial number or lot*: kSTEP does not interpret the text, also if it looks like a time span.
+
+[source,kotlin]
+----
+val app = applicationContext { application = "configuration control" }.getOrThrow()
+val pc = productContext { name = "e"; frameOfReference = app; disciplineType = "m" }.getOrThrow()
+val dc = productDefinitionContext { name = "e"; frameOfReference = app; lifeCycleStage = "d" }.getOrThrow()
+fun definition(id: String): ProductDefinition {
+    val p = product(id) { name = id; frameOfReference = setOf(pc) }.getOrThrow()
+    val f = productDefinitionFormation("$id-F") { ofProduct = p }.getOrThrow()
+    return productDefinition("$id-D") { formation = f; frameOfReference = dc }.getOrThrow()
+}
+
+stepFile(fileName = "assembly.step") {
+    val top = definition("TOP")
+    val plate = definition("PLATE")
+    val usage = nextAssemblyUsageOccurrence("U-1") {
+        name = "U-1"; relatingProductDefinition = top; relatedProductDefinition = plate
+    }.getOrThrow()
+    root(usage)
+    shape(plate, dev.kstep.geometry.OcctKernel.makeBox(40.0, 30.0, 10.0))
+    effectivity(usage, "E-100")
+}
+----
+
+* The id has 1 to 64 characters without control or format characters; it is unique per usage, and a usage can have up to
+  64 ids. The usage has to be registered with `root(...)`. Otherwise `KSTEP-P-028`.
+* `kstep export` writes it only with merged geometry and says so otherwise. The parts list, the title block, the desktop
+  and MCP do not show it. `kstep import` reports it (see xref:usage-import.adoc[STEP import]).
+
 [#mcp-parameters]
 === Parameters over MCP (experimental, ADR-0193)
 
@@ -1172,6 +1206,8 @@ for a formation shared by two definitions.
 real `yyyy-MM-dd` date. The message never repeats a value.
 | `KSTEP-P-027` | A sequence of earlier revisions without `revision(...)`, with a repeated or unknown id, a self
 reference, a cycle, a revision without a stated place, or more than 64 earlier revisions.
+| `KSTEP-P-028` | An effectivity id that is blank, too long (64) or has control or format characters, is repeated at one
+  usage, more than 64 ids at a usage (30000 in a script), or a usage that is not registered with `root(...)`.
 |===
 
 [#mcp-verify]
