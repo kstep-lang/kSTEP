@@ -1002,8 +1002,7 @@ stepFile(fileName = "bracket.step") {
 
 * `id` (up to 64 characters) is written as the id of the `PRODUCT_DEFINITION_FORMATION`; `description` (up to 256) and
   `status` are optional. The statuses are `NOT_YET_APPROVED`, `APPROVED`, `DISAPPROVED` and `WITHDRAWN`.
-* A status is a statement of the script author, not a signature. No person and no date are written, and kSTEP checks
-  nobody's authority.
+* A status is a statement of the script author, not a signature; kSTEP checks nobody's authority.
 * The status is written only into a file with merged geometry; otherwise `kstep export` says that it was not written.
 * Without `revision(...)` the file is unchanged. `revision(...)` may be called once; a script function of that name is
   hidden inside the block.
@@ -1026,6 +1025,34 @@ stepFile(fileName = "frame.step") {
   `"<productId>-F"` is refused.
 * The definition must be reachable from a `root(...)` or a sketch and must not come from `part(...)`; a formation shared
   by two definitions is refused (`KSTEP-P-025`). A formation id without this call is no revision.
+
+A status can also name who and when (ADR-0235), for both forms of `revision`:
+
+[source,kotlin]
+----
+stepFile(fileName = "bracket.step") {
+    part("BRACKET-1", "Bracket") {
+        revision(
+            "B",
+            status = RevisionStatus.APPROVED,
+            approver = RevisionApprover(
+                personId = "E-17", lastName = "Mustermann", firstName = "Erika",
+                organization = "Example GmbH", role = "design release",
+            ),
+            approvalDate = "2026-01-15",
+        )
+        result(dev.kstep.geometry.OcctKernel.makeBox(40.0, 30.0, 10.0))
+    }
+}
+----
+
+* `approver` and `approvalDate` are optional, independent of each other, and need a `status`.
+* `personId` (up to 64), `organization` (up to 128) and `role` (up to 64) are required, and a `lastName` or a
+  `firstName` (up to 128). The date is `yyyy-MM-dd` with a year from 1000; kSTEP does not compare it with today.
+* Person names are personal data. They are written unencrypted into the exported file and `kstep import` prints them.
+  kSTEP does not log them and takes neither the user name nor the system date. The statement is the script author's, not
+  a signature.
+* The parts list, the title block and MCP do not show them.
 
 [#mcp-parameters]
 === Parameters over MCP (experimental, ADR-0193)
@@ -1120,6 +1147,8 @@ is the reserved `"<partId>-F"`.
 | `KSTEP-P-024` | `revision(...)` called twice, for a part or for one formation.
 | `KSTEP-P-025` | `revision(of = ...)` for a definition of a `part` block, for one outside the registered structure, or
 for a formation shared by two definitions.
+| `KSTEP-P-026` | An approver or approval date without a status, a bad approver text, neither last nor first name, or no
+real `yyyy-MM-dd` date. The message never repeats a value.
 |===
 
 [#mcp-verify]

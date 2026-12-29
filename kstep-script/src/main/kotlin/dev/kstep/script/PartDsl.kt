@@ -4,7 +4,10 @@ import dev.kstep.generated.ap242v1.ProductContext
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.generated.ap242v1.ProductDefinitionContext
 import dev.kstep.geometry.OcctShape
+import dev.kstep.shape.RevisionApprover
 import dev.kstep.shape.RevisionStatus
+import java.time.DateTimeException
+import java.time.LocalDate
 
 /**
  * Marks the part scopes of the script DSL. It does **not** block access to the outer `stepFile` builder, which carries
@@ -93,6 +96,12 @@ object KStepPartCodes {
      * definitions.
      */
     const val REVISION_TARGET = "KSTEP-P-025"
+
+    /**
+     * An approver or approval date that is not acceptable (ADR-0235): without a status, a bad text, neither last nor
+     * first name, or no real `yyyy-MM-dd` date. The message never repeats a value.
+     */
+    const val INVALID_APPROVAL = "KSTEP-P-026"
 }
 
 /**
@@ -287,14 +296,17 @@ class PartScope internal constructor(
     /**
      * Names the revision of the part, once (ADR-0232): [id] becomes `product_definition_formation.id` instead of
      * `"<partId>-F"`, [description] its description. With [status] the STEP export also writes an approval of the
-     * revision that states this status. That is a statement of the script author, not a signature: kSTEP checks
-     * neither who approved nor when, and writes neither. The texts are written to STEP unchanged. A function of your
-     * own named `revision` is hidden inside a `part` block.
+     * revision that states this status. [approver] and [approvalDate] (`yyyy-MM-dd`, ADR-0235) need a status and are
+     * written with it. All of it is a statement of the script author, not a signature: kSTEP does not check who
+     * approved or when, and takes neither the user name nor the system date. The texts are written to STEP unchanged
+     * and are personal data. A function of your own named `revision` is hidden inside a `part` block.
      */
     fun revision(
         id: String,
         description: String? = null,
         status: RevisionStatus? = null,
+        approver: RevisionApprover? = null,
+        approvalDate: String? = null,
     ) {
         requireOpen()
         if (revision != null) {
@@ -312,7 +324,8 @@ class PartScope internal constructor(
                 "invalid revision id '${PartRules.shown(id)}': '<partId>-F' is reserved for a part without a revision",
             )
         }
-        revision = RevisionInfo(id, description, status)
+        val date = PartRules.requireApproval(status, approver, approvalDate)
+        revision = RevisionInfo(id, description, status, approver, date)
     }
 
     /**
@@ -554,6 +567,13 @@ internal object PartRules {
     const val MAX_ORDER_NUMBER = 128
     const val MAX_REVISION_ID = 64
     const val MAX_REVISION_DESCRIPTION = 256
+    const val MAX_APPROVER_ID = 64
+
+    /** Last name, first name and organization. */
+    const val MAX_APPROVER_NAME = 128
+    const val MAX_APPROVER_ROLE = 64
+    private const val MIN_APPROVAL_YEAR = 1000
+    private val APPROVAL_DATE = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
     // Control, format (including bidi overrides), line and paragraph separators and lone surrogates.
     private val FORBIDDEN_IN_NAME =
@@ -594,6 +614,58 @@ internal object PartRules {
         val problem = nameProblem(value, max) ?: return
         throw PartException(KStepPartCodes.INVALID_REVISION, "invalid revision $what '${shown(value)}': $problem")
     }
+
+    /**
+     * The date, or `null`. Never repeats a value in a message: it may be personal data (ADR-0235).
+     *
+     * @throws PartException `KSTEP-P-026`
+     */
+    fun requireApproval(
+        status: RevisionStatus?,
+        approver: RevisionApprover?,
+        date: String?,
+    ): LocalDate? {
+        if (approver == null && date == null) return null
+        if (status == null) throw invalidApproval("approver and approvalDate need a status")
+        if (approver != null) {
+            requireApproverText("person id", approver.personId, MAX_APPROVER_ID)
+            approver.lastName?.let { requireApproverText("last name", it, MAX_APPROVER_NAME) }
+            approver.firstName?.let { requireApproverText("first name", it, MAX_APPROVER_NAME) }
+            if (approver.lastName == null && approver.firstName == null) {
+                throw invalidApproval("invalid approver: a last name or a first name is required")
+            }
+            requireApproverText("organization", approver.organization, MAX_APPROVER_NAME)
+            requireApproverText("role", approver.role, MAX_APPROVER_ROLE)
+        }
+        return date?.let { parseApprovalDate(it) }
+    }
+
+    private fun requireApproverText(
+        what: String,
+        value: String,
+        max: Int,
+    ) {
+        val problem = nameProblem(value, max) ?: return
+        throw invalidApproval("invalid approver $what: $problem")
+    }
+
+    // ASCII digits only; no comparison with today, which would need the system clock
+    private fun parseApprovalDate(text: String): LocalDate {
+        val parsed =
+            if (APPROVAL_DATE.matches(text)) {
+                try {
+                    LocalDate.parse(text)
+                } catch (e: DateTimeException) {
+                    null
+                }
+            } else {
+                null
+            }
+        return parsed?.takeIf { it.year >= MIN_APPROVAL_YEAR }
+            ?: throw invalidApproval("invalid approval date: must be a real date as yyyy-MM-dd, year 1000 to 9999")
+    }
+
+    private fun invalidApproval(message: String) = PartException(KStepPartCodes.INVALID_APPROVAL, message)
 
     private fun nameProblem(
         value: String,

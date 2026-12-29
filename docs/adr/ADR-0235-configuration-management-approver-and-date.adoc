@@ -1,0 +1,154 @@
+= ADR-0235: Configuration management, third slice: who approved, when, in which role
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run. No CAD or PDM
+system other than OCCT has read the result, and no full AP242 schema was checked.
+
+Builds on <<ADR-0232-configuration-management.adoc#,ADR-0232>> (release status) and
+<<ADR-0234-configuration-management-assemblies-bom-titleblock.adoc#,ADR-0234>> (assemblies).
+
+== Context
+
+A release status named neither a person nor a date. Roadmap item 9d lists "who and when" as the next step.
+
+== Decisions
+
+D1. An approver (person, organization and role) and a date are optional, each on its own, for `part { revision(...) }`
+and `revision(of = ...)`. Both need a status. `APPROVED` without them stays allowed.
+
+D2. The parameter is `approver`, not `approvedBy`, because the status can also be `disapproved`.
+
+D3. `personId` is required: `person.id` is mandatory in the schema excerpt, and kSTEP invents no identifier. A last name
+or a first name is required (`person.WR1`).
+
+D4. kSTEP takes neither the user name nor the system date, and compares the date with no clock.
+
+D5. The new entities are written behind the whole block of ADR-0232. A file without approver and date is byte-identical
+to before, and that block is a prefix of the new one. Equal persons, organizations, pairs, roles and dates are written
+once.
+
+D6. The exporter reads its own block back and writes nothing unless approver and date come back exactly. This also
+refuses direct API calls with texts that are too long, empty or contain control characters, without repeating them.
+
+D7. The script report withholds values of a values file in the approver texts, like in other shown texts (ADR-0205). The
+exported file keeps the stated values.
+
+== Mapping
+
+[source,kotlin]
+----
+part("BRACKET-1", "Bracket") {
+    revision(
+        "B",
+        status = RevisionStatus.APPROVED,
+        approver = RevisionApprover(
+            personId = "E-17", lastName = "Mustermann", firstName = "Erika",
+            organization = "Example GmbH", role = "design release",
+        ),
+        approvalDate = "2026-01-15",
+    )
+    result(shape)
+}
+----
+
+[cols="1,2",options="header"]
+|===
+| Entity | Arguments
+| `PERSON` | `id, last_name or $, first_name or $, $, $, $`
+| `ORGANIZATION` | `$, name, $`
+| `PERSON_AND_ORGANIZATION` | `the_person, the_organization`
+| `APPROVAL_ROLE` | `role`
+| `APPROVAL_PERSON_ORGANIZATION` | `person_organization, authorized_approval, role`
+| `CALENDAR_DATE` | `year, day, month` (the day comes before the month)
+| `APPROVAL_DATE_TIME` | `date_time, dated_approval`
+|===
+
+Evidence:
+
+[cols="2,3",options="header"]
+|===
+| Entity | Source
+| `PERSON`, `ORGANIZATION`, `PERSON_AND_ORGANIZATION`, `APPROVAL` | the excerpt `ap242-v1-entities.exp` of the repository
+| `APPROVAL_PERSON_ORGANIZATION`, `APPROVAL_DATE_TIME`, `APPROVAL_ROLE`, `CALENDAR_DATE` | OCCT 8.0.2 headers
+  `StepBasic_*` (order of the `Init` arguments) and the names as strings in `libTKDESTEP`. These are OCCT classes,
+  *not* an AP242 schema.
+|===
+
+== Reading
+
+`kstep import` reports for every part and assembly with a revision a state for the approver and one for the date:
+`none`, `read`, `ambiguous` (different statements, or several approvals of the revision) or `unreadable` (broken, of a
+kind kSTEP does not read, or a limit stopped the reader). Read are a `PERSON_AND_ORGANIZATION`, a `PERSON` alone or an
+`ORGANIZATION` alone, and only a `CALENDAR_DATE` with a year from 1000 to 9999. `DATE_AND_TIME`, `LOCAL_TIME` and
+`DATE` are unreadable; a date is never guessed. Records of an approval that is assigned to something else are ignored;
+records without a resolvable approval and complex instances count as `unrecognised`.
+
+== Codes
+
+* `KSTEP-P-026`: approver or date without a status; a person id (64), last name, first name, organization (128 each) or
+  role (64) that is blank, too long, has control, format, line separator or surrogate characters; neither last nor first
+  name; a date that is not a real `yyyy-MM-dd` date with ASCII digits and a year from 1000. The message never repeats a
+  value. A refused call declares no revision.
+
+== Data protection
+
+Person names are personal data. They are written unencrypted into the exported file, and `kstep import` prints them.
+kSTEP does not log them and takes neither the user name nor the system date. `toString` of `RevisionApprover` shows no
+value. What a script states is a statement of its author, not a signature.
+
+== Limits
+
+* One approver and one date per revision; no time of day, no time zone, no title, middle name or address.
+* The reader reads at most 30000 approver and date records. Beyond that every approver and date of the file is
+  `unreadable`; the status is not affected. A cut-off list of approval assignments makes the approver (or the date)
+  `unreadable` only if the file has records of that kind; otherwise it stays `none`. A file kSTEP writes stays below this limit only while the approvers and
+  dates of one export add up to at most 30000; more are refused by the read-back.
+* The bill of materials, the title block, the desktop and MCP do not show approver or date.
+* Without merged geometry nothing of it is written; `kstep export` says so without names.
+* Two approvers with the same `personId` and different names are written as two `PERSON` instances.
+* The approval level, role texts and person ids are free text; kSTEP checks no directory and nobody's authority.
+
+== Not checked
+
+* The full AP242 schema and the members of its SELECT types.
+* `UNIQUE` or global rules, for example whether `person.id` must be unique.
+* Usual role texts.
+* Foreign CAD or PDM systems; Linux, Windows, Intel Macs; CI not run.
+
+== MCP gaps
+
+* `build_person_and_organization` and `build_approval` can build a person, an organization and an approval but cannot
+  connect them; a role and a date have no tool.
+* `export_part21` writes no assignment.
+* `run_script`, `measure`, the parameter tools, `bill_of_materials` and the desktop do not show approver or date.
+  `KSTEP-P-026` over MCP was not tested.
+
+== Open decisions
+
+Defaults in this version; to be decided by the project owner:
+
+. Whether `APPROVED` must have a person and a date later (default: no; requiring it would break existing scripts).
+. Whether `personId` stays required (default: yes, the schema asks for it).
+. Person only together with organization and role (default: yes when writing; the date is independent).
+. Approver or date with `NOT_YET_APPROVED` (default: allowed; kSTEP does not interpret the combination).
+. Whether `kstep import` shows names by default (default: yes; a switch to hide them would be a follow-up).
+
+== Verification
+
+* `kstep-shape`: `Ap242RevisionStatusTest` (order of the arguments, prefix, sharing), `RevisionReaderTest` (broken,
+  ambiguous and hostile input, limits).
+* `kstep-tests`: `PartRevisionTest` (rules of `KSTEP-P-026`), `OcctRevisionTest` (round trip of parts and assemblies,
+  clean `--validate`, same structure, manipulated files, CLI, withheld values).
+* `kstep-cli`: `ImportJsonSchemaTest`, `ExportRevisionNoteTest`.
+* Schema excerpt: the only findings for the block are "unknown entity" for `APPLIED_APPROVAL_ASSIGNMENT` and the four
+  entities that the excerpt does not declare. The check against a full document runs only with
+  `-Pkstep.ap242.schema=<file>` and was *not run*.
+
+== Follow-ups
+
+* Several approvers for one approval.
+* Time of day and time zone (`DATE_AND_TIME`, `LOCAL_TIME`).
+* Titles, middle names, addresses.
+* Display in the bill of materials, the title block, the desktop and MCP.

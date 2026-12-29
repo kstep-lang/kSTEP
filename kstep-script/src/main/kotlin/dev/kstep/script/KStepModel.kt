@@ -35,6 +35,7 @@ import dev.kstep.rules.report.RuleStatus
 import dev.kstep.rules.report.Subject
 import dev.kstep.shape.ContactStructure
 import dev.kstep.shape.DeclaredContact
+import dev.kstep.shape.RevisionApprover
 import dev.kstep.shape.RevisionStatus
 import dev.kstep.shape.RevisionStatusAssignment
 import dev.kstep.shape.RigidPlacement
@@ -336,11 +337,14 @@ class KStepModelBuilder internal constructor(
      * the STEP export of merged geometry also writes an approval that states this status; it is a statement of the
      * script author, not a signature. A definition of a `part(...)` block uses `revision(...)` inside its block instead
      * (`KSTEP-P-025`). [of] must be reachable from a `root(...)` or a sketch at the end of the `stepFile` block.
-     * Experimental until 1.0.
+     * [approver] and [approvalDate] (`yyyy-MM-dd`, ADR-0235, `KSTEP-P-026`) need a [status]; they are personal data
+     * and a statement of the script author. Experimental until 1.0.
      */
     fun revision(
         of: ProductDefinition,
         status: RevisionStatus? = null,
+        approver: RevisionApprover? = null,
+        approvalDate: String? = null,
     ) {
         val formation = of.formation
         val number = formation.ofProduct.id
@@ -365,9 +369,11 @@ class KStepModelBuilder internal constructor(
                 )}': '<productId>-F' is reserved for a product without a revision",
             )
         }
-        registeredRevisions += DeclaredRevision(of, RevisionInfo(id, description, status), fromPart = false)
+        val date = PartRules.requireApproval(status, approver, approvalDate)
+        val info = RevisionInfo(id, description, status, approver, date)
+        registeredRevisions += DeclaredRevision(of, info, fromPart = false)
         revisedFormations[formation] = true
-        status?.let { registeredRevisionStatuses += RevisionStatusAssignment(of, it) }
+        status?.let { registeredRevisionStatuses += RevisionStatusAssignment(of, it, approver, date) }
     }
 
     private fun revisionTarget(
@@ -554,7 +560,10 @@ class KStepModelBuilder internal constructor(
         ruleResults += results
         validRoots += definition
         registeredShapes += ShapeAssignment(definition, shape, scope.shapeName)
-        revision?.status?.let { registeredRevisionStatuses += RevisionStatusAssignment(definition, it) }
+        revision?.status?.let {
+            registeredRevisionStatuses +=
+                RevisionStatusAssignment(definition, it, revision.approver, revision.approvalDate)
+        }
         revision?.let {
             registeredRevisions += DeclaredRevision(definition, it, fromPart = true)
             revisedFormations[definition.formation] = true

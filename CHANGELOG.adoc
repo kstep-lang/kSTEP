@@ -7,6 +7,16 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (ADR-0235, experimental)
+
+* `revision(...)` of a part, an assembly or a raw product definition takes an optional `approver`
+  (`RevisionApprover`: person id, names, organization, role) and `approvalDate` (`yyyy-MM-dd`). Both need a status; bad
+  values are `KSTEP-P-026`.
+* `kstep export` writes them behind the release status; `kstep import` reports them in text and JSON (`approver`, `date`
+  in `approval`; `revisions.detailsTruncated` when the limit of 30000 records stops the reader).
+* Personal data: the names are written unencrypted into the file and printed by `kstep import`. A statement of the
+  script author, not a signature. Files without them are unchanged.
+
 === Added (ADR-0234, experimental)
 
 * `revision(of = definition, status = ...)` declares the revision of an assembly or a raw product definition

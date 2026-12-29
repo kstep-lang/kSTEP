@@ -525,6 +525,12 @@ object StepImporter {
                         "${RevisionReader.MAX_ITEMS_PER_ASSIGNMENT} items each)",
                 )
             }
+            if (revisions.detailsTruncated) {
+                add(
+                    "revision approvers and dates not read: more than " +
+                        "${RevisionReader.MAX_APPROVAL_DETAILS} approver and date records",
+                )
+            }
         }
 
     // counts only, no text of the file

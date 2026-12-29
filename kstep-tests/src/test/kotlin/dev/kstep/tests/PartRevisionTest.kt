@@ -6,13 +6,16 @@ import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.PartException
 import dev.kstep.script.PartScope
 import dev.kstep.script.stepFile
+import dev.kstep.shape.RevisionApprover
 import dev.kstep.shape.RevisionStatus
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import java.time.LocalDate
 import kotlin.time.Duration.Companion.seconds
 
 private val limit = 60.seconds
@@ -25,6 +28,30 @@ private val fields: List<Pair<Int, PartScope.(String) -> Unit>> =
     listOf(
         64 to { value -> revision(id = value) },
         256 to { value -> revision(id = "B", description = value) },
+    )
+
+// recognisably fictitious (ADR-0235)
+private val erika =
+    RevisionApprover(
+        personId = "E-17",
+        organization = "Example GmbH",
+        role = "design release",
+        lastName = "Mustermann",
+        firstName = "Erika",
+    )
+
+private fun approved(
+    approver: RevisionApprover? = null,
+    date: String? = null,
+): PartScope.() -> Unit = { revision("B", status = RevisionStatus.APPROVED, approver = approver, approvalDate = date) }
+
+private val approverFields: List<Pair<Int, (String) -> RevisionApprover>> =
+    listOf(
+        64 to { v -> erika.copy(personId = v) },
+        128 to { v -> erika.copy(lastName = v) },
+        128 to { v -> erika.copy(firstName = v) },
+        128 to { v -> erika.copy(organization = v) },
+        64 to { v -> erika.copy(role = v) },
     )
 
 /** Revisions of parts (ADR-0232) without native geometry. */
@@ -93,5 +120,138 @@ class PartRevisionTest :
                 error.code shouldBe code
                 error.message shouldContain "[$code]"
             }
+        }
+
+        "approver and date need a status".config(timeout = limit) {
+            for (call in listOf<PartScope.() -> Unit>(
+                { revision("B", approver = erika) },
+                { revision("B", approvalDate = "2026-01-15") },
+            )) {
+                codeOf(call).code shouldBe KStepPartCodes.INVALID_APPROVAL
+            }
+            for (status in RevisionStatus.entries) {
+                codeOf { revision("B", status = status, approver = erika, approvalDate = "2026-01-15") }.code shouldBe
+                    KStepPartCodes.MISSING_RESULT
+            }
+        }
+
+        "every approver text: the limit is accepted, one more and bad characters are KSTEP-P-026 without the value"
+            .config(timeout = limit) {
+                for ((index, field) in approverFields.withIndex()) {
+                    val (max, make) = field
+                    withClue(index) {
+                        codeOf(approved(make("n".repeat(max)))).code shouldBe KStepPartCodes.MISSING_RESULT
+                        val bad =
+                            listOf(
+                                "Zq7".repeat(max),
+                                "n".repeat(max + 1),
+                                "",
+                                "  ",
+                                "Zq7\nZq7",
+                                "Zq7\u202eZq7",
+                                "Zq7\u2028Zq7",
+                                "Zq7\ud800Zq7",
+                            )
+                        for (value in bad) {
+                            val failure = codeOf(approved(make(value)))
+                            failure.code shouldBe KStepPartCodes.INVALID_APPROVAL
+                            failure.message!! shouldNotContain "Zq7"
+                            failure.message!! shouldNotContain "nnnn"
+                            failure.message!!.all { it in ' '..'~' } shouldBe true
+                        }
+                    }
+                }
+            }
+
+        "a last name or a first name is required, one of them is enough".config(timeout = limit) {
+            val none = codeOf(approved(erika.copy(lastName = null, firstName = null)))
+            none.code shouldBe KStepPartCodes.INVALID_APPROVAL
+            none.message!! shouldNotContain "E-17"
+            none.message!! shouldNotContain "Example"
+            codeOf(approved(erika.copy(lastName = null))).code shouldBe KStepPartCodes.MISSING_RESULT
+            codeOf(approved(erika.copy(firstName = null))).code shouldBe KStepPartCodes.MISSING_RESULT
+        }
+
+        "the date is a real yyyy-MM-dd with a year from 1000".config(timeout = limit) {
+            for (good in listOf("1000-01-01", "2024-02-29", "2026-01-15", "9999-12-31")) {
+                withClue(good) { codeOf(approved(date = good)).code shouldBe KStepPartCodes.MISSING_RESULT }
+            }
+            val bad =
+                listOf(
+                    "today",
+                    "",
+                    "2026-02-30",
+                    "2025-02-29",
+                    "2026-13-01",
+                    "2026-00-10",
+                    "2026-01-00",
+                    "0999-12-31",
+                    "+10000-01-01",
+                    "-2026-01-15",
+                    "26-01-15",
+                    "2026-1-15",
+                    "2026-01-15T10:00",
+                    " 2026-01-15",
+                    "2026-01-15\n",
+                    "\u0662\u0660\u0662\u0666-01-15",
+                )
+            for (value in bad) {
+                withClue(value.map { it.code }) {
+                    val failure = codeOf(approved(date = value))
+                    failure.code shouldBe KStepPartCodes.INVALID_APPROVAL
+                    failure.message!!.all { it in ' '..'~' } shouldBe true
+                    if (value.length > 4) failure.message!! shouldNotContain value
+                }
+            }
+        }
+
+        "a failed approval leaves neither revision nor status".config(timeout = limit) {
+            codeOf {
+                runCatching { revision("B", status = RevisionStatus.APPROVED, approvalDate = "today") }
+                runCatching { revision("B", approver = erika) }
+                revision("B")
+            }.code shouldBe KStepPartCodes.MISSING_RESULT
+        }
+
+        "the script host needs no import for the approver, and the model carries both".config(timeout = limit) {
+            val script =
+                """
+                stepFile(fileName = "x.step") {
+                    val appCtx = applicationContext { application = "configuration control" }.getOrThrow()
+                    val prodCtx = productContext { name = "e"; frameOfReference = appCtx; disciplineType = "m" }
+                        .getOrThrow()
+                    val defCtx = productDefinitionContext { name = "e"; frameOfReference = appCtx; lifeCycleStage = "d" }
+                        .getOrThrow()
+                    val p = product("A") { name = "a"; frameOfReference = setOf(prodCtx) }.getOrThrow()
+                    val f = productDefinitionFormation("B") { ofProduct = p }.getOrThrow()
+                    val a = productDefinition("A-D") { formation = f; frameOfReference = defCtx }.getOrThrow()
+                    root(a)
+                    revision(
+                        a,
+                        RevisionStatus.APPROVED,
+                        approver = RevisionApprover("E-17", "Example GmbH", "design release", lastName = "Mustermann"),
+                        approvalDate = "2026-01-15",
+                    )
+                }
+                """.trimIndent()
+            val model =
+                KStepScriptHost
+                    .eval(script, "p.kstep.kts")
+                    .shouldBeInstanceOf<KStepScriptOutcome.Success>()
+                    .model
+            val assignment = model.revisionStatuses.single()
+            assignment.approvalDate shouldBe LocalDate.of(2026, 1, 15)
+            assignment.approver!!.lastName shouldBe "Mustermann"
+            val info = model.revisions.single().info
+            info.approver shouldBe assignment.approver
+            "$info" shouldNotContain "Mustermann"
+            "$info" shouldNotContain "E-17"
+
+            val failing =
+                KStepScriptHost
+                    .eval(script.replace("2026-01-15", "2026-02-30"), "p.kstep.kts")
+                    .shouldBeInstanceOf<KStepScriptOutcome.RuntimeError>()
+            failing.code shouldBe KStepPartCodes.INVALID_APPROVAL
+            failing.message shouldNotContain "Mustermann"
         }
     })

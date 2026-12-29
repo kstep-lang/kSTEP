@@ -10,6 +10,7 @@ import dev.kstep.core.getOrThrow
 import dev.kstep.script.DeclaredRevision
 import dev.kstep.script.KStepModel
 import dev.kstep.script.RevisionInfo
+import dev.kstep.shape.RevisionApprover
 import dev.kstep.shape.RevisionStatus
 import dev.kstep.shape.RevisionStatusAssignment
 import dev.kstep.step21.Part21Header
@@ -17,6 +18,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import java.time.LocalDate
 import kotlin.time.Duration.Companion.seconds
 
 /** ADR-0232: a file without merged geometry carries no status, and the export says so. */
@@ -83,5 +85,28 @@ class ExportRevisionNoteTest :
                     "kstep export: the revision status of 1 part(s) or assembly(ies) was NOT written: " +
                         "it needs merged geometry.",
                 )
+
+            // ADR-0235: an approver or a date adds one sentence without any name
+            val approver =
+                RevisionApprover("E-17", "Example GmbH", "design release", lastName = "Mustermann", firstName = "Erika")
+            for (assignment in listOf(
+                RevisionStatusAssignment(definition, RevisionStatus.APPROVED, approver = approver),
+                RevisionStatusAssignment(definition, RevisionStatus.APPROVED, approvalDate = LocalDate.of(2026, 1, 15)),
+            )) {
+                val detailed =
+                    produceStepText(
+                        model.copy(
+                            revisionStatuses = listOf(assignment),
+                            revisions = listOf(DeclaredRevision(definition, info, fromPart = true)),
+                        ),
+                        requireGeometry = false,
+                    ).shouldBeInstanceOf<StepProduction.Ok>()
+                detailed.stderrNotes shouldBe
+                    listOf(
+                        "kstep export: the revision status of 1 part(s) was NOT written: it needs merged geometry. " +
+                            "The approver and date were not written either.",
+                    )
+                detailed.text shouldBe plain.text
+            }
         }
     })

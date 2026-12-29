@@ -368,7 +368,15 @@ private fun revisionStatusNote(model: KStepModel): String? {
     // ADR-0234: assemblies and raw product definitions can carry a status, too.
     val onlyParts = statuses.all { model.declaredRevisionOf(it.productDefinition)?.fromPart == true }
     val what = if (onlyParts) "part(s)" else "part(s) or assembly(ies)"
-    return "kstep export: the revision status of ${statuses.size} $what was NOT written: it needs merged geometry."
+    // ADR-0235: no names in the note
+    val details =
+        if (statuses.any { it.approver != null || it.approvalDate != null }) {
+            " The approver and date were not written either."
+        } else {
+            ""
+        }
+    return "kstep export: the revision status of ${statuses.size} $what was NOT written: it needs merged geometry." +
+        details
 }
 
 internal fun stepSuccessText(

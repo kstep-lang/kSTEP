@@ -2,7 +2,9 @@ package dev.kstep.shape
 
 import dev.kstep.core.io.AtomicFileWriter
 import dev.kstep.generated.ap242v1.ProductDefinitionFormation
+import dev.kstep.shape.importer.ImportedApprovalDetailState
 import dev.kstep.shape.importer.ImportedApprovalState
+import dev.kstep.shape.importer.ImportedRevision
 import dev.kstep.shape.importer.RevisionReader
 import dev.kstep.shape.importer.Stated
 import dev.kstep.shape.importer.ValidationPropertyReader
@@ -121,7 +123,9 @@ object Ap242ShapeExporter {
      *   mechanisms) the file without them is a byte-for-byte prefix of the file with them (up to the closing `ENDSEC`).
      *
      * @param revisionStatuses the release status of revisions (ADR-0232): one `APPROVAL` per entry, assigned to the
-     *   formation of its product definition, at most one per formation. Written directly behind the product structure
+     *   formation of its product definition, at most one per formation. An entry may name an approver and a date
+     *   (ADR-0235); they are personal data, written unencrypted. A text that does not read back exactly (too long,
+     *   empty, control characters) refuses the whole export without repeating it. Written directly behind the product structure
      *   and the geometry, before instance colours, PMI, validation properties and kinematics, so the prefix promises of
      *   those blocks keep holding. Without entries nothing changes; what is written is read back before the text is
      *   returned.
@@ -503,12 +507,14 @@ object Ap242ShapeExporter {
         val complete =
             read.summary.unrecognised == 0 &&
                 !read.summary.truncated &&
+                !read.summary.detailsTruncated &&
                 statuses.all { s ->
                     val revision = read.byFormation[formationId(s.productDefinition.formation)]
                     revision != null &&
                         revision.approvals == 1 &&
                         revision.approvalState == ImportedApprovalState.READ &&
-                        revision.status == s.status
+                        revision.status == s.status &&
+                        readsBack(revision, s)
                 }
         if (!complete) {
             throw ShapeExportException(
@@ -516,6 +522,38 @@ object Ap242ShapeExporter {
             )
         }
         return block
+    }
+
+    // ADR-0235: approver and date must come back exactly, and nothing may appear that was not asked for. A text that
+    // the reader would shorten or clean fails here, also for a direct caller of the API.
+    private fun readsBack(
+        revision: ImportedRevision,
+        asked: RevisionStatusAssignment,
+    ): Boolean {
+        val approver = asked.approver
+        val approverMatches =
+            if (approver == null) {
+                revision.approverState == ImportedApprovalDetailState.NONE
+            } else {
+                val read = revision.approver
+                revision.approverState == ImportedApprovalDetailState.READ &&
+                    read != null &&
+                    // person.WR1: a name is required, whoever calls
+                    (approver.lastName != null || approver.firstName != null) &&
+                    read.personId == approver.personId &&
+                    read.lastName == approver.lastName &&
+                    read.firstName == approver.firstName &&
+                    read.organization == approver.organization &&
+                    read.role == approver.role
+            }
+        val dateMatches =
+            if (asked.approvalDate == null) {
+                revision.approvalDateState == ImportedApprovalDetailState.NONE
+            } else {
+                revision.approvalDateState == ImportedApprovalDetailState.READ &&
+                    revision.approvalDate == asked.approvalDate
+            }
+        return approverMatches && dateMatches
     }
 
     private class PendingPmi(

@@ -1,6 +1,7 @@
 package dev.kstep.shape.importer
 
 import dev.kstep.shape.RevisionStatus
+import java.time.LocalDate
 
 /** What the approvals of a revision in an imported file amount to. Experimental until 1.0. */
 enum class ImportedApprovalState {
@@ -20,6 +21,33 @@ enum class ImportedApprovalState {
     CONFLICTING,
 }
 
+/** What a file states about the approver, or the date, of the approvals of a revision (ADR-0235). Experimental until 1.0. */
+enum class ImportedApprovalDetailState {
+    /** The file states none. */
+    NONE,
+
+    /** Exactly one statement, or several equal ones for one approval, understood. */
+    READ,
+
+    /** Several different statements for one approval, or the revision has several approvals. */
+    AMBIGUOUS,
+
+    /** Stated, but broken, of a kind kSTEP does not read, or a limit stopped the reader. */
+    UNREADABLE,
+}
+
+/**
+ * The approver an imported file names (ADR-0235). Personal data, sanitised and shortened; nothing of it is verified.
+ * Deliberately not a `data class`, so the values stay out of `toString`. Experimental until 1.0.
+ */
+class ImportedApprover(
+    val personId: String?,
+    val lastName: String?,
+    val firstName: String?,
+    val organization: String?,
+    val role: String?,
+)
+
 /**
  * The revision of one part or assembly as the file states it (ADR-0232). Nothing of it is verified: a status is what
  * the file says, not a proof that somebody approved anything. All texts are sanitised and shortened.
@@ -36,6 +64,12 @@ class ImportedRevision(
     val statusText: String?,
     /** Number of approval assignments that name this revision. */
     val approvals: Int,
+    val approverState: ImportedApprovalDetailState = ImportedApprovalDetailState.NONE,
+    /** Set only for [approverState] [ImportedApprovalDetailState.READ]. */
+    val approver: ImportedApprover? = null,
+    val approvalDateState: ImportedApprovalDetailState = ImportedApprovalDetailState.NONE,
+    /** Set only for [approvalDateState] [ImportedApprovalDetailState.READ]. */
+    val approvalDate: LocalDate? = null,
 )
 
 /** How much of the revision data of an imported file was read. Experimental until 1.0. */
@@ -57,4 +91,9 @@ class ImportedRevisions(
      */
     val truncated: Boolean,
     val reason: String?,
+    /**
+     * The limit on approver and date records stopped the reader (ADR-0235): the approver and date of every revision
+     * with an approval are then [ImportedApprovalDetailState.UNREADABLE]; the status is not affected.
+     */
+    val detailsTruncated: Boolean = false,
 )

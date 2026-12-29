@@ -9,10 +9,12 @@ import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.StandardValueFiles
 import dev.kstep.shape.Ap242ShapeExporter
+import dev.kstep.shape.RevisionApprover
 import dev.kstep.shape.RevisionStatus
 import dev.kstep.shape.RevisionStatusAssignment
 import dev.kstep.shape.ShapeExportException
 import dev.kstep.shape.importer.ImportValidationOutcome
+import dev.kstep.shape.importer.ImportedApprovalDetailState
 import dev.kstep.shape.importer.ImportedApprovalState
 import dev.kstep.shape.importer.ImportedStepModel
 import dev.kstep.shape.importer.RevisionReadStatus
@@ -39,6 +41,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.nio.file.Files
+import java.time.LocalDate
 import kotlin.time.Duration.Companion.seconds
 
 private const val TIMESTAMP = "2026-01-01T00:00:00"
@@ -132,6 +135,25 @@ private val NESTED =
             val c = link("slider", uSlider)
             prismatic("slide", g, c, at = vec(0.0, 0.0, 10.0), axis = Vec3.X, rangeMm = 0.0..20.0)
         }
+    }
+    """.trimIndent()
+
+// recognisably fictitious (ADR-0235); umlauts and the quote-then-instance pattern go through the file
+private const val APPROVER_CALL =
+    """RevisionApprover("E-17", "Müller & Söhne GmbH", "design release", lastName = "Mustermann", firstName = "Erika")"""
+private const val HOSTILE_APPROVER_CALL =
+    """RevisionApprover("$QUOTE_THEN_INSTANCE", "$QUOTE_THEN_INSTANCE", "Prüfung", lastName = "$QUOTE_THEN_INSTANCE")"""
+
+// FOUR is pinned by other tests, so the approvals get their own model: two parts and an assembly
+private val APPROVED_TWO =
+    """
+    stepFile(fileName = "approved.step", timestamp = "$TIMESTAMP") {
+        part("P1", "one") { revision("A", status = RevisionStatus.APPROVED, approver = $APPROVER_CALL, approvalDate = "2026-01-15")
+            result(OcctKernel.makeBox(10.0, 10.0, 10.0)) }
+        part("P2", "two") { revision("B", status = RevisionStatus.DISAPPROVED, approver = $HOSTILE_APPROVER_CALL)
+            result(OcctKernel.makeBox(20.0, 10.0, 10.0)) }
+        part("P3", "three") { revision("C", status = RevisionStatus.APPROVED, approvalDate = "2026-02-28")
+            result(OcctKernel.makeBox(30.0, 10.0, 10.0)) }
     }
     """.trimIndent()
 
@@ -521,6 +543,230 @@ class OcctRevisionTest :
                 findings.map { it.message }.distinct() shouldBe listOf("unknown entity")
             }
 
+        "approver and date come back for parts, the status block is a prefix, and --validate is clean"
+            .config(enabled = available, timeout = limit) {
+                val model = evaluate(workDir, "approved.kstep.kts", APPROVED_TWO)
+                val text = export(model)
+                val bare =
+                    export(
+                        model,
+                        model.revisionStatuses.map { RevisionStatusAssignment(it.productDefinition, it.status) },
+                    )
+                bare shouldNotContain "APPROVAL_PERSON_ORGANIZATION"
+                bare shouldNotContain "CALENDAR_DATE"
+                text.startsWith(body(bare)) shouldBe true
+                // year, day, month
+                text shouldContain "CALENDAR_DATE(2026,15,1)"
+
+                val read = imported(text)
+                read.stats.unknownEntityTypes.shouldBeEmpty()
+                read.warnings.none { "revision" in it } shouldBe true
+                structureOf(read) shouldBe structureOf(imported(bare))
+                val one = read.revisionOf("one")!!
+                one.approverState shouldBe ImportedApprovalDetailState.READ
+                one.approver!!.organization shouldBe "Müller & Söhne GmbH"
+                one.approver!!.lastName shouldBe "Mustermann"
+                one.approvalDate shouldBe LocalDate.of(2026, 1, 15)
+                val two = read.revisionOf("two")!!
+                two.approver!!.personId shouldBe QUOTE_THEN_INSTANCE
+                two.approver!!.lastName shouldBe QUOTE_THEN_INSTANCE
+                two.approver!!.firstName shouldBe null
+                two.approvalDateState shouldBe ImportedApprovalDetailState.NONE
+                val three = read.revisionOf("three")!!
+                three.approverState shouldBe ImportedApprovalDetailState.NONE
+                three.approvalDate shouldBe LocalDate.of(2026, 2, 28)
+                StepImportValidation
+                    .validate(text.toByteArray(Charsets.UTF_8))
+                    .shouldBeInstanceOf<ImportValidationOutcome.Validated>()
+                    .clean shouldBe true
+            }
+
+        "an assembly approval goes with PMI, instance colour, validation properties and kinematics"
+            .config(enabled = available, timeout = limit) {
+                val script =
+                    NESTED
+                        .replace("id + \"-F\"", "id + \"-R\"")
+                        .replace(
+                            "roots(uUnit, uPlate, uSlider)",
+                            "roots(uUnit, uPlate, uSlider)\n    revision(top, RevisionStatus.APPROVED, " +
+                                "approver = $APPROVER_CALL, approvalDate = \"2026-01-15\")",
+                        )
+                val model = evaluate(workDir, "assembly-approved.kstep.kts", script)
+                val bare =
+                    model.revisionStatuses.map { RevisionStatusAssignment(it.productDefinition, it.status) }
+                val text = export(model, validationProperties = true, kinematics = true)
+                val before = export(model, bare, validationProperties = true, kinematics = true)
+                val read = imported(text)
+                val old = imported(before)
+                read.stats.unknownEntityTypes shouldBe old.stats.unknownEntityTypes
+                structureOf(read) shouldBe structureOf(old)
+                val top = read.assemblies.single { it.name == "TOP" }.revision!!
+                top.approver!!.role shouldBe "design release"
+                top.approvalDate shouldBe LocalDate.of(2026, 1, 15)
+                StepImportValidation
+                    .validate(text.toByteArray(Charsets.UTF_8))
+                    .shouldBeInstanceOf<ImportValidationOutcome.Validated>()
+                    .clean shouldBe true
+            }
+
+        "a manipulated approval is never read as the written one".config(enabled = available, timeout = limit) {
+            val model =
+                evaluate(
+                    workDir,
+                    "tamper-approval.kstep.kts",
+                    parts(
+                        """revision("B", status = RevisionStatus.APPROVED, approver = $APPROVER_CALL,
+                            approvalDate = "2026-01-15")""",
+                        "",
+                    ),
+                )
+            val text = export(model)
+            val all = instances(text).filterIsInstance<Part21SimpleInstance>()
+            val approval = all.single { it.entityName == "APPROVAL" }.id
+            val person = all.single { it.entityName == "PERSON" }.id
+            val both = all.single { it.entityName == "PERSON_AND_ORGANIZATION" }.id
+            val role = all.single { it.entityName == "APPROVAL_ROLE" }.id
+
+            fun a(changed: String) = imported(changed).revisionOf("a")!!
+
+            a(text.replace("CALENDAR_DATE(2026,15,1)", "CALENDAR_DATE(2026,16,1)")).approvalDate shouldBe
+                LocalDate.of(2026, 1, 16)
+
+            val second =
+                body(text) + "#9001=PERSON('E-18','Muster',$,$,$,$);\n" +
+                    "#9002=APPROVAL_PERSON_ORGANIZATION(#9001,#$approval,#$role);\n" +
+                    text.substring(text.lastIndexOf("ENDSEC;"))
+            val ambiguous = a(second)
+            ambiguous.approverState shouldBe ImportedApprovalDetailState.AMBIGUOUS
+            ambiguous.approver shouldBe null
+
+            val bent = a(text.replace("(#$both,#$approval,", "(#$both,#$person,"))
+            bent.approverState shouldBe ImportedApprovalDetailState.NONE
+            bent.status shouldBe RevisionStatus.APPROVED
+
+            val dangling = a(text.replace("PERSON_AND_ORGANIZATION(#$person,", "PERSON_AND_ORGANIZATION(#999999,"))
+            dangling.approverState shouldBe ImportedApprovalDetailState.UNREADABLE
+            dangling.approvalDate shouldBe LocalDate.of(2026, 1, 15)
+        }
+
+        "kstep export and import carry approver and date in text and JSON".config(
+            enabled = available,
+            timeout = limit,
+        ) {
+            val runner = CliProcessRunner(workDir)
+            File(workDir, "cli-approval.kstep.kts")
+                .writeText(
+                    parts(
+                        """revision("B", status = RevisionStatus.APPROVED, approver = $APPROVER_CALL,
+                            approvalDate = "2026-01-15")""",
+                        "",
+                    ),
+                )
+            runner.run("export", "cli-approval.kstep.kts", "--out", "cli-approval.step").exitCode shouldBe 0
+            val text = runner.run("import", "cli-approval.step")
+            text.exitCode shouldBe 0
+            text.stdout shouldContain "approval by 'Erika Mustermann' (id 'E-17'), organization"
+            text.stdout shouldContain "role 'design release', date 2026-01-15 (stated in the file)"
+            val result = runner.run("import", "cli-approval.step", "--output", "json")
+            result.exitCode shouldBe 0
+            val approval =
+                Json
+                    .parseToJsonElement(result.stdout.trim())
+                    .jsonObject["parts"]!!
+                    .jsonArray
+                    .map { it.jsonObject }
+                    .single { it["name"]!!.jsonPrimitive.content == "a" }["revision"]!!
+                    .jsonObject["approval"]!!
+                    .jsonObject
+            approval["approver"]!!.jsonObject["lastName"]!!.jsonPrimitive.content shouldBe "Mustermann"
+            approval["date"]!!.jsonObject["value"]!!.jsonPrimitive.content shouldBe "2026-01-15"
+        }
+
+        "a direct call with a text that would not read back is refused without naming it"
+            .config(enabled = available, timeout = limit) {
+                val model = evaluate(workDir, "direct.kstep.kts", parts("""revision("B")""", ""))
+                val definition = model.shapes.first().productDefinition
+                val good = RevisionApprover("E-17", "Example GmbH", "design release", lastName = "Mustermann")
+                val bad =
+                    listOf(
+                        good.copy(lastName = "Zq7\u0007"),
+                        good.copy(organization = "Zq7".repeat(100)),
+                        good.copy(role = ""),
+                        good.copy(lastName = null),
+                    ).map { RevisionStatusAssignment(definition, RevisionStatus.APPROVED, it) } +
+                        RevisionStatusAssignment(
+                            definition,
+                            RevisionStatus.APPROVED,
+                            approvalDate = LocalDate.of(999, 1, 1),
+                        )
+                for ((index, assignment) in bad.withIndex()) {
+                    withClue(index) {
+                        val failure = shouldThrow<ShapeExportException> { export(model, listOf(assignment)) }
+                        failure.message!! shouldContain "does not read back"
+                        failure.message!! shouldNotContain "Zq7"
+                        failure.message!! shouldNotContain "Mustermann"
+                    }
+                }
+            }
+
+        "a value of a values file is withheld in the approver of the part summary"
+            .config(enabled = available, timeout = limit) {
+                File(workDir, SKELETON_FILE).writeText(skeletonJson())
+                val values = tempValuesFile()
+                try {
+                    val script =
+                        "stepFile(fileName = \"v.step\") {\n" + standards(SKELETON_USE) + "\n" +
+                            "val d = ${skeletonCall()}.value\n" +
+                            "part(\"A\", \"a\") { revision(\"B\", status = RevisionStatus.APPROVED, " +
+                            "approver = RevisionApprover(\"i \$d\", \"o \$d\", \"r \$d\", " +
+                            "lastName = \"l \$d\", firstName = \"f \$d\"))\n" +
+                            "result(OcctKernel.makeBox(10.0, 10.0, 10.0)) }\n}\n"
+                    val outcome =
+                        KStepScriptHost.eval(
+                            File(workDir, "withheld-approver.kstep.kts").apply { writeText(script) },
+                            standardValues = StandardValueFiles.load(listOf(values.toPath())),
+                        )
+                    val model = outcome.shouldBeInstanceOf<KStepScriptOutcome.Success>().model
+                    val approver =
+                        model.parts
+                            .single()
+                            .revision!!
+                            .approver!!
+                    listOf(
+                        approver.personId,
+                        approver.organization,
+                        approver.role,
+                        approver.lastName,
+                        approver.firstName,
+                    ) shouldBe listOf("i", "o", "r", "l", "f").map { "$it (withheld)" }
+                    export(model) shouldContain "l 73.125"
+                } finally {
+                    values.parentFile.deleteRecursively()
+                }
+            }
+
+        // the four entities of ADR-0235 are not in the excerpt: nothing else may be reported for them
+        "the approval entities fit the shipped schema excerpt as far as that declares it"
+            .config(enabled = available, timeout = limit) {
+                val source =
+                    OcctRevisionTest::class.java
+                        .getResource("/dev/kstep/express/codegen/ap242-v1-entities.exp")!!
+                        .readText()
+                val checker = Part21SchemaChecker(ExpressSemanticModelBuilder.build(source).schemas.single())
+                val model = evaluate(workDir, "excerpt-approved.kstep.kts", APPROVED_TWO)
+                val lastOld = instances(export(model, emptyList())).maxOf { it.id }
+                val findings = checker.check(instances(export(model))) { it > lastOld }.findings
+                findings.map { it.message }.distinct() shouldBe listOf("unknown entity")
+                findings.map { it.entity }.toSet() shouldBe
+                    setOf(
+                        ASSIGNMENT,
+                        "APPROVAL_PERSON_ORGANIZATION",
+                        "APPROVAL_DATE_TIME",
+                        "APPROVAL_ROLE",
+                        "CALENDAR_DATE",
+                    )
+            }
+
         // Only with -Pkstep.ap242.schema=<file>: registered conditionally, so without it nothing is skipped.
         if (schemaPath.isNotEmpty()) {
             "every instance of the revision block fits the AP242 schema".config(timeout = limit) {
@@ -532,6 +778,10 @@ class OcctRevisionTest :
                 val lastOld = instances(export(model, emptyList())).maxOf { it.id }
                 val all = instances(export(model))
                 checker.check(all) { it > lastOld }.findings.shouldBeEmpty()
+
+                val approved = evaluate(workDir, "schema-approved.kstep.kts", APPROVED_TWO)
+                val before = instances(export(approved, emptyList())).maxOf { it.id }
+                checker.check(instances(export(approved))) { it > before }.findings.shouldBeEmpty()
 
                 // counter test: the checker must notice one missing argument
                 val broken =

@@ -11,7 +11,9 @@ import dev.kstep.shape.Vec3
 import dev.kstep.shape.importer.CheckedCentroid
 import dev.kstep.shape.importer.CheckedValue
 import dev.kstep.shape.importer.ImportPresentation
+import dev.kstep.shape.importer.ImportedApprovalDetailState
 import dev.kstep.shape.importer.ImportedApprovalState
+import dev.kstep.shape.importer.ImportedApprover
 import dev.kstep.shape.importer.ImportedBody
 import dev.kstep.shape.importer.ImportedEdgeStyle
 import dev.kstep.shape.importer.ImportedFaceStyle
@@ -53,6 +55,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.time.LocalDate
 
 /**
  * Pins the key sets of the `kstep import` JSON document (ADR-0030, ADR-0038): the keys that existed before
@@ -457,6 +460,62 @@ class ImportJsonSchemaTest :
             }
             revisionText(ImportedRevision(null, null, ImportedApprovalState.NONE, null, null, 0)) shouldBe
                 "    revision (not stated)"
+        }
+
+        "approver and date add keys only when the file states something, with fixed texts per state (ADR-0235)" {
+            fun revision(
+                approverState: ImportedApprovalDetailState,
+                dateState: ImportedApprovalDetailState,
+            ) = ImportedRevision(
+                "B",
+                null,
+                ImportedApprovalState.READ,
+                RevisionStatus.APPROVED,
+                "approved",
+                1,
+                approverState,
+                ImportedApprover("E-17", "Mustermann", "Erika", "Example GmbH", "design release")
+                    .takeIf { approverState == ImportedApprovalDetailState.READ },
+                dateState,
+                LocalDate.of(2026, 1, 15).takeIf { dateState == ImportedApprovalDetailState.READ },
+            )
+            val head = "    revision B  status approved (stated in the file)"
+            val full = revision(ImportedApprovalDetailState.READ, ImportedApprovalDetailState.READ)
+            revisionText(full) shouldBe
+                head + "\n        approval by 'Erika Mustermann' (id 'E-17'), organization 'Example GmbH', " +
+                "role 'design release', date 2026-01-15 (stated in the file)"
+            val approval = jsonRevision(full).jsonObject["approval"]!!.jsonObject
+            approval.keys shouldBe setOf("state", "status", "text", "count", "approver", "date")
+            approval["approver"]!!.jsonObject.keys shouldBe
+                setOf("state", "personId", "lastName", "firstName", "organization", "role")
+            approval["date"]!!.jsonObject.keys shouldBe setOf("state", "value")
+            approval["date"]!!.jsonObject["value"]!!.jsonPrimitive.content shouldBe "2026-01-15"
+
+            for (state in listOf(ImportedApprovalDetailState.AMBIGUOUS, ImportedApprovalDetailState.UNREADABLE)) {
+                val word = state.name.lowercase()
+                val broken = revision(state, state)
+                revisionText(broken) shouldBe
+                    "$head\n        approval approver $word, date $word (stated in the file)"
+                val block = jsonRevision(broken).jsonObject["approval"]!!.jsonObject
+                block["approver"]!!.jsonObject["state"]!!.jsonPrimitive.content shouldBe word
+                block["approver"]!!.jsonObject["lastName"] shouldBe JsonNull
+                block["date"]!!.jsonObject["value"] shouldBe JsonNull
+            }
+
+            val dateOnly = revision(ImportedApprovalDetailState.NONE, ImportedApprovalDetailState.READ)
+            revisionText(dateOnly) shouldBe "$head\n        approval date 2026-01-15 (stated in the file)"
+            jsonRevision(dateOnly).jsonObject["approval"]!!.jsonObject.keys shouldBe
+                setOf("state", "status", "text", "count", "date")
+
+            val neither = revision(ImportedApprovalDetailState.NONE, ImportedApprovalDetailState.NONE)
+            revisionText(neither) shouldBe head
+            jsonRevision(neither).jsonObject["approval"]!!.jsonObject.keys shouldBe
+                setOf("state", "status", "text", "count")
+
+            val truncated =
+                ImportedRevisions(RevisionReadStatus.READ, 0, 0, 0, false, null, detailsTruncated = true)
+            jsonRevisions(truncated)["detailsTruncated"]!!.jsonPrimitive.content shouldBe "true"
+            revisionSummaryText(truncated) shouldBe "Revisions: approvers and dates not read"
         }
 
         "without styles colour is null and layers, faceStyles and edgeStyles are empty" {

@@ -113,6 +113,9 @@ object KStepScriptCompilationConfiguration : ScriptCompilationConfiguration({
         // ADR-0188 adds ShapeMeasurement and CentroidKind (geometry) plus expectShape { }, ShapeExpectationsBuilder,
         // ExpectationFailure and ExpectationValue (script); checked by grep: no collision with the generated AP242 types or
         // other default imports. Bare `expect` is a Kotlin soft keyword (multiplatform), hence the name `expectShape`.
+        // ADR-0235 adds RevisionApprover (shape, a default import already); checked by grep: the name exists nowhere in
+        // the generated AP242 types or any other default import. person(...), organization(...) and approval(...) of
+        // dev.kstep.core.ap242 are deliberately not overloaded.
         // ADR-0197 adds requirement(...), RequirementScope, RequirementCondition, RequirementValue, RequirementQuantity,
         // RequirementEvaluator and RequirementException (script); checked by grep: no collision with the generated AP242
         // types or other default imports. dev.kstep.rules.* is deliberately not a default import.

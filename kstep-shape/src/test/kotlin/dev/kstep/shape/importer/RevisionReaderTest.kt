@@ -14,6 +14,7 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
+import java.time.LocalDate
 import kotlin.time.Duration.Companion.seconds
 
 private val limit = 120.seconds
@@ -43,6 +44,46 @@ private fun approval(
         simple(base + 1, "APPROVAL", ref(base), str("unspecified")),
         simple(base + 2, entity, ref(base + 1), listOfRefs(*items)),
     )
+
+private fun optional(value: String?) = value?.let { str(it) } ?: Part21Value.Unset
+
+private fun num(lexeme: String) = Part21Value.Num(lexeme)
+
+/** Person `base`, organization `base + 1`, both `base + 2`, role `base + 3`, record `base + 4` (ADR-0235). */
+private fun approver(
+    base: Int,
+    approval: Int,
+    id: String = "E-17",
+    last: String? = "Mustermann",
+    first: String? = "Erika",
+    organization: String = "Example GmbH",
+    role: String = "design release",
+): List<Part21EntityInstance> =
+    listOf(
+        simple(base, "PERSON", str(id), optional(last), optional(first)),
+        simple(base + 1, "ORGANIZATION", Part21Value.Unset, str(organization), Part21Value.Unset),
+        simple(base + 2, "PERSON_AND_ORGANIZATION", ref(base), ref(base + 1)),
+        simple(base + 3, "APPROVAL_ROLE", str(role)),
+        simple(base + 4, "APPROVAL_PERSON_ORGANIZATION", ref(base + 2), ref(approval), ref(base + 3)),
+    )
+
+/** Calendar date `base` (year, day, month), record `base + 1`. */
+private fun date(
+    base: Int,
+    approval: Int,
+    year: String = "2026",
+    day: String = "15",
+    month: String = "1",
+    entity: String = "CALENDAR_DATE",
+): List<Part21EntityInstance> =
+    listOf(
+        simple(base, entity, num(year), num(day), num(month)),
+        simple(base + 1, "APPROVAL_DATE_TIME", ref(base), ref(approval)),
+    )
+
+/** Part A with one approval (id 11) and the given records. */
+private fun detailed(vararg groups: List<Part21EntityInstance>): RevisionRead =
+    RevisionReader.read(part(1, "A") + approval(10, "approved", 2) + groups.toList().flatten())
 
 private fun read(vararg groups: List<Part21EntityInstance>) = RevisionReader.read(groups.toList().flatten())
 
@@ -301,5 +342,290 @@ class RevisionReaderTest :
             val summary = RevisionReader.examine(failing, null).summary
             summary.status shouldBe RevisionReadStatus.NOT_READ
             summary.reason shouldBe "the revisions of the file could not be read"
+        }
+
+        "approver and date of an approval are read, the date is year, day, month".config(timeout = limit) {
+            val result = detailed(approver(20, 11), date(30, 11))
+            val revision = result.of("A")
+            revision.approverState shouldBe ImportedApprovalDetailState.READ
+            val read = revision.approver!!
+            listOf(read.personId, read.lastName, read.firstName, read.organization, read.role) shouldBe
+                listOf("E-17", "Mustermann", "Erika", "Example GmbH", "design release")
+            revision.approvalDateState shouldBe ImportedApprovalDetailState.READ
+            revision.approvalDate shouldBe LocalDate.of(2026, 1, 15)
+            result.summary.unrecognised shouldBe 0
+            result.summary.detailsTruncated shouldBe false
+            "$read".contains("Mustermann") shouldBe false
+
+            val none = detailed().of("A")
+            none.approverState shouldBe ImportedApprovalDetailState.NONE
+            none.approvalDateState shouldBe ImportedApprovalDetailState.NONE
+            none.approver shouldBe null
+            none.approvalDate shouldBe null
+        }
+
+        "a person alone and an organization alone are read".config(timeout = limit) {
+            val role = simple(30, "APPROVAL_ROLE", str("check"))
+            val person = simple(31, "PERSON", str("E-17"), str("Mustermann"), Part21Value.Unset)
+            val organization = simple(32, "ORGANIZATION", Part21Value.Unset, str("Example GmbH"), Part21Value.Unset)
+
+            fun record(of: Int) = simple(33, "APPROVAL_PERSON_ORGANIZATION", ref(of), ref(11), ref(30))
+            val alone = detailed(listOf(role, person, record(31))).of("A").approver!!
+            listOf(alone.personId, alone.lastName, alone.firstName, alone.organization, alone.role) shouldBe
+                listOf("E-17", "Mustermann", null, null, "check")
+            val company = detailed(listOf(role, organization, record(32))).of("A").approver!!
+            listOf(company.personId, company.lastName, company.organization) shouldBe
+                listOf(null, null, "Example GmbH")
+        }
+
+        "equal statements stay read, different ones and several approvals are ambiguous".config(timeout = limit) {
+            val same = detailed(approver(20, 11), approver(40, 11), date(30, 11), date(50, 11)).of("A")
+            same.approverState shouldBe ImportedApprovalDetailState.READ
+            same.approvalDateState shouldBe ImportedApprovalDetailState.READ
+
+            val other = detailed(approver(20, 11), approver(40, 11, last = "Muster"), date(30, 11)).of("A")
+            other.approverState shouldBe ImportedApprovalDetailState.AMBIGUOUS
+            other.approver shouldBe null
+            other.approvalDateState shouldBe ImportedApprovalDetailState.READ
+            val dates = detailed(date(30, 11), date(50, 11, day = "16"), date(60, 11)).of("A")
+            dates.approvalDateState shouldBe ImportedApprovalDetailState.AMBIGUOUS
+            dates.approvalDate shouldBe null
+
+            // two approvals of one formation: even one statement cannot be attributed
+            val two =
+                detailed(approval(50, "approved", 2), approver(20, 11), date(30, 51)).of("A")
+            two.approvalState shouldBe ImportedApprovalState.READ
+            two.approverState shouldBe ImportedApprovalDetailState.AMBIGUOUS
+            two.approvalDateState shouldBe ImportedApprovalDetailState.AMBIGUOUS
+
+            // the same approval over two assignments is one approval
+            val again = simple(60, "APPLIED_APPROVAL_ASSIGNMENT", ref(11), listOfRefs(2))
+            val once = detailed(listOf(again), approver(20, 11)).of("A")
+            once.approvals shouldBe 2
+            once.approverState shouldBe ImportedApprovalDetailState.READ
+        }
+
+        "records of an approval of something else are ignored".config(timeout = limit) {
+            val result = detailed(approval(50, "approved", 999), approver(20, 51), date(30, 51))
+            result.of("A").approverState shouldBe ImportedApprovalDetailState.NONE
+            result.of("A").approvalDateState shouldBe ImportedApprovalDetailState.NONE
+        }
+
+        "broken approver records are unreadable and never crash".config(timeout = limit) {
+            val good = approver(20, 11)
+
+            fun replaced(
+                id: Int,
+                entity: String,
+                vararg args: Part21Value,
+            ) = good.map { if (it.id == id) simple(id, entity, *args) else it }
+            val text = str("x")
+            val broken: Map<String, List<Part21EntityInstance>> =
+                mapOf(
+                    "dangling person" to good.filter { it.id != 20 },
+                    "dangling organization" to good.filter { it.id != 21 },
+                    "dangling both" to good.filter { it.id != 22 },
+                    "dangling role" to good.filter { it.id != 23 },
+                    "role of wrong type" to replaced(23, "OBJECT_ROLE", text),
+                    "role name is a number" to replaced(23, "APPROVAL_ROLE", num("1")),
+                    "self reference" to replaced(24, "APPROVAL_PERSON_ORGANIZATION", ref(24), ref(11), ref(23)),
+                    "both refers to itself" to replaced(22, "PERSON_AND_ORGANIZATION", ref(22), ref(22)),
+                    "person of wrong type" to replaced(20, "PRODUCT", text, text, text),
+                    "person id is a number" to replaced(20, "PERSON", num("17"), text, text),
+                    "person id unset" to replaced(20, "PERSON", Part21Value.Unset, text, text),
+                    "last name is a number" to replaced(20, "PERSON", text, num("1"), text),
+                    "person too short" to replaced(20, "PERSON", text),
+                    "organization name unset" to
+                        replaced(21, "ORGANIZATION", Part21Value.Unset, Part21Value.Unset, Part21Value.Unset),
+                    "no arguments" to replaced(24, "APPROVAL_PERSON_ORGANIZATION", ref(22), ref(11)),
+                )
+            for ((name, instances) in broken) {
+                withClue(name) {
+                    val result = detailed(instances, date(30, 11))
+                    val revision = result.of("A")
+                    revision.approverState shouldBe ImportedApprovalDetailState.UNREADABLE
+                    revision.approver shouldBe null
+                    revision.approvalState shouldBe ImportedApprovalState.READ
+                    revision.approvalDateState shouldBe ImportedApprovalDetailState.READ
+                    result.summary.unrecognised shouldBe 0
+                }
+            }
+            // a broken statement beside a good one is not hidden by it
+            val beside =
+                good.map {
+                    if (it.id ==
+                        24
+                    ) {
+                        simple(44, "APPROVAL_PERSON_ORGANIZATION", ref(22), ref(11))
+                    } else {
+                        it
+                    }
+                }
+            detailed(good, listOf(beside.last())).of("A").approverState shouldBe
+                ImportedApprovalDetailState.UNREADABLE
+        }
+
+        "a record without a resolvable approval, or a complex one, is counted".config(timeout = limit) {
+            val records =
+                mapOf<String, Part21EntityInstance>(
+                    "dangling approval" to simple(40, "APPROVAL_DATE_TIME", ref(30), ref(777)),
+                    "approval of wrong type" to simple(40, "APPROVAL_DATE_TIME", ref(30), ref(10)),
+                    "no arguments" to simple(40, "APPROVAL_PERSON_ORGANIZATION"),
+                    "complex" to
+                        Part21ComplexInstance(40, listOf(Part21InstancePart("APPROVAL_DATE_TIME", emptyList()))),
+                )
+            for ((name, record) in records) {
+                withClue(name) {
+                    val result = detailed(listOf(record))
+                    result.summary.unrecognised shouldBe 1
+                    result.of("A").approvalDateState shouldBe ImportedApprovalDetailState.NONE
+                }
+            }
+        }
+
+        "a date that is none is unreadable, never guessed".config(timeout = limit) {
+            val bad =
+                mapOf(
+                    "30 February" to date(30, 11, day = "30", month = "2"),
+                    "month 13" to date(30, 11, month = "13"),
+                    "day 0" to date(30, 11, day = "0"),
+                    "month 0" to date(30, 11, month = "0"),
+                    "negative" to date(30, 11, day = "-1"),
+                    "real" to date(30, 11, year = "2026."),
+                    "exponent" to date(30, 11, year = "1E3"),
+                    "long lexeme" to date(30, 11, year = "0".repeat(100_000) + "2026"),
+                    "int overflow" to date(30, 11, year = "9999999999"),
+                    "two digit year" to date(30, 11, year = "26"),
+                    "five digit year" to date(30, 11, year = "10000"),
+                    "date and time" to date(30, 11, entity = "DATE_AND_TIME"),
+                    "local time" to date(30, 11, entity = "LOCAL_TIME"),
+                    "plain date" to date(30, 11, entity = "DATE"),
+                    "dangling" to date(30, 11).drop(1),
+                    "a string" to
+                        listOf(
+                            simple(30, "CALENDAR_DATE", str("2026"), num("15"), num("1")),
+                            date(30, 11).last(),
+                        ),
+                    "too few arguments" to
+                        listOf(simple(30, "CALENDAR_DATE", num("2026")), date(30, 11).last()),
+                )
+            for ((name, instances) in bad) {
+                withClue(name) {
+                    val revision = detailed(instances).of("A")
+                    revision.approvalDateState shouldBe ImportedApprovalDetailState.UNREADABLE
+                    revision.approvalDate shouldBe null
+                    revision.status shouldBe RevisionStatus.APPROVED
+                }
+            }
+        }
+
+        "the record limit itself is read, one more makes every detail unreadable, not the status"
+            .config(timeout = limit) {
+                val max = RevisionReader.MAX_APPROVAL_DETAILS
+                val calendar = simple(30, "CALENDAR_DATE", num("2026"), num("15"), num("1"))
+
+                fun records(count: Int): List<Part21EntityInstance> =
+                    List(count) { simple(1000 + it, "APPROVAL_DATE_TIME", ref(30), ref(11)) }
+
+                val atLimit = detailed(listOf(calendar), records(max))
+                atLimit.summary.detailsTruncated shouldBe false
+                atLimit.of("A").approvalDateState shouldBe ImportedApprovalDetailState.READ
+
+                val over =
+                    RevisionReader.read(
+                        part(1, "A") + part(3, "B") + approval(10, "approved", 2) +
+                            approval(50, "approved", 4) + calendar + records(max + 1),
+                    )
+                over.summary.detailsTruncated shouldBe true
+                over.summary.truncated shouldBe false
+                for (name in listOf("A", "B")) {
+                    withClue(name) {
+                        val revision = over.of(name)
+                        revision.status shouldBe RevisionStatus.APPROVED
+                        revision.approverState shouldBe ImportedApprovalDetailState.UNREADABLE
+                        revision.approvalDateState shouldBe ImportedApprovalDetailState.UNREADABLE
+                        revision.approvalDate shouldBe null
+                    }
+                }
+            }
+
+        "a truncated assignment list makes the details unreadable".config(timeout = limit) {
+            val over = IntArray(RevisionReader.MAX_ITEMS_PER_ASSIGNMENT + 1) { 2 }
+            val revision =
+                detailed(approval(50, "approved", *over), approver(20, 11), date(30, 11)).of("A")
+            revision.approverState shouldBe ImportedApprovalDetailState.UNREADABLE
+            revision.approvalDateState shouldBe ImportedApprovalDetailState.UNREADABLE
+        }
+
+        "a truncated assignment list hides only details for which records exist".config(timeout = limit) {
+            val over = IntArray(RevisionReader.MAX_ITEMS_PER_ASSIGNMENT + 1) { 2 }
+            // with and without a readable assignment besides the skipped one
+            for (approved in listOf(true, false)) {
+                fun cut(vararg records: List<Part21EntityInstance>): RevisionRead {
+                    val readable = if (approved) approval(10, "approved", 2) else emptyList()
+                    return RevisionReader.read(
+                        part(1, "A") + readable + approval(50, "approved", *over) + records.toList().flatten(),
+                    )
+                }
+                // the records name an approval that exists in the file
+                val target = if (approved) 11 else 51
+                withClue("approved=$approved") {
+                    val none = cut()
+                    none.summary.truncated shouldBe true
+                    none.of("A").approverState shouldBe ImportedApprovalDetailState.NONE
+                    none.of("A").approvalDateState shouldBe ImportedApprovalDetailState.NONE
+
+                    val whoOnly = cut(approver(20, target)).of("A")
+                    whoOnly.approverState shouldBe ImportedApprovalDetailState.UNREADABLE
+                    whoOnly.approvalDateState shouldBe ImportedApprovalDetailState.NONE
+
+                    val whenOnly = cut(date(30, target)).of("A")
+                    whenOnly.approverState shouldBe ImportedApprovalDetailState.NONE
+                    whenOnly.approvalDateState shouldBe ImportedApprovalDetailState.UNREADABLE
+                }
+            }
+        }
+
+        "long shared approver texts are shortened and stay cheap, empty ones become null".config(timeout = limit) {
+            val long = "x".repeat(100_000)
+            val shared = approver(20, 11, id = long, last = long, first = long, organization = long, role = long)
+            val records =
+                List(5_000) { simple(1000 + it, "APPROVAL_PERSON_ORGANIZATION", ref(22), ref(11), ref(23)) }
+            val read = detailed(shared, records).of("A").approver!!
+            read.personId!!.length shouldBe RevisionReader.MAX_PERSON_ID_CHARS
+            read.lastName!!.length shouldBe RevisionReader.MAX_NAME_CHARS
+            read.firstName!!.length shouldBe RevisionReader.MAX_NAME_CHARS
+            read.organization!!.length shouldBe RevisionReader.MAX_NAME_CHARS
+            read.role!!.length shouldBe RevisionReader.MAX_ROLE_CHARS
+
+            val empty = detailed(approver(20, 11, id = "", last = "", role = "")).of("A").approver!!
+            empty.personId shouldBe null
+            empty.lastName shouldBe null
+            empty.role shouldBe null
+            detailed(approver(20, 11, id = "", last = "", first = "", organization = ""))
+                .of("A")
+                .approverState shouldBe ImportedApprovalDetailState.UNREADABLE
+        }
+
+        "control, format, bidi and surrogate characters never come out of an approver".config(timeout = limit) {
+            val bad = "a\u001b[31m\u202eb\u2028c\u0007\ud800"
+            val read =
+                detailed(approver(20, 11, id = bad, last = bad, first = bad, organization = bad, role = bad))
+                    .of("A")
+                    .approver!!
+            for (text in listOf(read.personId!!, read.lastName!!, read.firstName!!, read.organization!!, read.role!!)) {
+                text.none { it.isISOControl() || it == '\u202e' || it == '\u2028' } shouldBe true
+                text.last().isHighSurrogate() shouldBe false
+            }
+        }
+
+        "the deadline is checked while the records are read".config(timeout = limit) {
+            val records = List(1_000) { simple(1000 + it, "APPROVAL_DATE_TIME", ref(1), ref(2)) }
+            var checks = 0
+            shouldThrow<StepImporter.LimitExceeded> {
+                RevisionReader.read(records) {
+                    if (++checks > 5) throw StepImporter.LimitExceeded("late")
+                }
+            }
         }
     })

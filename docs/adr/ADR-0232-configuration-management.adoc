@@ -22,7 +22,8 @@ Each wave is at most about two hours of work. The order is a default.
 . Status for raw definitions and assemblies (`part` cannot create an assembly without own shape); revision in the parts
   list and as title block default. *Done in <<ADR-0234-configuration-management-assemblies-bom-titleblock.adoc#,ADR-0234>>,*
   except a `REV` column of the parts list on the drawing.
-. Who and when: `APPROVAL_PERSON_ORGANIZATION`, `APPROVAL_DATE_TIME`, `APPROVAL_ROLE`.
+. Who and when: `APPROVAL_PERSON_ORGANIZATION`, `APPROVAL_DATE_TIME`, `APPROVAL_ROLE`. *Done in
+  <<ADR-0235-configuration-management-approver-and-date.adoc#,ADR-0235>>,* optional and with a date without time of day.
 . Revision sequence: several formations per product and `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP` (today
   `KSTEP-P-011` prevents two products with the same number).
 . Effectivity on assembly usages (date, serial number, lot).
@@ -101,7 +102,8 @@ Evidence for the names:
   <<ADR-0234-configuration-management-assemblies-bom-titleblock.adoc#,ADR-0234>>.
 * Without merged geometry (structure only, or sketches only) no status is written; `kstep export` says so. The preview's
   `--with-step` and the MCP tool `export_part21` write no assignment either.
-* One revision per part; no history, no date, no person.
+* One revision per part; no history. An optional approver and date came with
+  <<ADR-0235-configuration-management-approver-and-date.adoc#,ADR-0235>>.
 * A status is assigned on import only if the product name is unique and the product has exactly one formation;
   otherwise it is counted as `unassigned`.
 * The reader reads at most 30000 assignments with 1024 items each. When it stops at a limit, a status that would be
@@ -144,8 +146,9 @@ Evidence for the names:
 
 Defaults in this version; to be decided by the project owner:
 
-. An approval without person and date (default: written, as the script author's statement; the cautious alternative is to
-  allow `APPROVED` only from wave 3).
+. An approval without person and date (default: written, as the script author's statement; since
+  <<ADR-0235-configuration-management-approver-and-date.adoc#,ADR-0235>> both can be stated, and whether `APPROVED` must
+  have them is still open).
 . Write the status automatically or behind a CLI flag (default: automatically).
 . Text of `approval.level` (default: `unspecified`).
 . Whether the full schema `242_mim_lf.exp` (named in ADR-0221) is available for a check (default: named as unchecked).

@@ -5,6 +5,8 @@ import dev.kstep.step21.Part21ComplexInstance
 import dev.kstep.step21.Part21EntityInstance
 import dev.kstep.step21.Part21SimpleInstance
 import dev.kstep.step21.Part21Value
+import java.time.DateTimeException
+import java.time.LocalDate
 
 /** The revisions of a file, by product name (for the importer) and by formation instance id (for the writer). */
 internal class RevisionRead(
@@ -16,7 +18,7 @@ internal class RevisionRead(
 )
 
 /**
- * Reads revisions and their approvals (ADR-0232). Pure, linear in the number of instances, no recursion. Instances
+ * Reads revisions and their approvals (ADR-0232), and the approver and date of the approvals (ADR-0235). Pure, linear in the number of instances, no recursion. Instances
  * and texts may be shared by very many others, so every text is shortened before it is copied or normalised and every
  * list is measured before it is walked. No text of the file appears in any reason.
  */
@@ -26,6 +28,15 @@ internal object RevisionReader {
     const val MAX_ID_CHARS = 64
     const val MAX_STATUS_CHARS = 64
     const val MAX_DESCRIPTION_CHARS = 256
+    const val MAX_APPROVAL_DETAILS = 30_000
+    const val MAX_PERSON_ID_CHARS = 64
+    const val MAX_NAME_CHARS = 128
+    const val MAX_ROLE_CHARS = 64
+    private const val MAX_NUMBER_CHARS = 10
+    private const val MIN_YEAR = 1000
+    private const val MAX_YEAR = 9999
+    private const val PERSON_ORGANIZATION = "APPROVAL_PERSON_ORGANIZATION"
+    private const val DATE_TIME = "APPROVAL_DATE_TIME"
 
     private const val CHECKPOINT_MASK = 0xFF
     private const val APPLIED = "APPLIED_APPROVAL_ASSIGNMENT"
@@ -52,17 +63,73 @@ internal object RevisionReader {
             notRead("the revisions of the file could not be read")
         }
 
+    // the approver or the date of one approval: the first value and whether the others agree, never a list
+    private class Detail<T : Any> {
+        var state = ImportedApprovalDetailState.NONE
+        var value: T? = null
+
+        fun add(found: T?) {
+            when {
+                found == null -> {
+                    state = ImportedApprovalDetailState.UNREADABLE
+                    value = null
+                }
+                state == ImportedApprovalDetailState.NONE -> {
+                    state = ImportedApprovalDetailState.READ
+                    value = found
+                }
+                state == ImportedApprovalDetailState.READ && value != found -> {
+                    state = ImportedApprovalDetailState.AMBIGUOUS
+                    value = null
+                }
+            }
+        }
+    }
+
+    // a data class only for the comparison; never printed
+    private data class Person(
+        val personId: String?,
+        val lastName: String?,
+        val firstName: String?,
+        val organization: String?,
+        val role: String?,
+    ) {
+        override fun toString(): String = "Person(values not shown)"
+    }
+
+    private class Details {
+        val approver = Detail<Person>()
+        val date = Detail<LocalDate>()
+    }
+
     // what the approvals of one formation add up to, without keeping them
     private class Approvals {
         var count = 0
         var normalised = ""
         var shown = ""
         var conflicting = false
+        private var firstApproval = 0
+        var firstDetails: Details? = null
+        var severalApprovals = false
+        var anyApprover = false
+        var anyDate = false
 
         fun add(
             text: String,
             shownText: String,
+            approvalId: Int,
+            details: Details?,
         ) {
+            if (count == 0) {
+                firstApproval = approvalId
+                firstDetails = details
+            } else if (approvalId != firstApproval) {
+                severalApprovals = true
+            }
+            if (details != null) {
+                if (details.approver.state != ImportedApprovalDetailState.NONE) anyApprover = true
+                if (details.date.state != ImportedApprovalDetailState.NONE) anyDate = true
+            }
             if (count == 0) {
                 normalised = text
                 shown = shownText
@@ -91,6 +158,35 @@ internal object RevisionReader {
         var notEvaluated = 0
         var unrecognised = 0
         var truncated = false
+
+        // ADR-0235: approver and date by approval instance id
+        val details = HashMap<Int, Details>()
+        var records = 0
+        var detailsTruncated = false
+        var approverRead = false
+        var dateRead = false
+        for (instance in instances) {
+            tick()
+            if (!isDetail(instance)) continue
+            if (++records > MAX_APPROVAL_DETAILS) {
+                detailsTruncated = true
+                break
+            }
+            val record = instance as? Part21SimpleInstance
+            val approval = record?.let { target(byId, it, 1, "APPROVAL") }
+            if (record == null || approval == null) {
+                unrecognised++
+                continue
+            }
+            val found = details.getOrPut(approval.id) { Details() }
+            if (record.entityName == PERSON_ORGANIZATION) {
+                found.approver.add(approverOf(byId, record))
+                approverRead = true
+            } else {
+                found.date.add(dateOf(byId, record))
+                dateRead = true
+            }
+        }
         for (instance in instances) {
             tick()
             if (!isAssignment(instance)) continue
@@ -124,7 +220,10 @@ internal object RevisionReader {
                     named == null -> unrecognised++
                     !isFormation(named) -> notEvaluated++
                     productOf(byId, named) == null -> unrecognised++
-                    counted.add(named.id) -> approvals.getOrPut(named.id) { Approvals() }.add(normalised, shownText)
+                    counted.add(named.id) ->
+                        approvals
+                            .getOrPut(named.id) { Approvals() }
+                            .add(normalised, shownText, approval.id, details[approval.id])
                 }
             }
         }
@@ -152,7 +251,10 @@ internal object RevisionReader {
             val found = approvals[i.id]
             val id = statedId(text(i, 0), text(product, 0))
             if (id == null && found == null) continue
-            val revision = revisionOf(id, text(i, 1), found, truncated)
+            // a cut-off assignment list hides only what records exist for (or may exist beyond their limit)
+            val approverHidden = detailsTruncated && found != null || truncated && (approverRead || detailsTruncated)
+            val dateHidden = detailsTruncated && found != null || truncated && (dateRead || detailsTruncated)
+            val revision = revisionOf(id, text(i, 1), found, truncated, approverHidden, dateHidden)
             byFormation[i.id] = revision
             val name = productName(product)
             if (name != null && productsNamed[name] == 1 && formationsOf[product.id] == 1) {
@@ -162,7 +264,8 @@ internal object RevisionReader {
             }
         }
 
-        val nothing = byFormation.isEmpty() && notEvaluated == 0 && unrecognised == 0 && !truncated
+        val nothing =
+            byFormation.isEmpty() && notEvaluated == 0 && unrecognised == 0 && !truncated && !detailsTruncated
         return RevisionRead(
             byProductName,
             byFormation,
@@ -173,6 +276,7 @@ internal object RevisionReader {
                 unrecognised,
                 truncated,
                 reason = null,
+                detailsTruncated = detailsTruncated,
             ),
         )
     }
@@ -182,6 +286,8 @@ internal object RevisionReader {
         description: String?,
         found: Approvals?,
         truncated: Boolean,
+        approverHidden: Boolean,
+        dateHidden: Boolean,
     ): ImportedRevision {
         val known = found?.let { RevisionStatus.ofStepText(it.normalised) }
         val state =
@@ -194,6 +300,15 @@ internal object RevisionReader {
                 truncated || known == null -> ImportedApprovalState.UNKNOWN
                 else -> ImportedApprovalState.READ
             }
+        // hidden: without all records read, or all assignments, nothing can be said about who and when
+        val approverState = detailState(approverHidden, found, found?.anyApprover == true) { it.approver.state }
+        val dateState = detailState(dateHidden, found, found?.anyDate == true) { it.date.state }
+        val person =
+            found
+                ?.firstDetails
+                ?.approver
+                ?.value
+                .takeIf { approverState == ImportedApprovalDetailState.READ }
         return ImportedRevision(
             id = id,
             description = description?.let { shown(it, MAX_DESCRIPTION_CHARS) }?.takeIf { it.isNotEmpty() },
@@ -204,8 +319,116 @@ internal object RevisionReader {
                     state == ImportedApprovalState.READ || (state == ImportedApprovalState.UNKNOWN && !truncated)
                 },
             approvals = found?.count ?: 0,
+            approverState = approverState,
+            approver =
+                person?.let {
+                    ImportedApprover(it.personId, it.lastName, it.firstName, it.organization, it.role)
+                },
+            approvalDateState = dateState,
+            approvalDate =
+                found
+                    ?.firstDetails
+                    ?.date
+                    ?.value
+                    .takeIf { dateState == ImportedApprovalDetailState.READ },
         )
     }
+
+    private fun detailState(
+        unreadable: Boolean,
+        found: Approvals?,
+        stated: Boolean,
+        single: (Details) -> ImportedApprovalDetailState,
+    ): ImportedApprovalDetailState =
+        when {
+            unreadable -> ImportedApprovalDetailState.UNREADABLE
+            found == null || !stated -> ImportedApprovalDetailState.NONE
+            found.severalApprovals -> ImportedApprovalDetailState.AMBIGUOUS
+            else -> found.firstDetails?.let(single) ?: ImportedApprovalDetailState.NONE
+        }
+
+    // `null`: stated, but not readable. Fixed depth, no recursion.
+    private fun approverOf(
+        byId: Map<Int, Part21EntityInstance>,
+        record: Part21SimpleInstance,
+    ): Person? {
+        val role = target(byId, record, 2, "APPROVAL_ROLE") ?: return null
+        val roleName = text(role, 0) ?: return null
+        val both = target(byId, record, 0, "PERSON_AND_ORGANIZATION")
+        val person =
+            if (both != null) {
+                target(byId, both, 0, "PERSON") ?: return null
+            } else {
+                target(byId, record, 0, "PERSON")
+            }
+        val organization =
+            if (both != null) {
+                target(byId, both, 1, "ORGANIZATION") ?: return null
+            } else {
+                target(byId, record, 0, "ORGANIZATION")
+            }
+        if (person == null && organization == null) return null
+        var personId: String? = null
+        var lastName: String? = null
+        var firstName: String? = null
+        if (person != null) {
+            personId = text(person, 0) ?: return null
+            if (!isOptionalText(person, 1) || !isOptionalText(person, 2)) return null
+            lastName = text(person, 1)
+            firstName = text(person, 2)
+        }
+        val organizationName = organization?.let { text(it, 1) ?: return null }
+        val shownId = personId?.let { stated(it, MAX_PERSON_ID_CHARS) }
+        val shownLast = lastName?.let { stated(it, MAX_NAME_CHARS) }
+        val shownFirst = firstName?.let { stated(it, MAX_NAME_CHARS) }
+        val shownOrganization = organizationName?.let { stated(it, MAX_NAME_CHARS) }
+        if (shownId == null && shownLast == null && shownFirst == null && shownOrganization == null) return null
+        return Person(shownId, shownLast, shownFirst, shownOrganization, stated(roleName, MAX_ROLE_CHARS))
+    }
+
+    // only CALENDAR_DATE (year, DAY, month); a date is never guessed from another kind
+    private fun dateOf(
+        byId: Map<Int, Part21EntityInstance>,
+        record: Part21SimpleInstance,
+    ): LocalDate? {
+        val date = target(byId, record, 0, "CALENDAR_DATE") ?: return null
+        val year = number(date, 0) ?: return null
+        val day = number(date, 1) ?: return null
+        val month = number(date, 2) ?: return null
+        if (year < MIN_YEAR || year > MAX_YEAR) return null
+        return try {
+            LocalDate.of(year, month, day)
+        } catch (e: DateTimeException) {
+            null
+        }
+    }
+
+    // the length is checked before the lexeme is looked at; only ASCII digits
+    private fun number(
+        instance: Part21SimpleInstance,
+        index: Int,
+    ): Int? {
+        val lexeme = (instance.args.getOrNull(index) as? Part21Value.Num)?.lexeme ?: return null
+        if (lexeme.length > MAX_NUMBER_CHARS || !lexeme.all { it in '0'..'9' }) return null
+        return lexeme.toIntOrNull()
+    }
+
+    private fun isOptionalText(
+        instance: Part21SimpleInstance,
+        index: Int,
+    ): Boolean = instance.args.getOrNull(index).let { it is Part21Value.Str || it == Part21Value.Unset }
+
+    private fun stated(
+        raw: String,
+        max: Int,
+    ): String? = shown(raw, max).takeIf { it.isNotEmpty() }
+
+    private fun isDetail(instance: Part21EntityInstance): Boolean =
+        when (instance) {
+            is Part21SimpleInstance -> instance.entityName == PERSON_ORGANIZATION || instance.entityName == DATE_TIME
+            is Part21ComplexInstance ->
+                instance.parts.any { it.entityName == PERSON_ORGANIZATION || it.entityName == DATE_TIME }
+        }
 
     // Empty and the placeholder "<productId>-F" mean "no revision stated". Lengths are compared first: a long product
     // id may be shared by very many formations.

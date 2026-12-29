@@ -165,6 +165,16 @@ count}}`; `state` is `read`, `unknown`, `conflicting` or `none`. The key `revisi
 `none`, `not_read`), `reason` (if any), `notEvaluated` (approval items that are not revisions), `unassigned`,
 `unrecognised` and `truncated`.
 
+*Approver and date (ADR-0235).* When the file states them, a second line follows, for example `approval by 'Erika
+Mustermann' (id 'E-17'), organization 'Example GmbH', role 'design release', date 2026-01-15 (stated in the file)`. The
+names are personal data and are printed. `approval` then also has `approver: {state, personId, lastName, firstName,
+organization, role}` and/or `date: {state, value}`; `state` is `read`, `ambiguous` (different statements, or several
+approvals) or `unreadable` (broken, a kind of date kSTEP does not read such as `DATE_AND_TIME`, or a limit), and the
+values are `null` unless it is `read`. The keys are absent when the file states nothing. The reader reads at most 30000
+approver and date records; beyond that every approver and date is `unreadable`, `revisions.detailsTruncated` is `true`
+and the status is not affected. When the list of approval assignments is cut off (see below), the
+approver is `unreadable` only if the file has approver records, and the date only if it has date records.
+
 A status is assigned only if the product name is unique and the product has exactly one formation. When a limit stops the
 reader (30000 approval assignments, 1024 items in one of them), no status is reported as read and no stated revision as
 `none`; both are `unknown`. A part without a stated revision may then lack an entry although the file assigns an approval
