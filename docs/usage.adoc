@@ -2744,16 +2744,28 @@ See link:adr/ADR-0219-travel-check.adoc[ADR-0219] for the proof and its limits. 
 <<mcp-motion>>.
 
 [#motion-video]
-== Pictures and video of a motion (experimental, ADR-0228)
+== Pictures and video of a motion, an explosion or a turntable (experimental, ADR-0228, ADR-0229)
 
 ----
-kstep motion-video <script.kstep.kts> --out <new folder> [--joint <id>] [--frames <n>]
-    [--width <px>] [--height <px>] [--ffmpeg <program> [--fps <n>]]
+kstep motion-video <script.kstep.kts> --out <new folder> [--animation <motion|explosion|turntable>]
+    [--joint <id>] [--frames <n>] [--width <px>] [--height <px>] [--ffmpeg <program> [--fps <n>]]
 ----
 
-`kstep motion-video` draws one freedom of a `mechanism { }` from one end of its travel to the other and writes
+By default (`--animation motion`) `kstep motion-video` draws one freedom of a `mechanism { }` from one end of its travel
+to the other and writes
 `frame-0001.png` and following into a new folder. All pictures share one camera, so nothing is cut off and resting
 parts do not move on screen. With several freedoms `--joint` is needed; the others stay at 0.
+
+With `--animation explosion` or `--animation turntable` the model stays at rest (every joint at 0) and no mechanism is
+needed. `explosion` moves the parts of a placed assembly (at least two) from assembled to 100 %, like the slider of kSTEP
+Desktop. `turntable` turns the camera once around the vertical axis through the middle of the model. `--joint` cannot be
+used with either.
+
+----
+kstep motion-video axis.kstep.kts --out travel
+kstep motion-video axis.kstep.kts --animation explosion --out exploded
+kstep motion-video assembly.kstep.kts --animation turntable --out turned --ffmpeg /usr/local/bin/ffmpeg
+----
 
 With `--ffmpeg <program>` your own ffmpeg also writes `motion.mp4` (H.264). The program is a path; `PATH` is not
 searched, and kSTEP ships no ffmpeg. The build must include libx264, and `--width` and `--height` must be even.
@@ -2764,7 +2776,8 @@ at most 1 500 000 000. Exit codes: 0 written, 1 error without a folder, 2 usage.
 
 Collisions are *not* checked, use <<motion,`kstep motion`>>. Fast rotation can look as if it turned the wrong way. The
 script and ffmpeg run as local code. Tried once with ffmpeg 9.1 on macOS:
-link:adr/ADR-0228-motion-video.adoc[ADR-0228].
+link:adr/ADR-0228-motion-video.adoc[ADR-0228],
+link:adr/ADR-0229-explosion-and-turntable-video.adoc[ADR-0229].
 
 [#klipper-config]
 == Klipper configuration template (experimental, ADR-0220)

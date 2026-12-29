@@ -1,19 +1,35 @@
 package dev.kstep.preview
 
 import dev.kstep.geometry.ColoredMesh
+import dev.kstep.render.mesh.Camera
 import dev.kstep.render.mesh.MeshProjection
+import dev.kstep.render.mesh.ProjectedTriangle
 import dev.kstep.render.mesh.ScreenBox
 import dev.kstep.script.KStepScriptOutcome
+import kotlin.math.abs
 
-// The pictures of `kstep motion-video` (ADR-0228): one freedom, one fixed camera, one PNG at a time. No file I/O.
+// The pictures of `kstep motion-video` (ADR-0228, ADR-0229): one PNG at a time, all with one common frame. No file I/O.
 
-/** What to draw: [frames] pictures of [joint] (or of the only freedom) from one end of its travel to the other. */
+/** What the pictures show (ADR-0228, ADR-0229). */
+enum class PictureAnimation(
+    val id: String,
+) {
+    MOTION("motion"),
+    EXPLOSION("explosion"),
+    TURNTABLE("turntable"),
+}
+
+/**
+ * What to draw: [frames] pictures of [animation]. For [PictureAnimation.MOTION] they show [joint] (or the only freedom)
+ * from one end of its travel to the other; [joint] must be `null` for every other animation.
+ */
 class MotionPicturesRequest(
     val source: PreviewSource,
     val joint: String?,
     val frames: Int,
     val width: Int,
     val height: Int,
+    val animation: PictureAnimation = PictureAnimation.MOTION,
 )
 
 /** Takes the pictures in order, [index] from 0. An exception it throws reaches the caller unchanged. */
@@ -24,14 +40,31 @@ fun interface MotionPictureSink {
     )
 }
 
-sealed interface MotionPicturesOutcome {
-    class Done(
+/** What was shown. */
+sealed interface ShownAnimation {
+    /** The travel of one freedom; [held] are the other freedoms, which stayed at 0. */
+    class Travel(
         val joint: String,
         val unit: String,
         val from: Double,
         val to: Double,
-        val frames: Int,
         val held: List<String>,
+    ) : ShownAnimation
+
+    /** An explosion: [moving] of the [parts] drawn parts move. */
+    class Explosion(
+        val parts: Int,
+        val moving: Int,
+    ) : ShownAnimation
+
+    /** One turn of the camera around the model. */
+    data object Turntable : ShownAnimation
+}
+
+sealed interface MotionPicturesOutcome {
+    class Done(
+        val shown: ShownAnimation,
+        val frames: Int,
         val warnings: List<String>,
     ) : MotionPicturesOutcome
 
@@ -96,8 +129,58 @@ private fun transform(
 }
 
 /**
- * Draws every stop of [freedom] with one camera: a first pass takes the box of all poses, the second draws with it, so
- * nothing is cut off and resting parts do not move. Never holds more than one posed mesh and one picture.
+ * [count] pictures: picture `i` shows [mesh] `(i)` seen by [camera] `(i)`. One frame holds all of them; with
+ * [axisCentred] it is also symmetric left and right of the origin, so that the vertical axis through the origin stays in
+ * the middle of the picture. Holds at most one posed mesh and one picture at a time.
+ */
+internal class PictureSequence(
+    val count: Int,
+    // The default must be the ISOMETRIC instance itself: the projection tells it apart by identity.
+    val camera: (Int) -> Camera = { Camera.ISOMETRIC },
+    val axisCentred: Boolean = false,
+    val mesh: (Int) -> ColoredMesh,
+)
+
+/** The box around every picture in the screen plane; `null` when no picture would show anything. */
+internal fun PictureSequence.commonBox(): ScreenBox? {
+    var box: ScreenBox? = null
+    for (i in 0 until count) {
+        val pose = MeshProjection.screenBox(mesh(i).mesh, camera(i)) ?: continue
+        box = box?.union(pose) ?: pose
+    }
+    val all = box ?: return null
+    if (!axisCentred) return all
+    val reach = maxOf(abs(all.minX), abs(all.maxX))
+    return ScreenBox(-reach, all.minY, reach, all.maxY)
+}
+
+internal fun PictureSequence.triangles(
+    index: Int,
+    width: Int,
+    height: Int,
+    box: ScreenBox,
+): List<ProjectedTriangle> =
+    MeshProjection.project(mesh(index), width.toDouble(), height.toDouble(), box, camera(index))
+
+/**
+ * Draws every picture with the common frame: a first pass takes the box, the second draws with it, so nothing is cut
+ * off. `false` when no picture would show anything; then nothing reached [sink].
+ */
+internal fun PictureSequence.write(
+    width: Int,
+    height: Int,
+    sink: MotionPictureSink,
+): Boolean {
+    val box = commonBox() ?: return false
+    if (!listOf(box.minX, box.minY, box.maxX, box.maxY).all { it.isFinite() }) return false
+    for (i in 0 until count) {
+        sink.accept(i, MeshPreview.pngBytes(triangles(i, width, height, box), width, height))
+    }
+    return true
+}
+
+/**
+ * Draws every stop of [freedom] with one fixed camera, so that resting parts do not move.
  *
  * @throws Refused when no pose draws anything.
  */
@@ -109,15 +192,7 @@ internal fun writeMotionPictures(
     height: Int,
     sink: MotionPictureSink,
 ) {
-    var box: ScreenBox? = null
-    for (stop in freedom.stops) {
-        val pose = MeshProjection.screenBox(movedMesh(base, spans, freedom.partGroup, stop).mesh) ?: continue
-        box = box?.union(pose) ?: pose
-    }
-    val common = box ?: throw Refused(MotionRefusal.NO_PARTS)
-    for ((index, stop) in freedom.stops.withIndex()) {
-        val posed = movedMesh(base, spans, freedom.partGroup, stop)
-        val triangles = MeshProjection.project(posed, width.toDouble(), height.toDouble(), common)
-        sink.accept(index, MeshPreview.pngBytes(triangles, width, height))
-    }
+    val sequence =
+        PictureSequence(freedom.stops.size) { movedMesh(base, spans, freedom.partGroup, freedom.stops[it]) }
+    if (!sequence.write(width, height, sink)) throw Refused(MotionRefusal.NO_PARTS)
 }

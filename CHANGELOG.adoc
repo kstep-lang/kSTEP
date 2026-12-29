@@ -7,6 +7,16 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0229)
+
+* `kstep motion-video --animation explosion` draws an assembly moving apart to 100 %, `--animation turntable` one turn
+  of the camera around the model; neither needs a mechanism. The default `motion` is as before.
+* API: `PictureAnimation`, `ShownAnimation`, `MotionPicturesRequest.animation`; `MotionPicturesOutcome.Done` now holds
+  `shown` (the API of ADR-0228 was not released). `dev.kstep.render.explode.MeshExplosion`, now also used by the
+  exploded view of kSTEP Desktop, which behaves as before.
+* Tested locally on macOS arm64 only; CI not run. The automatic tests use a stand-in for ffmpeg; one run by hand with
+  ffmpeg 9.1, the videos were not watched.
+
 === Added (experimental, ADR-0228)
 
 * `kstep motion-video <script> --out <new folder>` writes PNG pictures of one joint's travel with one fixed camera, and

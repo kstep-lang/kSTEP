@@ -3,6 +3,8 @@ package dev.kstep.cli
 import dev.kstep.preview.MotionPictureSink
 import dev.kstep.preview.MotionPicturesOutcome
 import dev.kstep.preview.MotionPicturesRequest
+import dev.kstep.preview.PictureAnimation
+import dev.kstep.preview.ShownAnimation
 import dev.kstep.script.KStepScriptOutcome
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
@@ -17,7 +19,8 @@ private fun done(
     frames: Int,
     held: List<String> = emptyList(),
     warnings: List<String> = emptyList(),
-) = MotionPicturesOutcome.Done("slide", "mm", 0.0, 250.0, frames, held, warnings)
+    shown: ShownAnimation = ShownAnimation.Travel("slide", "mm", 0.0, 250.0, held),
+) = MotionPicturesOutcome.Done(shown, frames, warnings)
 
 private fun picture(index: Int) = "picture $index".toByteArray()
 
@@ -49,7 +52,8 @@ class MotionVideoExportTest :
             video: Boolean = false,
             frames: Int = 3,
             ffmpeg: String? = if (video) program.toString() else null,
-        ) = CliCommand.MotionVideo(script.toString(), out.toString(), null, frames, 64, 48, ffmpeg, 30)
+            animation: PictureAnimation = PictureAnimation.MOTION,
+        ) = CliCommand.MotionVideo(script.toString(), out.toString(), null, frames, 64, 48, ffmpeg, 30, animation)
 
         fun names(folder: Path): List<String> =
             Files.list(folder).use { stream -> stream.map { it.fileName.toString() }.sorted().toList() }
@@ -323,6 +327,72 @@ class MotionVideoExportTest :
             result.exit shouldBe 1
             result.err shouldContain "unexpected files"
             names(folder) shouldBe emptyList()
+        }
+
+        val still =
+            listOf(
+                Triple(
+                    PictureAnimation.EXPLOSION,
+                    ShownAnimation.Explosion(parts = 4, moving = 3),
+                    "Explosion: 3 of 4 parts move, from assembled to 100 %",
+                ),
+                Triple(PictureAnimation.TURNTABLE, ShownAnimation.Turntable, "Turntable: one turn around the model"),
+            )
+
+        "an explosion and a turntable carry their animation and report it, without a collision note"
+            .config(timeout = limit) {
+                for ((animation, shown, line) in still) {
+                    val out = parent().resolve("out")
+                    var seen: PictureAnimation? = null
+                    val pictures =
+                        drawing {
+                            seen = this.animation
+                            done(frames, shown = shown)
+                        }
+                    val result = export(MotionVideoExporter(pictures), command(out, animation = animation))
+                    withClue(result.err) { result.exit shouldBe 0 }
+                    seen shouldBe animation
+                    result.out shouldContain "Motion pictures written: out (3 pictures)"
+                    result.out shouldContain line
+                    result.out shouldNotContain "Joint"
+                    result.out shouldNotContain "Collisions"
+                }
+            }
+
+        "ffmpeg gets the same arguments for every animation".config(timeout = limit) {
+            val arguments =
+                PictureAnimation.entries.map { animation ->
+                    val record = dir.resolve("record-${animation.id}.txt")
+                    val exporter = MotionVideoExporter(drawing(), fake("record", record.toString()))
+                    val result = export(exporter, command(parent().resolve("out"), video = true, animation = animation))
+                    withClue(result.err) { result.exit shouldBe 0 }
+                    Files.readAllLines(record).drop(5)
+                }
+            arguments.toSet() shouldBe setOf(ffmpegArguments(30, 3))
+        }
+
+        "a failure of an explosion or a turntable leaves nothing".config(timeout = limit) {
+            for ((animation, shown, _) in still) {
+                fun out() = parent().resolve("out")
+
+                val draw = drawing { done(frames, shown = shown) }
+                val failing = MotionVideoExporter(draw, fake("fail-partial"))
+                refused(failing, "KSTEP-F-004", command(out(), video = true, animation = animation))
+                for ((outcome, code) in listOf(
+                    MotionPicturesOutcome.Withheld to "KSTEP-F-002",
+                    MotionPicturesOutcome.Refused(null, "nothing to draw") to "KSTEP-F-001",
+                )) {
+                    val exporter = MotionVideoExporter({ _, _ -> outcome })
+                    refused(exporter, code, command(out(), animation = animation))
+                }
+                val taken = parent().resolve("taken")
+                Files.createDirectories(taken)
+                val result = export(MotionVideoExporter(draw), command(taken, animation = animation))
+                result.exit shouldBe 1
+                result.err shouldContain "KSTEP-F-005"
+                names(taken) shouldBe emptyList()
+                names(taken.parent) shouldBe listOf("taken")
+            }
         }
 
         "after abort nothing is written and nothing stays" {

@@ -4,10 +4,12 @@ import dev.kstep.core.io.AtomicFileWriter
 import dev.kstep.preview.MotionPictureSink
 import dev.kstep.preview.MotionPicturesOutcome
 import dev.kstep.preview.MotionPicturesRequest
+import dev.kstep.preview.PictureAnimation
 import dev.kstep.preview.PreviewDefaults
 import dev.kstep.preview.PreviewEncodingException
 import dev.kstep.preview.PreviewRenderer
 import dev.kstep.preview.PreviewSource
+import dev.kstep.preview.ShownAnimation
 import dev.kstep.render.RenderLimits
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.KStepScriptOutcomeCodes
@@ -22,8 +24,9 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
-// `kstep motion-video <script.kstep.kts> --out <new folder>` (ADR-0228, experimental): the pictures of one joint's
-// travel as PNG files, and with `--ffmpeg` an MP4 made from them. It checks no collisions and controls no device.
+// `kstep motion-video <script.kstep.kts> --out <new folder>` (ADR-0228, ADR-0229, experimental): the pictures of one
+// joint's travel, of an explosion or of a turntable as PNG files, and with `--ffmpeg` an MP4 made from them. It checks
+// no collisions and controls no device.
 
 private const val COMMAND = "motion-video"
 private const val OUT = "--out"
@@ -32,6 +35,7 @@ private const val WIDTH = "--width"
 private const val HEIGHT = "--height"
 private const val FFMPEG = "--ffmpeg"
 private const val FPS = "--fps"
+private const val ANIMATION = "--animation"
 
 private const val DEFAULT_FRAMES = 150
 private const val DEFAULT_FPS = 30
@@ -69,7 +73,7 @@ internal fun resolveMotionVideoCommand(rest: List<String>): CliCommand {
     var i = 0
     while (i < rest.size) {
         when (val arg = rest[i]) {
-            OUT, JOINT, FRAMES_OPTION, WIDTH, HEIGHT, FFMPEG, FPS -> {
+            OUT, ANIMATION, JOINT, FRAMES_OPTION, WIDTH, HEIGHT, FFMPEG, FPS -> {
                 if (arg in values) return givenTwice(COMMAND, arg)
                 // The next argument is the value, also when it starts with '-'.
                 values[arg] = rest.getOrNull(i + 1) ?: return missingValue(COMMAND, arg)
@@ -93,8 +97,19 @@ private fun motionVideoOf(
     out: String,
     values: Map<String, String>,
 ): CliCommand {
+    val animationText = values[ANIMATION]
+    val animation =
+        if (animationText == null) {
+            PictureAnimation.MOTION
+        } else {
+            PictureAnimation.entries.firstOrNull { it.id == animationText }
+                ?: return invalidValue(COMMAND, ANIMATION, animationText)
+        }
     val joint = values[JOINT]
     if (joint != null && !isJointId(joint)) return invalidValue(COMMAND, JOINT, joint)
+    if (joint != null && animation != PictureAnimation.MOTION) {
+        return needs(COMMAND, JOINT, "$ANIMATION ${PictureAnimation.MOTION.id}")
+    }
     val ffmpeg = values[FFMPEG]
     for ((option, path) in listOf("<script.kstep.kts>" to scriptPath, OUT to out, FFMPEG to ffmpeg)) {
         if (path != null && !isUsablePath(path)) return invalidValue(COMMAND, option, path)
@@ -129,7 +144,7 @@ private fun motionVideoOf(
     if (pixels * frames > MAX_SEQUENCE_PIXELS) {
         return usageError(COMMAND, "$WIDTH * $HEIGHT * $FRAMES_OPTION must not exceed $MAX_SEQUENCE_PIXELS")
     }
-    return CliCommand.MotionVideo(scriptPath, out, joint, frames, width, height, ffmpeg, fps)
+    return CliCommand.MotionVideo(scriptPath, out, joint, frames, width, height, ffmpeg, fps, animation)
 }
 
 private fun isUsablePath(text: String): Boolean =
@@ -329,6 +344,7 @@ internal class MotionVideoExporter(
                 command.frames,
                 command.width,
                 command.height,
+                command.animation,
             )
         val done = doneOf(pictures(request, sink))
         if (done.frames != command.frames || written != command.frames) {
@@ -428,9 +444,16 @@ internal class MotionVideoExporter(
         val name = printableReport(target.fileName.toString(), keepBreaks = false)
         val video = if (command.ffmpegPath == null) "" else " and $VIDEO at ${command.fps} fps"
         outLine("Motion pictures written: $name (${done.frames} pictures$video)")
-        outLine("Joint ${done.joint}: ${number(done.from)} to ${number(done.to)} ${done.unit}")
-        if (done.held.isNotEmpty()) outLine("Held at 0: ${done.held.joinToString(", ")}")
-        outLine("Collisions are not checked here; use 'kstep motion'.")
+        when (val shown = done.shown) {
+            is ShownAnimation.Travel -> {
+                outLine("Joint ${shown.joint}: ${number(shown.from)} to ${number(shown.to)} ${shown.unit}")
+                if (shown.held.isNotEmpty()) outLine("Held at 0: ${shown.held.joinToString(", ")}")
+                outLine("Collisions are not checked here; use 'kstep motion'.")
+            }
+            is ShownAnimation.Explosion ->
+                outLine("Explosion: ${shown.moving} of ${shown.parts} parts move, from assembled to 100 %")
+            ShownAnimation.Turntable -> outLine("Turntable: one turn around the model")
+        }
     }
 
     private fun number(value: Double): String =

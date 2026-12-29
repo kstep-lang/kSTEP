@@ -5,6 +5,7 @@ import dev.kstep.geometry.MeshComposition
 import dev.kstep.geometry.PlacedMesh
 import dev.kstep.geometry.Placement
 import dev.kstep.geometry.TriangleMesh
+import dev.kstep.render.mesh.MeshProjection
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -12,7 +13,7 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import javax.imageio.ImageIO
 
-/** ADR-0228: posing and drawing the pictures of one motion, without OCCT. */
+/** ADR-0228, ADR-0229: posing and drawing the pictures of one motion, without OCCT. */
 class MotionPicturesTest :
     StringSpec({
         // Two parts of one front-facing triangle each, the normals along +z.
@@ -74,6 +75,21 @@ class MotionPicturesTest :
                 image.height shouldBe 48
             }
             got[0].second.contentEquals(got[1].second) shouldBe false
+        }
+
+        "a motion is drawn exactly as with the union box of all poses (ADR-0229 refactor guard)" {
+            val stops = listOf(identity, identity.copyOf().also { it[3] = 40.0 }, turn)
+            val posed =
+                stops.mapIndexed { i, m ->
+                    val stop = PreviewStop(i.toDouble(), listOf(m))
+                    movedMesh(base, spans, intArrayOf(-1, 0), stop)
+                }
+            val box = posed.map { MeshProjection.screenBox(it.mesh)!! }.reduce { a, b -> a.union(b) }
+            val expected = posed.map { MeshPreview.pngBytes(MeshProjection.project(it, 64.0, 48.0, box), 64, 48) }
+            val got = ArrayList<ByteArray>()
+            writeMotionPictures(base, spans, freedom(stops), 64, 48) { _, png -> got += png }
+            got.size shouldBe expected.size
+            for (i in got.indices) got[i].contentEquals(expected[i]) shouldBe true
         }
 
         "an exception of the sink reaches the caller unchanged and ends the run" {

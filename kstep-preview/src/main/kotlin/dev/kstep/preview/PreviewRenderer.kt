@@ -322,7 +322,7 @@ object PreviewRenderer {
     }
 
     /**
-     * The pictures of one freedom of the script's mechanisms (ADR-0228), handed to [sink] one by one. Withheld values
+     * The pictures of one animation of the script (ADR-0228, ADR-0229), handed to [sink] one by one. Withheld values
      * are checked before anything is measured; every shape is closed before this returns, on every path. Exceptions of
      * [sink] are passed on unchanged.
      */
@@ -361,12 +361,17 @@ object PreviewRenderer {
             message: String?,
         ) = MotionPicturesOutcome.Refused(code, display.clean(message.orEmpty()))
 
+        if (request.animation != PictureAnimation.MOTION && request.joint != null) {
+            return refused(null, "a joint can only be chosen for a motion")
+        }
+
         val content: RenderContent.Geometry
         val warnings: List<String>
-        val travel: Travel
-        val freedom: PreviewFreedom
+        var travel: Travel? = null
+        var freedom: PreviewFreedom? = null
         try {
-            travel = Travel.of(model.mechanisms, request.joint)
+            // Before the geometry, so that a wrong joint is reported first.
+            if (request.animation == PictureAnimation.MOTION) travel = Travel.of(model.mechanisms, request.joint)
             val resolved =
                 resolveContent(model, OcctKernel.availability(), request.width, request.height, null, preview = true)
             content =
@@ -377,17 +382,24 @@ object PreviewRenderer {
                 )
             warnings = resolved.second
             if (content.instances.isEmpty()) {
-                return refused(null, "the script places no assembly, so there is nothing that could move")
+                when (request.animation) {
+                    PictureAnimation.MOTION ->
+                        return refused(null, "the script places no assembly, so there is nothing that could move")
+                    PictureAnimation.EXPLOSION -> return refused(null, EXPLOSION_NEEDS_PARTS)
+                    PictureAnimation.TURNTABLE -> Unit
+                }
             }
             freedom =
-                motionAtEvenValues(
-                    travel,
-                    model.roots,
-                    model.shapes.map { it.productDefinition },
-                    model.placements,
-                    content.instances,
-                    request.frames,
-                )
+                travel?.let {
+                    motionAtEvenValues(
+                        it,
+                        model.roots,
+                        model.shapes.map { shape -> shape.productDefinition },
+                        model.placements,
+                        content.instances,
+                        request.frames,
+                    )
+                }
         } catch (e: TravelException) {
             return refused(e.code, e.message)
         } catch (e: KinematicsException) {
@@ -402,20 +414,36 @@ object PreviewRenderer {
             return refused(null, "a position could not be computed")
         }
         val base = content.colored ?: MeshComposition.mergeColored(listOf(PlacedMesh(content.mesh)))
-        try {
-            writeMotionPictures(base, content.partSpans, freedom, request.width, request.height, sink)
-        } catch (e: Refused) {
-            return refused(null, motionRefusalText(e.reason))
+        val moved = freedom
+        val range = travel
+        if (moved != null && range != null) {
+            try {
+                writeMotionPictures(base, content.partSpans, moved, request.width, request.height, sink)
+            } catch (e: Refused) {
+                return refused(null, motionRefusalText(e.reason))
+            }
+            return MotionPicturesOutcome.Done(
+                ShownAnimation.Travel(moved.joint, moved.unit, range.from, range.to, moved.held),
+                frames = moved.stops.size,
+                warnings = warnings.map(display::clean),
+            )
         }
-        return MotionPicturesOutcome.Done(
-            joint = freedom.joint,
-            unit = freedom.unit,
-            from = travel.from,
-            to = travel.to,
-            frames = freedom.stops.size,
-            held = freedom.held,
-            warnings = warnings.map(display::clean),
-        )
+        val (shown, sequence) =
+            try {
+                if (request.animation == PictureAnimation.EXPLOSION) {
+                    val plan = explosionPlan(base, content.partSpans, request.frames)
+                    ShownAnimation.Explosion(plan.parts, plan.moving) to plan.sequence
+                } else {
+                    ShownAnimation.Turntable to turntableSequence(base, request.frames)
+                }
+            } catch (e: AnimationRefused) {
+                return refused(null, e.message)
+            }
+        // Outside every catch of the drawing: what the sink throws reaches the caller unchanged.
+        if (!sequence.write(request.width, request.height, sink)) {
+            return refused(null, "nothing of the model can be drawn")
+        }
+        return MotionPicturesOutcome.Done(shown, frames = sequence.count, warnings = warnings.map(display::clean))
     }
 
     private fun noticeReason(reason: String): String =

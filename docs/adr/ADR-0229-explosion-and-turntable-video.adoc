@@ -1,0 +1,104 @@
+= ADR-0229: explosion and turntable video
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run.
+
+Extends <<ADR-0228-motion-video.adoc#,ADR-0228>> and reuses the offsets of
+<<ADR-0152-exploded-view.adoc#,ADR-0152>>.
+
+== Context
+
+`kstep motion-video` (ADR-0228) could only draw the travel of one freedom of a mechanism. Two other pictures are wanted
+of a model that does not move: an assembly coming apart, and a look around it.
+
+== Decisions
+
+D1. No new command: `kstep motion-video ... --animation <motion|explosion|turntable>`, default `motion`. All other
+options, limits, folder rules and the ffmpeg arguments are unchanged.
+
+D2. `--joint` only goes with `motion`; otherwise a usage error (exit 2), `--joint needs --animation motion`.
+
+D3. Explosion: picture `i` of `N` has the factor `i/(N-1)`. The first is exactly assembled, the last shows 100 % (the end
+of the slider in kSTEP Desktop). Linear, once, not back.
+
+D4. The offsets are those of ADR-0152 (D2, D3, D5). The calculation moved to `kstep-render`
+(`dev.kstep.render.explode.MeshExplosion`); the desktop uses it and behaves as before. Flat: every drawn leaf part moves
+on its own.
+
+D5. Turntable: the azimuth is `45 + 360*i/N` for `i` from 0 to `N-1` (no double picture), the elevation is that of the
+isometric view. The axis is the parallel to world Z through the middle of the box of the model.
+
+D6. One frame for all pictures: the union of the screen boxes. For the turntable it is also symmetric left and right of
+the axis, so that the axis stays in the middle of the picture. For the explosion all poses enter the union, not only the
+two ends; that is the two-pass code of ADR-0228 and needs no extra argument about positions in between.
+
+D7. The files stay `frame-NNNN.png` and `motion.mp4`.
+
+D8. No new codes (see below).
+
+D9. A model at rest is the model as the script gives it, every joint at 0 (as `kstep render` without `--at`). A
+mechanism is not needed for `explosion` and `turntable`.
+
+Combined animations (for example turning while exploding) are out of scope.
+
+== API
+
+* `dev.kstep.render.explode`: `MeshExplosion`, `ExplodePart`, `ExplodeVectors`, `ExplodedMesh`.
+* `dev.kstep.preview`: `PictureAnimation`; `MotionPicturesRequest.animation`; `ShownAnimation` with `Travel`,
+  `Explosion` and `Turntable`. `MotionPicturesOutcome.Done` now holds `shown`, `frames` and `warnings`. The API of
+  ADR-0228 was not released, so it was changed without a compatibility layer.
+
+== Codes
+
+`KSTEP-F-001` with its own text for: a model without at least two placed parts (explosion), parts that share one centre
+(explosion), a position that cannot be computed, and a model of which nothing can be drawn. The other codes are those of
+ADR-0228. Withheld values (`KSTEP-F-002`) are checked before anything is measured, for every animation.
+
+== Limits
+
+Those of ADR-0228: 2 to 600 pictures, the size of one picture and of the whole sequence, the byte and time budget of the
+pictures, and the bounds of the ffmpeg run. At most two meshes are held at once (the base and one pose).
+
+== One run with ffmpeg
+
+By hand on macOS arm64 with ffmpeg 9.1 and the defaults:
+
+* explosion of `linear-axis.kstep.kts` (4 of 4 parts move) and turntable of
+  `export-golden-placed-assembly.kstep.kts`: exit 0, 151 entries each, `ffprobe -count_frames` reported h264,
+  `yuv420p`, 1024 x 768, 30 frames per second, 150 frames.
+* Looked at: explosion pictures 1, 75 and 150; turntable pictures 1, 38, 76 and 150.
+* Explosion of `hello-box.kstep.kts`: exit 1, `KSTEP-F-001`.
+
+The videos themselves were not watched.
+
+== Not tested
+
+* The automatic tests never start a real ffmpeg.
+* Linux, Windows and CI.
+* Playback of a video in a player or a browser.
+* Large assemblies.
+
+== Remaining limits
+
+* The light follows the camera, so in the turntable the brightness of a face changes as the model turns.
+* The boxes of the parts come from the preview mesh in `Double`, those of the desktop from its GLB; the offsets can
+  differ slightly.
+* In the explosion the model looks small at the start, because the frame holds the end position.
+* Parts can cross each other on their way out; nothing is checked for collisions.
+
+== Next waves
+
+* A moving section plane.
+* Access over MCP.
+
+== Open decisions
+
+The proposals below are implemented; the user can still change them.
+
+. `--animation` on `motion-video` (alternative: a command of its own). Hard to change after a release.
+. The explosion runs once; no way back and no rest at the ends.
+. The explosion goes to 100 % as in the desktop; it cannot be chosen.
+. The direction of the turn and the height of the camera are fixed.
+. The video is called `motion.mp4` for every animation.

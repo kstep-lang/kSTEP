@@ -6,6 +6,9 @@
 Accepted, implemented (kSTEP wave M12, released in v0.10.0). Amended by ADR-0155 (section view): the exploded copy is made
 from the cut mesh, and highlight and visibility use the table of the drawn mesh.
 
+Since <<ADR-0229-explosion-and-turntable-video.adoc#,ADR-0229>> the calculation of the offsets is in `kstep-render`;
+the behaviour is unchanged.
+
 == Context
 
 To see how an assembly is built, its parts have to be pulled apart without changing the model. kSTEP Desktop already

@@ -12,7 +12,7 @@ import javax.imageio.ImageIO
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * `motion-video` with the real geometry kernel, without ffmpeg (ADR-0228). The class name carries `Occt` for the CI
+ * `motion-video` with the real geometry kernel, without ffmpeg (ADR-0228, ADR-0229). The class name carries `Occt` for the CI
  * skip gate.
  */
 class OcctMotionVideoTest :
@@ -22,6 +22,79 @@ class OcctMotionVideoTest :
         val available = OcctKernel.availability() is OcctAvailability.Available
 
         afterSpec { workDir.deleteRecursively() }
+
+        fun script(name: String): String {
+            requireNotNull(OcctMotionVideoTest::class.java.getResourceAsStream("/$name")).use { input ->
+                File(workDir, name).outputStream().use { input.copyTo(it) }
+            }
+            return name
+        }
+
+        fun video(
+            name: String,
+            animation: String,
+            out: String,
+            frames: Int,
+        ) = runner.run(
+            "motion-video",
+            script(name),
+            "--animation",
+            animation,
+            "--out",
+            out,
+            "--frames",
+            "$frames",
+            "--width",
+            "160",
+            "--height",
+            "120",
+            timeoutSeconds = 170,
+        )
+
+        fun pictures(out: String): List<List<Byte>> =
+            File(workDir, out)
+                .listFiles()
+                .orEmpty()
+                .sortedBy { it.name }
+                .map { it.readBytes().toList() }
+
+        "an assembly without a mechanism explodes".config(enabled = available, timeout = 180.seconds) {
+            val result = video("export-golden-placed-assembly.kstep.kts", "explosion", "exploded", 3)
+            withClue(result.stderr) { result.exitCode shouldBe 0 }
+            result.stdout shouldContain "from assembled to 100 %"
+            val frames = pictures("exploded")
+            frames.size shouldBe 3
+            (frames.first() == frames.last()) shouldBe false
+        }
+
+        "an assembly turns".config(enabled = available, timeout = 180.seconds) {
+            val result = video("export-golden-placed-assembly.kstep.kts", "turntable", "turned", 4)
+            withClue(result.stderr) { result.exitCode shouldBe 0 }
+            result.stdout shouldContain "Turntable: one turn around the model"
+            val frames = pictures("turned")
+            frames.size shouldBe 4
+            frames.toSet().size shouldBe 4
+        }
+
+        "a single part turns".config(enabled = available, timeout = 180.seconds) {
+            val result = video("hello-box.kstep.kts", "turntable", "box-turned", 2)
+            withClue(result.stderr) { result.exitCode shouldBe 0 }
+            pictures("box-turned").size shouldBe 2
+        }
+
+        "a single part does not explode".config(enabled = available, timeout = 180.seconds) {
+            val result = video("hello-box.kstep.kts", "explosion", "box-exploded", 2)
+            result.exitCode shouldBe 1
+            result.stderr shouldContain "KSTEP-F-001"
+            result.stderr shouldContain "at least two placed parts"
+            File(workDir, "box-exploded").exists() shouldBe false
+        }
+
+        "a mechanism explodes without a joint".config(enabled = available, timeout = 180.seconds) {
+            val result = video("linear-axis.kstep.kts", "explosion", "axis-exploded", 2)
+            withClue(result.stderr) { result.exitCode shouldBe 0 }
+            pictures("axis-exploded").size shouldBe 2
+        }
 
         "the linear axis gives three pictures that differ from end to end"
             .config(enabled = available, timeout = 180.seconds) {

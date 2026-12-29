@@ -1,11 +1,12 @@
 package dev.kstep.cli
 
+import dev.kstep.preview.PictureAnimation
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 
-/** The arguments of `kstep motion-video` (ADR-0228). */
+/** The arguments of `kstep motion-video` (ADR-0228, ADR-0229). */
 class MotionVideoCommandTest :
     StringSpec({
         fun resolve(vararg args: String) = resolveCommand(arrayOf("motion-video", *args))
@@ -79,6 +80,36 @@ class MotionVideoCommandTest :
             resolve(*big, "375").shouldBeInstanceOf<CliCommand.MotionVideo>()
             refused(*big, "376") shouldContain "1500000000"
             refused(*base, "--width", "4096", "--height", "1900", "--frames", "600") shouldContain "1500000000"
+        }
+
+        "--animation takes exactly the three names, motion is the default" {
+            fun animation(vararg args: String) =
+                resolve(*base, *args).shouldBeInstanceOf<CliCommand.MotionVideo>().animation
+
+            animation() shouldBe PictureAnimation.MOTION
+            for (value in PictureAnimation.entries) animation("--animation", value.id) shouldBe value
+            refused(*base, "--animation") shouldContain "--animation needs a value"
+            refused(*base, "--animation", "motion", "--animation", "motion") shouldContain "--animation"
+            for (bad in listOf("Explosion", "", "spin", "EXPLOSION", " turntable")) {
+                refused(*base, "--animation", bad) shouldContain "for --animation"
+            }
+        }
+
+        "--joint goes only with a motion" {
+            resolve(*base, "--animation", "motion", "--joint", "slide").shouldBeInstanceOf<CliCommand.MotionVideo>()
+            for (value in listOf("explosion", "turntable")) {
+                refused(*base, "--animation", value, "--joint", "slide") shouldContain
+                    "--joint needs --animation motion"
+                refused(*base, "--joint", "slide", "--animation", value) shouldContain
+                    "--joint needs --animation motion"
+            }
+        }
+
+        "the limits also hold for a turntable" {
+            val turntable = arrayOf(*base, "--animation", "turntable")
+            refused(*turntable, "--width", "101", "--ffmpeg", "f") shouldContain "even"
+            refused(*turntable, "--width", "4096", "--height", "4096") shouldContain "8000000"
+            refused(*turntable, "--width", "2000", "--height", "2000", "--frames", "376") shouldContain "1500000000"
         }
 
         "help wins and names the command" {
