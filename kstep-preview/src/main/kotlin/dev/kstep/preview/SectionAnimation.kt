@@ -21,7 +21,8 @@ private const val END_MARGIN = 0.01
 
 private const val NOTHING_DRAWN = "nothing of the model can be drawn"
 private const val NOT_COMPUTED = "a position could not be computed"
-private const val NOTHING_CUT = "nothing can be cut: no closed section surface can be made (open or irregular surfaces)"
+private const val NOTHING_CUT =
+    "nothing can be cut: no closed section surface can be made (open, irregular or too complex surfaces)"
 
 /**
  * The position of the plane in picture [index] of [count]: from just below [max] in picture 0 to just above [min] in the
@@ -166,5 +167,6 @@ internal fun SectionPlan.uncappedWarning(spans: List<PartSpan>): String? {
     val without = uncapped().size
     if (without == 0) return null
     val parts = spans.count { it.sourceTriangleCount > 0 }
-    return "$without of $parts parts have no closed section surface in some pictures"
+    return "$without of $parts parts have no closed section surface in some pictures " +
+        "(open, irregular or too complex surfaces)"
 }

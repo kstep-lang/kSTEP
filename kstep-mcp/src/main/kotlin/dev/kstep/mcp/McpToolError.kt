@@ -673,6 +673,15 @@ fun motionFailedError(
     toolName: String = "motion",
 ): CallToolResult = scriptRunFailedError(toolName, errorKind, message, code, details, roots)
 
+/** A `motion_video` failure (ADR-0231): the same small, cleaned error as of the other script tools. */
+fun motionVideoFailedError(
+    errorKind: String,
+    message: String,
+    code: String? = null,
+    details: List<String> = emptyList(),
+    roots: List<Path> = emptyList(),
+): CallToolResult = scriptRunFailedError("motion_video", errorKind, message, code, details, roots)
+
 private fun scriptRunFailedError(
     toolName: String,
     errorKind: String,

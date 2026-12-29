@@ -16,6 +16,10 @@ import dev.kstep.mcp.MotionCheckRunner
 import dev.kstep.mcp.MotionFailureKind
 import dev.kstep.mcp.MotionRunRequest
 import dev.kstep.mcp.MotionRunResponse
+import dev.kstep.mcp.MotionVideoFailureKind
+import dev.kstep.mcp.MotionVideoRunRequest
+import dev.kstep.mcp.MotionVideoRunResponse
+import dev.kstep.mcp.MotionVideoRunner
 import dev.kstep.mcp.PmiReadResponse
 import dev.kstep.mcp.PmiReader
 import dev.kstep.mcp.RenderRunResponse
@@ -59,6 +63,14 @@ class McpToolFamiliesTest :
 
                 override suspend fun joints(scriptPath: Path): JointListResponse =
                     JointListResponse.Failed(MotionFailureKind.WORKER_FAILED, "unused")
+            }
+
+        val motionVideo =
+            object : MotionVideoRunner {
+                override val makesVideo = false
+
+                override suspend fun export(request: MotionVideoRunRequest): MotionVideoRunResponse =
+                    MotionVideoRunResponse.Failed(MotionVideoFailureKind.WORKER_FAILED, "unused")
             }
 
         suspend fun toolsOf(server: Server) =
@@ -198,6 +210,41 @@ class McpToolFamiliesTest :
             names shouldNotContain "run_script"
             names shouldNotContain "interference"
             names.size shouldBe 22
+        }
+
+        "only the motion video runner: just motion_video" {
+            val caps = McpCapabilities(motionVideoRunner = motionVideo)
+            val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
+            names shouldContain "motion_video"
+            names shouldNotContain "motion"
+            names shouldNotContain "run_script"
+            names.size shouldBe 21
+        }
+
+        "scripts alone give no motion_video" {
+            val caps = McpCapabilities(scriptRunner = scripts, motionRunner = motion)
+            val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
+            names shouldNotContain "motion_video"
+        }
+
+        "all eleven capabilities give all eleven families" {
+            val caps =
+                McpCapabilities(
+                    scripts,
+                    pmi,
+                    drawing,
+                    { MeasureResponse(null) },
+                    { RenderRunResponse(null, null) },
+                    verify,
+                    true,
+                    bom,
+                    interference,
+                    motion,
+                    motionVideo,
+                )
+            val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
+            names shouldContain "motion_video"
+            names.size shouldBe 34
         }
 
         "scripts alone give no motion" {

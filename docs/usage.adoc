@@ -294,7 +294,8 @@ after 120 s (`timeout`). The answer lists each sketch with `status` (`fully_cons
 failing sketch is reported. Without `--allow-scripts` the tool does not exist. Since ADR-0186 `read_pmi` and `drawing` have their own flags. Since ADR-0193 and ADR-0199 `--allow-scripts` offers eight tools:
 `run_script` and, experimental, `list_parameters` and `set_parameters` (see <<mcp-parameters>>), `verify` (see
 <<mcp-verify>>), `bill_of_materials` (see <<mcp-bom>>), `interference` (see <<mcp-interference>>), `motion` and `list_joints` (see
-<<mcp-motion>>). Each flag may be given once, in any order; a duplicate or unknown flag is a usage error (exit 2).
+<<mcp-motion>>). The tool `motion_video` has a flag of its own, `--allow-motion-video` (see <<mcp-motion-video>>).
+Each flag may be given once, in any order; a duplicate or unknown flag is a usage error (exit 2).
 
 `kstep mcp --allow-pmi-read` offers `read_pmi` (wave 6h, ADR-0164): it reads the semantic PMI (datums, a linear distance,
 diameter, radius and width, flatness, cylindricity, straightness, parallelism, perpendicularity and position) of a STEP file
@@ -329,7 +330,8 @@ The search skips links, folders that start with a dot, `build` and `node_modules
 of 8 or 32 files; the answer says what was cut and stays under 64 KiB. Every MCP tool that reads a file also refuses a
 values file. Limits, stated plainly:
 
-* Scripts are trusted local code: with `--allow-scripts`, `--allow-render` or `--allow-drawing` a script can read every
+* Scripts are trusted local code: with `--allow-scripts`, `--allow-render`, `--allow-drawing` or
+  `--allow-motion-video` a script can read every
   file the user can read and show its content. The MCP child processes run without an OS sandbox.
 * No value is loaded over MCP, so kSTEP can neither recognise nor redact a value that the script read itself.
 * A CSV values file renamed to a script is not recognised; compiler messages can show its column headers and keys.
@@ -1227,6 +1229,55 @@ verdict:
 
 `list_joints` takes `path` only. It runs the script in the same way (it also needs OCCT), lists id, kind, unit, declared
 range and whether the joint names an independent movement, and checks nothing.
+
+[#mcp-motion-video]
+=== Motion pictures and video over MCP (experimental, ADR-0231)
+
+----
+kstep mcp --allow-motion-video [--ffmpeg /usr/local/bin/ffmpeg]
+----
+
+The tool `motion_video` makes the pictures of <<motion-video,`kstep motion-video`>> and writes them into a new folder of
+the working folder. It *executes the script as local code* with the rights of the user who started the server, so allow
+it only for scripts and clients you trust. `--allow-scripts` does not enable it.
+
+With `--ffmpeg <program>` every run also writes `motion.mp4`. The program is fixed at the start of the server; no
+argument of the tool names a program. It must lie outside the working folder, otherwise the server does not start. After
+an upgrade that moves it, restart the server.
+
+----
+{"path": "linear-axis.kstep.kts", "out": "travel"}
+{"path": "assembly.kstep.kts", "out": "cut", "animation": "section", "axis": "x", "frames": 60}
+----
+
+Arguments: `path`, `out`, `animation` (default `motion`), `joint` (only `motion`), `axis` (only `section`), `frames`
+(150), `width` (1024), `height` (768) and, with ffmpeg, `fps` (30). `out` is a new folder, not starting with a dot, in an
+existing folder of the working folder; nothing is replaced. With a video, `width` and `height` must be even. The answer
+names the folder and what is shown; it holds no picture.
+
+The pictures may take up to 10 minutes and ffmpeg another 10, so set the request timeout of the client accordingly.
+While a run is active, other requests of the same session wait, and cancelling the call in the client does not stop the
+run. Ending the server does.
+
+[cols="1,3",options="header"]
+|===
+| `errorKind` | Meaning
+| `malformed_input` | An argument is wrong or unknown, or the file is a values file.
+| `script_failed` | The script does not compile or fails, or gives no model.
+| `video_error` | The animation is not possible, for example several movements without `joint`.
+| `geometry_unavailable` | OCCT is not available.
+| `withheld` | The model holds withheld standard values.
+| `ffmpeg_failed` | ffmpeg is not usable any more, failed or left no proper video.
+| `io_error` | The folder could not be written, or it exists meanwhile.
+| `limit_exceeded` | The script printed too much, or the pictures are too large.
+| `timeout` | The pictures took longer than 10 minutes.
+| `worker_failed` | The process did not start or ended without a result.
+| `invalid_result` | Exit code, status and files of the process do not agree.
+|===
+
+Collisions are not checked, use `motion`. If the server is killed hard, a folder
+`.<name>.motion-video-mcp-<random>` can stay next to the requested one; it can be deleted. See
+link:adr/ADR-0231-motion-video-over-mcp.adoc[ADR-0231].
 
 == Measurements and expectations in scripts (ADR-0188)
 
@@ -2763,8 +2814,8 @@ used with either.
 
 With `--animation section` a plane perpendicular to `--axis` (default `z`) moves once through the model, from the
 positive to the negative side; what lies below it stays. It starts and ends 1 % of the size inside the model, also works
-with a single part and needs no mechanism. Cut faces are darker, hatched and outlined. Parts with an open or irregular
-surface are drawn without cap and counted in a warning; when nothing at all can be capped, the run ends with
+with a single part and needs no mechanism. Cut faces are darker, hatched and outlined. Parts with an open, irregular or
+too complex surface are drawn without cap and counted in a warning; when nothing at all can be capped, the run ends with
 `KSTEP-F-001`. The model is not changed.
 
 ----
@@ -2785,7 +2836,7 @@ Collisions are *not* checked, use <<motion,`kstep motion`>>. Fast rotation can l
 script and ffmpeg run as local code. Tried once with ffmpeg 9.1 on macOS:
 link:adr/ADR-0228-motion-video.adoc[ADR-0228],
 link:adr/ADR-0229-explosion-and-turntable-video.adoc[ADR-0229],
-link:adr/ADR-0230-section-video.adoc[ADR-0230].
+link:adr/ADR-0230-section-video.adoc[ADR-0230]. Over MCP: <<mcp-motion-video>>.
 
 [#klipper-config]
 == Klipper configuration template (experimental, ADR-0220)

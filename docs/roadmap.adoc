@@ -448,7 +448,8 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   ADR-0226)** the travel check and the joints over MCP; **(Done, unreleased, ADR-0227)** play and pause of the motion
   in the desktop; **(First step done, unreleased, ADR-0228)** video of the motion (`kstep motion-video`); **(Done,
   unreleased, ADR-0229)** explosion and turntable video; **(Done,
-  unreleased, ADR-0230)** video of a moving section plane; open: access over MCP, other platforms, several freedoms;
+  unreleased, ADR-0230)** video of a moving section plane; **(First step done, unreleased, ADR-0231)** pictures and video over MCP; open: other platforms,
+  several freedoms, cancel of a long run by the client;
   **(First step done, unreleased, ADR-0222)** print job preparation and approval (`kstep print-job`); open: a run with a real
   slicer and printer, further slicers, 3MF;
   **(First step done, unreleased, ADR-0223)** geometric validation properties (volume, area, centroid per part), written

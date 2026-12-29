@@ -28,8 +28,10 @@ you have a security report and asks for a private contact channel, without any t
   deliberately has no sandbox (see `KStepScriptHost`), and `kstep mcp --allow-scripts` lets an MCP client run such scripts
   (the tool description says so). The same flag offers `list_parameters` and `set_parameters` (ADR-0193), `verify`
   (ADR-0199), `bill_of_materials` (ADR-0212), `interference` (ADR-0216), `motion` and `list_joints` (ADR-0226), which
-  run the script the same way. Running a malicious script is not a vulnerability; only run scripts you trust, and start the
-  MCP server with `--allow-scripts` or `--allow-drawing` only for clients you trust. These MCP child processes run without an OS sandbox (ADR-0186; the sandbox lives in `kstep-desktop`). `--allow-pmi-read` reads STEP files only and runs no script.
+  run the script the same way. `--allow-motion-video` offers `motion_video` (ADR-0231), which runs a script the same way
+  and writes a new folder. It starts ffmpeg only if the server was started with `--ffmpeg <program>`; ffmpeg comes only
+  from that start configuration, never from a request. Running a malicious script is not a vulnerability; only run scripts you trust, and start the
+  MCP server with `--allow-scripts`, `--allow-drawing` or `--allow-motion-video` only for clients you trust. These MCP child processes run without an OS sandbox (ADR-0186; the sandbox lives in `kstep-desktop`). `--allow-pmi-read` reads STEP files only and runs no script.
 * In kSTEP Desktop a script runs without a sandbox (Windows, or Linux without bubblewrap) only after the user agreed for that
   file (ADR-0186 D4). The agreement is kept in memory for one run of the app. An MCP agent run stays refused without a
   sandbox, whatever the user agreed to. The permission for agents to make changes lasts for one session (D3). On macOS the
@@ -38,7 +40,7 @@ you have a security report and asks for a private contact channel, without any t
 * On Windows the private folder of the desktop app is only checked for links, type and owner, and there is no worker sandbox
   (documented in `docs/usage.adoc`).
 * *The workers of `kstep import`, `read_pmi`, `drawing`, `run_script`, `list_parameters`, `set_parameters`, `verify`, `bill_of_materials`, `interference`,
-  `motion` and `list_joints` run
+  `motion`, `list_joints` and `motion_video` run
   without an OS sandbox* and with the full
   environment of the user (no environment scrub). They are limited in run time, heap and output, but they have network access
   and the write rights of the user. A memory error in OpenCascade triggered by a prepared STEP file is therefore code execution

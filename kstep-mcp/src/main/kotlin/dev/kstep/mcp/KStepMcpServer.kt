@@ -25,6 +25,7 @@ import dev.kstep.mcp.tools.registerJointListTool
 import dev.kstep.mcp.tools.registerListEntitiesTool
 import dev.kstep.mcp.tools.registerMeasureTool
 import dev.kstep.mcp.tools.registerMotionTool
+import dev.kstep.mcp.tools.registerMotionVideoTool
 import dev.kstep.mcp.tools.registerParameterTools
 import dev.kstep.mcp.tools.registerReadPmiTool
 import dev.kstep.mcp.tools.registerRenderTool
@@ -71,6 +72,7 @@ private const val BASE_TOOL_COUNT = 20
  * and `bill_of_materials` when a [BomRunner] is given (ADR-0212) —
  * and `interference` when an [InterferenceCheckRunner] is given (ADR-0216) —
  * and `motion` and `list_joints` when a [MotionCheckRunner] is given (ADR-0226) —
+ * and `motion_video` when a [MotionVideoRunner] is given (ADR-0231) —
  * all sharing one [EntityStore], scoped to
  * this [Server] instance for its process lifetime (one store per server, reset only on restart;
  * see [EntityStore]'s own KDoc for why that's the right session boundary given what the
@@ -116,6 +118,11 @@ data class McpCapabilities(
     val interferenceRunner: InterferenceCheckRunner? = null,
     /** `motion` and `list_joints` (ADR-0226), with `--allow-scripts`: runs scripts as local code. */
     val motionRunner: MotionCheckRunner? = null,
+    /**
+     * `motion_video` (`--allow-motion-video`), ADR-0231: runs scripts as local code and writes a new folder; an own
+     * flag, `--allow-scripts` does not include it.
+     */
+    val motionVideoRunner: MotionVideoRunner? = null,
 )
 
 /** The server with exactly the tool families of [capabilities] (ADR-0188). */
@@ -226,6 +233,13 @@ fun buildServer(
         toolCount += 2
     } else {
         logger.info { "motion and list_joints disabled; start with 'kstep mcp --allow-scripts' to enable" }
+    }
+    val motionVideoRunner = capabilities.motionVideoRunner
+    if (motionVideoRunner != null) {
+        registerMotionVideoTool(server, SerializingMotionVideoRunner(motionVideoRunner))
+        toolCount++
+    } else {
+        logger.info { "motion_video disabled; start with 'kstep mcp --allow-motion-video' to enable" }
     }
     logger.info { "kSTEP MCP server assembled: $toolCount tools registered" }
     return server

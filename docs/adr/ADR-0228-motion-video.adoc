@@ -5,6 +5,8 @@
 
 Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run.
 
+Access over MCP: <<ADR-0231-motion-video-over-mcp.adoc#,ADR-0231>>.
+
 Builds on <<ADR-0219-travel-check.adoc#,ADR-0219>> and <<ADR-0225-desktop-motion.adoc#,ADR-0225>>.
 
 Extended by <<ADR-0229-explosion-and-turntable-video.adoc#,ADR-0229>> (explosion and turntable) and by

@@ -50,6 +50,10 @@ object FakeFfmpeg {
                 Files.writeString(Path.of("ffreport.log"), "x")
             }
             "sleep" -> sleepBounded()
+            "sleep-pid" -> {
+                Files.writeString(Path.of(args[1]), ProcessHandle.current().pid().toString())
+                sleepBounded()
+            }
             "flood" -> flood { print(it) }
             "flood-stderr" -> flood { System.err.print(it) }
             "huge-file" -> {

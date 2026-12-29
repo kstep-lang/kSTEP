@@ -44,11 +44,12 @@ External dependencies are not listed here; read each `build.gradle.kts`.
 `build_product_definition_formation`, `build_product_definition`, `build_product_definition_occurrence`,
 `build_next_assembly_usage_occurrence`, `build_name_attribute`, `build_description_attribute`, `build_id_attribute`,
 plus `build_approval` (together the sixteen AP242 entity builders), `export_part21`, `list_entities`, `get_entity`
-and `validate_model`. Thirteen more are registered only when the matching capability is given, which the flags of `kstep mcp` do
+and `validate_model`. Fourteen more are registered only when the matching capability is given, which the flags of `kstep mcp` do
 (ADR-0186, ADR-0188, ADR-0193, ADR-0199): `--allow-scripts` (`run_script`, `list_parameters`, `set_parameters`,
 `verify`, `bill_of_materials`, `interference`, `motion`, `list_joints`),
 `--allow-pmi-read` (`read_pmi`), `--allow-drawing` (`drawing`), `--allow-measure` (`measure`) and `--allow-render`
-(`render`) and `--allow-standards-list` (`standards_list`, ADR-0211). The maximum is therefore 33 tools. The names are the `TOOL_NAME` (or `*_TOOL`) constants in
+(`render`), `--allow-standards-list` (`standards_list`, ADR-0211) and `--allow-motion-video` (`motion_video`, ADR-0231;
+with `--ffmpeg <program>` also a video). The maximum is therefore 34 tools. The names are the `TOOL_NAME` (or `*_TOOL`) constants in
 `kstep-mcp/src/main/kotlin/dev/kstep/mcp/tools/`. `McpToolFamiliesTest` asserts the total.
 
 == Per-module log
@@ -164,8 +165,8 @@ and `validate_model`. Thirteen more are registered only when the matching capabi
 | MCP server exposing the sixteen AP242 entity builders, Part-21
   export, model validation and (opt-in) script, PMI and drawing tools as LLM tool-calling tools (`dev.kstep.mcp`), built on the
   official `io.modelcontextprotocol:kotlin-sdk-server`
-| Working (M2 Welle 1, expanded M2 Welle 10, Welle D and later): 20 tools always on, up to 33 with
-  `kstep mcp --allow-scripts --allow-pmi-read --allow-drawing --allow-measure --allow-render --allow-standards-list` (full list in the section "MCP tools" above) —
+| Working (M2 Welle 1, expanded M2 Welle 10, Welle D and later): 20 tools always on, up to 34 with
+  `kstep mcp --allow-scripts --allow-pmi-read --allow-drawing --allow-measure --allow-render --allow-standards-list --allow-motion-video` (full list in the section "MCP tools" above) —
   over stdio transport, with a session-scoped in-memory `EntityStore`
   (bounded, thread-safe) resolving entity-typed references by
   caller-supplied id/handle. No HTTP/SSE transport.

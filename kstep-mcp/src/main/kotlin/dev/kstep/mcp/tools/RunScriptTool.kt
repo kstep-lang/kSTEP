@@ -193,6 +193,32 @@ internal fun resolveNewFile(
             }
         throw ToolInputException("$field must end with $list")
     }
+    return newPath(root, arg, field)
+}
+
+/**
+ * A new folder for a tool that writes one (ADR-0231): like [resolveNewFile] without a suffix; its name does not start
+ * with a dot.
+ */
+internal fun resolveNewFolder(
+    root: Path,
+    arg: String,
+    field: String,
+): Path {
+    checkText(arg, field)
+    val candidate = newPath(root, arg, field)
+    if (candidate.fileName.toString().startsWith(".")) {
+        throw ToolInputException("$field must not be a folder whose name starts with a dot")
+    }
+    return candidate
+}
+
+// Inside [root], directly in an existing folder without links, and not existing.
+private fun newPath(
+    root: Path,
+    arg: String,
+    field: String,
+): Path {
     val candidate = inside(root, arg, field)
     val parent = candidate.parent ?: throw ToolInputException("$field has no folder")
     if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS) || parent.toRealPath() != parent) {

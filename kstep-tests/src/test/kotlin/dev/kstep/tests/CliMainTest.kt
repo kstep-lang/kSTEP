@@ -50,6 +50,24 @@ class CliMainTest :
             resolveCommand(arrayOf("--allow-standards-list", "mcp")).shouldBeInstanceOf<CliCommand.UsageError>()
         }
 
+        "--allow-motion-video is a flag of its own and --ffmpeg needs it (ADR-0231)" {
+            resolveCommand(arrayOf("mcp", "--allow-motion-video")) shouldBe
+                CliCommand.StartMcpServer(allowMotionVideo = true)
+            resolveCommand(arrayOf("mcp", "--allow-scripts")) shouldBe CliCommand.StartMcpServer(allowScripts = true)
+            val with = CliCommand.StartMcpServer(allowMotionVideo = true, ffmpegPath = "/opt/bin/ffmpeg")
+            resolveCommand(arrayOf("mcp", "--allow-motion-video", "--ffmpeg", "/opt/bin/ffmpeg")) shouldBe with
+            resolveCommand(arrayOf("mcp", "--ffmpeg", "/opt/bin/ffmpeg", "--allow-motion-video")) shouldBe with
+
+            fun message(vararg args: String) =
+                resolveCommand(arrayOf("mcp", *args)).shouldBeInstanceOf<CliCommand.UsageError>().message
+            message("--ffmpeg", "ffmpeg") shouldBe "--ffmpeg needs --allow-motion-video"
+            message("--allow-motion-video", "--ffmpeg") shouldBe "--ffmpeg needs a value"
+            message("--allow-motion-video", "--ffmpeg", "a", "--ffmpeg", "b") shouldBe "--ffmpeg given twice"
+            message("--allow-motion-video", "--ffmpeg", "") shouldBe "invalid value '' for --ffmpeg"
+            message("--allow-motion-video", "--allow-motion-video") shouldBe "--allow-motion-video given twice"
+            message("--allow-motion-video", "--ffmpeg=x") shouldBe "unknown option '--ffmpeg=x'"
+        }
+
         "duplicate, unknown and misplaced mcp flags are a usage error" {
             resolveCommand(arrayOf("mcp", "--allow-script")).shouldBeInstanceOf<CliCommand.UsageError>()
             resolveCommand(

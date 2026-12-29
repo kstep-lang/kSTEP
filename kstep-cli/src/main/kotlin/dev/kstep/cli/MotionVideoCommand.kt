@@ -48,11 +48,8 @@ private const val MAX_SEQUENCE_PIXELS = 1_500_000_000L
 
 private val NUMBER = Regex("""\d{1,5}""")
 
-private const val VIDEO = "motion.mp4"
-private const val WORK = "work"
-private const val MAX_PICTURE_BYTES = 1L shl 30
+internal const val MAX_PICTURE_BYTES = 1L shl 30
 private const val PICTURE_BUDGET_MINUTES = 30L
-private const val FTYP_END = 8
 private const val SHOWN_DIGITS = 10
 
 /** The codes of `kstep motion-video` (ADR-0228). */
@@ -64,10 +61,87 @@ internal object MotionVideoCodes {
     const val OUTPUT: String = "KSTEP-F-005"
 }
 
+/** Where a failure comes from; the MCP worker (ADR-0231) maps it to an error kind. */
+internal enum class MotionVideoReason {
+    GENERAL,
+    SCRIPT,
+    NO_GEOMETRY,
+}
+
 internal class MotionVideoException(
     val code: String,
     message: String,
+    val reason: MotionVideoReason = MotionVideoReason.GENERAL,
 ) : RuntimeException(message)
+
+/** How a run reports: text for `kstep motion-video`, a status line for the MCP worker (ADR-0231). */
+internal interface MotionVideoOutput {
+    /** [problem] holds no path of this computer any more. */
+    fun failed(
+        code: String,
+        problem: String,
+        reason: MotionVideoReason,
+    )
+
+    /** The process is being ended before the run is finished. */
+    fun aborted()
+
+    fun written(
+        command: CliCommand.MotionVideo,
+        target: Path,
+        done: MotionPicturesOutcome.Done,
+    )
+}
+
+internal object CliMotionVideoOutput : MotionVideoOutput {
+    override fun failed(
+        code: String,
+        problem: String,
+        reason: MotionVideoReason,
+    ) {
+        errLine(printableReport("kstep $COMMAND: $code: $problem"))
+    }
+
+    override fun aborted() {
+        errLine("kstep $COMMAND: the process was ended before it was finished; no output folder was written")
+    }
+
+    override fun written(
+        command: CliCommand.MotionVideo,
+        target: Path,
+        done: MotionPicturesOutcome.Done,
+    ) {
+        for (warning in done.warnings) {
+            val text = warning.replace("kstep render:", "kstep $COMMAND:")
+            errLine(printableReport(withoutPaths(text)))
+        }
+        val name = printableReport(target.fileName.toString(), keepBreaks = false)
+        val video = if (command.ffmpegPath == null) "" else " and $VIDEO at ${command.fps} fps"
+        outLine("Motion pictures written: $name (${done.frames} pictures$video)")
+        when (val shown = done.shown) {
+            is ShownAnimation.Travel -> {
+                outLine("Joint ${shown.joint}: ${number(shown.from)} to ${number(shown.to)} ${shown.unit}")
+                if (shown.held.isNotEmpty()) outLine("Held at 0: ${shown.held.joinToString(", ")}")
+                outLine("Collisions are not checked here; use 'kstep motion'.")
+            }
+            is ShownAnimation.Explosion ->
+                outLine("Explosion: ${shown.moving} of ${shown.parts} parts move, from assembled to 100 %")
+            ShownAnimation.Turntable -> outLine("Turntable: one turn around the model")
+            is ShownAnimation.Section ->
+                outLine(
+                    "Section: plane across ${shown.axis.id.uppercase()} from ${number(shown.from)} to " +
+                        "${number(shown.to)} mm; the model is not changed",
+                )
+        }
+    }
+
+    private fun number(value: Double): String =
+        BigDecimal
+            .valueOf(value)
+            .round(MathContext(SHOWN_DIGITS))
+            .stripTrailingZeros()
+            .toPlainString()
+}
 
 internal fun resolveMotionVideoCommand(rest: List<String>): CliCommand {
     var script: String? = null
@@ -159,7 +233,7 @@ private fun motionVideoOf(
     return CliCommand.MotionVideo(scriptPath, out, joint, frames, width, height, ffmpeg, fps, animation, axis)
 }
 
-private fun isUsablePath(text: String): Boolean =
+internal fun isUsablePath(text: String): Boolean =
     try {
         Path.of(text)
         text.isNotEmpty()
@@ -241,6 +315,7 @@ internal class MotionVideoExporter(
     private val maxPictureBytes: Long = MAX_PICTURE_BYTES,
     private val pictureBudgetNanos: Long = TimeUnit.MINUTES.toNanos(PICTURE_BUDGET_MINUTES),
     private val clock: () -> Long = System::nanoTime,
+    private val output: MotionVideoOutput = CliMotionVideoOutput,
 ) {
     private val lock = Any()
 
@@ -258,7 +333,7 @@ internal class MotionVideoExporter(
         try {
             run(command)
         } catch (e: MotionVideoException) {
-            failed(e.code, e.message.orEmpty())
+            failed(e.code, e.message.orEmpty(), e.reason)
         } catch (e: OutputFileException) {
             failed(MotionVideoCodes.OUTPUT, e.message.orEmpty())
         } catch (e: FileAlreadyExistsException) {
@@ -288,11 +363,12 @@ internal class MotionVideoExporter(
     private fun failed(
         code: String,
         problem: String,
+        reason: MotionVideoReason = MotionVideoReason.GENERAL,
     ): Int {
         var text = problem
         staging?.let { text = text.replace(it.toString(), "<out>") }
         // T and K codes of the travel and the solver pass through unchanged.
-        errLine(printableReport("kstep $COMMAND: $code: ${withoutPaths(text)}"))
+        output.failed(code, withoutPaths(text), reason)
         return 1
     }
 
@@ -381,15 +457,14 @@ internal class MotionVideoExporter(
         // Never REPLACE_EXISTING: a folder that appeared meanwhile stays.
         Files.move(folder, target)
         staging = null
-        report(command, target, done)
+        output.written(command, target, done)
         return 0
     }
 
     private fun doneOf(outcome: MotionPicturesOutcome): MotionPicturesOutcome.Done =
         when (outcome) {
             is MotionPicturesOutcome.Done -> outcome
-            is MotionPicturesOutcome.ScriptFailed ->
-                throw MotionVideoException(MotionVideoCodes.FRAMES, scriptFailureText(outcome.outcome))
+            is MotionPicturesOutcome.ScriptFailed -> throw scriptFailure(outcome.outcome)
             MotionPicturesOutcome.Withheld ->
                 throw MotionVideoException(
                     MotionVideoCodes.WITHHELD,
@@ -399,7 +474,7 @@ internal class MotionVideoExporter(
                 throw MotionVideoException(outcome.code ?: MotionVideoCodes.FRAMES, outcome.message)
         }
 
-    private fun scriptFailureText(outcome: KStepScriptOutcome): String {
+    private fun scriptFailure(outcome: KStepScriptOutcome): MotionVideoException {
         val noKernel =
             outcome is KStepScriptOutcome.RuntimeError &&
                 (
@@ -407,9 +482,13 @@ internal class MotionVideoExporter(
                         outcome.code == KStepScriptOutcomeCodes.SKETCH_SOLVER_UNAVAILABLE
                 )
         return if (noKernel) {
-            "the native geometry kernel (OCCT or PlaneGCS) is not available, so there is nothing to draw"
+            MotionVideoException(
+                MotionVideoCodes.FRAMES,
+                "the native geometry kernel (OCCT or PlaneGCS) is not available, so there is nothing to draw",
+                MotionVideoReason.NO_GEOMETRY,
+            )
         } else {
-            bomScriptFailure(outcome).cliText
+            MotionVideoException(MotionVideoCodes.FRAMES, bomScriptFailure(outcome).cliText, MotionVideoReason.SCRIPT)
         }
     }
 
@@ -418,86 +497,23 @@ internal class MotionVideoExporter(
         folder: Path,
         command: CliCommand.MotionVideo,
     ) {
-        val work = Files.createDirectory(folder.resolve(WORK))
-        ffmpeg.run(program, work, ffmpegArguments(command.fps, command.frames)) {
+        encodeVideo(ffmpeg, program, folder, command.fps, command.frames) {
             process = it
             if (aborted) ImportWorkerSupervisor.kill(it)
         }
         process = null
-        val video = work.resolve(VIDEO)
-        // The exit code alone proves nothing: ffmpeg can leave a playable part of a file behind.
-        val alone = entries(work) == setOf(VIDEO)
-        if (!alone || !Files.isRegularFile(video, LinkOption.NOFOLLOW_LINKS) || !isMp4(video)) {
-            throw MotionVideoException(MotionVideoCodes.FFMPEG_RUN, "ffmpeg ended without a proper $VIDEO")
-        }
-        Files.move(video, folder.resolve(VIDEO))
-        Files.delete(work)
     }
-
-    /** A non-empty file that starts with an `ftyp` box. */
-    private fun isMp4(file: Path): Boolean {
-        val head = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(FTYP_END) }
-        return head.size == FTYP_END && String(head, FTYP_END / 2, FTYP_END / 2, Charsets.US_ASCII) == "ftyp"
-    }
-
-    private fun entries(folder: Path): Set<String> =
-        Files.list(folder).use { stream -> stream.map { it.fileName.toString() }.toList().toSet() }
-
-    private fun requireExactly(
-        folder: Path,
-        names: Set<String>,
-    ) {
-        val regular = names.all { Files.isRegularFile(folder.resolve(it), LinkOption.NOFOLLOW_LINKS) }
-        if (entries(folder) != names || !regular) {
-            throw MotionVideoException(MotionVideoCodes.OUTPUT, "unexpected files appeared in the output folder")
-        }
-    }
-
-    private fun report(
-        command: CliCommand.MotionVideo,
-        target: Path,
-        done: MotionPicturesOutcome.Done,
-    ) {
-        for (warning in done.warnings) {
-            val text = warning.replace("kstep render:", "kstep $COMMAND:")
-            errLine(printableReport(withoutPaths(text)))
-        }
-        val name = printableReport(target.fileName.toString(), keepBreaks = false)
-        val video = if (command.ffmpegPath == null) "" else " and $VIDEO at ${command.fps} fps"
-        outLine("Motion pictures written: $name (${done.frames} pictures$video)")
-        when (val shown = done.shown) {
-            is ShownAnimation.Travel -> {
-                outLine("Joint ${shown.joint}: ${number(shown.from)} to ${number(shown.to)} ${shown.unit}")
-                if (shown.held.isNotEmpty()) outLine("Held at 0: ${shown.held.joinToString(", ")}")
-                outLine("Collisions are not checked here; use 'kstep motion'.")
-            }
-            is ShownAnimation.Explosion ->
-                outLine("Explosion: ${shown.moving} of ${shown.parts} parts move, from assembled to 100 %")
-            ShownAnimation.Turntable -> outLine("Turntable: one turn around the model")
-            is ShownAnimation.Section ->
-                outLine(
-                    "Section: plane across ${shown.axis.id.uppercase()} from ${number(shown.from)} to " +
-                        "${number(shown.to)} mm; the model is not changed",
-                )
-        }
-    }
-
-    private fun number(value: Double): String =
-        BigDecimal
-            .valueOf(value)
-            .round(MathContext(SHOWN_DIGITS))
-            .stripTrailingZeros()
-            .toPlainString()
-
-    private fun pictureName(index: Int): String = "frame-" + (index + 1).toString().padStart(4, '0') + ".png"
 }
 
 /** [MotionVideoExporter.export], guarded against a script that ends the process and against Ctrl-C. */
-internal fun runMotionVideoGuarded(command: CliCommand.MotionVideo): Int {
-    val exporter = MotionVideoExporter()
+internal fun runMotionVideoGuarded(
+    command: CliCommand.MotionVideo,
+    output: MotionVideoOutput = CliMotionVideoOutput,
+): Int {
+    val exporter = MotionVideoExporter(output = output)
     return guardAgainstScriptExit({
         // ffmpeg must end here: this hook halts and could overtake the supervisor's own hook.
         exporter.abort()
-        errLine("kstep $COMMAND: the process was ended before it was finished; no output folder was written")
+        output.aborted()
     }) { exporter.export(command) }
 }

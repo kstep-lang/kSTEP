@@ -43,6 +43,7 @@ private val SCRIPT_TOOLS =
         "interference" to "path",
         "motion" to "path",
         "list_joints" to "path",
+        "motion_video" to "path",
     )
 
 /** The tools that read a STEP file. */
@@ -119,6 +120,7 @@ class McpValueLeakTest :
                         "--allow-measure",
                         "--allow-render",
                         "--allow-standards-list",
+                        "--allow-motion-video",
                     ),
             ).directory(workDir)
                 .redirectError(errors)
@@ -149,15 +151,23 @@ class McpValueLeakTest :
             return answer
         }
 
+        var folders = 0
+
         fun scriptArgs(
             tool: String,
             field: String,
             file: String,
         ): Map<String, Any?> =
-            mapOf(field to file) + if (tool == "set_parameters") mapOf("values" to mapOf("p.x" to 1)) else emptyMap()
+            mapOf(field to file) +
+                when (tool) {
+                    "set_parameters" -> mapOf("values" to mapOf("p.x" to 1))
+                    // a folder of its own for every call, so that it is never "already there"
+                    "motion_video" -> mapOf("out" to "video${folders++}", "frames" to 2)
+                    else -> emptyMap()
+                }
 
-        "33 tools, no resources and no prompts".config(timeout = limit) {
-            client.listTools().tools.size shouldBe 33
+        "34 tools, no resources and no prompts".config(timeout = limit) {
+            client.listTools().tools.size shouldBe 34
             client.serverCapabilities!!.resources shouldBe null
             client.serverCapabilities!!.prompts shouldBe null
         }
@@ -182,11 +192,11 @@ class McpValueLeakTest :
             }
         }
 
-        "a renamed JSON values file is refused by all twelve tools that read a file".config(timeout = limit) {
+        "a renamed JSON values file is refused by all thirteen tools that read a file".config(timeout = limit) {
             val calls =
                 SCRIPT_TOOLS.map { (tool, field) -> tool to scriptArgs(tool, field, "json.kstep.kts") } +
                     STEP_TOOLS.map { it to mapOf("path" to "json.step") }
-            calls.map { it.first }.distinct().size shouldBe 12
+            calls.map { it.first }.distinct().size shouldBe 13
             for ((tool, args) in calls) {
                 val answer = call(tool, args)
                 withClue("$tool $args ${answer.everything()}") {
@@ -207,7 +217,7 @@ class McpValueLeakTest :
             }
         }
 
-        "a script that looks a value up gets none, in all ten script tools".config(timeout = limit) {
+        "a script that looks a value up gets none, in all eleven script tools".config(timeout = limit) {
             for ((tool, field) in SCRIPT_TOOLS) {
                 val answer = call(tool, scriptArgs(tool, field, "lookup.kstep.kts"))
                 // Control: the evaluation was really reached.
@@ -215,6 +225,10 @@ class McpValueLeakTest :
                     answer.everything() shouldContain "KSTEP-N-015"
                 }
                 if (tool == "verify") answer.everything() shouldContain "kstep#missingStandardValue/1"
+                if (tool == "motion_video") {
+                    val reached = answer.everything()
+                    ("KSTEP-F-001" in reached || "KSTEP-N-015" in reached) shouldBe true
+                }
                 if (tool == "interference" || tool == "motion" || tool == "list_joints") {
                     // Without OCCT the script does not run; with OCCT the lookup fails with the same code.
                     val reached = answer.everything()

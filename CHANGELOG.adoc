@@ -7,6 +7,19 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0231)
+
+* `kstep mcp --allow-motion-video [--ffmpeg <program>]` adds the MCP tool `motion_video`: the pictures of
+  `kstep motion-video` (motion, explosion, turntable, section) in a new folder of the working folder, and `motion.mp4`
+  if ffmpeg was given at the start. The script runs as local code in a supervised process. The server has to be trusted
+  accordingly; `--allow-scripts` does not enable the tool.
+* A long run blocks other requests of the session, and a cancel of the client does not stop it.
+* Tested locally on macOS arm64 only; CI not run; no MCP client application and no real ffmpeg tried over MCP.
+
+=== Fixed
+
+* The warning and the refusal of `--animation section` for parts without cap now also name too complex surfaces.
+
 === Added (experimental, ADR-0230)
 
 * `kstep motion-video --animation section [--axis <x|y|z>]` moves a section plane once through the model, from the

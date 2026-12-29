@@ -4,6 +4,7 @@
 == Status
 
 Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run.
+Access over MCP: <<ADR-0231-motion-video-over-mcp.adoc#,ADR-0231>>.
 
 Extends <<ADR-0229-explosion-and-turntable-video.adoc#,ADR-0229>> (and with it
 <<ADR-0228-motion-video.adoc#,ADR-0228>>) and reuses the cut of <<ADR-0155-section-view.adoc#,ADR-0155>>.
@@ -33,8 +34,9 @@ D5. One fixed frame: the screen box of the uncut model. Nothing shakes or rescal
 D6. Caps look as in the viewer: darker (factor 0.7), hatched and with a contour line that is black, or white on a dark
 fill. The hatch period, stripe width and line width are 6, 2 and 1 pixel of the picture.
 
-D7. A part without a closed section surface is drawn clipped, without cap; after the pictures a warning says how many
-parts that concerned, without names. The run is refused only when no picture gets any cap.
+D7. A part without a closed section surface (open, irregular or too complex surfaces) is drawn clipped, without cap;
+after the pictures a warning says how many parts that concerned, without names. The run is refused only when no picture
+gets any cap. Warning and refusal name the same three reasons.
 
 D8. The plane cut (`Cutter`, `Plane`, `Soup`, `CapTriangulator`) and the cap style moved to `kstep-render`
 (`dev.kstep.render.section`), shared by kSTEP Desktop, the viewer and the video. The desktop behaves as before (its
@@ -80,7 +82,7 @@ move.
 
 == Remaining limits
 
-* A part with an open or irregular surface gets no cap. The preview mesh is in `Double` and keeps degenerate triangles,
+* A part with an open, irregular or too complex surface (an outline above `MAX_CAP_LOOP_VERTICES`) gets no cap. The preview mesh is in `Double` and keeps degenerate triangles,
   the desktop cuts its GLB mesh; a part can therefore have a cap in the desktop and none here.
 * The contour line is 1 pixel wide. A white contour on a dark cap is hardly visible where it borders the white
   background.
@@ -88,6 +90,8 @@ move.
 * Pictures can be equal where the plane passes through a gap or a stretch of constant cross section.
 
 == Next wave: MCP access
+
+Done in <<ADR-0231-motion-video-over-mcp.adoc#,ADR-0231>>.
 
 == Out of scope
 

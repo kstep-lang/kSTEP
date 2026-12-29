@@ -6,6 +6,8 @@
 Accepted, partly implemented (unreleased). Stabilisation series S4. Partly supersedes ADR-0133 and ADR-0164 (the single
 `--allow-scripts` flag), ADR-0097 (persistence of `allowActions`) and ADR-0062 D6 (running without a sandbox).
 
+Amended by <<ADR-0231-motion-video-over-mcp.adoc#,ADR-0231>>: `--allow-motion-video`, a further flag of `kstep mcp`.
+
 Implemented in this wave: D2 (MCP flags), D3 (`allowActions` per session), D4 (consent gate in the runners).
 *Not implemented here:* D1 (macOS read scope, `SandboxReadScope`, `MachODependencies`). See "Open".
 

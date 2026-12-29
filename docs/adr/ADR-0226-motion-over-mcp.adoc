@@ -5,6 +5,8 @@
 
 Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run.
 
+Pictures and video of the motion over MCP: <<ADR-0231-motion-video-over-mcp.adoc#,ADR-0231>>.
+
 Builds on <<ADR-0219-travel-check.adoc#,ADR-0219>>, <<ADR-0216-interference-check.adoc#,ADR-0216>> and
 <<ADR-0225-desktop-motion.adoc#,ADR-0225>>.
 

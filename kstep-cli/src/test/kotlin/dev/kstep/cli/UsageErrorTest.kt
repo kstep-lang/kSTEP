@@ -155,6 +155,14 @@ class UsageErrorTest :
                     "                                            packages and skeletons of the folder, without any value)",
                 )
             standardsListLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
+            // ADR-0231 adds the flags of motion_video to the mcp block.
+            val motionVideoMcpLines =
+                listOf(
+                    "                                            (experimental: --allow-motion-video [--ffmpeg <program>] adds motion_video, which",
+                    "                                            runs scripts as local code and writes a new folder of pictures; with --ffmpeg",
+                    "                                            also motion.mp4)",
+                )
+            motionVideoMcpLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
             // ADR-0215 adds the two --parts-list lines to the drawing block.
             val partsListLines =
                 listOf(
@@ -229,6 +237,7 @@ class UsageErrorTest :
                 old.lines().filterNot {
                     it == mcpLine ||
                         it in standardsListLines ||
+                        it in motionVideoMcpLines ||
                         it in valueLines ||
                         it in atLines ||
                         it in kinematicsLines ||

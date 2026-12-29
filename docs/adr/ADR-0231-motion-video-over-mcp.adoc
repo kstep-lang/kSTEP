@@ -1,0 +1,145 @@
+= ADR-0231: motion pictures and video over MCP (`motion_video`)
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run; no MCP client application tried.
+
+Makes <<ADR-0228-motion-video.adoc#,ADR-0228>>, <<ADR-0229-explosion-and-turntable-video.adoc#,ADR-0229>> and
+<<ADR-0230-section-video.adoc#,ADR-0230>> reachable over MCP and amends the flag list of
+<<ADR-0186-script-sandbox-read-scope-and-split-mcp-permissions.adoc#,ADR-0186>>.
+
+== Context
+
+`kstep motion-video` could not be used by an agent. kSTEP has two MCP servers. The one in kSTEP Desktop takes only file
+names, asks the user for every file action (with a time limit of 60 s) and starts no scripts or external programs per
+analysis. A run of up to many minutes that executes a script, starts ffmpeg and writes a folder does not fit there. The
+tool therefore exists in `kstep mcp` only.
+
+== Decisions
+
+D1. Only `kstep mcp`, new tool `motion_video`. Not in the MCP server of kSTEP Desktop.
+
+D2. A flag of its own, `--allow-motion-video` (the pattern of ADR-0186 D2). `--allow-scripts` does not enable it,
+because the tool writes files that stay and can start an external program.
+
+D3. ffmpeg comes only from the start of the server: `kstep mcp --allow-motion-video [--ffmpeg <program>]`. The path is
+checked like the one of `kstep motion-video` and its real path is kept. A program inside the working folder is refused,
+because an agent with file rights could replace it. With an unusable path the server does not start (exit 1). Before
+every run the path is checked again and must resolve to the kept one. There is no tool argument, no environment
+variable and no search in `PATH`. With ffmpeg every run also makes a video.
+
+D4. The script runs in a supervised child JVM (`McpMotionVideoWorker`) that only writes PNG files. It gets neither
+ffmpeg nor its path. The server process checks the pictures and then runs ffmpeg itself with the fixed arguments of
+ADR-0228.
+
+D5. The server owns a staging folder next to the requested one (`.<name>.motion-video-mcp-<random>`). The worker writes
+into `<staging>/pictures`. Only after all checks is that folder moved to `out`, without replacing anything. The staging
+folder is removed on every path, also when the worker was killed.
+
+D6. The limits of ADR-0228, and tighter for MCP: the picture worker has 10 minutes of wall clock (instead of a 30 minute
+picture budget), a heap of 2 GiB, and only one run is active at a time.
+
+D7. The answer holds no picture and no absolute path, only the folder relative to the working folder. Everything from
+the worker is treated as hostile and is checked before the move: exit code, status line and files must agree with the
+request; every picture must be a regular file with a PNG head of the requested size; there must be no other entry.
+
+D8. `KSTEP-F-002` is reported as `withheld`. No values file is ever loaded; a values file is refused as input.
+
+== API
+
+Arguments: `path` and `out` (required), `animation` (`motion`, `explosion`, `turntable`, `section`; default `motion`),
+`joint` (only `motion`), `axis` (only `section`, `x`, `y` or `z`), `frames` (150), `width` (1024), `height` (768),
+`fps` (30; in the schema only with ffmpeg). Unknown arguments are refused, among them anything that names a program.
+`out` must be a new folder whose name does not start with a dot, directly in an existing folder of the working folder.
+
+Answer: `status` `ok`, `written`, `animation`, `frames`, `width`, `height`, `video`, `fps` (with a video),
+`pictureBytes`, `videoBytes` (with a video), `shown`, `warnings` (at most 20 of 300 characters).
+
+In `kstep-mcp`: `MotionVideoRunner`, `McpCapabilities.motionVideoRunner`. kstep-mcp has no new dependency; the bounds
+are repeated there and held equal by a test.
+
+== Codes
+
+No new code.
+
+[cols="2,3",options="header"]
+|===
+| Code or end of the run | `errorKind`
+| `KSTEP-F-001` from the script, without geometry, otherwise | `script_failed`, `geometry_unavailable`, `video_error`
+| `KSTEP-F-002` | `withheld`
+| `KSTEP-F-003`, `KSTEP-F-004` | `ffmpeg_failed`
+| `KSTEP-F-005` | `io_error`
+| `KSTEP-T-*`, `KSTEP-K-*` | `video_error` with the code
+| picture worker over 10 minutes, or printing too much | `timeout`, `limit_exceeded`
+| worker not started or ended without a status line | `worker_failed`
+| exit code, status and files do not agree | `invalid_result`
+| a wrong argument | `malformed_input`
+|===
+
+== Limits
+
+2 to 600 pictures, 16 to 4096 pixels per side and at most 8 000 000 pixels per picture, width times height times
+pictures at most 1 500 000 000, at most 1 GiB of pictures, 10 minutes for the pictures, and for ffmpeg 10 minutes,
+1 MiB of log and a video of at most 1 GiB. With a video, width and height must be even.
+
+== Consequences
+
+* An agent can make pictures and videos of a model. That needs a flag of its own at the server start.
+* A run can take more than 20 minutes (pictures and ffmpeg). The client has to set its request timeout accordingly.
+* After an upgrade of ffmpeg that changes its real path (for example with Homebrew) the server has to be restarted.
+* A large model that runs with `kstep motion-video` can fail here because of the 2 GiB heap.
+* The section warning and refusal now also name too complex surfaces (ADR-0230).
+
+=== Cancel and other requests during a run
+
+Observed with the client of the MCP Kotlin SDK 0.14.0 against a real `kstep mcp` (a probe on macOS, not an automated
+test):
+
+* A request sent during a run was answered only after the run had ended. A long run blocks the other calls of the same
+  session.
+* Cancelling the call in the client did not stop the run: the worker and the staging folder were still there
+  afterwards and disappeared when the run ended on its own.
+
+A run is therefore ended early only by its time limits or by ending the server. A cancel of the coroutine inside the
+server ends worker and ffmpeg and removes the staging folder; this is tested at the runner, but no request of a client
+reaches it today. No shorter client timeout stops a script.
+
+== Verification
+
+Local, macOS arm64. Tests with a stand-in for the worker and for ffmpeg cover manipulated picture folders and status
+lines, the failure modes of ffmpeg, a redirected program, a target or parent that changes during the run, the time
+limit and the cancel of the coroutine in both phases. Tests with the real `kstep mcp` process and OpenCascade cover all
+four animations, one run with a shell script in the place of ffmpeg, a refused start and the end of the server during
+a run.
+
+== Not tested
+
+* No real ffmpeg was started over MCP, no video was watched.
+* No MCP client application.
+* Linux, Windows and CI.
+* A full disk, and large models with the 2 GiB heap.
+
+== Remaining limits
+
+* Scripts are trusted local code without an OS sandbox. A script can produce pictures that pass every check and still
+  show something else; the checks protect files and limits, not the content.
+* The path checks are made before and after a run, not atomically with the use: another process of the same user that
+  changes folders at the right moment is not excluded.
+* If the server is killed with `SIGKILL`, the staging folder stays and the worker ends itself only after its own limit
+  (about 10 minutes).
+* There is no limit for the disk space of all calls together, only per run.
+* Collisions are not checked; use `motion`.
+
+== Open decisions
+
+The proposals below are implemented; the user can still change them.
+
+. The names `motion_video`, `--allow-motion-video` and `--ffmpeg`.
+. A flag of its own instead of `--allow-scripts`.
+. 10 minutes for the pictures instead of 30; ffmpeg keeps 10.
+. ffmpeg inside the working folder is refused.
+. With a configured ffmpeg every run makes an MP4.
+. No preview picture in the answer.
+. A real cancel by the client, which the SDK does not offer today: documented as a limit, a wave of its own.
+. No disk limit across calls.

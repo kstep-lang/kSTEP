@@ -24,9 +24,9 @@ private val logger = KotlinLogging.logger {}
 
 private const val TOOL_NAME = "motion"
 private const val INVALID_CODE = "KSTEP-X-006"
-private const val SEVERAL_FREEDOMS_CODE = "KSTEP-T-002"
-private const val SEVERAL_FREEDOMS_HINT = " Use the argument `joint`; `list_joints` shows the ids."
-private const val MAX_HINTED_MESSAGE_CHARS = 400
+internal const val SEVERAL_FREEDOMS_CODE = "KSTEP-T-002"
+internal const val SEVERAL_FREEDOMS_HINT = " Use the argument `joint`; `list_joints` shows the ids."
+internal const val MAX_HINTED_MESSAGE_CHARS = 400
 private const val MAX_LISTED_LINES = 20
 private const val MAX_LISTED_BYTES = 16 * 1024
 private const val MAX_TOP_JOINTS = 64

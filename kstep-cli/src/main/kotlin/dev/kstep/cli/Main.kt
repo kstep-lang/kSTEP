@@ -58,6 +58,9 @@ val COMMAND_HELP: Map<String, String> =
                                             (experimental: --allow-scripts also adds list_parameters, set_parameters, verify, bill_of_materials, interference, motion, list_joints)
                                             (experimental: --allow-standards-list adds standards_list, which lists rule
                                             packages and skeletons of the folder, without any value)
+                                            (experimental: --allow-motion-video [--ffmpeg <program>] adds motion_video, which
+                                            runs scripts as local code and writes a new folder of pictures; with --ffmpeg
+                                            also motion.mp4)
 """,
         "export" to
             """  kstep export <script.kstep.kts> [opts]   Export a *.kstep.kts script to a STEP Part 21 file
@@ -354,6 +357,10 @@ sealed interface CliCommand {
         val allowRender: Boolean = false,
         /** `kstep mcp --allow-standards-list`: offer the `standards_list` tool, which runs no script (ADR-0211). */
         val allowStandardsList: Boolean = false,
+        /** `kstep mcp --allow-motion-video`: offer the `motion_video` tool, which runs scripts and writes (ADR-0231). */
+        val allowMotionVideo: Boolean = false,
+        /** `kstep mcp --ffmpeg <program>`: with [allowMotionVideo], every run also makes a video. */
+        val ffmpegPath: String? = null,
     ) : CliCommand
 
     data class Export(
@@ -835,6 +842,9 @@ internal fun usageErrorLines(e: CliCommand.UsageError): String =
 
 // `kstep mcp` flags (ADR-0186 D2): each tool family has its own opt-in, order is free; a duplicate
 // or unknown flag is a usage error (exit 2, ADR-0189).
+private const val ALLOW_MOTION_VIDEO = "--allow-motion-video"
+private const val MCP_FFMPEG = "--ffmpeg"
+
 private fun resolveMcpCommand(rest: List<String>): CliCommand {
     val known =
         setOf(
@@ -844,19 +854,41 @@ private fun resolveMcpCommand(rest: List<String>): CliCommand {
             "--allow-measure",
             "--allow-render",
             "--allow-standards-list",
+            ALLOW_MOTION_VIDEO,
         )
     if (rest.any { it == STANDARD_VALUES || it.startsWith("$STANDARD_VALUES=") }) {
         return usageError("mcp", "$STANDARD_VALUES is not available: values files are never loaded over MCP")
     }
-    rest.firstOrNull { it !in known }?.let { return unknownOption("mcp", it) }
-    rest.firstOrNull { flag -> rest.count { it == flag } > 1 }?.let { return givenTwice("mcp", it) }
+    val flags = ArrayList<String>()
+    var ffmpeg: String? = null
+    var i = 0
+    while (i < rest.size) {
+        val arg = rest[i]
+        if (arg == MCP_FFMPEG) {
+            if (ffmpeg != null) return givenTwice("mcp", arg)
+            // The next argument is the value, also when it starts with '-'.
+            ffmpeg = rest.getOrNull(i + 1) ?: return missingValue("mcp", arg)
+            i += 2
+        } else {
+            if (arg !in known) return unknownOption("mcp", arg)
+            flags += arg
+            i += 1
+        }
+    }
+    flags.firstOrNull { flag -> flags.count { it == flag } > 1 }?.let { return givenTwice("mcp", it) }
+    if (ffmpeg != null) {
+        if (ALLOW_MOTION_VIDEO !in flags) return needs("mcp", MCP_FFMPEG, ALLOW_MOTION_VIDEO)
+        if (!isUsablePath(ffmpeg)) return invalidValue("mcp", MCP_FFMPEG, ffmpeg)
+    }
     return CliCommand.StartMcpServer(
-        allowScripts = "--allow-scripts" in rest,
-        allowPmiRead = "--allow-pmi-read" in rest,
-        allowDrawing = "--allow-drawing" in rest,
-        allowMeasure = "--allow-measure" in rest,
-        allowRender = "--allow-render" in rest,
-        allowStandardsList = "--allow-standards-list" in rest,
+        allowScripts = "--allow-scripts" in flags,
+        allowPmiRead = "--allow-pmi-read" in flags,
+        allowDrawing = "--allow-drawing" in flags,
+        allowMeasure = "--allow-measure" in flags,
+        allowRender = "--allow-render" in flags,
+        allowStandardsList = "--allow-standards-list" in flags,
+        allowMotionVideo = ALLOW_MOTION_VIDEO in flags,
+        ffmpegPath = ffmpeg,
     )
 }
 
@@ -1579,6 +1611,15 @@ private fun resolveAsciidocCommand(rest: List<String>): CliCommand {
     )
 }
 
+/** The real path of `kstep mcp --ffmpeg`, or the end of the process (ADR-0231). */
+private fun startFfmpeg(path: String): Path =
+    try {
+        mcpFfmpegProgram(path, Path.of("").toRealPath())
+    } catch (e: MotionVideoException) {
+        errLine("kstep mcp: ${e.message}")
+        exitProcess(1)
+    }
+
 fun main(args: Array<String>) {
     // kotlin-logging prints a one-line "kotlin-logging: initializing... active logger factory:
     // ..." banner to STDOUT (not stderr) the very first time ANY KotlinLogging.logger{} call
@@ -1614,10 +1655,13 @@ fun main(args: Array<String>) {
     when (command) {
         is CliCommand.StartMcpServer ->
             runBlocking {
-                if (command.allowScripts || command.allowDrawing || command.allowRender) {
+                // Before anything else: a server with an unusable ffmpeg does not start.
+                val ffmpeg = command.ffmpegPath?.let { startFfmpeg(it) }
+                if (command.allowScripts || command.allowDrawing || command.allowRender || command.allowMotionVideo) {
                     errLine(
                         "run_script/list_parameters/set_parameters/verify/bill_of_materials/interference/motion/" +
-                            "list_joints/drawing/render run scripts in a supervised subprocess without OS sandbox.",
+                            "list_joints/drawing/render/motion_video run scripts in a supervised subprocess " +
+                            "without OS sandbox.",
                     )
                 }
                 runStdioServerWith(
@@ -1632,6 +1676,7 @@ fun main(args: Array<String>) {
                         bomRunner = if (command.allowScripts) McpBomRunner() else null,
                         interferenceRunner = if (command.allowScripts) McpInterferenceRunner() else null,
                         motionRunner = if (command.allowScripts) McpMotionRunner() else null,
+                        motionVideoRunner = if (command.allowMotionVideo) McpMotionVideoRunner(ffmpeg) else null,
                     ),
                 )
             }

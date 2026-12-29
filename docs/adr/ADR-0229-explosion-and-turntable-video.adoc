@@ -5,6 +5,8 @@
 
 Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run.
 
+Access over MCP: <<ADR-0231-motion-video-over-mcp.adoc#,ADR-0231>>.
+
 Extends <<ADR-0228-motion-video.adoc#,ADR-0228>> and reuses the offsets of
 <<ADR-0152-exploded-view.adoc#,ADR-0152>>.
 

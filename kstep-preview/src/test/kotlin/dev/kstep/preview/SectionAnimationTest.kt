@@ -7,6 +7,7 @@ import dev.kstep.geometry.PlacedMesh
 import dev.kstep.geometry.Placement
 import dev.kstep.geometry.TriangleMesh
 import dev.kstep.render.mesh.MeshProjection
+import dev.kstep.render.section.UncapReason
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
@@ -18,6 +19,9 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.util.concurrent.CancellationException
 import javax.imageio.ImageIO
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.time.Duration.Companion.seconds
 
 /** A closed octahedron with outward faces, centred at ([x], 0, [z]). */
@@ -65,6 +69,25 @@ private fun wall(x: Double = 40.0): TriangleMesh =
         ),
         null,
     )
+
+/** A closed prism whose section outline has more corners than a cap may have. */
+private fun manySided(sides: Int = 12_000): TriangleMesh {
+    val values = ArrayList<Double>(sides * 36)
+
+    fun corner(
+        i: Int,
+        z: Double,
+    ) = doubleArrayOf(10.0 * cos(2 * PI * (i % sides) / sides), 10.0 * sin(2 * PI * (i % sides) / sides), z)
+
+    fun triangle(vararg corners: DoubleArray) = corners.forEach { values.addAll(it.toList()) }
+    for (i in 0 until sides) {
+        triangle(corner(i, -40.0), corner(i + 1, -40.0), corner(i + 1, 40.0))
+        triangle(corner(i, -40.0), corner(i + 1, 40.0), corner(i, 40.0))
+        triangle(doubleArrayOf(0.0, 0.0, 40.0), corner(i, 40.0), corner(i + 1, 40.0))
+        triangle(doubleArrayOf(0.0, 0.0, -40.0), corner(i + 1, -40.0), corner(i, -40.0))
+    }
+    return TriangleMesh(values.toDoubleArray(), null)
+}
 
 private fun model(vararg meshes: TriangleMesh): Pair<ColoredMesh, List<PartSpan>> {
     val mesh = MeshComposition.mergeColored(meshes.map { PlacedMesh(it, color = MeshColor(1.0, 0.0, 0.0)) })
@@ -202,7 +225,20 @@ class SectionAnimationTest :
             val plan = plan(both)
             pictures(plan.sequence).size shouldBe 3
             plan.uncapped().keys shouldBe setOf(1)
-            plan.uncappedWarning(both.second) shouldBe "1 of 2 parts have no closed section surface in some pictures"
+            plan.uncappedWarning(both.second) shouldBe
+                "1 of 2 parts have no closed section surface in some pictures (open, irregular or too complex surfaces)"
+        }
+
+        "a part whose outline is too complex gives the same warning and the same refusal".config(timeout = limit) {
+            val both = model(solid(x = 40.0), manySided())
+            val plan = plan(both, count = 2)
+            pictures(plan.sequence).size shouldBe 2
+            plan.uncapped().keys shouldBe setOf(1)
+            plan.uncapped().getValue(1) shouldBe UncapReason.TOO_COMPLEX
+            plan.uncappedWarning(both.second)!! shouldContain "too complex surfaces"
+
+            val refused = shouldThrow<AnimationRefused> { plan(model(manySided()), count = 2) }
+            refused.message!! shouldContain "too complex surfaces"
         }
 
         "a cancel check stops the plan and the drawing and is never a refusal".config(timeout = limit) {
