@@ -117,6 +117,13 @@ object KStepPartCodes {
      * repeated id, too many ids or a usage that is not registered with `root(...)`.
      */
     const val INVALID_EFFECTIVITY = "KSTEP-P-028"
+
+    /**
+     * A product concept or configuration item that is not acceptable (ADR-0238): a blank, too long or unprintable text,
+     * a repeated id, no or repeated designs, an exceeded limit, a concept of another `stepFile` or without an item, or a
+     * design that is not part of the registered product structure.
+     */
+    const val INVALID_CONFIGURATION = "KSTEP-P-029"
 }
 
 /**
@@ -790,6 +797,17 @@ internal object PartRules {
     }
 
     fun invalidEffectivity(message: String) = PartException(KStepPartCodes.INVALID_EFFECTIVITY, message)
+
+    fun requireConfigurationText(
+        field: String,
+        value: String,
+        max: Int,
+    ) {
+        val problem = nameProblem(value, max) ?: return
+        throw invalidConfiguration("invalid $field '${shown(value)}': $problem")
+    }
+
+    fun invalidConfiguration(message: String) = PartException(KStepPartCodes.INVALID_CONFIGURATION, message)
 
     fun requireDensity(densityKgPerM3: Double) {
         if (densityKgPerM3.isFinite() && densityKgPerM3 >= MIN_DENSITY && densityKgPerM3 <= MAX_DENSITY) return

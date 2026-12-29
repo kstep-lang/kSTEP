@@ -11,7 +11,9 @@ import dev.kstep.core.getOrThrow
 import dev.kstep.script.DeclaredRevision
 import dev.kstep.script.KStepModel
 import dev.kstep.script.RevisionInfo
+import dev.kstep.shape.ConfigurationItem
 import dev.kstep.shape.EarlierRevision
+import dev.kstep.shape.ProductConcept
 import dev.kstep.shape.RevisionApprover
 import dev.kstep.shape.RevisionSequence
 import dev.kstep.shape.RevisionStatus
@@ -104,6 +106,26 @@ class ExportRevisionNoteTest :
                     "kstep export: the effectivity of 1 assembly usage(s) was NOT written: it needs merged geometry.",
                 )
             effective.text shouldBe plain.text
+
+            // ADR-0238: nor is a configuration; no id in the note
+            val configured =
+                produceStepText(
+                    model.copy(
+                        configurations =
+                            listOf(
+                                ConfigurationItem(
+                                    ProductConcept("Secret", "n", "s"),
+                                    "Secret",
+                                    "n",
+                                    listOf(definition),
+                                ),
+                            ),
+                    ),
+                    requireGeometry = false,
+                ).shouldBeInstanceOf<StepProduction.Ok>()
+            configured.stderrNotes shouldBe
+                listOf("kstep export: 1 configuration item(s) were NOT written: they need merged geometry.")
+            configured.text shouldBe plain.text
 
             // ADR-0234: a status declared for an assembly or a raw product definition
             val assembly =

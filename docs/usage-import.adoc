@@ -202,6 +202,13 @@ the usages and among the components; otherwise it counts as `unassigned`. When t
 no `effectivities` key and `revisions.status` is `not_read`. The reader reads at most 30000 effectivity instances and 256
 ids per usage.
 
+*Configurations (ADR-0238, experimental).* A file with `CONFIGURATION_ITEM` and `CONFIGURATION_DESIGN` gets a block
+`Configurations (stated in the file):` with at most 32 items, each with its product concept and at most 16 designs
+(product id and revision), then `and N more`; omissions are counted. In JSON the document has `configurations: {status,
+items, notEvaluated, unrecognised, truncated}`, with `reason` for `not_read`, and at most 5000 designs in total. The key
+is absent when the file states none. OCCT 8.0.2 does not know `CONFIGURATION_ITEM`, so the import also warns about one
+unknown entity type. When the file cannot be parsed at all, there is no `configurations` key.
+
 === Error codes
 
 [cols="1,2,4"]

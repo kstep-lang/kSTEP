@@ -10,6 +10,7 @@ import dev.kstep.shape.RevisionStatus
 import dev.kstep.shape.Vec3
 import dev.kstep.shape.importer.CheckedCentroid
 import dev.kstep.shape.importer.CheckedValue
+import dev.kstep.shape.importer.ConfigurationReadStatus
 import dev.kstep.shape.importer.EffectivityReadStatus
 import dev.kstep.shape.importer.ImportPresentation
 import dev.kstep.shape.importer.ImportedApprovalDetailState
@@ -18,6 +19,9 @@ import dev.kstep.shape.importer.ImportedApprover
 import dev.kstep.shape.importer.ImportedAssembly
 import dev.kstep.shape.importer.ImportedBody
 import dev.kstep.shape.importer.ImportedComponent
+import dev.kstep.shape.importer.ImportedConfigurationItem
+import dev.kstep.shape.importer.ImportedConfigurations
+import dev.kstep.shape.importer.ImportedDesign
 import dev.kstep.shape.importer.ImportedEdgeStyle
 import dev.kstep.shape.importer.ImportedEffectivities
 import dev.kstep.shape.importer.ImportedEffectivity
@@ -33,6 +37,7 @@ import dev.kstep.shape.importer.ImportedPlacement
 import dev.kstep.shape.importer.ImportedPmi
 import dev.kstep.shape.importer.ImportedPmiItem
 import dev.kstep.shape.importer.ImportedPmiStatus
+import dev.kstep.shape.importer.ImportedProductConcept
 import dev.kstep.shape.importer.ImportedRevision
 import dev.kstep.shape.importer.ImportedRevisionSequence
 import dev.kstep.shape.importer.ImportedRevisions
@@ -462,6 +467,82 @@ class ImportJsonSchemaTest :
             val failed = assembled(null, totals(EffectivityReadStatus.NOT_READ, "why"))
             json(failed)["effectivities"]!!.jsonObject["reason"]!!.jsonPrimitive.content shouldBe "why"
             importText(command, failed, null, null) shouldContain "Effectivities: not read (why)"
+        }
+
+        fun configured(configurations: ImportedConfigurations?): ImportedStepModel {
+            val m = model(plain)
+            return ImportedStepModel(
+                prescan = m.prescan,
+                stats = m.stats,
+                lengthUnit = m.lengthUnit,
+                structureSource = m.structureSource,
+                parts = m.parts,
+                assemblies = m.assemblies,
+                roots = m.roots,
+                occurrences = m.occurrences,
+                totals = m.totals,
+                warnings = m.warnings,
+                configurations = configurations,
+            )
+        }
+
+        fun configurations(
+            items: List<ImportedConfigurationItem>,
+            status: ConfigurationReadStatus = ConfigurationReadStatus.READ,
+            reason: String? = null,
+            count: Int = 0,
+        ) = ImportedConfigurations(status, items, count, count, count > 0, reason)
+
+        "without a stated configuration the key is left out (ADR-0238)" {
+            for (none in listOf(null, configurations(emptyList(), ConfigurationReadStatus.NONE))) {
+                json(configured(none)).keys shouldBe json(model(plain)).keys
+                importText(command, configured(none), null, null) shouldNotContain "onfiguration"
+            }
+        }
+
+        "the configurations have their JSON and text form" {
+            val concept = ImportedProductConcept("PC", "Family", null, "home")
+            val designs = listOf(ImportedDesign("P", "B"), ImportedDesign("Q", null))
+            val full = ImportedConfigurationItem("CI", "Name", "d", "p", concept, designs)
+            val bare = ImportedConfigurationItem("CI-2", "Other", null, null, null, emptyList())
+            val m = configured(configurations(listOf(full, bare)))
+            val block = json(m)["configurations"]!!.jsonObject
+            block.keys shouldBe setOf("status", "items", "notEvaluated", "unrecognised", "truncated")
+            val items = block["items"]!!.jsonArray.map { it.jsonObject }
+            items[0].keys shouldBe setOf("id", "name", "description", "purpose", "concept", "designs")
+            items[0]["concept"]!!.jsonObject.keys shouldBe setOf("id", "name", "marketSegment")
+            items[0]["designs"]!!.jsonArray.map { it.jsonObject.keys } shouldBe
+                listOf(setOf("productId", "revision"), setOf("productId"))
+            items[1].keys shouldBe setOf("id", "name", "designs")
+            val text = importText(command, m, null, null)
+            text shouldContain "Configurations (stated in the file):"
+            text shouldContain "  Name [CI]  concept Family [PC], market segment home"
+            text shouldContain "    design P  revision B"
+            text shouldContain "    design Q  no revision stated"
+            text shouldContain "  Other [CI-2]  concept not stated"
+            text shouldNotContain "omitted"
+        }
+
+        "text shows 32 items and 16 designs, the JSON bounds the designs" {
+            val designs = (1..1000).map { ImportedDesign("D$it", null) }
+            val items = (1..40).map { ImportedConfigurationItem("I$it", "n", null, null, null, designs) }
+            val m = configured(configurations(items))
+            val text = importText(command, m, null, null)
+            text shouldContain "    and 984 more"
+            text shouldContain "  and 8 more"
+            text shouldNotContain "[I33]"
+            val block = json(m)["configurations"]!!.jsonObject
+            block["items"]!!.jsonArray.sumOf { it.jsonObject["designs"]!!.jsonArray.size } shouldBe 5000
+            block["truncated"]!!.jsonPrimitive.content shouldBe "true"
+        }
+
+        "omissions and a failed read are reported" {
+            val omitted = configured(configurations(emptyList(), count = 2))
+            importText(command, omitted, null, null) shouldContain
+                "  omitted: 2 not evaluated, 2 not recognised, truncated"
+            val failed = configured(configurations(emptyList(), ConfigurationReadStatus.NOT_READ, "why"))
+            json(failed)["configurations"]!!.jsonObject["reason"]!!.jsonPrimitive.content shouldBe "why"
+            importText(command, failed, null, null) shouldContain "Configurations: not read (why)"
         }
 
         "the occurrence key set includes colour (ADR-0045), null without a colour" {

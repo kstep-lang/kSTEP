@@ -258,6 +258,9 @@ object StepImporter {
         val effectivityOfName = effectivity?.first.orEmpty()
         effectivity?.let { warnings.addAll(effectivityWarnings(it.second)) }
 
+        val configurations = parsed.instances?.let { ConfigurationReader.examine(it, deadline).summary }
+        configurations?.let { warnings.addAll(configurationWarnings(it)) }
+
         val denseIndex = denseIndices(nodes)
         val componentsByParent = nodes.filter { it.kind == XcafNodeKind.COMPONENT }.groupBy { it.parentIndex }
 
@@ -476,6 +479,7 @@ object StepImporter {
                 kinematics = kinematics,
                 revisions = revisions.summary,
                 effectivities = effectivity?.second,
+                configurations = configurations,
             )
         return StepImportResult.Success(model)
     }
@@ -560,6 +564,26 @@ object StepImporter {
             }
             if (effectivities.truncated) {
                 add("effectivities truncated: more than ${EffectivityReader.MAX_EFFECTIVITIES} effectivity instances")
+            }
+        }
+
+    // counts only, no text of the file
+    internal fun configurationWarnings(configurations: ImportedConfigurations): List<String> =
+        buildList {
+            if (configurations.status == ConfigurationReadStatus.NOT_READ) {
+                add("configurations not read: ${configurations.reason}")
+            }
+            if (configurations.unrecognised > 0) {
+                add("configurations: ${configurations.unrecognised} instance(s) or reference(s) not recognised")
+            }
+            if (configurations.notEvaluated > 0) {
+                add("configurations: ${configurations.notEvaluated} complex instance(s) not evaluated")
+            }
+            if (configurations.truncated) {
+                add(
+                    "configurations truncated: more than ${ConfigurationReader.MAX_ITEMS} items, " +
+                        "${ConfigurationReader.MAX_DESIGNS_TOTAL} designs or the instance limit",
+                )
             }
         }
 

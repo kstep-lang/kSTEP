@@ -1,7 +1,10 @@
 package dev.kstep.shape
 
 import dev.kstep.core.io.AtomicFileWriter
+import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.generated.ap242v1.ProductDefinitionFormation
+import dev.kstep.shape.importer.ConfigurationReadStatus
+import dev.kstep.shape.importer.ConfigurationReader
 import dev.kstep.shape.importer.EffectivityReader
 import dev.kstep.shape.importer.ImportedApprovalDetailState
 import dev.kstep.shape.importer.ImportedApprovalState
@@ -145,6 +148,11 @@ object Ap242ShapeExporter {
      *   exported structure; ids are unique per usage. Written directly behind the block of [revisionSequences] and before
      *   everything optional; without entries nothing changes. What is written is read back before the text is returned.
      *
+     * @param configurations configuration items with their product concepts and designs (ADR-0238): of every design the
+     *   formation (revision) is named. Every design and the application context of the first design of a concept must be
+     *   part of the exported structure. Written directly behind the block of [usageEffectivities] and before everything
+     *   optional; without entries nothing changes. What is written is read back before the text is returned.
+     *
      * @throws dev.kstep.shape.validation.ValidationPropertyException if a part has no usable values (checked before any
      *   OCCT STEP write) or the units are not millimetres.
      * @throws dev.kstep.shape.kinematics.KinematicsException if a mechanism cannot be written (checked before any
@@ -170,6 +178,7 @@ object Ap242ShapeExporter {
         revisionStatuses: List<RevisionStatusAssignment> = emptyList(),
         revisionSequences: List<RevisionSequence> = emptyList(),
         usageEffectivities: List<UsageEffectivity> = emptyList(),
+        configurations: List<ConfigurationItem> = emptyList(),
     ): String {
         if (assignments.isEmpty()) throw ShapeExportException("at least one shape assignment is required")
         if (assignments.size > MAX_SHAPES) {
@@ -191,6 +200,7 @@ object Ap242ShapeExporter {
         Ap242RevisionStatus.check(revisionStatuses)
         Ap242RevisionSequence.check(revisionSequences)
         Ap242UsageEffectivity.check(usageEffectivities)
+        Ap242ProductConfiguration.check(configurations)
         // every part is measured before the first OCCT STEP write (ADR-0223): refuse early, write nothing
         val measured = if (validationProperties) assignments.map { measureForExport(it) } else emptyList()
 
@@ -229,6 +239,7 @@ object Ap242ShapeExporter {
 
         val sequenceIds = sequenceTargetIds(revisionSequences, structure)
         val effectivityUsageIds = usageEffectivityIds(usageEffectivities, structure)
+        val configurationIds = configurationTargetIds(configurations, structure)
 
         // sketch products targeted by a placement or an instance colour take part like solids (ADR-0144, opt-in)
         val placedSketchDefs = PlacedSketches.definitions(sketches, placements, usageStyles)
@@ -433,6 +444,20 @@ object Ap242ShapeExporter {
                     structure.instances,
                     bridge,
                     effectivityUsageIds,
+                )
+            bridge += block
+            tailId = block.maxOf { it.id }
+        }
+
+        // Configurations (ADR-0238) directly behind the effectivities; without any, nothing here runs.
+        if (configurations.isNotEmpty()) {
+            val block =
+                buildConfigurationBlock(
+                    configurations,
+                    addExactId(tailId, 1),
+                    structure.instances,
+                    bridge,
+                    configurationIds,
                 )
             bridge += block
             tailId = block.maxOf { it.id }
@@ -692,6 +717,80 @@ object Ap242ShapeExporter {
                 }
         if (!complete) {
             throw ShapeExportException("the effectivity written does not read back as requested; nothing was exported")
+        }
+        return block
+    }
+
+    private class ConfigurationIds(
+        val contexts: java.util.IdentityHashMap<ProductDefinition, Int>,
+        val formations: java.util.IdentityHashMap<ProductDefinitionFormation, Int>,
+    )
+
+    // ADR-0238: every design and the context of a concept must be part of the structure. No value is repeated in a message.
+    private fun configurationTargetIds(
+        items: List<ConfigurationItem>,
+        structure: Part21EmitResult,
+    ): ConfigurationIds {
+        val ids = ConfigurationIds(java.util.IdentityHashMap(), java.util.IdentityHashMap())
+        for (item in items) {
+            for (design in item.designs) {
+                try {
+                    structure.idOf(design)
+                    ids.formations[design.formation] = structure.idOf(design.formation)
+                    ids.contexts[design] = structure.idOf(design.frameOfReference.frameOfReference)
+                } catch (e: NoSuchElementException) {
+                    throw ShapeExportException(
+                        "a configuration design names a revision that is not reachable from the exported roots",
+                        e,
+                    )
+                }
+            }
+        }
+        return ids
+    }
+
+    // ADR-0238: built and read back, like the effectivities
+    private fun buildConfigurationBlock(
+        items: List<ConfigurationItem>,
+        startId: Int,
+        structure: List<Part21EntityInstance>,
+        bridge: List<Part21EntityInstance>,
+        ids: ConfigurationIds,
+    ): List<Part21EntityInstance> {
+        val block =
+            Ap242ProductConfiguration.build(
+                items,
+                startId,
+                { ids.contexts.getValue(it) },
+                { ids.formations.getValue(it) },
+            )
+        val read = ConfigurationReader.read(structure + bridge + block)
+        val summary = read.summary
+        val complete =
+            summary.status == ConfigurationReadStatus.READ &&
+                summary.unrecognised == 0 &&
+                summary.notEvaluated == 0 &&
+                !summary.truncated &&
+                summary.items.size == items.size &&
+                items.indices.all { index ->
+                    val asked = items[index]
+                    val found = summary.items[index]
+                    val concept = found.concept
+                    concept != null &&
+                        found.id == asked.id &&
+                        found.name == asked.name &&
+                        found.description == asked.description &&
+                        found.purpose == asked.purpose &&
+                        concept.id == asked.concept.id &&
+                        concept.name == asked.concept.name &&
+                        concept.description == asked.concept.description &&
+                        concept.marketSegment == asked.concept.marketSegment &&
+                        read.designFormations[index] == asked.designs.map { ids.formations.getValue(it.formation) }
+                }
+        if (!complete) {
+            throw ShapeExportException(
+                "the configuration written does not read back as requested; nothing was exported",
+            )
         }
         return block
     }
@@ -1047,6 +1146,7 @@ object Ap242ShapeExporter {
         revisionStatuses: List<RevisionStatusAssignment> = emptyList(),
         revisionSequences: List<RevisionSequence> = emptyList(),
         usageEffectivities: List<UsageEffectivity> = emptyList(),
+        configurations: List<ConfigurationItem> = emptyList(),
     ): Path {
         val text =
             export(
@@ -1062,6 +1162,7 @@ object Ap242ShapeExporter {
                 revisionStatuses,
                 revisionSequences,
                 usageEffectivities,
+                configurations,
             )
         return AtomicFileWriter.writeString(target, text)
     }

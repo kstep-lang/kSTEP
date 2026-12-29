@@ -1109,6 +1109,36 @@ stepFile(fileName = "assembly.step") {
 * `kstep export` writes it only with merged geometry and says so otherwise. The parts list, the title block, the desktop
   and MCP do not show it. `kstep import` reports it (see xref:usage-import.adoc[STEP import]).
 
+[#usage-configuration]
+==== Product concept and configuration item (ADR-0238, experimental)
+
+`productConcept(id, name, marketSegment, description)` declares what is offered;
+`configurationItem(concept, id, name, designs, description, purpose)` declares a configuration of it. Of every design the
+*revision* (formation) is written. Nothing is selected or filtered by it, and no rule or option exists.
+
+[source,kotlin]
+----
+val app = applicationContext { application = "configuration control" }.getOrThrow()
+val pc = productContext { name = "e"; frameOfReference = app; disciplineType = "m" }.getOrThrow()
+val dc = productDefinitionContext { name = "e"; frameOfReference = app; lifeCycleStage = "d" }.getOrThrow()
+val p = product("PLATE") { name = "plate"; frameOfReference = setOf(pc) }.getOrThrow()
+val f = productDefinitionFormation("B") { ofProduct = p }.getOrThrow()
+val plate = productDefinition("PLATE-D") { formation = f; frameOfReference = dc }.getOrThrow()
+
+stepFile(fileName = "pumps.step") {
+    root(plate)
+    shape(plate, dev.kstep.geometry.OcctKernel.makeBox(40.0, 30.0, 10.0))
+    val family = productConcept("PC-1", "Pumps", "industrial")
+    configurationItem(family, "CI-1", "Variant A", listOf(plate))
+}
+----
+
+* Ids have 1 to 64 characters, names, descriptions and purposes 1 to 256, the market segment 1 to 64, without control or
+  format characters. Item and concept ids are unique. A concept needs at least one item, an item 1 to 1000 designs with
+  different revisions (30000 in total), each part of the registered product structure. Otherwise `KSTEP-P-029`.
+* `kstep export` writes it only with merged geometry and says so otherwise. The parts list, the title block, the desktop
+  and MCP do not show it. `kstep import` reports it (see xref:usage-import.adoc[STEP import]).
+
 [#mcp-parameters]
 === Parameters over MCP (experimental, ADR-0193)
 
@@ -1208,6 +1238,9 @@ real `yyyy-MM-dd` date. The message never repeats a value.
 reference, a cycle, a revision without a stated place, or more than 64 earlier revisions.
 | `KSTEP-P-028` | An effectivity id that is blank, too long (64) or has control or format characters, is repeated at one
   usage, more than 64 ids at a usage (30000 in a script), or a usage that is not registered with `root(...)`.
+| `KSTEP-P-029` | A product concept or configuration item with a bad text, a repeated id, no design or one revision
+  twice, an exceeded limit, a concept of another `stepFile` or without an item, or a design outside the registered
+  product structure.
 |===
 
 [#mcp-verify]

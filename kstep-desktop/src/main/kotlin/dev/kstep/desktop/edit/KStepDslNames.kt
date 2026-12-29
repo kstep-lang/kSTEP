@@ -38,6 +38,8 @@ object KStepDslNames {
             "styleEdges",
             "styleInstance",
             "effectivity",
+            "productConcept",
+            "configurationItem",
             "pmi",
             "sketchShape",
             "export",

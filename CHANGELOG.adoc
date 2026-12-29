@@ -7,6 +7,16 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (ADR-0238, experimental)
+
+* `productConcept(...)` and `configurationItem(concept, id, name, designs)` state that revisions of parts or assemblies
+  are designs of a configuration of a product concept (`KSTEP-P-029`). Nothing is selected or filtered by it.
+* `kstep export` writes `PRODUCT_CONCEPT_CONTEXT`, `PRODUCT_CONCEPT`, `CONFIGURATION_ITEM` and `CONFIGURATION_DESIGN`
+  (merged geometry only); `kstep import` reports them in text and JSON (`configurations`). Files and reports without
+  them are unchanged.
+* OCCT 8.0.2 does not know `CONFIGURATION_ITEM`: importing such a file warns about one unknown entity type. Tested
+  locally on macOS arm64 with OCCT 8.0.2 only; CI not run; no foreign system and no full AP242 schema checked.
+
 === Added (ADR-0237, experimental)
 
 * `effectivity(usage, id)` names an effectivity of an assembly usage (`KSTEP-P-028`): *a name only, no date, serial

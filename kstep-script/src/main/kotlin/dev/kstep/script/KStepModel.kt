@@ -33,8 +33,10 @@ import dev.kstep.rules.report.RequirementRef
 import dev.kstep.rules.report.RuleResult
 import dev.kstep.rules.report.RuleStatus
 import dev.kstep.rules.report.Subject
+import dev.kstep.shape.ConfigurationItem
 import dev.kstep.shape.ContactStructure
 import dev.kstep.shape.DeclaredContact
+import dev.kstep.shape.ProductConcept
 import dev.kstep.shape.RevisionApprover
 import dev.kstep.shape.RevisionSequence
 import dev.kstep.shape.RevisionStatus
@@ -187,6 +189,12 @@ data class KStepModel(
      * the calls; written by the STEP export of merged geometry. Experimental until 1.0.
      */
     val usageEffectivities: List<UsageEffectivity> = emptyList(),
+    /**
+     * The configuration items declared with [KStepModelBuilder.configurationItem] (ADR-0238), in the order of the calls;
+     * written by the STEP export of merged geometry. Like shape names they carry the original texts. Experimental until
+     * 1.0.
+     */
+    val configurations: List<ConfigurationItem> = emptyList(),
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -229,6 +237,14 @@ class KStepModelBuilder internal constructor(
     private val registeredRevisions = mutableListOf<DeclaredRevision>()
     private val registeredRevisionSequences = mutableListOf<RevisionSequence>()
     private val registeredEffectivities = mutableListOf<UsageEffectivity>()
+
+    // Product concepts by identity and their ids, configuration items and their ids (ADR-0238).
+    private val registeredConcepts = java.util.IdentityHashMap<ProductConcept, Boolean>()
+    private val conceptIds = HashSet<String>()
+    private val usedConcepts = java.util.IdentityHashMap<ProductConcept, Boolean>()
+    private val registeredConfigurations = mutableListOf<ConfigurationItem>()
+    private val configurationIds = HashSet<String>()
+    private var configurationDesigns = 0
 
     // The ids per usage, by identity (ADR-0237).
     private val effectivityIds = java.util.IdentityHashMap<NextAssemblyUsageOccurrence, LinkedHashSet<String>>()
@@ -1187,6 +1203,128 @@ class KStepModelBuilder internal constructor(
         }
     }
 
+    /**
+     * Declares a product concept (ADR-0238): what is offered, to which [marketSegment]. It needs at least one
+     * [configurationItem] (`KSTEP-P-029`), otherwise it would be lost. Texts are stated as given. Experimental until 1.0.
+     */
+    fun productConcept(
+        id: String,
+        name: String,
+        marketSegment: String,
+        description: String? = null,
+    ): ProductConcept {
+        PartRules.requireConfigurationText("product concept id", id, ConfigurationItem.MAX_ID_CHARS)
+        PartRules.requireConfigurationText("product concept name", name, ConfigurationItem.MAX_TEXT_CHARS)
+        PartRules.requireConfigurationText("market segment", marketSegment, ConfigurationItem.MAX_SEGMENT_CHARS)
+        description?.let {
+            PartRules.requireConfigurationText("product concept description", it, ConfigurationItem.MAX_TEXT_CHARS)
+        }
+        if (registeredConcepts.size >= ConfigurationItem.MAX_ITEMS) {
+            throw PartRules.invalidConfiguration("more than ${ConfigurationItem.MAX_ITEMS} product concepts")
+        }
+        if (!conceptIds.add(id)) {
+            throw PartRules.invalidConfiguration("product concept '${PartRules.shown(id)}' is declared twice")
+        }
+        val concept = ProductConcept(id, name, marketSegment, description)
+        registeredConcepts[concept] = true
+        return concept
+    }
+
+    /**
+     * Declares a configuration of [concept] with the revisions that are its designs (ADR-0238, `KSTEP-P-029`): the
+     * formation of every entry of [designs] is written. It takes effect in `kstep export` when geometry is merged; every
+     * design must be part of the registered product structure at the end of the `stepFile` block. Nothing is selected
+     * or filtered by it. Experimental until 1.0.
+     */
+    fun configurationItem(
+        concept: ProductConcept,
+        id: String,
+        name: String,
+        designs: List<ProductDefinition>,
+        description: String? = null,
+        purpose: String? = null,
+    ) {
+        PartRules.requireConfigurationText("configuration item id", id, ConfigurationItem.MAX_ID_CHARS)
+        PartRules.requireConfigurationText("configuration item name", name, ConfigurationItem.MAX_TEXT_CHARS)
+        description?.let {
+            PartRules.requireConfigurationText("configuration item description", it, ConfigurationItem.MAX_TEXT_CHARS)
+        }
+        purpose?.let {
+            PartRules.requireConfigurationText("configuration item purpose", it, ConfigurationItem.MAX_TEXT_CHARS)
+        }
+        val shownId = PartRules.shown(id)
+        if (!registeredConcepts.containsKey(concept)) {
+            throw PartRules.invalidConfiguration(
+                "configuration item '$shownId': the product concept was not declared in this stepFile",
+            )
+        }
+        if (registeredConfigurations.size >= ConfigurationItem.MAX_ITEMS) {
+            throw PartRules.invalidConfiguration("more than ${ConfigurationItem.MAX_ITEMS} configuration items")
+        }
+        if (id in configurationIds) {
+            throw PartRules.invalidConfiguration("configuration item '$shownId' is declared twice")
+        }
+        if (designs.size > ConfigurationItem.MAX_DESIGNS_PER_ITEM) {
+            throw PartRules.invalidConfiguration(
+                "configuration item '$shownId' has more than ${ConfigurationItem.MAX_DESIGNS_PER_ITEM} designs",
+            )
+        }
+        val copy = designs.toList()
+        if (copy.isEmpty()) throw PartRules.invalidConfiguration("configuration item '$shownId' has no design")
+        val formations = java.util.IdentityHashMap<ProductDefinitionFormation, Boolean>()
+        for (design in copy) {
+            if (formations.put(design.formation, true) != null) {
+                throw PartRules.invalidConfiguration("configuration item '$shownId' names one revision twice")
+            }
+        }
+        if (configurationDesigns + copy.size > ConfigurationItem.MAX_DESIGNS_TOTAL) {
+            throw PartRules.invalidConfiguration(
+                "more than ${ConfigurationItem.MAX_DESIGNS_TOTAL} configuration designs",
+            )
+        }
+        configurationDesigns += copy.size
+        configurationIds.add(id)
+        usedConcepts[concept] = true
+        registeredConfigurations += ConfigurationItem(concept, id, name, copy, description, purpose)
+    }
+
+    // ADR-0238: a concept without an item would be lost, and every design must be part of the written structure.
+    private fun requireWalkableConfigurations() {
+        for (concept in registeredConcepts.keys) {
+            if (!usedConcepts.containsKey(concept)) {
+                throw PartRules.invalidConfiguration(
+                    "product concept '${PartRules.shown(concept.id)}' has no configuration item",
+                )
+            }
+        }
+        if (registeredConfigurations.isEmpty()) return
+        val emitted =
+            try {
+                Part21Writer.emit(validRoots + registeredSketches.map { it.productDefinition }, startId = 1)
+            } catch (e: Part21WriteException) {
+                throw unwalkableConfiguration()
+            } catch (e: Part21LimitExceededException) {
+                throw unwalkableConfiguration()
+            }
+        for (item in registeredConfigurations) {
+            for (design in item.designs) {
+                try {
+                    emitted.idOf(design)
+                    emitted.idOf(design.formation)
+                } catch (e: NoSuchElementException) {
+                    throw PartRules.invalidConfiguration(
+                        "configuration item '${PartRules.shown(item.id)}': the design of product " +
+                            "'${PartRules.shown(design.formation.ofProduct.id)}' is not part of the registered " +
+                            "product structure",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun unwalkableConfiguration() =
+        PartRules.invalidConfiguration("the product structure of the configurations cannot be written")
+
     // ADR-0237: the usage must be a root (by identity), otherwise the export could not write it.
     private fun requireEffectivityUsages() {
         if (registeredEffectivities.isEmpty()) return
@@ -1381,6 +1519,7 @@ class KStepModelBuilder internal constructor(
         if (partIds.isNotEmpty()) requireUniquePartNumbers()
         if (collectedViolations.isEmpty()) requireWalkableRevisions()
         if (collectedViolations.isEmpty()) requireEffectivityUsages()
+        if (collectedViolations.isEmpty()) requireWalkableConfigurations()
         val part = declaredDrawing?.part
         if (part != null) {
             require(registeredShapes.any { it.productDefinition === part }) {
@@ -1417,6 +1556,7 @@ class KStepModelBuilder internal constructor(
             revisions = registeredRevisions.toList(),
             revisionSequences = registeredRevisionSequences.toList(),
             usageEffectivities = registeredEffectivities.toList(),
+            configurations = registeredConfigurations.toList(),
         )
     }
 }

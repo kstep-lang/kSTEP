@@ -1,0 +1,131 @@
+= ADR-0238: Configuration management, sixth slice: product concept and configuration item
+:toc:
+
+== Status
+
+Experimental, a slice. Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run. No CAD or PDM system other than
+OCCT has read the result, and no full AP242 schema was checked.
+
+Builds on <<ADR-0232-configuration-management.adoc#,ADR-0232>>.
+
+== Context
+
+Configuration management needs to say which revision belongs to which variant of a product. This slice delivers one
+statement: "the revision of a part or assembly is a design of configuration X of product concept Y". It can be written,
+read back and reported. Nothing selects or filters by it.
+
+== Evidence
+
+[cols="2,2,2",options="header"]
+|===
+| Entity | Source | Consequence
+| `PRODUCT_CONCEPT_CONTEXT`, `PRODUCT_CONCEPT`, `CONFIGURATION_DESIGN` | OCCT 8.0.2 classes; recognised by the OCCT
+  reader | written and read
+| `CONFIGURATION_ITEM` | OCCT header `StepRepr_ConfigurationItem::Init` (argument order), check labels
+  `configuration_item` and `item_concept` in the library, `StepAP214_ApprovalItem` knows the class. Measured:
+  `StepAP214_Protocol` gives `StepRepr_ConfigurationItem` the type number 0, OCCT reads it as
+  `StepData_UndefinedEntity` and does not write it | written and read by kSTEP; the upper case keyword is derived, not
+  confirmed by OCCT
+| Effect on OCCT | Measured: reading `CONFIGURATION_DESIGN` gives the check fail "Parameter n0.1 (configuration): Entity
+  has illegal type"; reading and transfer still succeed | `kstep import` of its own files reports
+  `unknown entity instances of types CONFIGURATION_ITEM`; the warning is not suppressed
+|===
+
+The header proves an OCCT class, *not* an AP242 schema. The other three entities are not declared by the schema excerpt
+of the repository either.
+
+== Decisions
+
+D1. The DSL names are `productConcept` and `configurationItem` (experimental).
+
+D2. A design names the *formation* (revision) of a product definition, not the definition. The reader also accepts a
+product definition and resolves it to its formation.
+
+D3. The block is written directly behind the effectivity block of ADR-0237 and before the instance colours, per concept
+(in the order of first use) context and concept, then per item the item and its designs. The application context of a
+concept is that of the first design that uses it. Without calls the file is byte-identical, and it is a prefix of the
+file with calls as long as no later block follows.
+
+D4. The exporter reads its own block back and writes nothing unless every item gives exactly its texts, concept and
+design formations in order. No value appears in a message of the exporter.
+
+D5. The reader evaluates simple instances only. A complex instance with one of the four names is counted as
+`notEvaluated`; a wrong argument count or type or a reference that does not fit as `unrecognised`. A design that names the
+same revision twice is listed once. An empty formation id or `<productId>-F` means "no revision stated".
+`CONFIGURATION_EFFECTIVITY` stays with the effectivity reader.
+
+D6. An item refers to a concept of the same script, and a concept without an item is refused: it would be lost.
+
+== Mapping
+
+[source,kotlin]
+----
+stepFile(fileName = "pumps.step") {
+    // plate and unit are product definitions reachable from root(...)
+    val family = productConcept("PC-1", "Pumps", "industrial")
+    configurationItem(family, "CI-1", "Variant A", designs = listOf(plate, unit))
+}
+----
+
+----
+PRODUCT_CONCEPT_CONTEXT('unspecified', #application_context, segment)
+PRODUCT_CONCEPT(id, name, description|$, #context)
+CONFIGURATION_ITEM(id, name, description|$, #concept, purpose|$)
+CONFIGURATION_DESIGN(#item, #formation)
+----
+
+== Codes
+
+`KSTEP-P-029`: a text that is blank, too long or holds control or format characters, line separators or lone surrogates;
+a repeated concept or item id; no design or one revision twice; a limit exceeded; a concept of another `stepFile`; a
+concept without an item; a design that is not part of the registered product structure.
+
+== Limits
+
+* Writing: ids 64, names, descriptions and purposes 256, market segment 64 characters; 1000 items, 1000 designs per item,
+  30000 designs together.
+* Reading: 33000 instances of the four names (30000 designs plus items, concepts and contexts), 1000 items, 1000 designs
+  per item, 30000 designs together; each limit sets `truncated`. Texts are cut to the limits above, product ids to 256.
+* The text report prints at most 32 items and 16 designs per item; the JSON report at most 5000 designs in total (then
+  `truncated` is `true`), so that the worker output stays below its limit.
+* Only merged geometry writes the block; the structure-only export says that it did not.
+
+== Not checked
+
+* The full AP242 schema; whether `configuration_design.design` of AP242 allows the formation.
+* The spelling of the keyword `CONFIGURATION_ITEM` against a schema.
+* Foreign CAD or PDM systems.
+* OCCT 7.9, Linux, Windows, Intel Macs; CI not run.
+
+== MCP gaps
+
+* No tool builds or reads the four entities.
+* `export_part21` and `--with-step` write none.
+* `run_script` writes them only when it exports with geometry.
+* `measure`, the parameter tools, `bill_of_materials` and the desktop show nothing.
+* `KSTEP-P-029` over MCP was not tested.
+
+== What is left
+
+Choosing or filtering a configuration, `CONFIGURATION_EFFECTIVITY`, rules and options, bill of materials, drawing,
+desktop, MCP.
+
+== Open decisions
+
+Defaults in this version; to be decided by the project owner:
+
+. Whether to write `CONFIGURATION_ITEM` although OCCT does not know it (default: yes, documented).
+. The DSL names `productConcept` and `configurationItem`.
+. The design target (default: the formation).
+
+== Verification
+
+* `kstep-shape`: `Ap242ProductConfigurationTest`, `ConfigurationReaderTest`.
+* `kstep-tests`: `ProductConfigurationDslTest`, `OcctProductConfigurationTest`.
+* `kstep-cli`: `ImportJsonSchemaTest`, `ExportRevisionNoteTest`.
+
+== Follow-ups
+
+* Selection of a configuration and configuration effectivity.
+* Rules and options.
+* Display in the bill of materials, the drawing, the desktop and MCP.
