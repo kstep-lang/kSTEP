@@ -2744,11 +2744,11 @@ See link:adr/ADR-0219-travel-check.adoc[ADR-0219] for the proof and its limits. 
 <<mcp-motion>>.
 
 [#motion-video]
-== Pictures and video of a motion, an explosion or a turntable (experimental, ADR-0228, ADR-0229)
+== Pictures and video of a motion, explosion, turntable or section (experimental, ADR-0228 to ADR-0230)
 
 ----
-kstep motion-video <script.kstep.kts> --out <new folder> [--animation <motion|explosion|turntable>]
-    [--joint <id>] [--frames <n>] [--width <px>] [--height <px>] [--ffmpeg <program> [--fps <n>]]
+kstep motion-video <script.kstep.kts> --out <new folder> [--animation <motion|explosion|turntable|section>]
+    [--axis <x|y|z>] [--joint <id>] [--frames <n>] [--width <px>] [--height <px>] [--ffmpeg <program> [--fps <n>]]
 ----
 
 By default (`--animation motion`) `kstep motion-video` draws one freedom of a `mechanism { }` from one end of its travel
@@ -2761,10 +2761,17 @@ needed. `explosion` moves the parts of a placed assembly (at least two) from ass
 Desktop. `turntable` turns the camera once around the vertical axis through the middle of the model. `--joint` cannot be
 used with either.
 
+With `--animation section` a plane perpendicular to `--axis` (default `z`) moves once through the model, from the
+positive to the negative side; what lies below it stays. It starts and ends 1 % of the size inside the model, also works
+with a single part and needs no mechanism. Cut faces are darker, hatched and outlined. Parts with an open or irregular
+surface are drawn without cap and counted in a warning; when nothing at all can be capped, the run ends with
+`KSTEP-F-001`. The model is not changed.
+
 ----
 kstep motion-video axis.kstep.kts --out travel
 kstep motion-video axis.kstep.kts --animation explosion --out exploded
 kstep motion-video assembly.kstep.kts --animation turntable --out turned --ffmpeg /usr/local/bin/ffmpeg
+kstep motion-video axis.kstep.kts --animation section --axis x --out cut
 ----
 
 With `--ffmpeg <program>` your own ffmpeg also writes `motion.mp4` (H.264). The program is a path; `PATH` is not
@@ -2777,7 +2784,8 @@ at most 1 500 000 000. Exit codes: 0 written, 1 error without a folder, 2 usage.
 Collisions are *not* checked, use <<motion,`kstep motion`>>. Fast rotation can look as if it turned the wrong way. The
 script and ffmpeg run as local code. Tried once with ffmpeg 9.1 on macOS:
 link:adr/ADR-0228-motion-video.adoc[ADR-0228],
-link:adr/ADR-0229-explosion-and-turntable-video.adoc[ADR-0229].
+link:adr/ADR-0229-explosion-and-turntable-video.adoc[ADR-0229],
+link:adr/ADR-0230-section-video.adoc[ADR-0230].
 
 [#klipper-config]
 == Klipper configuration template (experimental, ADR-0220)

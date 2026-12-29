@@ -1,5 +1,11 @@
 package dev.kstep.desktop.pick
 
+import dev.kstep.render.section.CAP_FLAG
+import dev.kstep.render.section.CapTriangulator
+import dev.kstep.render.section.Cutter
+import dev.kstep.render.section.Plane
+import dev.kstep.render.section.Soup
+import dev.kstep.render.section.UncapReason
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sqrt
@@ -50,7 +56,7 @@ internal class ContourCut private constructor(
         wholly(box, tolerance)?.let { inside ->
             return ContourResult(if (inside == keepInside) soup else Soup(soup.normals != null), null)
         }
-        val welder = Cutter(frame, tolerance, checkCancelled)
+        val welder = Cutter(frame.min, tolerance, checkCancelled)
         welder.weld(soup)
         val points = welder.points()
         val near =
@@ -66,7 +72,7 @@ internal class ContourCut private constructor(
             val out = ArrayList<Soup>()
             for (piece in near) {
                 checkCancelled()
-                val cutter = Cutter(frame, tolerance, checkCancelled, points)
+                val cutter = Cutter(frame.min, tolerance, checkCancelled, points)
                 val planes = if (capped) piece.planes else piece.planes.map { it.open() }
                 val cut = cutter.cut(soup.copy(), planes)
                 cutter.failure?.let {
@@ -292,7 +298,7 @@ private fun stitched(
     tolerance: Double,
     checkCancelled: () -> Unit,
 ): Soup {
-    val welder = Cutter(frame, tolerance, checkCancelled)
+    val welder = Cutter(frame.min, tolerance, checkCancelled)
     welder.weld(soup)
     val points = welder.points()
 
@@ -424,7 +430,7 @@ private fun emit(
         val c = t.corners[(k + 2) % 3]
         val middle = t.inner[k].size / 2
         val m = t.inner[k][middle]
-        val cap = t.flags and SectionResult.CAP
+        val cap = t.flags and CAP_FLAG
         val ab = t.flags and (CAP_EDGE shl k) != 0
         val bc = t.flags and (CAP_EDGE shl (k + 1) % 3) != 0
         val ca = t.flags and (CAP_EDGE shl (k + 2) % 3) != 0

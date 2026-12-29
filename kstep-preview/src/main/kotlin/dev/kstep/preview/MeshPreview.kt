@@ -33,13 +33,14 @@ object MeshPreview {
         height: Int,
     ): ByteArray = TriangleSvgWriter.render(triangles, width, height).toByteArray(Charsets.UTF_8)
 
-    /** PNG bytes for already-projected triangles. */
+    /** PNG bytes for already-projected triangles; [capFlags] marks section caps (see [TriangleRasterizer.render]). */
     internal fun pngBytes(
         triangles: List<ProjectedTriangle>,
         width: Int,
         height: Int,
+        capFlags: ByteArray? = null,
     ): ByteArray {
-        val image = TriangleRasterizer.render(triangles, width, height)
+        val image = TriangleRasterizer.render(triangles, width, height, capFlags)
         val out = ByteArrayOutputStream()
         if (!ImageIO.write(image, "png", out)) {
             throw PreviewEncodingException("no ImageIO writer available for 'png'")

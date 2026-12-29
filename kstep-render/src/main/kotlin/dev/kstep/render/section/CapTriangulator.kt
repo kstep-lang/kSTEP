@@ -1,4 +1,4 @@
-package dev.kstep.desktop.pick
+package dev.kstep.render.section
 
 import kotlin.math.abs
 import kotlin.math.max
@@ -10,8 +10,10 @@ private const val RELATIVE_EPSILON = 1e-12
  * The planar part of the section caps (ADR-0155): loops of points `(u, v)` with a self intersection test, nesting by
  * the even-odd rule and ear clipping with bridges to the holes (after D. Eberly). Every loop point stays a corner of the
  * result, so the caps share all their edges with the cut surface. Pure.
+ *
+ * Shared by desktop and video, not a stable API.
  */
-internal class CapTriangulator(
+class CapTriangulator(
     private val u: DoubleArray,
     private val v: DoubleArray,
     private val checkCancelled: () -> Unit,

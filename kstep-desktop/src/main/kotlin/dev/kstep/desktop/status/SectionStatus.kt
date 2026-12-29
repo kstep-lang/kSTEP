@@ -3,8 +3,8 @@ package dev.kstep.desktop.status
 import dev.kstep.desktop.pick.SectionMode
 import dev.kstep.desktop.pick.SectionResult
 import dev.kstep.desktop.pick.SectionState
-import dev.kstep.desktop.pick.UncapReason
 import dev.kstep.desktop.pick.sectionSummary
+import dev.kstep.render.section.UncapReason
 
 private const val MAX_NAMES = 10
 

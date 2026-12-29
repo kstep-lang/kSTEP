@@ -6,6 +6,7 @@ import dev.kstep.mcp.McpCapabilities
 import dev.kstep.mcp.runStdioServerWith
 import dev.kstep.preview.PictureAnimation
 import dev.kstep.preview.RenderFormat
+import dev.kstep.preview.SectionAxis
 import dev.kstep.rules.pack.CsvDecimal
 import dev.kstep.rules.pack.CsvSeparator
 import dev.kstep.script.KStepScriptHost
@@ -305,11 +306,14 @@ val COMMAND_HELP: Map<String, String> =
                                             Experimental.
 """,
         "motion-video" to
-            """  kstep motion-video <script.kstep.kts>    Pictures of a motion, explosion or turntable, optionally an MP4 (experimental)
+            """  kstep motion-video <script.kstep.kts>    Pictures of a motion, explosion, turntable or section, optionally MP4 (experimental)
       --out <new folder>                   Required; an existing path is never replaced
-      --animation <motion|explosion|turntable>
+      --animation <motion|explosion|turntable|section>
                                             What to show, default motion: one joint's travel, an assembly moving apart
-                                            to 100 %, or one turn of the camera around the model
+                                            to 100 %, one turn of the camera around the model, or a section plane that
+                                            moves through the model from the positive side to the negative one
+      --axis <x|y|z>                       The axis the section plane is perpendicular to, default z;
+                                            only with --animation section
       --joint <id>                         The freedom to show; needed with more than one, the others stay at 0;
                                             only with --animation motion
       --frames <n>                         Pictures of the whole animation, 2..600; default 150
@@ -562,8 +566,8 @@ sealed interface CliCommand {
     ) : CliCommand
 
     /**
-     * `kstep motion-video <script> --out <new folder>` (ADR-0228, ADR-0229): pictures of one joint's travel, of an
-     * explosion or of a turntable, optionally an MP4.
+     * `kstep motion-video <script> --out <new folder>` (ADR-0228, ADR-0229, ADR-0230): pictures of one joint's travel,
+     * of an explosion, of a turntable or of a moving section plane, optionally an MP4.
      */
     data class MotionVideo(
         val scriptPath: String,
@@ -575,6 +579,7 @@ sealed interface CliCommand {
         val ffmpegPath: String?,
         val fps: Int,
         val animation: PictureAnimation = PictureAnimation.MOTION,
+        val sectionAxis: SectionAxis = SectionAxis.Z,
     ) : CliCommand
 
     /** `kstep print-job approve <folder>` (ADR-0222). */

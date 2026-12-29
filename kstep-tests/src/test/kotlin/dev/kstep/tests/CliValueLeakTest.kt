@@ -246,8 +246,8 @@ class CliValueLeakTest :
             result.stderr shouldNotContain "365.625"
         }
 
-        // ADR-0228, ADR-0229: motion-video never loads a values file, so a script that needs one gives no folder.
-        for (animation in listOf("motion", "explosion", "turntable")) {
+        // ADR-0228, ADR-0229, ADR-0230: motion-video never loads a values file, so a script that needs one gives no folder.
+        for (animation in listOf("motion", "explosion", "turntable", "section")) {
             "motion-video ($animation) with a script that needs values gives no folder and no value"
                 .config(timeout = limit) {
                     File(workDir, "m.kstep.kts").writeText(withoutGeometry(secretPitch))

@@ -8,15 +8,25 @@ import dev.kstep.render.mesh.ScreenBox
 import dev.kstep.script.KStepScriptOutcome
 import kotlin.math.abs
 
-// The pictures of `kstep motion-video` (ADR-0228, ADR-0229): one PNG at a time, all with one common frame. No file I/O.
+// The pictures of `kstep motion-video` (ADR-0228, ADR-0229, ADR-0230): one PNG at a time, all with one common frame. No file I/O.
 
-/** What the pictures show (ADR-0228, ADR-0229). */
+/** What the pictures show (ADR-0228, ADR-0229, ADR-0230). */
 enum class PictureAnimation(
     val id: String,
 ) {
     MOTION("motion"),
     EXPLOSION("explosion"),
     TURNTABLE("turntable"),
+    SECTION("section"),
+}
+
+/** The axis the moving section plane of [PictureAnimation.SECTION] is perpendicular to. */
+enum class SectionAxis(
+    val id: String,
+) {
+    X("x"),
+    Y("y"),
+    Z("z"),
 }
 
 /**
@@ -30,6 +40,10 @@ class MotionPicturesRequest(
     val width: Int,
     val height: Int,
     val animation: PictureAnimation = PictureAnimation.MOTION,
+    /** Only used by [PictureAnimation.SECTION]. */
+    val sectionAxis: SectionAxis = SectionAxis.Z,
+    /** Called before every pose is computed and drawn; an exception it throws reaches the caller unchanged. */
+    val checkCancelled: () -> Unit = {},
 )
 
 /** Takes the pictures in order, [index] from 0. An exception it throws reaches the caller unchanged. */
@@ -59,6 +73,13 @@ sealed interface ShownAnimation {
 
     /** One turn of the camera around the model. */
     data object Turntable : ShownAnimation
+
+    /** A plane across [axis] that moves from [from] to [to] (model units); what lies below it is kept. */
+    class Section(
+        val axis: SectionAxis,
+        val from: Double,
+        val to: Double,
+    ) : ShownAnimation
 }
 
 sealed interface MotionPicturesOutcome {
@@ -128,6 +149,12 @@ private fun transform(
     }
 }
 
+/** A mesh whose triangles may carry section cap marks (see [MeshPreview.pngBytes]). */
+internal class MarkedMesh(
+    val mesh: ColoredMesh,
+    val capFlags: ByteArray?,
+)
+
 /**
  * [count] pictures: picture `i` shows [mesh] `(i)` seen by [camera] `(i)`. One frame holds all of them; with
  * [axisCentred] it is also symmetric left and right of the origin, so that the vertical axis through the origin stays in
@@ -138,17 +165,26 @@ internal class PictureSequence(
     // The default must be the ISOMETRIC instance itself: the projection tells it apart by identity.
     val camera: (Int) -> Camera = { Camera.ISOMETRIC },
     val axisCentred: Boolean = false,
+    /** A fixed frame for all pictures; `null` takes the box of all poses in a first pass. */
+    val box: ScreenBox? = null,
+    /** Replaces [mesh] with a mesh that carries cap marks; `null` draws [mesh] without marks. */
+    val marked: ((Int) -> MarkedMesh)? = null,
     val mesh: (Int) -> ColoredMesh,
 )
 
-/** The box around every picture in the screen plane; `null` when no picture would show anything. */
-internal fun PictureSequence.commonBox(): ScreenBox? {
-    var box: ScreenBox? = null
+/**
+ * The fixed [PictureSequence.box], or the box around every picture in the screen plane; `null` when no picture would
+ * show anything. [checkCancelled] is called before every pose.
+ */
+internal fun PictureSequence.commonBox(checkCancelled: () -> Unit = {}): ScreenBox? {
+    box?.let { return it }
+    var union: ScreenBox? = null
     for (i in 0 until count) {
+        checkCancelled()
         val pose = MeshProjection.screenBox(mesh(i).mesh, camera(i)) ?: continue
-        box = box?.union(pose) ?: pose
+        union = union?.union(pose) ?: pose
     }
-    val all = box ?: return null
+    val all = union ?: return null
     if (!axisCentred) return all
     val reach = maxOf(abs(all.minX), abs(all.maxX))
     return ScreenBox(-reach, all.minY, reach, all.maxY)
@@ -163,18 +199,27 @@ internal fun PictureSequence.triangles(
     MeshProjection.project(mesh(index), width.toDouble(), height.toDouble(), box, camera(index))
 
 /**
- * Draws every picture with the common frame: a first pass takes the box, the second draws with it, so nothing is cut
- * off. `false` when no picture would show anything; then nothing reached [sink].
+ * Draws every picture with the common frame: a first pass takes the box (unless [PictureSequence.box] is set), the
+ * second draws with it, so nothing is cut off. `false` when no picture would show anything; then nothing reached
+ * [sink]. [checkCancelled] is called before every pose of both passes.
  */
 internal fun PictureSequence.write(
     width: Int,
     height: Int,
+    checkCancelled: () -> Unit = {},
     sink: MotionPictureSink,
 ): Boolean {
-    val box = commonBox() ?: return false
-    if (!listOf(box.minX, box.minY, box.maxX, box.maxY).all { it.isFinite() }) return false
+    val frame = commonBox(checkCancelled) ?: return false
+    if (!listOf(frame.minX, frame.minY, frame.maxX, frame.maxY).all { it.isFinite() }) return false
     for (i in 0 until count) {
-        sink.accept(i, MeshPreview.pngBytes(triangles(i, width, height, box), width, height))
+        checkCancelled()
+        val png =
+            marked?.let {
+                val pose = it(i)
+                val drawn = MeshProjection.project(pose.mesh, width.toDouble(), height.toDouble(), frame, camera(i))
+                MeshPreview.pngBytes(drawn, width, height, pose.capFlags)
+            } ?: MeshPreview.pngBytes(triangles(i, width, height, frame), width, height)
+        sink.accept(i, png)
     }
     return true
 }
@@ -190,9 +235,10 @@ internal fun writeMotionPictures(
     freedom: PreviewFreedom,
     width: Int,
     height: Int,
+    checkCancelled: () -> Unit = {},
     sink: MotionPictureSink,
 ) {
     val sequence =
         PictureSequence(freedom.stops.size) { movedMesh(base, spans, freedom.partGroup, freedom.stops[it]) }
-    if (!sequence.write(width, height, sink)) throw Refused(MotionRefusal.NO_PARTS)
+    if (!sequence.write(width, height, checkCancelled, sink)) throw Refused(MotionRefusal.NO_PARTS)
 }

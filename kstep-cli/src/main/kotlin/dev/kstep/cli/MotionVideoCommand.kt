@@ -9,6 +9,7 @@ import dev.kstep.preview.PreviewDefaults
 import dev.kstep.preview.PreviewEncodingException
 import dev.kstep.preview.PreviewRenderer
 import dev.kstep.preview.PreviewSource
+import dev.kstep.preview.SectionAxis
 import dev.kstep.preview.ShownAnimation
 import dev.kstep.render.RenderLimits
 import dev.kstep.script.KStepScriptOutcome
@@ -24,9 +25,9 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
-// `kstep motion-video <script.kstep.kts> --out <new folder>` (ADR-0228, ADR-0229, experimental): the pictures of one
-// joint's travel, of an explosion or of a turntable as PNG files, and with `--ffmpeg` an MP4 made from them. It checks
-// no collisions and controls no device.
+// `kstep motion-video <script.kstep.kts> --out <new folder>` (ADR-0228, ADR-0229, ADR-0230, experimental): the
+// pictures of one joint's travel, of an explosion, of a turntable or of a moving section plane as PNG files, and with
+// `--ffmpeg` an MP4 made from them. It checks no collisions and controls no device.
 
 private const val COMMAND = "motion-video"
 private const val OUT = "--out"
@@ -36,6 +37,7 @@ private const val HEIGHT = "--height"
 private const val FFMPEG = "--ffmpeg"
 private const val FPS = "--fps"
 private const val ANIMATION = "--animation"
+private const val AXIS = "--axis"
 
 private const val DEFAULT_FRAMES = 150
 private const val DEFAULT_FPS = 30
@@ -73,7 +75,7 @@ internal fun resolveMotionVideoCommand(rest: List<String>): CliCommand {
     var i = 0
     while (i < rest.size) {
         when (val arg = rest[i]) {
-            OUT, ANIMATION, JOINT, FRAMES_OPTION, WIDTH, HEIGHT, FFMPEG, FPS -> {
+            OUT, ANIMATION, AXIS, JOINT, FRAMES_OPTION, WIDTH, HEIGHT, FFMPEG, FPS -> {
                 if (arg in values) return givenTwice(COMMAND, arg)
                 // The next argument is the value, also when it starts with '-'.
                 values[arg] = rest.getOrNull(i + 1) ?: return missingValue(COMMAND, arg)
@@ -105,6 +107,16 @@ private fun motionVideoOf(
             PictureAnimation.entries.firstOrNull { it.id == animationText }
                 ?: return invalidValue(COMMAND, ANIMATION, animationText)
         }
+    val axisText = values[AXIS]
+    val axis =
+        if (axisText == null) {
+            SectionAxis.Z
+        } else {
+            SectionAxis.entries.firstOrNull { it.id == axisText } ?: return invalidValue(COMMAND, AXIS, axisText)
+        }
+    if (axisText != null && animation != PictureAnimation.SECTION) {
+        return needs(COMMAND, AXIS, "$ANIMATION ${PictureAnimation.SECTION.id}")
+    }
     val joint = values[JOINT]
     if (joint != null && !isJointId(joint)) return invalidValue(COMMAND, JOINT, joint)
     if (joint != null && animation != PictureAnimation.MOTION) {
@@ -144,7 +156,7 @@ private fun motionVideoOf(
     if (pixels * frames > MAX_SEQUENCE_PIXELS) {
         return usageError(COMMAND, "$WIDTH * $HEIGHT * $FRAMES_OPTION must not exceed $MAX_SEQUENCE_PIXELS")
     }
-    return CliCommand.MotionVideo(scriptPath, out, joint, frames, width, height, ffmpeg, fps, animation)
+    return CliCommand.MotionVideo(scriptPath, out, joint, frames, width, height, ffmpeg, fps, animation, axis)
 }
 
 private fun isUsablePath(text: String): Boolean =
@@ -312,13 +324,19 @@ internal class MotionVideoExporter(
         val folder = Files.createTempDirectory(parent, ".${target.fileName}.motion-video-")
         staging = folder
 
+        // Also called by the drawing before every pose, so that the time budget covers passes that write nothing.
+        fun checkRun() {
+            if (aborted) throw MotionVideoException(MotionVideoCodes.OUTPUT, "the run was ended")
+            if (clock() - started > pictureBudgetNanos) {
+                throw MotionVideoException(MotionVideoCodes.OUTPUT, "the pictures took longer than the time budget")
+            }
+        }
+
         var written = 0
         var bytes = 0L
         val sink =
             MotionPictureSink { index, png ->
-                if (clock() - started > pictureBudgetNanos) {
-                    throw MotionVideoException(MotionVideoCodes.OUTPUT, "the pictures took longer than the time budget")
-                }
+                checkRun()
                 bytes += png.size
                 if (bytes > maxPictureBytes) {
                     throw MotionVideoException(
@@ -327,6 +345,7 @@ internal class MotionVideoExporter(
                     )
                 }
                 synchronized(lock) {
+                    // again under the lock: abort() may have removed the folder meanwhile
                     if (aborted) throw MotionVideoException(MotionVideoCodes.OUTPUT, "the run was ended")
                     AtomicFileWriter.write(
                         folder.resolve(pictureName(index)),
@@ -345,6 +364,8 @@ internal class MotionVideoExporter(
                 command.width,
                 command.height,
                 command.animation,
+                command.sectionAxis,
+                ::checkRun,
             )
         val done = doneOf(pictures(request, sink))
         if (done.frames != command.frames || written != command.frames) {
@@ -453,6 +474,11 @@ internal class MotionVideoExporter(
             is ShownAnimation.Explosion ->
                 outLine("Explosion: ${shown.moving} of ${shown.parts} parts move, from assembled to 100 %")
             ShownAnimation.Turntable -> outLine("Turntable: one turn around the model")
+            is ShownAnimation.Section ->
+                outLine(
+                    "Section: plane across ${shown.axis.id.uppercase()} from ${number(shown.from)} to " +
+                        "${number(shown.to)} mm; the model is not changed",
+                )
         }
     }
 

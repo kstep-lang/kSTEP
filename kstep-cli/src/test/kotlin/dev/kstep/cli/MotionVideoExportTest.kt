@@ -4,6 +4,7 @@ import dev.kstep.preview.MotionPictureSink
 import dev.kstep.preview.MotionPicturesOutcome
 import dev.kstep.preview.MotionPicturesRequest
 import dev.kstep.preview.PictureAnimation
+import dev.kstep.preview.SectionAxis
 import dev.kstep.preview.ShownAnimation
 import dev.kstep.script.KStepScriptOutcome
 import io.kotest.assertions.withClue
@@ -337,9 +338,14 @@ class MotionVideoExportTest :
                     "Explosion: 3 of 4 parts move, from assembled to 100 %",
                 ),
                 Triple(PictureAnimation.TURNTABLE, ShownAnimation.Turntable, "Turntable: one turn around the model"),
+                Triple(
+                    PictureAnimation.SECTION,
+                    ShownAnimation.Section(SectionAxis.Y, 29.7, -29.7),
+                    "Section: plane across Y from 29.7 to -29.7 mm; the model is not changed",
+                ),
             )
 
-        "an explosion and a turntable carry their animation and report it, without a collision note"
+        "an explosion, a turntable and a section carry their animation and report it, without a collision note"
             .config(timeout = limit) {
                 for ((animation, shown, line) in still) {
                     val out = parent().resolve("out")
@@ -371,7 +377,7 @@ class MotionVideoExportTest :
             arguments.toSet() shouldBe setOf(ffmpegArguments(30, 3))
         }
 
-        "a failure of an explosion or a turntable leaves nothing".config(timeout = limit) {
+        "a failure of an explosion, a turntable or a section leaves nothing".config(timeout = limit) {
             for ((animation, shown, _) in still) {
                 fun out() = parent().resolve("out")
 
@@ -393,6 +399,68 @@ class MotionVideoExportTest :
                 names(taken) shouldBe emptyList()
                 names(taken.parent) shouldBe listOf("taken")
             }
+        }
+
+        "the drawing is checked against the time budget also before the first picture" {
+            var now = 0L
+            var reached = false
+            val exporter =
+                MotionVideoExporter(
+                    { request, _ ->
+                        now = 101
+                        request.checkCancelled()
+                        reached = true
+                        done(request.frames)
+                    },
+                    pictureBudgetNanos = 100,
+                    clock = { now },
+                )
+            val folder = parent()
+            val result = export(exporter, command(folder.resolve("out"), animation = PictureAnimation.SECTION))
+            result.exit shouldBe 1
+            result.err shouldContain "KSTEP-F-005"
+            result.err shouldContain "time budget"
+            reached shouldBe false
+            names(folder) shouldBe emptyList()
+        }
+
+        "the drawing is checked against abort" {
+            val folder = parent()
+            var reached = false
+            lateinit var exporter: MotionVideoExporter
+            exporter =
+                MotionVideoExporter({ request, _ ->
+                    exporter.abort()
+                    request.checkCancelled()
+                    reached = true
+                    done(request.frames)
+                })
+            val result = export(exporter, command(folder.resolve("out"), animation = PictureAnimation.SECTION))
+            result.exit shouldBe 1
+            result.err shouldContain "the run was ended"
+            reached shouldBe false
+            names(folder) shouldBe emptyList()
+        }
+
+        "a section passes on its axis and can become a video".config(timeout = limit) {
+            val out = parent().resolve("cut")
+            var seen: SectionAxis? = null
+            val pictures =
+                drawing {
+                    seen = sectionAxis
+                    done(frames, shown = ShownAnimation.Section(sectionAxis, 9.9, -9.9))
+                }
+            val used =
+                command(
+                    out,
+                    video = true,
+                    animation = PictureAnimation.SECTION,
+                ).copy(sectionAxis = SectionAxis.X)
+            val result = export(MotionVideoExporter(pictures, fake("ok")), used)
+            withClue(result.err) { result.exit shouldBe 0 }
+            seen shouldBe SectionAxis.X
+            names(out) shouldBe listOf("frame-0001.png", "frame-0002.png", "frame-0003.png", "motion.mp4")
+            result.out shouldContain "plane across X from 9.9 to -9.9 mm"
         }
 
         "after abort nothing is written and nothing stays" {

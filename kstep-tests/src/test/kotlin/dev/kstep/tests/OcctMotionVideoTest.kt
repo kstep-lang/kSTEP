@@ -6,13 +6,14 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import java.io.File
 import java.nio.file.Files
 import javax.imageio.ImageIO
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * `motion-video` with the real geometry kernel, without ffmpeg (ADR-0228, ADR-0229). The class name carries `Occt` for the CI
+ * `motion-video` with the real geometry kernel, without ffmpeg (ADR-0228, ADR-0229, ADR-0230). The class name carries `Occt` for the CI
  * skip gate.
  */
 class OcctMotionVideoTest :
@@ -35,6 +36,7 @@ class OcctMotionVideoTest :
             animation: String,
             out: String,
             frames: Int,
+            vararg extra: String,
         ) = runner.run(
             "motion-video",
             script(name),
@@ -48,6 +50,7 @@ class OcctMotionVideoTest :
             "160",
             "--height",
             "120",
+            *extra,
             timeoutSeconds = 170,
         )
 
@@ -88,6 +91,37 @@ class OcctMotionVideoTest :
             result.stderr shouldContain "KSTEP-F-001"
             result.stderr shouldContain "at least two placed parts"
             File(workDir, "box-exploded").exists() shouldBe false
+        }
+
+        "a box is sectioned from top to bottom".config(enabled = available, timeout = 180.seconds) {
+            val result = video("hello-box.kstep.kts", "section", "box-cut", 3)
+            withClue(result.stderr) { result.exitCode shouldBe 0 }
+            result.stdout shouldContain "Section: plane across Z"
+            result.stderr shouldNotContain "no closed section surface"
+            val frames = pictures("box-cut")
+            frames.size shouldBe 3
+            (frames.first() == frames.last()) shouldBe false
+        }
+
+        "a placed assembly is sectioned across x with every part capped"
+            .config(enabled = available, timeout = 180.seconds) {
+                val result =
+                    video("export-golden-placed-assembly.kstep.kts", "section", "assembly-cut", 4, "--axis", "x")
+                withClue(result.stderr) { result.exitCode shouldBe 0 }
+                result.stdout shouldContain "Section: plane across X"
+                result.stderr shouldNotContain "no closed section surface"
+                val frames = pictures("assembly-cut")
+                frames.size shouldBe 4
+                (frames.first() == frames.last()) shouldBe false
+            }
+
+        "a mechanism is sectioned without a joint".config(enabled = available, timeout = 180.seconds) {
+            val result = video("linear-axis.kstep.kts", "section", "axis-cut", 3)
+            withClue(result.stderr) { result.exitCode shouldBe 0 }
+            result.stderr shouldNotContain "no closed section surface"
+            val frames = pictures("axis-cut")
+            frames.size shouldBe 3
+            (frames.first() == frames.last()) shouldBe false
         }
 
         "a mechanism explodes without a joint".config(enabled = available, timeout = 180.seconds) {

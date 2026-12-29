@@ -386,7 +386,7 @@ object PreviewRenderer {
                     PictureAnimation.MOTION ->
                         return refused(null, "the script places no assembly, so there is nothing that could move")
                     PictureAnimation.EXPLOSION -> return refused(null, EXPLOSION_NEEDS_PARTS)
-                    PictureAnimation.TURNTABLE -> Unit
+                    PictureAnimation.TURNTABLE, PictureAnimation.SECTION -> Unit
                 }
             }
             freedom =
@@ -418,7 +418,15 @@ object PreviewRenderer {
         val range = travel
         if (moved != null && range != null) {
             try {
-                writeMotionPictures(base, content.partSpans, moved, request.width, request.height, sink)
+                writeMotionPictures(
+                    base,
+                    content.partSpans,
+                    moved,
+                    request.width,
+                    request.height,
+                    request.checkCancelled,
+                    sink,
+                )
             } catch (e: Refused) {
                 return refused(null, motionRefusalText(e.reason))
             }
@@ -428,22 +436,46 @@ object PreviewRenderer {
                 warnings = warnings.map(display::clean),
             )
         }
-        val (shown, sequence) =
-            try {
-                if (request.animation == PictureAnimation.EXPLOSION) {
-                    val plan = explosionPlan(base, content.partSpans, request.frames)
-                    ShownAnimation.Explosion(plan.parts, plan.moving) to plan.sequence
-                } else {
-                    ShownAnimation.Turntable to turntableSequence(base, request.frames)
+        var section: SectionPlan? = null
+        var shown: ShownAnimation = ShownAnimation.Turntable
+        val count: Int
+        val drawn: Boolean
+        try {
+            val sequence =
+                when (request.animation) {
+                    PictureAnimation.EXPLOSION -> {
+                        val plan = explosionPlan(base, content.partSpans, request.frames)
+                        shown = ShownAnimation.Explosion(plan.parts, plan.moving)
+                        plan.sequence
+                    }
+                    PictureAnimation.SECTION -> {
+                        val plan =
+                            sectionPlan(
+                                base,
+                                content.partSpans,
+                                request.sectionAxis,
+                                request.frames,
+                                request.checkCancelled,
+                            )
+                        section = plan
+                        shown = ShownAnimation.Section(request.sectionAxis, plan.from, plan.to)
+                        plan.sequence
+                    }
+                    // a motion was drawn above
+                    PictureAnimation.TURNTABLE, PictureAnimation.MOTION -> turntableSequence(base, request.frames)
                 }
-            } catch (e: AnimationRefused) {
-                return refused(null, e.message)
-            }
-        // Outside every catch of the drawing: what the sink throws reaches the caller unchanged.
-        if (!sequence.write(request.width, request.height, sink)) {
-            return refused(null, "nothing of the model can be drawn")
+            count = sequence.count
+            // Only AnimationRefused is caught: what the sink and checkCancelled throw reaches the caller unchanged.
+            drawn = sequence.write(request.width, request.height, request.checkCancelled, sink)
+        } catch (e: AnimationRefused) {
+            return refused(null, e.message)
         }
-        return MotionPicturesOutcome.Done(shown, frames = sequence.count, warnings = warnings.map(display::clean))
+        if (!drawn) return refused(null, "nothing of the model can be drawn")
+        return MotionPicturesOutcome.Done(
+            shown,
+            frames = count,
+            warnings = warnings.map(display::clean) + listOfNotNull(section?.uncappedWarning(content.partSpans)),
+        )
     }
 
     private fun noticeReason(reason: String): String =

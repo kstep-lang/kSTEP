@@ -154,8 +154,8 @@ and `validate_model`. Thirteen more are registered only when the matching capabi
   `export --validation-properties` (experimental, ADR-0223) writes volume, area and centroid of the parts
   (`dev.kstep.shape.validation`); the importer of `kstep-shape` compares them.
   `kstep motion` (experimental, ADR-0219) proves the travel of a mechanism with `TravelProof` of the same package.
-  `kstep motion-video` (experimental, ADR-0228, ADR-0229) draws the travel of one freedom, an explosion or a turntable
-  with `kstep-preview` and can run an ffmpeg named by the user.
+  `kstep motion-video` (experimental, ADR-0228, ADR-0229, ADR-0230) draws the travel of one freedom, an explosion, a
+  turntable or a moving section plane with `kstep-preview` and can run an ffmpeg named by the user.
   `kstep klipper-config` (experimental, ADR-0220) writes a template from the axes of `ScrewDrives` of the same package.
   `kstep print-job` (experimental, ADR-0222) exports one part as STL with `kstep-preview` and runs a slicer named by
   the user as a supervised process.
@@ -341,7 +341,8 @@ and `validate_model`. Thirteen more are registered only when the matching capabi
 
 | `kstep-render`
 | The offsets of the exploded view (`dev.kstep.render.explode.MeshExplosion`, ADR-0229), shared by kSTEP Desktop and
-  `kstep motion-video`. Headless, Compose-free mesh projection + SVG/PNG/text-card rendering --
+  `kstep motion-video`. The plane cut with caps and the cap style (`dev.kstep.render.section`, ADR-0230), shared by
+  kSTEP Desktop, the viewer and `kstep motion-video`. Headless, Compose-free mesh projection + SVG/PNG/text-card rendering --
   headless-preview-rendering wave (`dev.kstep.render.mesh`/`.image`/`.svg`/
   `.text`)
 | Working: `dev.kstep.render.mesh.MeshProjection` (moved here from
@@ -402,7 +403,8 @@ and `validate_model`. Thirteen more are registered only when the matching capabi
 
 | `kstep-preview`
 | Shared headless-preview pipeline extracted from `kstep-cli`'s former
-  `RenderCommand.kt` -- kstep-asciidoc wave (`dev.kstep.preview`)
+  `RenderCommand.kt` -- kstep-asciidoc wave (`dev.kstep.preview`). `PreviewRenderer.renderMotionPictures`
+  (ADR-0228 to ADR-0230) draws the pictures of `kstep motion-video`, among them the moving section plane
 | Working: `PreviewRenderer.render(PreviewRequest): PreviewOutcome` is the ONE
   implementation of ADR-0011's Container-Regel and Pflicht-Fallback -- evaluate
   a `*.kstep.kts` script (from a file or inline source text), detect geometry,

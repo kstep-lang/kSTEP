@@ -90,7 +90,7 @@ The videos themselves were not watched.
 
 == Next waves
 
-* A moving section plane.
+* A moving section plane (done, <<ADR-0230-section-video.adoc#,ADR-0230>>).
 * Access over MCP.
 
 == Open decisions

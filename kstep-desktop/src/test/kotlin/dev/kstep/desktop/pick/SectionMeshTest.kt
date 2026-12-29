@@ -6,6 +6,8 @@ import dev.kstep.geometry.MeshColor
 import dev.kstep.geometry.MeshComposition
 import dev.kstep.geometry.PlacedMesh
 import dev.kstep.geometry.TriangleMesh
+import dev.kstep.render.section.MAX_CAP_LOOP_VERTICES
+import dev.kstep.render.section.UncapReason
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty

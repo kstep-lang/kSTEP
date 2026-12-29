@@ -1,12 +1,13 @@
 package dev.kstep.cli
 
 import dev.kstep.preview.PictureAnimation
+import dev.kstep.preview.SectionAxis
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 
-/** The arguments of `kstep motion-video` (ADR-0228, ADR-0229). */
+/** The arguments of `kstep motion-video` (ADR-0228, ADR-0229, ADR-0230). */
 class MotionVideoCommandTest :
     StringSpec({
         fun resolve(vararg args: String) = resolveCommand(arrayOf("motion-video", *args))
@@ -82,7 +83,7 @@ class MotionVideoCommandTest :
             refused(*base, "--width", "4096", "--height", "1900", "--frames", "600") shouldContain "1500000000"
         }
 
-        "--animation takes exactly the three names, motion is the default" {
+        "--animation takes exactly the four names, motion is the default" {
             fun animation(vararg args: String) =
                 resolve(*base, *args).shouldBeInstanceOf<CliCommand.MotionVideo>().animation
 
@@ -97,7 +98,7 @@ class MotionVideoCommandTest :
 
         "--joint goes only with a motion" {
             resolve(*base, "--animation", "motion", "--joint", "slide").shouldBeInstanceOf<CliCommand.MotionVideo>()
-            for (value in listOf("explosion", "turntable")) {
+            for (value in listOf("explosion", "turntable", "section")) {
                 refused(*base, "--animation", value, "--joint", "slide") shouldContain
                     "--joint needs --animation motion"
                 refused(*base, "--joint", "slide", "--animation", value) shouldContain
@@ -110,6 +111,35 @@ class MotionVideoCommandTest :
             refused(*turntable, "--width", "101", "--ffmpeg", "f") shouldContain "even"
             refused(*turntable, "--width", "4096", "--height", "4096") shouldContain "8000000"
             refused(*turntable, "--width", "2000", "--height", "2000", "--frames", "376") shouldContain "1500000000"
+        }
+
+        "--axis takes exactly x, y and z, default z" {
+            fun axis(vararg args: String) =
+                resolve(*base, "--animation", "section", *args).shouldBeInstanceOf<CliCommand.MotionVideo>().sectionAxis
+
+            axis() shouldBe SectionAxis.Z
+            for (value in SectionAxis.entries) axis("--axis", value.id) shouldBe value
+            for (bad in listOf("X", "", "xy", "-z", " z")) {
+                refused(*base, "--animation", "section", "--axis", bad) shouldContain "for --axis"
+            }
+            refused(*base, "--animation", "section", "--axis") shouldContain "--axis needs a value"
+            refused(*base, "--animation", "section", "--axis", "x", "--axis", "x") shouldContain "--axis"
+        }
+
+        "--axis goes only with a section" {
+            refused(*base, "--axis", "x") shouldContain "--axis needs --animation section"
+            for (value in listOf("motion", "explosion", "turntable")) {
+                refused(*base, "--animation", value, "--axis", "x") shouldContain "--axis needs --animation section"
+                refused(*base, "--axis", "x", "--animation", value) shouldContain "--axis needs --animation section"
+            }
+        }
+
+        "the limits also hold for a section" {
+            val section = arrayOf(*base, "--animation", "section")
+            refused(*section, "--width", "101", "--ffmpeg", "f") shouldContain "even"
+            refused(*section, "--width", "4096", "--height", "4096") shouldContain "8000000"
+            refused(*section, "--width", "2000", "--height", "2000", "--frames", "376") shouldContain "1500000000"
+            refused(*section, "--frames", "1") shouldContain "--frames"
         }
 
         "help wins and names the command" {

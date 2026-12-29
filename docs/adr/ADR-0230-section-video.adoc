@@ -1,0 +1,103 @@
+= ADR-0230: section video, a moving section plane in `kstep motion-video`
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 only; CI not run.
+
+Extends <<ADR-0229-explosion-and-turntable-video.adoc#,ADR-0229>> (and with it
+<<ADR-0228-motion-video.adoc#,ADR-0228>>) and reuses the cut of <<ADR-0155-section-view.adoc#,ADR-0155>>.
+
+== Context
+
+`kstep motion-video` could draw a motion, an explosion and a turntable. The missing picture was a look inside: a section
+plane that moves through the model.
+
+== Decisions
+
+D1. No new command: `kstep motion-video ... --animation section [--axis <x|y|z>]`, default axis `z`. `--axis` without
+`--animation section` is a usage error (exit 2), `--axis needs --animation section`; only the exact values `x`, `y` and
+`z` are accepted. `--joint` cannot be used. All other options, limits, folder rules and the ffmpeg arguments are
+unchanged.
+
+D2. The plane moves once, linearly, from the positive side to the negative side of the axis, and what lies below it
+(`<= position`) is kept. The isometric camera looks along (-1,-1,-1), so the cut face is visible for all three axes.
+
+D3. With `m` = 1 % of the size along the axis, picture 1 is cut at `max - m` and picture N at `min + m`. So the first
+picture surely cuts the topmost and the last the lowest part, also with 2 pictures and with gaps between parts.
+
+D4. Every picture is a new cut of the unchanged model, part by part; nothing is cached between pictures.
+
+D5. One fixed frame: the screen box of the uncut model. Nothing shakes or rescales.
+
+D6. Caps look as in the viewer: darker (factor 0.7), hatched and with a contour line that is black, or white on a dark
+fill. The hatch period, stripe width and line width are 6, 2 and 1 pixel of the picture.
+
+D7. A part without a closed section surface is drawn clipped, without cap; after the pictures a warning says how many
+parts that concerned, without names. The run is refused only when no picture gets any cap.
+
+D8. The plane cut (`Cutter`, `Plane`, `Soup`, `CapTriangulator`) and the cap style moved to `kstep-render`
+(`dev.kstep.render.section`), shared by kSTEP Desktop, the viewer and the video. The desktop behaves as before (its
+characterization test is unchanged).
+
+D9. The model is the one the script gives, every joint at 0.
+
+== API
+
+* `dev.kstep.render.section` (shared, not a stable API): `Cutter`, `Plane`, `Soup`, `Doubles`, `Ints`, `soupOf`,
+  `frameDiagonal`, `WELD_TOLERANCE`, `CAP_FLAG`, `MAX_CAP_LOOP_VERTICES`, `UncapReason`, `CapTriangulator`, `CapStyle`.
+* `TriangleRasterizer.render(..., capFlags)`; without flags the pixels are unchanged.
+* `dev.kstep.preview`: `PictureAnimation.SECTION`, `SectionAxis`, `MotionPicturesRequest.sectionAxis` and
+  `checkCancelled`, `ShownAnimation.Section`.
+
+== Codes
+
+No new code. `KSTEP-F-001` with its own text for: an empty model, a model with no size along the axis, a model of which
+no picture gets a cap ("nothing can be cut"), a first or last picture that would show nothing, and a position that
+cannot be computed.
+
+== Limits
+
+Those of ADR-0228: 2 to 600 pictures, the size of one picture and of the whole sequence, the byte and time budget of the
+pictures and the bounds of the ffmpeg run. The time budget and the end of the run are now also checked before every pose
+is computed and inside the cut, for every animation, not only when a picture is written. At most one cut mesh besides
+the base is held while a picture is drawn (the check before the first picture holds two).
+
+== One run with ffmpeg
+
+By hand on macOS arm64 with ffmpeg 9.1 and the defaults, `linear-axis.kstep.kts` and
+`export-golden-placed-assembly.kstep.kts`, each with `--axis z` and `--axis x`: four times exit 0 without a warning,
+151 entries each, `ffprobe -count_frames` reported h264, `yuv420p`, 1024 x 768, 30 frames per second, 150 frames.
+Pictures 1, 38, 75, 113 and 150 of each were looked at side by side: caps are hatched and outlined, the frame does not
+move.
+
+== Not tested
+
+* The videos were not watched.
+* The automatic tests never start a real ffmpeg.
+* Linux, Windows and CI.
+* Large models; every picture cuts the whole model again.
+
+== Remaining limits
+
+* A part with an open or irregular surface gets no cap. The preview mesh is in `Double` and keeps degenerate triangles,
+  the desktop cuts its GLB mesh; a part can therefore have a cap in the desktop and none here.
+* The contour line is 1 pixel wide. A white contour on a dark cap is hardly visible where it borders the white
+  background.
+* The hatch is fixed to the screen, not to the model.
+* Pictures can be equal where the plane passes through a gap or a stretch of constant cross section.
+
+== Next wave: MCP access
+
+== Out of scope
+
+Box and contour sections, combined animations.
+
+== Open decisions
+
+The proposals below are implemented; the user can still change them.
+
+. The option name `--axis` and its default `z` (alternative: `--section-axis`). Hard to change after a release.
+. The direction: from the positive to the negative side, the lower side stays, once without a way back, not reversible.
+. 1 % distance to both ends instead of a start at the untouched model.
+. Parts without a closed section surface give a warning; the run is refused only when there is no cap at all.

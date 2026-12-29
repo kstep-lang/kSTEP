@@ -7,6 +7,16 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (experimental, ADR-0230)
+
+* `kstep motion-video --animation section [--axis <x|y|z>]` moves a section plane once through the model, from the
+  positive to the negative side, with hatched and outlined caps as in the viewer. Parts without a closed section surface
+  are drawn without cap and counted in a warning.
+* API: `PictureAnimation.SECTION`, `SectionAxis`, `ShownAnimation.Section`, `MotionPicturesRequest.sectionAxis` and
+  `checkCancelled`. The plane cut moved to `dev.kstep.render.section` (shared, not a stable API); the desktop behaves as
+  before. The time budget is now also checked while poses are computed, for every animation.
+* Tested locally on macOS arm64 only; CI not run. One run by hand with ffmpeg 9.1, the videos were not watched.
+
 === Added (experimental, ADR-0229)
 
 * `kstep motion-video --animation explosion` draws an assembly moving apart to 100 %, `--animation turntable` one turn

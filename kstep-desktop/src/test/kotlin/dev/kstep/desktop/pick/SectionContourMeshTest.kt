@@ -2,6 +2,7 @@ package dev.kstep.desktop.pick
 
 import dev.kstep.desktop.model.PartTable
 import dev.kstep.geometry.ColoredMesh
+import dev.kstep.render.section.UncapReason
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec

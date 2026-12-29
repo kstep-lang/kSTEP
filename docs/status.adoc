@@ -18,6 +18,8 @@ bridging to the PlaneGCS 2D geometric constraint solver via JNI; see the
 `docs/adr/ADR-0006-planegcs-constraint-bridge.adoc`. Concretely, as of
 this writing:
 
+* **ADR-0230 (unreleased, experimental):** `kstep motion-video --animation section` moves a section plane through the
+  model. Tested locally on macOS arm64 only; CI not run.
 * **ADR-0229 (unreleased, experimental):** `kstep motion-video --animation` also draws an explosion or a turntable.
   Tested locally on macOS arm64 only; CI not run.
 * **ADR-0228 (unreleased, experimental):** `kstep motion-video` writes pictures of one joint's travel and, with your
