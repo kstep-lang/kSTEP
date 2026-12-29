@@ -7,7 +7,9 @@ import dev.kstep.core.ap242.productDefinition
 import dev.kstep.core.ap242.productDefinitionContext
 import dev.kstep.core.ap242.productDefinitionFormation
 import dev.kstep.core.getOrThrow
+import dev.kstep.script.DeclaredRevision
 import dev.kstep.script.KStepModel
+import dev.kstep.script.RevisionInfo
 import dev.kstep.shape.RevisionStatus
 import dev.kstep.shape.RevisionStatusAssignment
 import dev.kstep.step21.Part21Header
@@ -52,10 +54,13 @@ class ExportRevisionNoteTest :
             val plain = produceStepText(model, requireGeometry = false).shouldBeInstanceOf<StepProduction.Ok>()
             plain.stderrNotes shouldBe emptyList()
 
+            val statuses = listOf(RevisionStatusAssignment(definition, RevisionStatus.APPROVED))
+            val info = RevisionInfo("B", status = RevisionStatus.APPROVED)
             val marked =
                 produceStepText(
                     model.copy(
-                        revisionStatuses = listOf(RevisionStatusAssignment(definition, RevisionStatus.APPROVED)),
+                        revisionStatuses = statuses,
+                        revisions = listOf(DeclaredRevision(definition, info, fromPart = true)),
                     ),
                     requireGeometry = false,
                 ).shouldBeInstanceOf<StepProduction.Ok>()
@@ -63,5 +68,20 @@ class ExportRevisionNoteTest :
                 listOf("kstep export: the revision status of 1 part(s) was NOT written: it needs merged geometry.")
             marked.text shouldBe plain.text
             marked.text shouldNotContain "APPROVAL"
+
+            // ADR-0234: a status declared for an assembly or a raw product definition
+            val assembly =
+                produceStepText(
+                    model.copy(
+                        revisionStatuses = statuses,
+                        revisions = listOf(DeclaredRevision(definition, info, fromPart = false)),
+                    ),
+                    requireGeometry = false,
+                ).shouldBeInstanceOf<StepProduction.Ok>()
+            assembly.stderrNotes shouldBe
+                listOf(
+                    "kstep export: the revision status of 1 part(s) or assembly(ies) was NOT written: " +
+                        "it needs merged geometry.",
+                )
         }
     })

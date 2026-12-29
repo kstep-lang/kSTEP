@@ -175,6 +175,19 @@ private fun document(
 
 private fun JsonObject.with(vararg pairs: Pair<String, JsonElement>) = JsonObject(this + pairs)
 
+/** The same entry with "revision" after "partNumber", or unchanged for `null`. */
+private fun JsonObject.revision(value: JsonElement?): JsonObject =
+    if (value == null) {
+        this
+    } else {
+        JsonObject(
+            entries
+                .flatMap { (key, element) ->
+                    if (key == "partNumber") listOf(key to element, "revision" to value) else listOf(key to element)
+                }.toMap(),
+        )
+    }
+
 private fun items(vararg lines: JsonObject) = document(assembly(items = lines.toList(), totals = emptyList()))
 
 @OptIn(ExperimentalMcpApi::class)
@@ -486,6 +499,55 @@ class McpBomToolTest :
                     result.everything() shouldNotContain secret
                 }
             }
+        }
+
+        "a revision is rebuilt when the key is in every line and total" {
+            val doc =
+                document(
+                    assembly(
+                        root = incompleteRoot.revision(JsonPrimitive("B")),
+                        items = listOf(line("1", 1, quantity = 2).revision(JsonNull)),
+                        totals = listOf(totalRow().revision(JsonPrimitive("=1+1"))),
+                    ),
+                )
+            val answer = call(listed(doc))
+            answer.isError shouldBe null
+            answer.bom() shouldBe doc
+        }
+
+        "a revision that is not the documented form is invalid_result" {
+            fun doc(
+                root: JsonElement?,
+                item: JsonElement?,
+                total: JsonElement?,
+            ) = document(
+                assembly(
+                    root = incompleteRoot.revision(root),
+                    items = listOf(line("1", 1, quantity = 2).revision(item)),
+                    totals = listOf(totalRow().revision(total)),
+                ),
+            )
+            val b = JsonPrimitive("B")
+            val bad =
+                mapOf(
+                    "only the root" to doc(b, null, null),
+                    "missing in a total" to doc(b, b, null),
+                    "missing in the root" to doc(null, b, b),
+                    "all null" to doc(JsonNull, JsonNull, JsonNull),
+                    "empty" to doc(b, JsonPrimitive(""), b),
+                    "number" to doc(b, num(1), b),
+                    "object" to doc(b, b, buildJsonObject { }),
+                )
+            for ((name, document) in bad) {
+                val answer = call(listed(document))
+                withClue(name) {
+                    answer.isError shouldBe true
+                    answer.string("errorKind") shouldBe "invalid_result"
+                }
+            }
+            val long = call(listed(doc(b, JsonPrimitive("r".repeat(257)), b)))
+            long.string("omittedReason") shouldBe "text_too_long"
+            call(listed(doc(b, JsonPrimitive("r".repeat(256)), b))).string("omittedReason") shouldBe null
         }
 
         "a text that is too long leaves the whole list out, the mass status stays" {

@@ -2,6 +2,7 @@ package dev.kstep.script
 
 import dev.kstep.generated.ap242v1.NextAssemblyUsageOccurrence
 import dev.kstep.generated.ap242v1.ProductDefinition
+import dev.kstep.generated.ap242v1.ProductDefinitionFormation
 import dev.kstep.generated.ap242v1.ProductDefinitionOccurrence
 import dev.kstep.generated.ap242v1.ProductDefinitionOrReference
 import java.math.BigDecimal
@@ -62,6 +63,8 @@ data class BomLine(
     val includesOwnBody: Boolean,
     /** `null` when the part is not marked as bought (ADR-0213). */
     val purchased: PurchaseInfo? = null,
+    /** The declared revision id (ADR-0234), `null` when none was declared. */
+    val revision: String? = null,
 )
 
 /** All pieces of one single part (no components) in one top assembly. Experimental until 1.0. */
@@ -73,6 +76,8 @@ data class BomTotal(
     val mass: BomMass,
     /** `null` when the part is not marked as bought (ADR-0213). */
     val purchased: PurchaseInfo? = null,
+    /** The declared revision id (ADR-0234), `null` when none was declared. */
+    val revision: String? = null,
 )
 
 /** One top assembly: its own line, the lines below it in pre-order and the totals of its parts. Experimental until 1.0. */
@@ -129,6 +134,12 @@ private val ROUNDING = MathContext(6, RoundingMode.HALF_UP)
  */
 fun billOfMaterials(model: KStepModel): BillOfMaterials = BomComputation(model).compute()
 
+/**
+ * The definitions of the top assemblies of [model], in the order of the parts list (ADR-0234): no parent and at least
+ * one component. Experimental until 1.0. Throws [BomException] like [billOfMaterials] for a structure it cannot walk.
+ */
+fun topAssemblyDefinitions(model: KStepModel): List<ProductDefinition> = BomComputation(model).topDefinitions()
+
 private class Component(
     val node: Node,
     var quantity: Long = 0,
@@ -182,7 +193,19 @@ private class BomComputation(
     private val nodeList = ArrayList<Node>()
     private var lineCount = 0
 
-    fun compute(): BillOfMaterials {
+    // By formation identity, built once (ADR-0234): no search per line.
+    private val revisions =
+        IdentityHashMap<ProductDefinitionFormation, DeclaredRevision>().apply {
+            model.revisions.forEach { put(it.productDefinition.formation, it) }
+        }
+
+    /** The usage graph, checked: the registered definitions and the nodes, parents before their components. */
+    private class Graph(
+        val registered: List<ProductDefinition>,
+        val order: List<Node>,
+    )
+
+    private fun graph(): Graph {
         val usages = usages()
         val links = usages.map { resolveParent(it) to resolveChild(it) }
         if (links.isEmpty()) {
@@ -191,8 +214,21 @@ private class BomComputation(
         val registered = registeredDefinitions()
         requireUniqueNumbers(registered + links.flatMap { listOf(it.first, it.second) })
         links.forEach { (parent, child) -> connect(parent, child) }
-        val order = topologicalOrder()
-        val expansions = nodeList.filter { it.parents == 0 && it.components.isNotEmpty() }.map { expand(it) }
+        return Graph(registered, topologicalOrder())
+    }
+
+    private fun tops(): List<Node> = nodeList.filter { it.parents == 0 && it.components.isNotEmpty() }
+
+    fun topDefinitions(): List<ProductDefinition> {
+        graph()
+        return tops().map { it.definition }
+    }
+
+    fun compute(): BillOfMaterials {
+        val graph = graph()
+        val registered = graph.registered
+        val order = graph.order
+        val expansions = tops().map { expand(it) }
         val masses = unitMasses(order, expansions)
         return BillOfMaterials(
             expansions.map { assembly(it, masses) },
@@ -444,6 +480,7 @@ private class BomComputation(
                     material(node.definition),
                     bomMass(node, masses.getValue(node), pieces),
                     purchased(node.definition),
+                    revision(node.definition),
                 )
             }
         val without =
@@ -474,8 +511,11 @@ private class BomComputation(
             includesOwnBody =
                 assembly && (definition in bodies.keys || number(definition)?.let { summaries[it] } != null),
             purchased = purchased(definition),
+            revision = revision(definition),
         )
     }
+
+    private fun revision(definition: ProductDefinition): String? = revisions[definition.formation]?.info?.id
 
     private fun number(definition: ProductDefinition): String? =
         definition.formation.ofProduct.id

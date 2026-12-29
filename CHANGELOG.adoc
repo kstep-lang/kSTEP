@@ -7,6 +7,19 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (ADR-0234, experimental)
+
+* `revision(of = definition, status = ...)` declares the revision of an assembly or a raw product definition
+  (`KSTEP-P-025` for a definition it cannot be declared for).
+* A declared revision appears in `kstep bom` (JSON key and CSV column `revision`, only when one exists), in the MCP
+  tool `bill_of_materials` and, as a default, in `REV.` of a drawing's title block. A parts list on a drawing has no
+  revision column and says so.
+
+=== Changed (ADR-0234)
+
+* A script with `part { revision(...) }` now shows that revision in the title block of its drawing (when it has a sheet,
+  a title block without its own revision and one subject) and in `kstep bom`.
+
 === Fixed (ADR-0233)
 
 * OCCT's reader ended a STEP string at an apostrophe followed by `)` or `,`, also a doubled one. Ordinary texts such as

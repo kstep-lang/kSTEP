@@ -17,7 +17,8 @@ annotation class KStepDsl
 
 /**
  * Error codes of the `part { }` blocks (ADR-0191), their parameters (ADR-0192), their material (ADR-0194), their
- * purchase data (ADR-0213) and their revision (ADR-0232). `KSTEP-P-008` and `KSTEP-P-009` are reserved.
+ * purchase data (ADR-0213) and their revision (ADR-0232), and of the revision of assemblies (ADR-0234).
+ * `KSTEP-P-008` and `KSTEP-P-009` are reserved.
  */
 object KStepPartCodes {
     /** An override was not used by the run: no parameter with that key took it. */
@@ -85,6 +86,13 @@ object KStepPartCodes {
 
     /** `revision(...)` called twice. */
     const val SECOND_REVISION = "KSTEP-P-024"
+
+    /**
+     * A product definition that [KStepModelBuilder.revision] cannot be declared for (ADR-0234): it belongs to a
+     * `part(...)` block, it is not part of the registered product structure, or its formation is shared by two
+     * definitions.
+     */
+    const val REVISION_TARGET = "KSTEP-P-025"
 }
 
 /**

@@ -170,6 +170,13 @@ class UsageErrorTest :
                     "                                            or sheet(...)).",
                 )
             partsListLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
+            // ADR-0234 adds two lines about the REV. default to the drawing block.
+            val revisionLines =
+                listOf(
+                    "                                            Without --revision, REV. shows the revision the script declares for the",
+                    "                                            one thing drawn (experimental)",
+                )
+            revisionLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
             // ADR-0198 adds the verify block, between the last old command and the footer.
             val verifyBlock = COMMAND_HELP.getValue("verify")
             USAGE_TEXT.split(verifyBlock).size shouldBe 2
@@ -242,7 +249,8 @@ class UsageErrorTest :
                         it in atLines ||
                         it in kinematicsLines ||
                         it in validationLines ||
-                        it in partsListLines
+                        it in partsListLines ||
+                        it in revisionLines
                 }
             val at = allLines.indexOf(setLines.first())
             allLines.subList(at, at + setLines.size) shouldBe setLines

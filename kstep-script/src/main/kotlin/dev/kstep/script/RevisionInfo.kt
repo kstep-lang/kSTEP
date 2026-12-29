@@ -1,5 +1,6 @@
 package dev.kstep.script
 
+import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.shape.RevisionStatus
 
 /**
@@ -14,3 +15,20 @@ data class RevisionInfo(
     internal fun cleaned(display: DisplayText): RevisionInfo =
         copy(id = display.clean(id), description = description?.let { display.clean(it) })
 }
+
+/**
+ * A revision declared for [productDefinition] (ADR-0234): with [PartScope.revision] ([fromPart] is `true`) or with
+ * [KStepModelBuilder.revision] for an assembly or a raw product definition. Experimental until 1.0.
+ */
+data class DeclaredRevision(
+    val productDefinition: ProductDefinition,
+    val info: RevisionInfo,
+    val fromPart: Boolean,
+)
+
+/**
+ * The declared revision of [definition], `null` when none was declared. It belongs to the formation, compared by
+ * identity: a raw formation always has an id, so only a declaration counts. Experimental until 1.0.
+ */
+fun KStepModel.declaredRevisionOf(definition: ProductDefinition): DeclaredRevision? =
+    revisions.firstOrNull { it.productDefinition.formation === definition.formation }

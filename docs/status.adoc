@@ -18,6 +18,9 @@ bridging to the PlaneGCS 2D geometric constraint solver via JNI; see the
 `docs/adr/ADR-0006-planegcs-constraint-bridge.adoc`. Concretely, as of
 this writing:
 
+* **ADR-0234 (unreleased, experimental):** `revision(of = ...)` for assemblies and raw product definitions; the declared
+  revision is in `kstep bom` (and MCP) and is the default of `REV.` in a title block. No `REV` column in the parts list
+  of a drawing. Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run; no foreign system checked.
 * **ADR-0233 (unreleased):** an apostrophe before `)` or `,` in a STEP string is written as `\X\27` and rewritten before
   OCCT reads a file. Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run.
 * **ADR-0232 (unreleased, experimental):** `part { revision(...) }` states revision and release status; `kstep export`

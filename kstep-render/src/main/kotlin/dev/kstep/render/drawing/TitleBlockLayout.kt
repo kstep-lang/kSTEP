@@ -115,6 +115,12 @@ object TitleBlockGeometry {
             TitleBlockCell("projection", "PROJECTION", 115.0, ROW_A + ROW_B, 55.0, ROW_C),
         )
 
+    /** True when [value] fits the REV. cell unchanged, without shortening or removing anything (ADR-0234). */
+    fun fitsRevisionCell(value: String): Boolean {
+        val cell = CELLS.first { it.id == "revision" }
+        return TitleBlockText.fit(value, cell.w - 2 * PADDING_MM, VALUE_FONT_MM) == value
+    }
+
     /** The block rectangle in the lower right corner of [frame], sharing the frame line. */
     fun rectIn(frame: FrameRect): FrameRect = FrameRect(frame.x + frame.w - W, frame.y + frame.h - H, W, H)
 

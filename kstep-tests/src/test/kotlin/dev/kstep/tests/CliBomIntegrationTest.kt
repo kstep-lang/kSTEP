@@ -94,6 +94,54 @@ class CliBomIntegrationTest :
             leftovers().shouldBeEmpty()
         }
 
+        "declared revisions add a key and a column, unused parts alone do not".config(timeout = limit) {
+            val revised =
+                example
+                    .replace("\"BRK-001-F\"", "\"=1+1\"")
+                    .replace("\"HSG-001-F\"", "\";=x\"")
+                    .replace(
+                        "stepFile(fileName = \"hello-assembly.step\") {",
+                        "stepFile(fileName = \"hello-assembly.step\") {\n    revision(bracketDefinition)\n" +
+                            "    revision(housingDefinition)",
+                    )
+            File(workDir, "rev.kstep.kts").writeText(revised)
+
+            val json = runner.run("bom", "rev.kstep.kts", "--format", "json")
+            json.exitCode shouldBe 0
+            // lines and totals carry the key, in the place right after the part number
+            json.stdout shouldContain "\"partNumber\":\"BRK-001\",\"revision\":\"=1+1\",\"name\""
+            json.stdout shouldContain "\"partNumber\":\"SCR-001\",\"revision\":null,\"name\""
+            json.stdout shouldContain "\"partNumber\":\"HSG-001\",\"revision\":\";=x\""
+
+            val csv = runner.run("bom", "rev.kstep.kts")
+            csv.stdout shouldContain ",order_number,revision\r\n"
+            csv.stdout shouldContain ",\"'=1+1\"\r\n"
+            csv.stdout shouldContain ",\";'=x\"\r\n"
+            val totals = runner.run("bom", "rev.kstep.kts", "--totals")
+            totals.stdout shouldContain ",order_number,revision\r\n"
+            totals.stdout shouldContain ",\"'=1+1\"\r\n"
+
+            // without a revision nothing changes; a revision of an unused product alone does not show either
+            val plain = runner.run("bom", "a.kstep.kts", "--format", "json")
+            plain.stdout shouldNotContain "\"revision\""
+            runner.run("bom", "a.kstep.kts").stdout shouldNotContain ",revision"
+            val unused =
+                example.replace(
+                    "stepFile(fileName = \"hello-assembly.step\") {",
+                    "val spare = productDefinition(\"SPR-D\") {\n" +
+                        "    formation = productDefinitionFormation(\"B\") {\n" +
+                        "        ofProduct = product(\"SPR\") { name = \"Spare\"; " +
+                        "frameOfReference = setOf(prodCtx) }.getOrThrow()\n" +
+                        "    }.getOrThrow()\n    frameOfReference = defCtx\n}.getOrThrow()\n" +
+                        "stepFile(fileName = \"hello-assembly.step\") {\n    root(spare)\n    revision(spare)",
+                )
+            File(workDir, "unused.kstep.kts").writeText(unused)
+            val spare = runner.run("bom", "unused.kstep.kts", "--format", "json")
+            spare.exitCode shouldBe 0
+            spare.stdout shouldContain "\"SPR\""
+            spare.stdout shouldNotContain "\"revision\""
+        }
+
         "a failing or exiting script writes nothing and keeps the old file".config(timeout = limit) {
             File(workDir, "keep.csv").writeText("old")
             File(workDir, "bad.kstep.kts").writeText("this is not kotlin(")

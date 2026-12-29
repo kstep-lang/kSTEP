@@ -134,4 +134,24 @@ class BomWithheldValuesTest :
             result.root.mass shouldBe BomMass.Withheld
             requireNoValueLeak(result.toString())
         }
+
+        "a declared revision with a value is withheld in the parts list".config(timeout = limit) {
+            val revised =
+                bomScript()
+                    .replace("number + \"-F\"", "if (number == \"A\") \"R \$d\" else number + \"-F\"")
+                    .replace("repeat(5) { use(top, a) }", "repeat(5) { use(top, a) }\nrevision(a)")
+            val model =
+                KStepScriptHost
+                    .eval(
+                        File(folder, "rev.kstep.kts").apply { writeText(revised) },
+                        standardValues = StandardValueFiles.load(listOf(values.toPath())),
+                    ).shouldBeInstanceOf<KStepScriptOutcome.Success>()
+                    .model
+            val assembly = billOfMaterials(model).assemblies.single()
+            assembly.items
+                .filter { it.partNumber == "A" }
+                .map { it.revision }
+                .toSet() shouldBe setOf("R (withheld)")
+            assembly.totals.single { it.partNumber == "A" }.revision shouldBe "R (withheld)"
+        }
     })

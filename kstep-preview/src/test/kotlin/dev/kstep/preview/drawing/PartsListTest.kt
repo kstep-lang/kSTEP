@@ -27,6 +27,7 @@ private val appContext by lazy { applicationContext { application = "configurati
 private fun definition(
     id: String,
     name: String = "n",
+    revision: String = "$id-F",
 ): ProductDefinition {
     val productContext =
         productContext {
@@ -45,7 +46,7 @@ private fun definition(
             this.name = name
             frameOfReference = setOf(productContext)
         }.getOrThrow()
-    val formation = productDefinitionFormation("$id-F") { ofProduct = product }.getOrThrow()
+    val formation = productDefinitionFormation(revision) { ofProduct = product }.getOrThrow()
     return productDefinition("$id-D") {
         this.formation = formation
         frameOfReference = definitionContext
@@ -151,6 +152,20 @@ class PartsListTest :
             val many = failed(list(model((1..201).map { top to definition("N$it") })))
             many.kind shouldBe DrawingErrorKind.LIMIT_EXCEEDED
             many.message shouldContain "201 rows"
+        }
+
+        "a declared revision is not a column of the list, and a warning says so (ADR-0234)" {
+            val top = definition("TOP")
+            val part = definition("A", revision = "B")
+            val built = model(listOf(top to part))
+            val revised =
+                stepFile(fileName = "x.step") {
+                    built.roots.forEach { root(it) }
+                    revision(part)
+                }
+            val result = ok(list(revised))
+            result.warnings shouldBe listOf("parts list: revisions are not shown in this list; use kstep bom.")
+            ok(list(built)).warnings shouldBe emptyList()
         }
 
         "a part number with invisible characters or repeated spaces is refused in every format" {

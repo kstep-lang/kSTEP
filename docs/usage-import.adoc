@@ -155,7 +155,8 @@ indexes; `unit` is `mm` or `deg`, the unit of `lower` and `upper`.
 
 === Revision and status
 
-`kstep import` reads revisions and approvals (ADR-0232, experimental). A part or assembly with a stated revision gets a
+`kstep import` reads revisions and approvals (ADR-0232, experimental), also those of assemblies and raw product
+definitions (ADR-0234). A part or assembly with a stated revision gets a
 line such as `revision B  status approved (stated in the file)`. An empty formation id or `"<productId>-F"` counts as no
 revision.
 

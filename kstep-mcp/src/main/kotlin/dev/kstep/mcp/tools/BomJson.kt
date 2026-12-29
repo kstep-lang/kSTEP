@@ -23,6 +23,9 @@ private const val MAX_DEPTH = 64
 private const val MAX_DESIGNATION_CHARS = 256
 private const val MAX_SUPPLIER_CHARS = 128
 private const val MAX_ORDER_NUMBER_CHARS = 128
+
+// A valid id has at most 64 characters; "(withheld)" for a number of a values file can make it longer (ADR-0234).
+private const val MAX_REVISION_CHARS = 256
 private const val MAX_QUANTITY = 1_000_000_000L
 private const val COMPLETE = "complete"
 private const val INCOMPLETE = "incomplete"
@@ -90,12 +93,17 @@ private class BomRebuild(
     private val texts = WorkerTexts(hostRoots)
     private var lineCount = 0
 
+    // ADR-0234: the key "revision" is in every line and total or in none; when it is there, at least one is set.
+    private var hasRevisionKey: Boolean? = null
+    private var revisionSet = false
+
     fun document(o: JsonObject): CleanBom {
         if (string(o["schema"]) != SCHEMA) bad()
         val assemblies = array(o["assemblies"])
         if (assemblies.isEmpty() || assemblies.size > MAX_LINES) bad()
         val roots = ArrayList<CleanBomRoot>()
         val rebuilt = assemblies.map { assembly(obj(it), roots) }
+        if (hasRevisionKey == true && !revisionSet) bad()
         val unused =
             array(o["unusedParts"]).map {
                 val part = obj(it)
@@ -173,6 +181,7 @@ private class BomRebuild(
         val kind = string(o["kind"])
         if (kind != ASSEMBLY && kind != PART) bad()
         val partNumber = text(o, "partNumber", MAX_PART_ID_CHARS)
+        val revision = revision(o)
         val name = text(o, "name", MAX_PART_NAME_CHARS)
         val quantity = int(o["quantity"], 1, MAX_QUANTITY)
         val totalQuantity = int(o["totalQuantity"], 1, MAX_QUANTITY)
@@ -192,6 +201,7 @@ private class BomRebuild(
                 put("level", level)
                 put("kind", kind)
                 put("partNumber", partNumber)
+                putRevision(revision)
                 put("name", name)
                 put("quantity", quantity)
                 put("totalQuantity", totalQuantity)
@@ -209,6 +219,7 @@ private class BomRebuild(
 
     private fun total(o: JsonObject): Pair<JsonObject, String> {
         val partNumber = text(o, "partNumber", MAX_PART_ID_CHARS)
+        val revision = revision(o)
         val name = text(o, "name", MAX_PART_NAME_CHARS)
         val totalQuantity = int(o["totalQuantity"], 1, MAX_QUANTITY)
         val material = text(o, "material", MAX_MATERIAL_NAME_CHARS)
@@ -218,6 +229,7 @@ private class BomRebuild(
         val json =
             buildJsonObject {
                 put("partNumber", partNumber)
+                putRevision(revision)
                 put("name", name)
                 put("totalQuantity", totalQuantity)
                 put("material", material)
@@ -226,6 +238,20 @@ private class BomRebuild(
                 putMissing(partNumber, name, material, true, mass)
             }
         return json to mass.status
+    }
+
+    // `null` when the key is absent; a JsonNull or a non-empty string (checked, cleaned) otherwise.
+    private fun revision(o: JsonObject): JsonElement? {
+        val element = o["revision"]
+        val present = element != null
+        if (hasRevisionKey != null && hasRevisionKey != present) bad()
+        hasRevisionKey = present
+        if (element == null) return null
+        if (element is JsonNull) return JsonNull
+        // Before the text is cleaned: an empty string would read as "no revision".
+        if (string(element).isEmpty()) bad()
+        revisionSet = true
+        return JsonPrimitive(text(o, "revision", MAX_REVISION_CHARS))
     }
 
     // A present key with null or an object; rebuilt from its three known keys, never passed through (ADR-0213).
@@ -280,6 +306,10 @@ private class BomRebuild(
         key: String,
         max: Int,
     ): String? = texts.text(o, key, max)
+}
+
+private fun JsonObjectBuilder.putRevision(revision: JsonElement?) {
+    if (revision != null) put("revision", revision)
 }
 
 private fun JsonObjectBuilder.putMass(mass: Mass) {

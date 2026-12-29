@@ -86,6 +86,22 @@ class McpBomIntegrationTest :
             noHostPath(answer)
         }
 
+        "a declared revision arrives as on the command line".config(timeout = limit) {
+            val revised =
+                example
+                    .replace("\"BRK-001-F\"", "\"B\"")
+                    .replace(
+                        "stepFile(fileName = \"hello-assembly.step\") {",
+                        "stepFile(fileName = \"hello-assembly.step\") {\n    revision(bracketDefinition)",
+                    )
+            val answer = bom(revised)
+            answer.isError shouldBe null
+            val result = cli.run("bom", "v.kstep.kts", "--format", "json")
+            val expected = Json.parseToJsonElement(result.stdout)
+            expected.toString() shouldContain "\"revision\":\"B\""
+            answer.structuredContent!!["bom"]!!.jsonObject shouldBe expected
+        }
+
         "a script without an assembly is bom_error KSTEP-B-001".config(timeout = limit) {
             val answer = bom("stepFile(fileName = \"n.step\") { }\n")
             noList(answer)

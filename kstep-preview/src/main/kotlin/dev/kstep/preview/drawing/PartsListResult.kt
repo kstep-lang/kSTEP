@@ -141,6 +141,10 @@ private fun build(
     checkDesignations(items, format)
 
     val warnings = ArrayList<String>()
+    // ADR-0234: the list has no revision column.
+    if (items.any { it.revision != null }) {
+        warnings += "parts list: revisions are not shown in this list; use kstep bom."
+    }
 
     fun listed(
         message: String,
@@ -190,35 +194,61 @@ private fun visible(value: String): String {
 
 private fun allWinAnsi(text: String): Boolean = text.codePoints().allMatch { TitleBlockLayout.isWinAnsi(it) }
 
+/** Why [text] cannot be shown exactly as it is in a format (ADR-0215, ADR-0234). */
+internal enum class ShowProblem {
+    /** Invisible characters or repeated spaces. */
+    INVISIBLE,
+
+    /** A character outside WinAnsi, in PDF. */
+    PDF_ENCODING,
+
+    /** Not ASCII, or `%%` or `\U+`, which AutoCAD reads as codes, in DXF. */
+    DXF_ENCODING,
+
+    /** A character the font of the PNG writer has no glyph for. */
+    PNG_GLYPH,
+}
+
+/** `null` when [text] appears in a drawing of [format] exactly as written. */
+internal fun showProblem(
+    text: String,
+    format: DrawingFormat,
+): ShowProblem? {
+    if (text.codePoints().anyMatch { invisible(it) } || TitleBlockText.sanitize(text) != text) {
+        return ShowProblem.INVISIBLE
+    }
+    return when (format) {
+        DrawingFormat.SVG -> null
+        DrawingFormat.PDF -> ShowProblem.PDF_ENCODING.takeIf { !allWinAnsi(text) }
+        DrawingFormat.DXF ->
+            ShowProblem.DXF_ENCODING.takeIf {
+                TitleBlockLayout.countNonAscii(text) > 0 || "%%" in text || "\\U+" in text
+            }
+        DrawingFormat.PNG -> ShowProblem.PNG_GLYPH.takeIf { !DrawingPngWriter.canShow(text) }
+    }
+}
+
 /** A part number is an identity: the drawing shows it exactly or not at all. */
 private fun checkPartNumber(
     line: BomLine,
     format: DrawingFormat,
 ) {
     val number = line.partNumber ?: return
-
-    fun cannot(rest: String): Nothing =
-        refuse(
-            "parts list: the part number at position ${line.position.take(MAX_POSITION_CHARS)} " +
-                "cannot be shown exactly$rest",
-        )
-    if (number.codePoints().anyMatch { invisible(it) } || TitleBlockText.sanitize(number) != number) {
-        cannot(": it has invisible characters or repeated spaces; change the product id")
-    }
-    when (format) {
-        DrawingFormat.SVG -> Unit
-        DrawingFormat.PDF ->
-            if (!allWinAnsi(number)) cannot(" in PDF (WinAnsi only); use SVG output or change the product id")
-        DrawingFormat.DXF ->
-            if (TitleBlockLayout.countNonAscii(number) > 0 || "%%" in number || "\\U+" in number) {
+    val problem = showProblem(number, format) ?: return
+    val rest =
+        when (problem) {
+            ShowProblem.INVISIBLE -> ": it has invisible characters or repeated spaces; change the product id"
+            ShowProblem.PDF_ENCODING -> " in PDF (WinAnsi only); use SVG output or change the product id"
+            ShowProblem.DXF_ENCODING -> {
                 val other = if (allWinAnsi(number)) "PDF or SVG" else "SVG"
-                cannot(" in DXF (ASCII only); use $other output, or change the product id")
+                " in DXF (ASCII only); use $other output, or change the product id"
             }
-        DrawingFormat.PNG ->
-            if (!DrawingPngWriter.canShow(number)) {
-                cannot(" in PNG (missing glyph in this font); use SVG output or change the product id")
-            }
-    }
+            ShowProblem.PNG_GLYPH -> " in PNG (missing glyph in this font); use SVG output or change the product id"
+        }
+    refuse(
+        "parts list: the part number at position ${line.position.take(MAX_POSITION_CHARS)} " +
+            "cannot be shown exactly$rest",
+    )
 }
 
 /** What a reader sees of [text] in [format]; two texts with the same result cannot be told apart. */

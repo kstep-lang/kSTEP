@@ -293,6 +293,7 @@ object KStepScriptHost {
         model.copy(
             ruleResults = model.ruleResults.map(clean),
             parts = model.parts.map { withheldPart(it, display) },
+            revisions = model.revisions.map { it.copy(info = it.info.cleaned(display)) },
             parameters = model.parameters.map { it.copy(unit = display.clean(it.unit)) },
             display = display,
         )

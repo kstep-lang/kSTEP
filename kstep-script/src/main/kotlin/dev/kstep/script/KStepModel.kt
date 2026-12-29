@@ -35,6 +35,7 @@ import dev.kstep.rules.report.RuleStatus
 import dev.kstep.rules.report.Subject
 import dev.kstep.shape.ContactStructure
 import dev.kstep.shape.DeclaredContact
+import dev.kstep.shape.RevisionStatus
 import dev.kstep.shape.RevisionStatusAssignment
 import dev.kstep.shape.RigidPlacement
 import dev.kstep.shape.Rotation
@@ -53,6 +54,10 @@ import dev.kstep.shape.pmi.PmiErrorKind
 import dev.kstep.shape.pmi.PmiException
 import dev.kstep.sketch.SolvedSketch
 import dev.kstep.step21.Part21Header
+import dev.kstep.step21.Part21LimitExceededException
+import dev.kstep.step21.Part21Value
+import dev.kstep.step21.Part21WriteException
+import dev.kstep.step21.Part21Writer
 import java.time.Clock
 
 /**
@@ -164,6 +169,11 @@ data class KStepModel(
      * geometry. Experimental until 1.0.
      */
     val revisionStatuses: List<RevisionStatusAssignment> = emptyList(),
+    /**
+     * The revisions declared with [PartScope.revision] and [KStepModelBuilder.revision] (ADR-0234), in the order of the
+     * declarations. Look one up with [declaredRevisionOf]. Experimental until 1.0.
+     */
+    val revisions: List<DeclaredRevision> = emptyList(),
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -203,6 +213,10 @@ class KStepModelBuilder internal constructor(
     private val collectedViolations = mutableListOf<DslViolation>()
     private val registeredShapes = mutableListOf<ShapeAssignment>()
     private val registeredRevisionStatuses = mutableListOf<RevisionStatusAssignment>()
+    private val registeredRevisions = mutableListOf<DeclaredRevision>()
+
+    // Formations with a declared revision, by identity (ADR-0234).
+    private val revisedFormations = java.util.IdentityHashMap<ProductDefinitionFormation, Boolean>()
     private val registeredPlacements = mutableListOf<UsagePlacement>()
     private val registeredUsageStyles = mutableListOf<UsageStyle>()
     private val registeredPmi = mutableListOf<PartPmi>()
@@ -315,6 +329,88 @@ class KStepModelBuilder internal constructor(
             if (!finished) scope?.let { requirements.release(it.pendingRequirements) }
         }
     }
+
+    /**
+     * Declares the revision of an assembly or a raw product definition [of] (ADR-0234): the id and description of its
+     * formation become its revision, shown in the bill of materials and in the title block of a drawing. With [status]
+     * the STEP export of merged geometry also writes an approval that states this status; it is a statement of the
+     * script author, not a signature. A definition of a `part(...)` block uses `revision(...)` inside its block instead
+     * (`KSTEP-P-025`). [of] must be reachable from a `root(...)` or a sketch at the end of the `stepFile` block.
+     * Experimental until 1.0.
+     */
+    fun revision(
+        of: ProductDefinition,
+        status: RevisionStatus? = null,
+    ) {
+        val formation = of.formation
+        val number = formation.ofProduct.id
+        if (partDefinitions.keys.any { it.formation === formation }) {
+            throw revisionTarget(number, "was created by part(...); use revision(...) inside the part block")
+        }
+        if (revisedFormations.containsKey(formation)) {
+            throw PartException(
+                KStepPartCodes.SECOND_REVISION,
+                "product '${PartRules.shown(number)}': revision(...) may be declared only once per formation",
+            )
+        }
+        val id = formation.id
+        val description = formation.description
+        PartRules.requireRevisionText("id", id, PartRules.MAX_REVISION_ID)
+        description?.let { PartRules.requireRevisionText("description", it, PartRules.MAX_REVISION_DESCRIPTION) }
+        if (id == "$number-F") {
+            throw PartException(
+                KStepPartCodes.INVALID_REVISION,
+                "invalid revision id '${PartRules.shown(
+                    id,
+                )}': '<productId>-F' is reserved for a product without a revision",
+            )
+        }
+        registeredRevisions += DeclaredRevision(of, RevisionInfo(id, description, status), fromPart = false)
+        revisedFormations[formation] = true
+        status?.let { registeredRevisionStatuses += RevisionStatusAssignment(of, it) }
+    }
+
+    private fun revisionTarget(
+        number: String,
+        problem: String,
+    ) = PartException(KStepPartCodes.REVISION_TARGET, "product '${PartRules.shown(number)}' $problem")
+
+    // ADR-0234: a declared revision must be part of the written structure and belong to one product definition only.
+    private fun requireWalkableRevisions() {
+        val declared = registeredRevisions.filter { !it.fromPart }
+        if (declared.isEmpty()) return
+        val emitted =
+            try {
+                Part21Writer.emit(validRoots + registeredSketches.map { it.productDefinition }, startId = 1)
+            } catch (e: Part21WriteException) {
+                throw unwalkable()
+            } catch (e: Part21LimitExceededException) {
+                throw unwalkable()
+            }
+        val definitionsOf = HashMap<Part21Value, Int>()
+        emitted.instances
+            .filter { it.entityName == "PRODUCT_DEFINITION" }
+            .forEach { definitionsOf.merge(it.args[2], 1, Int::plus) }
+        for (entry in declared) {
+            val number = entry.productDefinition.formation.ofProduct.id
+            val formationId =
+                try {
+                    emitted.idOf(entry.productDefinition)
+                    emitted.idOf(entry.productDefinition.formation)
+                } catch (e: NoSuchElementException) {
+                    throw revisionTarget(number, "has a revision but is not part of the registered product structure")
+                }
+            if ((definitionsOf[Part21Value.Ref(formationId)] ?: 0) > 1) {
+                throw revisionTarget(number, "has a revision that two product definitions share")
+            }
+        }
+    }
+
+    private fun unwalkable() =
+        PartException(
+            KStepPartCodes.REVISION_TARGET,
+            "a revision cannot be declared: the product structure cannot be walked",
+        )
 
     private fun recordPartOutcome(
         id: String,
@@ -459,6 +555,10 @@ class KStepModelBuilder internal constructor(
         validRoots += definition
         registeredShapes += ShapeAssignment(definition, shape, scope.shapeName)
         revision?.status?.let { registeredRevisionStatuses += RevisionStatusAssignment(definition, it) }
+        revision?.let {
+            registeredRevisions += DeclaredRevision(definition, it, fromPart = true)
+            revisedFormations[definition.formation] = true
+        }
         shapeLines += line
         partDefinitions[definition] = shape
         partIds += id
@@ -1195,6 +1295,7 @@ class KStepModelBuilder internal constructor(
             )
         }
         if (partIds.isNotEmpty()) requireUniquePartNumbers()
+        if (collectedViolations.isEmpty()) requireWalkableRevisions()
         val part = declaredDrawing?.part
         if (part != null) {
             require(registeredShapes.any { it.productDefinition === part }) {
@@ -1228,6 +1329,7 @@ class KStepModelBuilder internal constructor(
             mechanisms = registeredMechanisms.toList(),
             contacts = registeredContacts.toList(),
             revisionStatuses = registeredRevisionStatuses.toList(),
+            revisions = registeredRevisions.toList(),
         )
     }
 }

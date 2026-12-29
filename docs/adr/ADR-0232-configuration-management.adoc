@@ -20,7 +20,8 @@ Each wave is at most about two hours of work. The order is a default.
 
 . *This wave:* revision and release status of a `part`.
 . Status for raw definitions and assemblies (`part` cannot create an assembly without own shape); revision in the parts
-  list and as title block default.
+  list and as title block default. *Done in <<ADR-0234-configuration-management-assemblies-bom-titleblock.adoc#,ADR-0234>>,*
+  except a `REV` column of the parts list on the drawing.
 . Who and when: `APPROVAL_PERSON_ORGANIZATION`, `APPROVAL_DATE_TIME`, `APPROVAL_ROLE`.
 . Revision sequence: several formations per product and `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP` (today
   `KSTEP-P-011` prevents two products with the same number).
@@ -96,7 +97,8 @@ Evidence for the names:
 
 == Limits
 
-* Only `part` blocks; no raw definitions, no assembly without own shape.
+* In this wave only `part` blocks; raw definitions and assemblies came with
+  <<ADR-0234-configuration-management-assemblies-bom-titleblock.adoc#,ADR-0234>>.
 * Without merged geometry (structure only, or sketches only) no status is written; `kstep export` says so. The preview's
   `--with-step` and the MCP tool `export_part21` write no assignment either.
 * One revision per part; no history, no date, no person.
@@ -108,7 +110,7 @@ Evidence for the names:
   skipped as a whole and counts as such a stop. A part without a stated revision and without an approval that was read
   has no revision entry; only `truncated` tells about it.
 * A script function named `revision` is hidden inside `part { }`.
-* The title block of a drawing and `kstep drawing --revision` are independent of this revision.
+* The title block of a drawing was independent of this revision; since ADR-0234 it is its default.
 * *OCCT reader:* OCCT misread strings with an apostrophe before `)` or `,`, see
   <<ADR-0233-apostrophe-before-delimiter.adoc#,ADR-0233>>.
 

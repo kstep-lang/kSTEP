@@ -20,6 +20,7 @@ import dev.kstep.script.ScriptExportNames
 import dev.kstep.script.ScriptExportTarget
 import dev.kstep.script.StandardValueFiles
 import dev.kstep.script.StandardsException
+import dev.kstep.script.declaredRevisionOf
 import dev.kstep.script.passedText
 import dev.kstep.shape.PlacedSketches
 import dev.kstep.shape.SketchDxfWriter
@@ -361,10 +362,14 @@ private fun produceUncleanedStepText(
 }
 
 // ADR-0232: only the merged-geometry writer writes approvals; a status is never dropped silently.
-private fun revisionStatusNote(model: KStepModel): String? =
-    model.revisionStatuses.size
-        .takeIf { it > 0 }
-        ?.let { "kstep export: the revision status of $it part(s) was NOT written: it needs merged geometry." }
+private fun revisionStatusNote(model: KStepModel): String? {
+    val statuses = model.revisionStatuses
+    if (statuses.isEmpty()) return null
+    // ADR-0234: assemblies and raw product definitions can carry a status, too.
+    val onlyParts = statuses.all { model.declaredRevisionOf(it.productDefinition)?.fromPart == true }
+    val what = if (onlyParts) "part(s)" else "part(s) or assembly(ies)"
+    return "kstep export: the revision status of ${statuses.size} $what was NOT written: it needs merged geometry."
+}
 
 internal fun stepSuccessText(
     rootCount: Int,

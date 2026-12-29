@@ -181,6 +181,8 @@ val COMMAND_HELP: Map<String, String> =
       --owner <text> --creator <text>       date (free text; exactly "today" = the current date, YYYY-MM-DD), revision, document type. Non-ASCII text
       --approver <text> --date <text>       on Windows depends on the console code page. A title block given here
       --revision <text>                     replaces the script's titleBlock { } as a whole
+                                            Without --revision, REV. shows the revision the script declares for the
+                                            one thing drawn (experimental)
       --document-type <text>
       --dimensions overall                 Add the overall width and height of every view as dimensions (extension
                                             lines, arrows, true model size in mm; default off, then the output is

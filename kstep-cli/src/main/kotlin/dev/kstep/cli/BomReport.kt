@@ -41,10 +41,22 @@ private fun fields(mass: BomMass): MassFields =
         BomMass.Withheld -> MassFields(status = "withheld")
     }
 
+/**
+ * ADR-0234: the revision is shown (a key in JSON, a column in CSV) only when some line or total has one, so a script
+ * without revisions gives the same bytes as before.
+ */
+private fun showsRevision(bom: BillOfMaterials): Boolean =
+    bom.assemblies.any { assembly ->
+        assembly.root.revision != null ||
+            assembly.items.any { it.revision != null } ||
+            assembly.totals.any { it.revision != null }
+    }
+
 internal fun bomJson(bom: BillOfMaterials): JsonObject =
     buildJsonObject {
+        val show = showsRevision(bom)
         put("schema", SCHEMA)
-        putJsonArray("assemblies") { bom.assemblies.forEach { add(assemblyJson(it)) } }
+        putJsonArray("assemblies") { bom.assemblies.forEach { add(assemblyJson(it, show)) } }
         putJsonArray("unusedParts") {
             bom.unusedParts.forEach { part ->
                 addJsonObject {
@@ -55,21 +67,28 @@ internal fun bomJson(bom: BillOfMaterials): JsonObject =
         }
     }
 
-private fun assemblyJson(assembly: BomAssembly): JsonObject =
+private fun assemblyJson(
+    assembly: BomAssembly,
+    showRevision: Boolean,
+): JsonObject =
     buildJsonObject {
-        put("root", lineJson(assembly.root))
+        put("root", lineJson(assembly.root, showRevision))
         put("massComplete", assembly.root.mass is BomMass.Known)
         put("partsWithoutMass", assembly.partsWithoutMass)
-        put("items", JsonArray(assembly.items.map { lineJson(it) }))
-        put("totals", JsonArray(assembly.totals.map { totalJson(it) }))
+        put("items", JsonArray(assembly.items.map { lineJson(it, showRevision) }))
+        put("totals", JsonArray(assembly.totals.map { totalJson(it, showRevision) }))
     }
 
-private fun lineJson(line: BomLine): JsonObject =
+private fun lineJson(
+    line: BomLine,
+    showRevision: Boolean,
+): JsonObject =
     buildJsonObject {
         put("position", line.position)
         put("level", line.level)
         put("kind", line.kind.id)
         put("partNumber", line.partNumber)
+        if (showRevision) put("revision", line.revision)
         put("name", line.name)
         put("quantity", line.quantity)
         put("totalQuantity", line.totalQuantity)
@@ -82,9 +101,13 @@ private fun lineJson(line: BomLine): JsonObject =
         putMissing(line.partNumber, line.name, line.material, line.kind == BomKind.PART, mass)
     }
 
-private fun totalJson(total: BomTotal): JsonObject =
+private fun totalJson(
+    total: BomTotal,
+    showRevision: Boolean,
+): JsonObject =
     buildJsonObject {
         put("partNumber", total.partNumber)
+        if (showRevision) put("revision", total.revision)
         put("name", total.name)
         put("totalQuantity", total.totalQuantity)
         put("material", total.material)
@@ -142,10 +165,11 @@ internal fun bomCsv(
 
 private fun structureCsv(bom: BillOfMaterials): String =
     buildString {
+        val show = showsRevision(bom)
         append(
             "assembly,position,level,kind,part_number,name,quantity,quantity_total,material,mass_each_kg," +
                 "mass_total_kg,mass_status,mass_reason,mass_known_total_kg,purchased_designation,supplier," +
-                "order_number$CRLF",
+                "order_number${if (show) ",revision" else ""}$CRLF",
         )
         for (assembly in bom.assemblies) {
             val label = csvText(assembly.label())
@@ -169,6 +193,7 @@ private fun structureCsv(bom: BillOfMaterials): String =
                     csvText(line.purchased?.designation),
                     csvText(line.purchased?.supplier),
                     csvText(line.purchased?.orderNumber),
+                    *revisionCell(show, line.revision),
                 )
             }
         }
@@ -176,9 +201,10 @@ private fun structureCsv(bom: BillOfMaterials): String =
 
 private fun totalsCsv(bom: BillOfMaterials): String =
     buildString {
+        val show = showsRevision(bom)
         append(
             "assembly,part_number,name,quantity_total,material,mass_each_kg,mass_total_kg,mass_status," +
-                "mass_reason,purchased_designation,supplier,order_number$CRLF",
+                "mass_reason,purchased_designation,supplier,order_number${if (show) ",revision" else ""}$CRLF",
         )
         for (assembly in bom.assemblies) {
             val label = csvText(assembly.label())
@@ -197,10 +223,16 @@ private fun totalsCsv(bom: BillOfMaterials): String =
                     csvText(total.purchased?.designation),
                     csvText(total.purchased?.supplier),
                     csvText(total.purchased?.orderNumber),
+                    *revisionCell(show, total.revision),
                 )
             }
         }
     }
+
+private fun revisionCell(
+    show: Boolean,
+    revision: String?,
+): Array<String> = if (show) arrayOf(csvText(revision)) else emptyArray()
 
 internal fun BomAssembly.label(): String? = root.partNumber ?: root.name
 

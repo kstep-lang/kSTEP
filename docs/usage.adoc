@@ -986,7 +986,7 @@ what the script states; kSTEP neither completes nor checks them and does not wri
 <<bom,parts list>>. `purchased(...)` may be called once, and a purchased part must not have components of its own.
 
 [#part-revision]
-=== Revision and release status (ADR-0232)
+=== Revision and release status (ADR-0232, ADR-0234)
 
 Experimental. A part block can state its revision and release status:
 
@@ -1007,7 +1007,25 @@ stepFile(fileName = "bracket.step") {
 * The status is written only into a file with merged geometry; otherwise `kstep export` says that it was not written.
 * Without `revision(...)` the file is unchanged. `revision(...)` may be called once; a script function of that name is
   hidden inside the block.
-* The revision of a drawing's title block (`kstep drawing --revision`) is independent of it.
+* The revision is shown in the <<bom,parts list>> and is the default of `REV.` in the title block of a drawing; a value
+  given there (`titleBlock { revision = ... }`, `kstep drawing --revision`, MCP `title_block`) wins.
+
+An assembly or a raw product definition declares its revision with `revision(of = definition)` on the `stepFile`
+builder, optionally with `status`:
+
+[source,kotlin]
+----
+stepFile(fileName = "frame.step") {
+    // topDefinition: a product definition whose formation has the id "B", used as parent in a usage
+    root(usage)
+    revision(topDefinition, RevisionStatus.APPROVED)
+}
+----
+
+* The id and description are those of its `PRODUCT_DEFINITION_FORMATION`, with the same limits; the placeholder
+  `"<productId>-F"` is refused.
+* The definition must be reachable from a `root(...)` or a sketch and must not come from `part(...)`; a formation shared
+  by two definitions is refused (`KSTEP-P-025`). A formation id without this call is no revision.
 
 [#mcp-parameters]
 === Parameters over MCP (experimental, ADR-0193)
@@ -1099,7 +1117,9 @@ format characters.
 | `KSTEP-P-022` | `purchased(...)` called twice.
 | `KSTEP-P-023` | A revision id or description that is blank, too long (64, 256), has control or format characters, or
 is the reserved `"<partId>-F"`.
-| `KSTEP-P-024` | `revision(...)` called twice.
+| `KSTEP-P-024` | `revision(...)` called twice, for a part or for one formation.
+| `KSTEP-P-025` | `revision(of = ...)` for a definition of a `part` block, for one outside the registered structure, or
+for a formation shared by two definitions.
 |===
 
 [#mcp-verify]
@@ -1147,7 +1167,8 @@ Paths of the server machine are replaced by `<path>` in error texts.
 With `kstep mcp --allow-scripts` the tool `bill_of_materials` lists the parts of the assemblies of a script like
 <<bom,`kstep bom`>>. It *executes the script as local code* in a separate, time-limited process, reads only and writes no
 file. The only argument is `path` (a `*.kstep.kts` file in the working folder); there is no `out`, `format`, `totals`,
-`set` or `standard_values` argument, and values files are never loaded.
+`set` or `standard_values` argument, and values files are never loaded. A line has `revision` when the script declares
+one; it is a statement of the script, not a release.
 
 ----
 {"path": "frame.kstep.kts"}
@@ -2752,7 +2773,11 @@ not marked as bought.
 `--totals` writes one line per single part and top assembly instead. JSON (`--format json` or `--out x.json`) holds the
 lines, the totals and the unused registered parts, with the texts as written. Every line and total has the key
 `purchased`: `null`, or `{"designation": "...", "supplier": null, "orderNumber": null}`. The `--totals` CSV ends with the
-same three columns. A missing mass is a hint on stderr and does
+same three columns.
+
+With a <<part-revision,declared revision>> (ADR-0234) every line and total has the key `revision` after `partNumber`
+(`null` where none is declared), and both CSV forms get a last column `revision`. Without any, the output is unchanged.
+The status is not listed, and unused parts have no revision. A missing mass is a hint on stderr and does
 not change the exit code 0. A script without a usage, a cycle, a component in a purchased part, two definitions with one part number or a refused output
 file end with exit 1 and the code `KSTEP-B-001` to `KSTEP-B-006`, and nothing is written. A spreadsheet program may still
 reinterpret values such as `007` when it opens the CSV. MCP clients get the same list, see <<mcp-bom>>.
@@ -3138,6 +3163,12 @@ given, except the exact value `today` (lowercase, ADR-0179), which is replaced b
 `date = "today"` in a script's `titleBlock { }` and as `title_block.date` in MCP; it is resolved when the command runs and
 is never stored, so such a drawing is not byte-deterministic. The views are laid out above a reserved 40 mm band, and a drawing that no longer fits fails with
 `drawing_does_not_fit`. A block given on the command line (or in MCP) replaces the script's `titleBlock { }` as a whole.
+
+*`REV.` from the model (ADR-0234).* A title block without a revision shows the <<part-revision,declared revision>> of the
+one thing drawn: the part of `drawing(of = ...)`, the one top assembly of an assembly drawing, or the one shape of a model
+without assembly usages. With no single subject, or an id that cannot be shown exactly (too wide for the cell, characters
+the output format cannot show, a number of a values file), the cell stays empty and a warning says so. A parts list on the
+drawing does not show revisions.
 
 *Overall dimensions (ADR-0172).* `--dimensions overall` (or `dimensions { overall() }` in the block, or the MCP argument
 `dimensions`) adds for every view a horizontal dimension below it and a vertical dimension right of it: extension lines,

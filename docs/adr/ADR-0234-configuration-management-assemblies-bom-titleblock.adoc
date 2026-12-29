@@ -1,0 +1,79 @@
+= ADR-0234: Configuration management, second slice: assemblies, parts list and title block
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental; tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run. No CAD or PDM
+system other than OCCT has read the result, and no full AP242 schema was checked.
+
+Builds on <<ADR-0232-configuration-management.adoc#,ADR-0232>> and amends it: assemblies and raw product definitions
+can have a revision, and the bill of materials and the title block show it.
+
+== Context
+
+ADR-0232 gave a `part` block a revision and a release status. An assembly without own shape cannot be made with `part`,
+the parts list did not show a revision, and the title block of a drawing was independent of it.
+
+== Decisions
+
+D1. `revision(of = definition, status)` on the `stepFile` builder declares the revision of an assembly or raw product
+definition. Id and description are those of its formation; there is no second place to state them.
+
+D2. A raw formation always has an id, so only a declaration counts, never the formation id alone. A declaration belongs
+to the formation, compared by identity.
+
+D3. The call is refused for a definition of a `part` block, for a definition that is not reachable from the registered
+roots or sketches, and for a formation that two product definitions share (`KSTEP-P-025`).
+
+D4. The parts list (`bill-of-materials/0`, the schema name is unchanged) has a key `revision` after `partNumber` in
+every line and total, and a column at the end of the CSV, only if some line or total has one. A script without a
+revision gives the same bytes as before. Unused parts do not carry it.
+
+D5. A title block without a revision of its own takes the declared revision of the one thing drawn: the part of
+`drawing(of = ...)`, the one top assembly of an assembly drawing, or the one shape of a model without assembly usages.
+Only with a sheet. The id is shown exactly or not at all (format character set, width of `REV.`, no withheld number);
+then the cell stays empty and a warning without script text says so. `--revision`, a `titleBlock { }` value and the MCP
+`title_block` win. A title block from the command line or MCP replaces the script's block as a whole, and the default
+then applies to it.
+
+D6. The parts list on a drawing has no revision column; a warning says so.
+
+D7. The STEP writer and reader are unchanged. A status of an assembly is the approval of its formation, as for a part.
+
+== Consequences
+
+A script with `part { revision(...) }` now shows the revision in `kstep bom` and, when the drawing has a title block and
+one subject, in `REV.`.
+
+== Limits and open points
+
+* A `REV` column in the parts list on the drawing: not done. A possible layout takes 16 mm for it and narrows PART NO.
+  to 33, NAME to 29, MATERIAL to 25 and PURCHASED to 27 mm (with POS. 14, QTY 12 and TOTAL 14 still 170 mm). A narrower
+  number column can refuse part numbers that fit today.
+* The parts list and `kstep bom` show no status, so a purchaser does not see the release.
+* Unused parts carry no revision. An imported STEP file gives no default for `REV.`.
+* A revision reachable only through a sketch definition is missing from an export of the product structure alone.
+* Without merged geometry no status is written, as before.
+
+== MCP gaps
+
+* `export_part21` and `build_product_definition_formation` cannot declare a revision.
+* `run_script`, `measure`, `list_parameters`, the desktop and the text answer of `bill_of_materials` do not show it.
+
+== Open decisions
+
+Defaults in this version; to be decided by the project owner:
+
+. Meaning of `REV.`: index of the drawing or revision of the product (default: the product revision, an explicit value
+  overrides it).
+. A `REV` column in the parts list now or later (default: later).
+. A status in the parts list (default: only the id).
+
+The open decisions of ADR-0232 (approval without person and date and so on) are unchanged and now apply to assemblies.
+
+== Verification
+
+* `kstep-tests`: `RawRevisionTest`, `BomRevisionTest` (no OCCT), `OcctRevisionTest`, `OcctDrawingRevisionTest`,
+  `BomWithheldValuesTest`, `CliBomIntegrationTest`, `McpBomToolTest`, `McpBomIntegrationTest`.
+* `kstep-preview`: `TitleBlockRevisionTest`, `PartsListTest`.
+* `kstep-cli`: `ExportRevisionNoteTest`.

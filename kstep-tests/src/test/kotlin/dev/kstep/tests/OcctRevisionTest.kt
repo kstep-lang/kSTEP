@@ -4,6 +4,7 @@ import dev.kstep.express.semantic.ExpressSemanticModelBuilder
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.script.KStepModel
+import dev.kstep.script.KStepPartCodes
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.StandardValueFiles
@@ -436,6 +437,68 @@ class OcctRevisionTest :
                 } finally {
                     values.parentFile.deleteRecursively()
                 }
+            }
+
+        "a definition reached only by shape(...) has no revision (KSTEP-P-025)".config(
+            enabled = available,
+            timeout = limit,
+        ) {
+            val script =
+                rawParts("B")
+                    .replace("    root(a)\n", "")
+                    .replace("shape(a, OcctKernel.makeBox(40.0, 30.0, 10.0))", "shape(a, box)\n    revision(a)")
+            val outcome =
+                KStepScriptHost.eval(
+                    File(workDir, "shape-only.kstep.kts").apply {
+                        writeText("val box = OcctKernel.makeBox(40.0, 30.0, 10.0)\n$script")
+                    },
+                )
+            val failure = outcome.shouldBeInstanceOf<KStepScriptOutcome.RuntimeError>()
+            failure.code shouldBe KStepPartCodes.REVISION_TARGET
+        }
+
+        "the revision of an assembly without geometry of its own round-trips and validates"
+            .config(enabled = available, timeout = limit) {
+                val script =
+                    NESTED
+                        .replace("id + \"-F\"", "id + \"-R\"")
+                        .replace(
+                            "roots(uUnit, uPlate, uSlider)",
+                            "roots(uUnit, uPlate, uSlider)\n    revision(top, RevisionStatus.APPROVED)\n" +
+                                "    revision(plate)",
+                        )
+                val model = evaluate(workDir, "assembly-rev.kstep.kts", script)
+                model.revisions.map { it.info.id } shouldBe listOf("TOP-R", "PLATE-R")
+                val text = export(model)
+                val read = imported(text)
+                val top = read.assemblies.single { it.name == "TOP" }.revision!!
+                top.id shouldBe "TOP-R"
+                top.status shouldBe RevisionStatus.APPROVED
+                StepImportValidation
+                    .validate(text.toByteArray(Charsets.UTF_8))
+                    .shouldBeInstanceOf<ImportValidationOutcome.Validated>()
+                    .clean shouldBe true
+
+                File(workDir, "assembly-rev.step").writeText(text)
+                val cli = CliProcessRunner(workDir).run("import", "assembly-rev.step")
+                cli.exitCode shouldBe 0
+                cli.stdout shouldContain "revision TOP-R  status approved (stated in the file)"
+
+                // a manipulated file is never read as the written status
+                imported(text.replace("'approved'", "'disapproved'"))
+                    .assemblies
+                    .single { it.name == "TOP" }
+                    .revision!!
+                    .status shouldBe RevisionStatus.DISAPPROVED
+                val assignment =
+                    instances(text).filterIsInstance<Part21SimpleInstance>().single { it.entityName == ASSIGNMENT }
+                val formation = ((assignment.args[1] as Part21Value.ListValue).items.single() as Part21Value.Ref).id
+                val twice =
+                    body(text) + "#9001=APPROVAL_STATUS('disapproved');\n#9002=APPROVAL(#9001,'unspecified');\n" +
+                        "#9003=$ASSIGNMENT(#9002,(#$formation));\n" + text.substring(text.lastIndexOf("ENDSEC;"))
+                val conflicting = imported(twice).assemblies.single { it.name == "TOP" }.revision!!
+                conflicting.status shouldBe null
+                conflicting.approvalState shouldBe ImportedApprovalState.CONFLICTING
             }
 
         // Schema check against the excerpt shipped in the repository; it has no APPLIED_APPROVAL_ASSIGNMENT.

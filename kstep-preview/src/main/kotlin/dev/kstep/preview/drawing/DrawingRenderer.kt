@@ -1,5 +1,6 @@
 package dev.kstep.preview.drawing
 
+import dev.kstep.generated.ap242v1.NextAssemblyUsageOccurrence
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctGeometryException
@@ -33,10 +34,13 @@ import dev.kstep.render.dxf.DrawingDxfWriter
 import dev.kstep.render.pdf.DrawingPdfWriter
 import dev.kstep.render.png.DrawingPngWriter
 import dev.kstep.render.svg.DrawingSvgWriter
+import dev.kstep.script.BomException
+import dev.kstep.script.DrawingSpec
 import dev.kstep.script.KStepModel
 import dev.kstep.script.KStepScriptHost
 import dev.kstep.script.KStepScriptOutcome
 import dev.kstep.script.RecordedEvaluation
+import dev.kstep.script.topAssemblyDefinitions
 import dev.kstep.shape.AssemblyInstanceExpander
 import dev.kstep.shape.ShapeAssignment
 import dev.kstep.shape.ShapeExportException
@@ -307,6 +311,8 @@ object DrawingRenderer {
                 )
             }
             val instances: List<DrawingInstance>
+            // True when the drawing is an expansion of the assembly structure (ADR-0234).
+            var assembled = false
             // The part numbers that appear in the views, for the warning of the parts list (ADR-0215).
             val drawnNumbers = HashSet<String>()
             if (spec?.part != null) {
@@ -347,6 +353,7 @@ object DrawingRenderer {
                             .first()
                             .productDefinition.formation.ofProduct.id
                 } else {
+                    assembled = true
                     val shapeOf =
                         IdentityHashMap<ProductDefinition, ShapeAssignment>()
                     for (assignment in model.shapes) {
@@ -389,6 +396,15 @@ object DrawingRenderer {
                     }
                 }
             }
+            var titleBlock = request.titleBlock ?: spec?.titleBlock
+            // ADR-0234: without a sheet there is no title block, so there is nothing to complete or to warn about.
+            if (sheet != null) {
+                val open = titleBlock != null && titleBlock.revision == null && model.revisions.isNotEmpty()
+                val subject = if (open) subjectOf(model, spec, assembled) else null
+                val (completed, warning) = withModelRevision(model, titleBlock, subject, request.format)
+                titleBlock = completed
+                warning?.let { warnings += it }
+            }
             return renderInstances(
                 instances,
                 method,
@@ -397,7 +413,7 @@ object DrawingRenderer {
                 request.format,
                 sheet,
                 request.scale ?: spec?.scale,
-                request.titleBlock ?: spec?.titleBlock,
+                titleBlock,
                 request.dimensions ?: spec?.dimensions,
                 request.sections.ifEmpty { spec?.sections.orEmpty() },
                 request.centerlines ?: spec?.centerlines ?: false,
@@ -408,6 +424,28 @@ object DrawingRenderer {
             model.shapes.forEach { runCatching { it.shape.close() } }
         }
     }
+
+    // What the drawing is about, for the REV. cell (ADR-0234): the part of drawing(of = ...), the one top assembly of
+    // an assembly drawing, or the one shape of a model without assembly usages. Else `null`.
+    private fun subjectOf(
+        model: KStepModel,
+        spec: DrawingSpec?,
+        assembled: Boolean,
+    ): ProductDefinition? =
+        when {
+            spec?.part != null -> spec.part
+            assembled ->
+                try {
+                    topAssemblyDefinitions(model).singleOrNull()
+                } catch (e: BomException) {
+                    null
+                }
+            model.roots.none { it is NextAssemblyUsageOccurrence } && model.shapes.size == 1 ->
+                model.shapes
+                    .single()
+                    .productDefinition
+            else -> null
+        }
 
     /**
      * The shared core (ADR-0167): limits, placement copies, one hidden-line pass, layout, SVG. The shapes of

@@ -49,8 +49,10 @@ class KStepDslNamesTest :
             val topLevel = scriptSources.flatMap { src -> topLevelFun.findAll(src).map { it.groupValues[1] }.toList() }
             (members.toSet().size >= 8) shouldBe true
             (topLevel.toSet().size >= 3) shouldBe true
-            // validateModel and billOfMaterials work on a finished KStepModel, they are no entry points of a script
-            val declared = (members + topLevel).toSet() - setOf("validateModel", "billOfMaterials")
+            // validateModel, billOfMaterials and topAssemblyDefinitions work on a finished KStepModel, they are no
+            // entry points of a script
+            val declared =
+                (members + topLevel).toSet() - setOf("validateModel", "billOfMaterials", "topAssemblyDefinitions")
             (declared - KStepDslNames.scriptNames).shouldBeEmpty()
         }
 
