@@ -57,6 +57,12 @@ class DrawingPngWriterTest :
             y: Int,
         ) = (img.raster.getSample(x, y, 0)) < 128
 
+        "a private use character is never shown, whatever the fonts of the machine claim" {
+            DrawingPngWriter.canShow("A\uE000") shouldBe false
+            DrawingPngWriter.canShow(String(Character.toChars(0xF0000))) shouldBe false
+            DrawingPngWriter.canShow("A-1") shouldBe true
+        }
+
         "format PNG is selected by the extension" {
             DrawingFormat.fromFileName("a.png") shouldBe DrawingFormat.PNG
             DrawingFormat.fromFileName("A.PNG") shouldBe DrawingFormat.PNG

@@ -59,11 +59,15 @@ object DrawingPngWriter {
         if (System.getProperty("java.awt.headless") == null) System.setProperty("java.awt.headless", "true")
     }
 
-    /** True when the font of this JVM has a glyph for every character of [text]; true without any font (ADR-0215). */
+    /**
+     * True when the font of this JVM has a glyph for every character of [text]; true without any font (ADR-0215).
+     * A private use character is never shown: its glyph depends on the machine (Windows fonts claim some).
+     */
     fun canShow(text: String): Boolean =
         try {
             val font = Font(Font.SANS_SERIF, Font.PLAIN, 1)
-            !font.canDisplay('A') || text.codePoints().allMatch { it >= 0x20 && font.canDisplay(it) }
+            text.codePoints().noneMatch { Character.getType(it) == Character.PRIVATE_USE.toInt() } &&
+                (!font.canDisplay('A') || text.codePoints().allMatch { it >= 0x20 && font.canDisplay(it) })
         } catch (e: Exception) {
             true
         } catch (e: LinkageError) {

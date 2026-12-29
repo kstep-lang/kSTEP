@@ -7,6 +7,11 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Fixed
+
+* PNG drawings treat private use characters as not showable on every platform. Before, the result depended on the
+  fonts of the machine (Windows fonts claim some of them).
+
 === Added (ADR-0235, experimental)
 
 * `revision(...)` of a part, an assembly or a raw product definition takes an optional `approver`
