@@ -478,9 +478,11 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   and Intel Macs are not supported).
 
   *Mechanical engineering MVP (decided 2026-12-30), ends with a release.* Scope: Linux and Windows are part of it. Order:
-  Linux desktop package, Windows support, then a small real machine (for example the linear axis) designed completely
+  Linux desktop package, Windows support, then a small spindle press
+  (frame, guide columns, spindle with handwheel, pressure plate; printed trapezoidal thread) designed completely
   (parts, assembly, motion, interference check, drawings with parts list, STEP and print output), only the gaps this
-  shows are closed, then a cross-check in FreeCAD and one printed and measured part.
+  shows are closed (first known one: a modelled thread), then a cross-check in FreeCAD and one printed and measured
+  part. A model engine (crank drive, gears) is the target of the release after that.
 
   *Windows support (planned 2026-12-30, brought forward the same day: next, after the Linux desktop package).* Today the bridges only build in an experimental
   probe (ADR-0217). Waves, each small: (1) build the OCCT and PlaneGCS bridges regularly and make the Windows geometry
