@@ -1,5 +1,6 @@
 package dev.kstep.tests
 
+import dev.kstep.express.semantic.ExpressSemanticModelBuilder
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.script.KStepModel
@@ -13,10 +14,15 @@ import dev.kstep.shape.importer.ImportedStepModel
 import dev.kstep.shape.importer.StepImportResult
 import dev.kstep.shape.importer.StepImportValidation
 import dev.kstep.shape.importer.StepImporter
+import dev.kstep.step21.Part21EntityInstance
+import dev.kstep.step21.Part21ReadMode
+import dev.kstep.step21.Part21Reader
+import dev.kstep.step21.Part21SimpleInstance
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -69,6 +75,9 @@ private fun export(
         model.usageEffectivities,
         configurations,
     )
+
+private fun instancesOf(text: String): List<Part21EntityInstance> =
+    Part21Reader.readRawDocument(text, Part21ReadMode.TOLERANT).instances
 
 private fun bodyOf(text: String): String = text.substring(0, text.lastIndexOf("ENDSEC;"))
 
@@ -207,6 +216,47 @@ class OcctProductConfigurationTest :
             refused(
                 ConfigurationItem(concept, "Zq7\u0007", "N", model.configurations[0].designs),
             ) shouldNotContain "Zq7"
+        }
+
+        "the block keeps the WHERE and UNIQUE rules".config(enabled = available, timeout = limit) {
+            val model = modelOf(workDir, "rules.kstep.kts", configurationScript(CALLS))
+            ConfigurationManagementRules.violations(instancesOf(export(model))).shouldBeEmpty()
+        }
+
+        // Only with -Pkstep.ap242.schema=<file>: registered conditionally, so without it nothing is skipped.
+        val schemaPath = System.getProperty("kstep.ap242.schema").orEmpty()
+        if (schemaPath.isNotEmpty()) {
+            "every instance of the configuration block fits the AP242 schema".config(timeout = limit) {
+                check(File(schemaPath).isFile) { "kstep.ap242.schema does not name a file" }
+                check(available) { "the schema check needs OCCT" }
+                val schema = ExpressSemanticModelBuilder.build(File(schemaPath).readText()).schemas.single()
+                val checker = Part21SchemaChecker(schema)
+                // one item with all texts, one with the optional fields unset, one concept with a description
+                val calls =
+                    listOf(
+                        CALLS,
+                        """val more = productConcept("PC-2", "Valves", "home", "described")""",
+                        """configurationItem(more, "CI-3", "C", listOf(slider))""",
+                    ).joinToString("\n       ")
+                val model = modelOf(workDir, "schema.kstep.kts", configurationScript(calls))
+                val lastOld = instancesOf(export(model, emptyList())).maxOf { it.id }
+                val all = instancesOf(export(model))
+                val result = checker.check(all) { it > lastOld }
+                result.findings.shouldBeEmpty()
+                result.uncheckedTypes.shouldBeEmpty()
+                result.checked shouldBe all.count { it.id > lastOld }
+
+                // counter test: the checker must notice one missing argument
+                val broken =
+                    all.map {
+                        if (it is Part21SimpleInstance && it.entityName == ENTITY) {
+                            it.copy(args = it.args.dropLast(1))
+                        } else {
+                            it
+                        }
+                    }
+                checker.check(broken) { it > lastOld }.findings.size shouldNotBe 0
+            }
         }
 
         "kstep export writes it and kstep import reports it".config(enabled = available, timeout = limit) {

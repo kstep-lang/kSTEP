@@ -158,7 +158,7 @@ with `--ffmpeg <program>` also a video). The maximum is therefore 34 tools. The 
   date (ADR-0235) and the sequence of earlier revisions (ADR-0236), are written by
   `Ap242ShapeExporter` and read by the
   `RevisionReader` of the importer in `kstep-shape`.
-  A named effectivity of an assembly usage (experimental, ADR-0237; a name only, no date, serial number or lot) is
+  An effectivity of an assembly usage (experimental, ADR-0237; a name, a date range, serial numbers or a lot) is
   written by `Ap242ShapeExporter` and read by the `EffectivityReader` of the same importer.
   Product concepts and configuration items (experimental, ADR-0238; no selection) are written by the same exporter and
   read by the `ConfigurationReader`.

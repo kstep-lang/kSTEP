@@ -1,18 +1,21 @@
-= ADR-0237: Configuration management, fifth slice: a named effectivity of an assembly usage
+= ADR-0237: Configuration management, fifth slice: effectivity of an assembly usage
 :toc:
 
 == Status
 
-Implemented (unreleased), experimental: *a name only, no date, serial number or lot*. Tested locally on macOS arm64 with
-OCCT 8.0.2 only; CI not run. No CAD or PDM system other than OCCT has read the result, and no full AP242 schema was
-checked.
+Implemented (unreleased), experimental: an effectivity by name, date range, serial numbers or lot; kSTEP evaluates none
+of them. Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run. No CAD or PDM system other than OCCT has read
+the result. The written instances were checked structurally against the AP242 schema `242_mim_lf.exp` (the file of
+ADR-0221, same SHA-256), locally and not in CI; the `WHERE` and `UNIQUE` rules by a hand-written check, global rules only
+by inspection (<<ADR-0232-configuration-management.adoc#,ADR-0232>>).
 
 Builds on <<ADR-0232-configuration-management.adoc#,ADR-0232>>.
 
 == Context
 
 Configuration management needs to say for which units a component is used in an assembly. STEP attaches such a statement
-(effectivity) to the usage. What can be written depends on which entities have a local source.
+(effectivity) to the usage. The first version delivered a name only, because no source for the other kinds was
+available; the full AP242 schema was made available later.
 
 == Evidence
 
@@ -26,17 +29,24 @@ Configuration management needs to say for which units a component is used in an 
   written, only counted on import
 | `CONFIGURATION_EFFECTIVITY(id, usage, configuration)` | header `StepRepr_ConfigurationEffectivity` and string; needs a
   `CONFIGURATION_DESIGN` | belongs to the variants (later), "not evaluated" on import
-| Dated, serial number and lot effectivity | neither header nor string found; the schema excerpt of the repository
-  declares no effectivity at all | *not delivered*, no DSL parameter
+| `DATED_EFFECTIVITY`, `SERIAL_NUMBERED_EFFECTIVITY`, `LOT_EFFECTIVITY` | no OCCT header or string, not in the schema
+  excerpt; entity and attribute names, order, types, optional attributes, rules and the subtype combination from the
+  AP242 schema | written and read
 |===
 
-The header proves an OCCT class, *not* an AP242 schema.
+The header proves an OCCT class, not an AP242 schema; the schema confirms its argument order. The schema allows one of
+the three kinds beside `product_definition_effectivity` (a complex instance); the `ONEOF` constraint of `effectivity`
+lists the kinds and not the usage subtype.
+
+OCCT 8.0.2 reads files with these instances: exit 0, `--validate` without findings, same structure, volumes and bounding
+boxes. It warns about unknown entity instances of type `DATED_EFFECTIVITY` (dated), `EFFECTIVITY` (serial and lot) and
+additionally `CONTEXT_DEPENDENT_UNIT` (lot). The warnings are not suppressed.
 
 == Decisions
 
-D1. Exactly one kind is delivered: a named effectivity of an assembly usage. It says "effectivity X applies to this
-usage", not which time span, serial numbers or lot are meant. kSTEP does not interpret the id; a time span written into
-it is plain text.
+D1. Four statements about an assembly usage: a name ("effectivity X applies to this usage"), a date range, serial
+numbers or a lot. kSTEP states what the script says and does not evaluate it: no selection, no statement whether a bound
+is included or what a missing end means. It does not interpret the id; a time span written into it is plain text.
 
 D2. An id is unique per usage, several different ids per usage are allowed. The same id may be used at several usages.
 
@@ -47,10 +57,14 @@ D4. The exporter reads its own block back and writes nothing unless every usage 
 usage must be part of the written structure. No id appears in a message of the exporter.
 
 D5. On import only the simple `PRODUCT_DEFINITION_EFFECTIVITY` with a text and a `NEXT_ASSEMBLY_USAGE_OCCURRENCE` gives
-an id. Every entity whose name is `EFFECTIVITY`, ends in `_EFFECTIVITY` or is `EFFECTIVITY_ASSIGNMENT` is counted, and
-the usages it refers to directly are not read, also when another statement about them is valid. A complex instance is
-never read as a name only, so a dated statement of another writer cannot appear as one. Precedence per usage:
-`unreadable`, `invalid`, `not_evaluated`, `read`; ids are listed for `read` alone. A repeated id is listed once.
+a name. A range is read only from a complex instance with exactly three different parts: `EFFECTIVITY`,
+`PRODUCT_DEFINITION_EFFECTIVITY` and one of the three kinds. Every other entity whose name is `EFFECTIVITY`, ends in
+`_EFFECTIVITY` or is `EFFECTIVITY_ASSIGNMENT` is counted, and the usages it refers to directly are not read, also when
+another statement about them is valid. A complex instance is never read as a name only, so a restricted statement cannot
+appear as an unrestricted one: ranges are reported apart from the names, and an old reader of the JSON `ids` does not see
+them. A date of another kind, another lot unit or measure is `not_evaluated`; a missing or contradicting value is
+`invalid`. Precedence per usage: `unreadable`, `invalid`, `not_evaluated`, `read`; ids and ranges are listed for `read`
+alone. A repeated statement is listed once; one id that states two different things is `invalid`.
 
 D6. The import knows components by their name only. An effectivity is assigned only if the name occurs exactly once among
 the usages of the file *and* exactly once among the components OCCT reports; otherwise it counts as `unassigned`.
@@ -58,15 +72,14 @@ the usages of the file *and* exactly once among the components OCCT reports; oth
 == Rejected: a date over `APPLIED_DATE_ASSIGNMENT`
 
 `APPLIED_DATE_ASSIGNMENT(date, DATE_ROLE, (effectivity))` would be writable (`StepAP214_DateItem` has an effectivity
-case). It is not a dated effectivity: whether the date is the start or the end would depend on the text of a role for
-which there is no local source. Other systems are unlikely to read it as a time span (an assessment, not tested).
+case). It is not a dated effectivity: the schema gives an effectivity its own start and end date, while here the meaning
+would depend on the text of a role. Other systems are unlikely to read it as a time span (an assessment, not tested).
 
-== What is missing and why
+== What is missing
 
-Date, serial number and lot effectivity, and with them any range check (from, until). There are no values, so there are
-no types, codes or tests for them. Needed is the full AP242 schema: entity names, attributes with their order and type,
-which are optional, the `WHERE` and `UNIQUE` rules, and how they combine with `product_definition_effectivity` (complex
-instance or not). With a local copy the tests can run against it (`-Pkstep.ap242.schema=<file>`; never committed).
+Nothing selects or filters by an effectivity, and there is no check whether a date or serial number falls inside one.
+`time_interval_based_effectivity` and configuration effectivity are not written. The schema does not say whether the
+bounds are inclusive.
 
 == Mapping
 
@@ -75,32 +88,49 @@ instance or not). With a local copy the tests can run against it (`-Pkstep.ap242
 stepFile(fileName = "assembly.step") {
     // usage is a NextAssemblyUsageOccurrence registered with root(...)
     effectivity(usage, "E-100")
+    datedEffectivity(usage, "E-101", from = "2026-03-01", until = "2027-12-31")
+    serialEffectivity(usage, "E-102", "100", "200")
+    lotEffectivity(usage, "E-103", "L-7", 50)
 }
 ----
 
-One `PRODUCT_DEFINITION_EFFECTIVITY('E-100', #usage)` per call, in the order of the calls.
+----
+PRODUCT_DEFINITION_EFFECTIVITY('id', #usage)
+(DATED_EFFECTIVITY(end|$, start|$) EFFECTIVITY('id') PRODUCT_DEFINITION_EFFECTIVITY(#usage))
+(EFFECTIVITY('id') PRODUCT_DEFINITION_EFFECTIVITY(#usage) SERIAL_NUMBERED_EFFECTIVITY('from', 'to'|$))
+(EFFECTIVITY('id') LOT_EFFECTIVITY('lot', #measure) PRODUCT_DEFINITION_EFFECTIVITY(#usage))
+CALENDAR_DATE(year, day, month)
+MEASURE_WITH_UNIT(COUNT_MEASURE(50.), #unit)   CONTEXT_DEPENDENT_UNIT(#exponents, 'each')
+----
+
+One instance per call, in the order of the calls; dates, measures, the unit and the exponents are written once and shared
+within the block, in front of the first instance that needs them. The end date comes before the start date.
 
 == Codes
 
-`KSTEP-P-028`: a blank id, more than 64 characters, control or format characters, line separators or lone surrogates, an
-id repeated at one usage, more than 64 ids at one usage, more than 30000 in one script, or a usage that is not registered
-with `root(...)`.
+`KSTEP-P-028`: a blank id, serial number or lot, more than 64 characters, control or format characters, line separators
+or lone surrogates; no date, a date that is not a real `yyyy-MM-dd` date from 1582 to 9999, `from` after `until`; two
+all-digit serial numbers with the first larger; a lot size outside 1 to 1000000000; an id repeated at one usage, more than
+64 ids at one usage, more than 30000 in one script, or a usage that is not registered with `root(...)`. The message
+repeats no value of a range.
 
 == Limits
 
-* Writing: 64 characters per id, 64 ids per usage, 30000 in one file.
+* Writing: 64 characters per id, serial number and lot, 64 ids per usage, 30000 in one file, lot size up to 1000000000.
 * Reading: 30000 effectivity instances (beyond that every usage seen is `unreadable` and `truncated` is `true`; usages
-  only named by later instances are not listed), 256 ids per usage, ids cut to 64 characters.
+  only named by later instances are not listed), 256 names and ranges together per usage, texts cut to 64 characters,
+  number texts of a lot size at most 32 characters.
 * Only the DSL of the script and `kstep export` with merged geometry write it; the structure-only export says that it did
   not.
-* The text report prints at most 16 ids per component.
+* The text report prints at most 16 entries per component.
+* `APPLIED_EFFECTIVITY_ASSIGNMENT`, `CONFIGURED_EFFECTIVITY_ASSIGNMENT` and `APPLIED_INEFFECTIVITY_ASSIGNMENT` are not
+  counted by the reader. A foreign file could restrict a statement that way, and kSTEP would not say so.
 * A component whose usage name or component name is not unique shows no effectivity (`unassigned`).
 
 == Not checked
 
-* Whether `id` has to be unique.
-* The full AP242 schema.
-* Foreign CAD or PDM systems.
+* Global rules by a tool (only inspected, ADR-0232).
+* Foreign CAD or PDM systems, and whether they expect another unit name than `each` for a lot size.
 * How OCCT names a component whose usage has no name, in relation to D6.
 * OCCT 7.9, Linux, Windows, Intel Macs; CI not run.
 
@@ -115,22 +145,25 @@ with `root(...)`.
 
 Defaults in this version; to be decided by the project owner:
 
-. Whether a name without date, serial number and lot is enough (default: yes).
-. Whether the full AP242 schema can be provided locally; only then can the other three kinds be built.
-. The DSL name `effectivity(usage, id)` (default: so, experimental until 1.0).
+. The DSL names `effectivity`, `datedEffectivity`, `serialEffectivity` and `lotEffectivity` (default: so, experimental
+  until 1.0).
+. The unit of a lot size (default: `'each'`; the schema asks for a unit name and gives none for pieces).
+. What the bounds mean (default: kSTEP states them and interprets nothing).
 
 == Verification
 
-* `kstep-shape`: `Ap242UsageEffectivityTest`, `EffectivityReaderTest`.
+* `kstep-shape`: `Ap242UsageEffectivityTest` (order of arguments and parts with fixed expectations), `EffectivityReaderTest`
+  (round trip, broken, contradicting and hostile input, limits, deadline).
 * `kstep-tests`: `UsageEffectivityDslTest`, `OcctUsageEffectivityTest` (byte identity and prefix, round trip with
   umlauts and hostile text, clean `--validate`, same structure and volumes, combination with status, sequence, instance
   colour, PMI, validation properties and kinematics, manipulated files, direct API calls, CLI).
 * `kstep-cli`: `ImportJsonSchemaTest`, `ExportRevisionNoteTest`.
-* Schema excerpt: the only finding for the block is "unknown entity" for `PRODUCT_DEFINITION_EFFECTIVITY`. The check
-  against a full document runs only with `-Pkstep.ap242.schema=<file>` and was *not run*.
+* Schema excerpt: the only finding for the block is "unknown entity" for `PRODUCT_DEFINITION_EFFECTIVITY`.
+* Full schema (`-Pkstep.ap242.schema=<file>`, not in CI): all four forms fit structurally, with a counter test; a second
+  check pins that the subtype constraint of `effectivity` names the three kinds. `WHERE` and `UNIQUE` rules: ADR-0232.
 
 == Follow-ups
 
-* Date, serial number and lot effectivity, with range checks.
+* Evaluating effectivities (which units a component applies to).
 * Configuration effectivity together with the variants.
 * Display in the bill of materials, the desktop and MCP.

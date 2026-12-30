@@ -427,7 +427,9 @@ class OcctRevisionSequenceTest :
                 val checker = Part21SchemaChecker(ExpressSemanticModelBuilder.build(source).schemas.single())
                 val model = evaluate(workDir, "excerpt.kstep.kts", twoParts(THREE))
                 val lastOld = instances(export(model, emptyList())).maxOf { it.id }
-                val findings = checker.check(instances(export(model))) { it > lastOld }.findings
+                val written = instances(export(model))
+                ConfigurationManagementRules.violations(written).shouldBeEmpty()
+                val findings = checker.check(written) { it > lastOld }.findings
                 findings.map { it.message }.distinct() shouldBe listOf("unknown entity")
                 findings.map { it.entity }.distinct() shouldBe listOf(RELATIONSHIP)
             }
@@ -441,7 +443,9 @@ class OcctRevisionSequenceTest :
                 val schema = ExpressSemanticModelBuilder.build(File(schemaPath).readText()).schemas.single()
                 val model = evaluate(workDir, "schema.kstep.kts", twoParts(THREE))
                 val lastOld = instances(export(model, emptyList())).maxOf { it.id }
-                Part21SchemaChecker(schema).check(instances(export(model))) { it > lastOld }.findings.shouldBeEmpty()
+                val result = Part21SchemaChecker(schema).check(instances(export(model))) { it > lastOld }
+                result.findings.shouldBeEmpty()
+                result.uncheckedTypes.shouldBeEmpty()
             }
         }
     })

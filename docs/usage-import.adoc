@@ -191,16 +191,23 @@ revision objects and may contain approver names (personal data). `revisions` get
 `relationshipsUnrecognised` and `sequenceTruncated` (more than 30000 relationships) only when not zero or `true`. The
 direction follows PDM practice; no file of another system was tried.
 
-*Named effectivity (ADR-0237, experimental).* A component whose usage has a `PRODUCT_DEFINITION_EFFECTIVITY` gets a line
-below it, for example `effectivity E-100, E-101 (stated in the file)`, at most 16 ids and then `and N more`. The ids are
-*a name only, no date, serial number or lot*; kSTEP does not interpret them. Otherwise the line says `effectivity not
-evaluated` (another kind of effectivity, such as a configuration effectivity or a complex instance, also beside a named
-one), `invalid` or `unreadable`. In JSON the component then has `effectivity: {state, ids}` and the document
-`effectivities: {status, notEvaluated, unassigned, unrecognised, truncated}`, with `reason` for `not_read`. Both keys are
-absent when the file states no effectivity. An effectivity is assigned to a component only if the name is unique among
-the usages and among the components; otherwise it counts as `unassigned`. When the file cannot be parsed at all, there is
-no `effectivities` key and `revisions.status` is `not_read`. The reader reads at most 30000 effectivity instances and 256
-ids per usage.
+*Effectivity (ADR-0237, experimental).* A component whose usage has an effectivity gets a line below it, for example
+`effectivity E-100, E-101 (from 2026-03-01 until 2027-12-31), E-102 (serial numbers 100 to 200), E-103 (lot L-7, 50 each)
+(stated in the file)`: names without a restriction first, then the restrictions, at most 16 entries together and then
+`and N more`. kSTEP reports what is stated and evaluates none of it. Otherwise the line says `effectivity not evaluated`
+(another kind of effectivity or of date, such as a configuration effectivity, a `DATE_AND_TIME`, another lot unit or
+another combination of parts, also beside one that is read), `invalid` (for example no date, a start after the end, a
+date before 1582, a lot size that is not a whole number from 1 to 1000000000, or one id stating two things) or
+`unreadable`. In JSON the component then has `effectivity: {state, ids}`; `ids` holds names without a restriction only.
+Restrictions are in `ranges`, a key that exists only when there is one: `{id, kind}` with `kind` `dates` (`from`,
+`until`), `serial` (`from`, `to`) or `lot` (`lot`, `size`, `unit`); a value the file does not state has no key. The
+document has `effectivities: {status, notEvaluated, unassigned, unrecognised, truncated}`, with `reason` for `not_read`.
+Both keys are absent when the file states no effectivity. An effectivity is assigned to a component only if the name is
+unique among the usages and among the components; otherwise it counts as `unassigned`. When the file cannot be parsed at
+all, there is no `effectivities` key and `revisions.status` is `not_read`. The reader reads at most 30000 effectivity
+instances and 256 entries per usage. OCCT does not know the complex instances: an import of such a file warns about
+unknown entity instances (`DATED_EFFECTIVITY`, `EFFECTIVITY`, `CONTEXT_DEPENDENT_UNIT`), and structure and geometry are
+unchanged.
 
 *Configurations (ADR-0238, experimental).* A file with `CONFIGURATION_ITEM` and `CONFIGURATION_DESIGN` gets a block
 `Configurations (stated in the file):` with at most 32 items, each with its product concept and at most 16 designs

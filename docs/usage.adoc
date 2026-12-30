@@ -1048,7 +1048,7 @@ stepFile(fileName = "bracket.step") {
 
 * `approver` and `approvalDate` are optional, independent of each other, and need a `status`.
 * `personId` (up to 64), `organization` (up to 128) and `role` (up to 64) are required, and a `lastName` or a
-  `firstName` (up to 128). The date is `yyyy-MM-dd` with a year from 1000; kSTEP does not compare it with today.
+  `firstName` (up to 128). The date is `yyyy-MM-dd` with a year from 1582 (the AP242 schema requires a year above 1581); kSTEP does not compare it with today.
 * Person names are personal data. They are written unencrypted into the exported file and `kstep import` prints them.
   kSTEP does not log them and takes neither the user name nor the system date. The statement is the script author's, not
   a signature.
@@ -1076,10 +1076,23 @@ stepFile(fileName = "bracket.step") {
 * `part(...)` with a part number used twice is still refused (`KSTEP-P-011`).
 
 [#usage-effectivity]
-==== Named effectivity of an assembly usage (ADR-0237, experimental)
+==== Effectivity of an assembly usage (ADR-0237, experimental)
 
-`effectivity(usage, id)` states that the effectivity `id` applies to one assembly usage. It is *a name only, no date,
-serial number or lot*: kSTEP does not interpret the text, also if it looks like a time span.
+Four calls state that an effectivity applies to one assembly usage:
+
+[cols="3,3",options="header"]
+|===
+| Call | Meaning in the file
+| `effectivity(usage, id)` | a name only; kSTEP does not interpret the text, also if it looks like a time span
+| `datedEffectivity(usage, id, from, until)` | a date range; at least one date, `yyyy-MM-dd`, year 1582 to 9999, `from`
+  not after `until`
+| `serialEffectivity(usage, id, from, to)` | serial numbers; `to` is optional, texts like `id`, and where both are plain
+  digits `from` must not be the larger number
+| `lotEffectivity(usage, id, lot, size)` | a lot; `lot` like `id`, `size` 1 to 1000000000, written with the unit `each`
+|===
+
+kSTEP only states these values. It does not decide whether a bound is included, what a missing end means, or whether a
+unit or a day is covered; nothing is selected by it, and no date is taken from the system clock.
 
 [source,kotlin]
 ----
@@ -1101,11 +1114,14 @@ stepFile(fileName = "assembly.step") {
     root(usage)
     shape(plate, dev.kstep.geometry.OcctKernel.makeBox(40.0, 30.0, 10.0))
     effectivity(usage, "E-100")
+    datedEffectivity(usage, "E-101", from = "2026-03-01", until = "2027-12-31")
+    serialEffectivity(usage, "E-102", "100", "200")
+    lotEffectivity(usage, "E-103", "L-7", 50)
 }
 ----
 
-* The id has 1 to 64 characters without control or format characters; it is unique per usage, and a usage can have up to
-  64 ids. The usage has to be registered with `root(...)`. Otherwise `KSTEP-P-028`.
+* The id has 1 to 64 characters without control or format characters; it is unique per usage across all four calls, and
+  a usage can have up to 64 ids. The usage has to be registered with `root(...)`. Otherwise `KSTEP-P-028`.
 * `kstep export` writes it only with merged geometry and says so otherwise. The parts list, the title block, the desktop
   and MCP do not show it. `kstep import` reports it (see xref:usage-import.adoc[STEP import]).
 
@@ -1236,8 +1252,9 @@ for a formation shared by two definitions.
 real `yyyy-MM-dd` date. The message never repeats a value.
 | `KSTEP-P-027` | A sequence of earlier revisions without `revision(...)`, with a repeated or unknown id, a self
 reference, a cycle, a revision without a stated place, or more than 64 earlier revisions.
-| `KSTEP-P-028` | An effectivity id that is blank, too long (64) or has control or format characters, is repeated at one
-  usage, more than 64 ids at a usage (30000 in a script), or a usage that is not registered with `root(...)`.
+| `KSTEP-P-028` | An effectivity id, serial number or lot that is blank, too long (64) or has control or format
+  characters, a missing or bad date, `from` after `until`, a serial or lot size range that is not valid, an id repeated at
+  one usage, more than 64 ids at a usage (30000 in a script), or a usage that is not registered with `root(...)`.
 | `KSTEP-P-029` | A product concept or configuration item with a bad text, a repeated id, no design or one revision
   twice, an exceeded limit, a concept of another `stepFile` or without an item, or a design outside the registered
   product structure.

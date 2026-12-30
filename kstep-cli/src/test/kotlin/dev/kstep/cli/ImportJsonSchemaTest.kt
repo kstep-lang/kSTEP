@@ -6,6 +6,7 @@ import dev.kstep.geometry.StepLengthUnitInfo
 import dev.kstep.geometry.StepReadStats
 import dev.kstep.geometry.XcafNodeKind
 import dev.kstep.geometry.select.Point3
+import dev.kstep.shape.EffectivityRange
 import dev.kstep.shape.RevisionStatus
 import dev.kstep.shape.Vec3
 import dev.kstep.shape.importer.CheckedCentroid
@@ -25,6 +26,7 @@ import dev.kstep.shape.importer.ImportedDesign
 import dev.kstep.shape.importer.ImportedEdgeStyle
 import dev.kstep.shape.importer.ImportedEffectivities
 import dev.kstep.shape.importer.ImportedEffectivity
+import dev.kstep.shape.importer.ImportedEffectivityRange
 import dev.kstep.shape.importer.ImportedEffectivityState
 import dev.kstep.shape.importer.ImportedFaceStyle
 import dev.kstep.shape.importer.ImportedJoint
@@ -426,6 +428,45 @@ class ImportJsonSchemaTest :
                 json(m).keys shouldBe json(model(plain)).keys
                 importText(command, m, null, null) shouldNotContain "ffectivit"
             }
+        }
+
+        "ranges have their own key, their kind and only the values stated (ADR-0237)" {
+            val ranges =
+                listOf(
+                    ImportedEffectivityRange("D", EffectivityRange.Dates(null, LocalDate.of(2027, 12, 31))),
+                    ImportedEffectivityRange("S", EffectivityRange.SerialNumbers("100", null)),
+                    ImportedEffectivityRange("L", EffectivityRange.Lot("L-7", 50), "each"),
+                )
+            val stated = ImportedEffectivity(ImportedEffectivityState.READ, listOf("N"), ranges)
+            val m = assembled(stated, totals(EffectivityReadStatus.READ))
+            val block = component(m)["effectivity"]!!.jsonObject
+            block.keys shouldBe setOf("state", "ids", "ranges")
+            val listed = block["ranges"]!!.jsonArray.map { it.jsonObject }
+            listed.map { it.keys } shouldBe
+                listOf(
+                    setOf("id", "kind", "until"),
+                    setOf("id", "kind", "from"),
+                    setOf("id", "kind", "lot", "size", "unit"),
+                )
+            listed.map { it["kind"]!!.jsonPrimitive.content } shouldBe listOf("dates", "serial", "lot")
+            importText(command, m, null, null) shouldContain
+                "effectivity N, D (until 2027-12-31), S (serial numbers from 100), L (lot L-7, 50 each) " +
+                "(stated in the file)"
+        }
+
+        "names and ranges together are listed up to 16" {
+            val names = (1..10).map { "N$it" }
+            val ranges =
+                (1..10).map { ImportedEffectivityRange("R$it", EffectivityRange.SerialNumbers("1", "2")) }
+            val m =
+                assembled(
+                    ImportedEffectivity(ImportedEffectivityState.READ, names, ranges),
+                    totals(EffectivityReadStatus.READ),
+                )
+            val text = importText(command, m, null, null)
+            text shouldContain "N10, R1 (serial numbers 1 to 2)"
+            text shouldContain "R6 (serial numbers 1 to 2) and 4 more (stated in the file)"
+            text shouldNotContain "R7 "
         }
 
         "each effectivity state has its JSON and text form" {

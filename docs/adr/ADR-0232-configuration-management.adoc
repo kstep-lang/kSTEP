@@ -4,7 +4,8 @@
 == Status
 
 Implemented (unreleased), experimental; tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run. No CAD or PDM
-system other than OCCT has read the result, and no full AP242 schema was checked.
+system other than OCCT has read the result. The written instances were checked structurally against the AP242 schema
+`242_mim_lf.exp` (the file of ADR-0221, same SHA-256), locally and not in CI; see "Verification".
 
 Builds on <<ADR-0191-part-dsl-core-and-product-chain.adoc#,ADR-0191>> (part blocks) and amends it in one point: the
 formation id is `"<id>-F"` only without `revision(...)`.
@@ -28,7 +29,8 @@ Each wave is at most about two hours of work. The order is a default.
   <<ADR-0236-configuration-management-revision-sequence.adoc#,ADR-0236>>:* earlier revisions without definition and
   geometry. `KSTEP-P-011` still prevents two products with the same number.
 . Effectivity on assembly usages (date, serial number, lot). *Partly done in
-  <<ADR-0237-configuration-management-effectivity.adoc#,ADR-0237>>:* a name only, no date, serial number or lot.
+  <<ADR-0237-configuration-management-effectivity.adoc#,ADR-0237>>:* name, date range, serial numbers and lot; nothing
+  evaluates them.
 . Variants: `PRODUCT_CONCEPT`, `CONFIGURATION_ITEM`, `CONFIGURATION_DESIGN`, choosing a configuration. *Partly done in
   <<ADR-0238-configuration-management-variants.adoc#,ADR-0238>>:* concept, item and design, no selection.
 . Change request and change order.
@@ -89,7 +91,7 @@ Evidence for the names:
   `PRODUCT_DEFINITION_EFFECTIVITY` (used since ADR-0237) | OCCT strings
 | `CONFIGURATION_ITEM` (used since ADR-0238) | header `StepRepr_ConfigurationItem` and check labels; measured: the
   OCCT 8.0.2 protocol does not know it (type number 0), so OCCT reads it as an undefined entity and does not write it
-| Dated, serial and lot effectivity (later) | neither header nor string found, unchecked
+| Dated, serial and lot effectivity (since ADR-0237) | no OCCT header or string; taken from the AP242 schema
 |===
 
 `kstep import` reports `revision` per part and assembly and a `revisions` block; the status is `read`, `unknown`,
@@ -129,15 +131,22 @@ Evidence for the names:
   clean `--validate`, same structure and volumes, combination with colour, PMI, validation properties and kinematics,
   manipulated files, CLI export and import).
 * `kstep-cli`: JSON keys and text lines (`ImportJsonSchemaTest`), the note of an export without geometry.
-* Schema: the block is checked against the shipped excerpt; its only finding is "unknown entity" for
-  `APPLIED_APPROVAL_ASSIGNMENT`. A check against a full document runs only with `-Pkstep.ap242.schema=<file>` and was
-  *not run* for this wave.
+* Schema excerpt: the only finding for the block is "unknown entity" for `APPLIED_APPROVAL_ASSIGNMENT`.
+* Full schema (added later, together with ADR-0237): `-Pkstep.ap242.schema=<file>` registers a structural check of the
+  instances of ADR-0232 and 0234 to 0238 (argument number, order, types, `$`, select members). It passed locally with the
+  file of ADR-0221, not in CI.
+* `WHERE` and `UNIQUE`: the structural check reads neither. `ConfigurationManagementRules` in `kstep-tests` checks the
+  rules of the written entities by hand (without a schema, so it also runs in CI); with the schema a test pins the list of
+  rule labels against it.
+* Global rules: the schema parser does not model them; they were inspected by hand. Those that target the formation, the
+  relationship of definitions or the configuration design apply only for particular product categories, relationship
+  names or design names, which kSTEP does not write by itself (a script that names a usage `definition replacement` would
+  meet such a rule; kSTEP does not check this). None of those inspected requires a person or a date for an approval.
 
 == Not checked
 
-* The full AP242 schema, in particular whether the formation is a member of the AP242 SELECT `approval_item`.
+* Global rules by a tool; they were only inspected (see "Verification").
 * The status texts come from PDM practice; there is no local source for them.
-* Global rules that may require a date and a person for every approval (known from AP203, unchecked for AP242).
 * No foreign CAD or PDM system. OCCT 7.9, Linux, Windows, Intel Macs; CI not run.
 
 == MCP gaps
@@ -157,7 +166,6 @@ Defaults in this version; to be decided by the project owner:
   have them is still open).
 . Write the status automatically or behind a CLI flag (default: automatically).
 . Text of `approval.level` (default: `unspecified`).
-. Whether the full schema `242_mim_lf.exp` (named in ADR-0221) is available for a check (default: named as unchecked).
 . Two revisions of one part in one model, that is relaxing `KSTEP-P-011` (default: no; wave 4, ADR-0236, kept it).
 . Order of the follow-up waves (default: as listed under Cut).
 

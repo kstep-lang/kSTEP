@@ -5,6 +5,7 @@ import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.generated.ap242v1.ProductDefinitionContext
 import dev.kstep.geometry.OcctShape
 import dev.kstep.shape.EarlierRevision
+import dev.kstep.shape.EffectivityRange
 import dev.kstep.shape.RevisionApprover
 import dev.kstep.shape.RevisionStatus
 import dev.kstep.shape.UsageEffectivity
@@ -113,8 +114,9 @@ object KStepPartCodes {
     const val INVALID_SEQUENCE = "KSTEP-P-027"
 
     /**
-     * An effectivity of an assembly usage that is not acceptable (ADR-0237): a blank, too long or unprintable id, a
-     * repeated id, too many ids or a usage that is not registered with `root(...)`.
+     * An effectivity of an assembly usage that is not acceptable (ADR-0237): a blank, too long or unprintable id, serial
+     * number or lot, a date range or lot size that is not valid, a repeated id, too many ids or a usage that is not
+     * registered with `root(...)`.
      */
     const val INVALID_EFFECTIVITY = "KSTEP-P-028"
 
@@ -684,8 +686,7 @@ internal object PartRules {
     /** Last name, first name and organization. */
     const val MAX_APPROVER_NAME = 128
     const val MAX_APPROVER_ROLE = 64
-    private const val MIN_APPROVAL_YEAR = 1000
-    private val APPROVAL_DATE = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+    private val DATE_PATTERN = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
     // Control, format (including bidi overrides), line and paragraph separators and lone surrogates.
     private val FORBIDDEN_IN_NAME =
@@ -761,20 +762,20 @@ internal object PartRules {
         throw invalidApproval("invalid approver $what: $problem")
     }
 
+    private fun parseApprovalDate(text: String): LocalDate =
+        parseDate(text)
+            ?: throw invalidApproval("invalid approval date: must be a real date as yyyy-MM-dd, year 1582 to 9999")
+
     // ASCII digits only; no comparison with today, which would need the system clock
-    private fun parseApprovalDate(text: String): LocalDate {
+    private fun parseDate(text: String): LocalDate? {
+        if (!DATE_PATTERN.matches(text)) return null
         val parsed =
-            if (APPROVAL_DATE.matches(text)) {
-                try {
-                    LocalDate.parse(text)
-                } catch (e: DateTimeException) {
-                    null
-                }
-            } else {
-                null
+            try {
+                LocalDate.parse(text)
+            } catch (e: DateTimeException) {
+                return null
             }
-        return parsed?.takeIf { it.year >= MIN_APPROVAL_YEAR }
-            ?: throw invalidApproval("invalid approval date: must be a real date as yyyy-MM-dd, year 1000 to 9999")
+        return parsed.takeIf { it.year >= UsageEffectivity.MIN_YEAR }
     }
 
     private fun invalidApproval(message: String) = PartException(KStepPartCodes.INVALID_APPROVAL, message)
@@ -794,6 +795,49 @@ internal object PartRules {
     fun requireEffectivityId(id: String) {
         val problem = nameProblem(id, UsageEffectivity.MAX_ID_CHARS) ?: return
         throw invalidEffectivity("invalid effectivity id '${shown(id)}': $problem")
+    }
+
+    fun requireEffectivityDates(
+        from: String?,
+        until: String?,
+    ): EffectivityRange.Dates {
+        fun date(text: String): LocalDate =
+            parseDate(text) ?: throw invalidEffectivity(
+                "invalid effectivity date: must be a real date as yyyy-MM-dd, year 1582 to 9999",
+            )
+        if (from == null && until == null) throw invalidEffectivity("an effectivity needs a date: from, until or both")
+        val start = from?.let { date(it) }
+        val end = until?.let { date(it) }
+        if (start != null && end != null && start.isAfter(end)) {
+            throw invalidEffectivity("invalid effectivity dates: from is after until")
+        }
+        return EffectivityRange.Dates(start, end)
+    }
+
+    fun requireSerialNumbers(
+        from: String,
+        to: String?,
+    ): EffectivityRange.SerialNumbers {
+        for (number in listOfNotNull(from, to)) {
+            val problem = nameProblem(number, UsageEffectivity.MAX_ID_CHARS) ?: continue
+            throw invalidEffectivity("invalid effectivity serial number: $problem")
+        }
+        if (to != null && UsageEffectivity.isDescendingSerialRange(from, to)) {
+            throw invalidEffectivity("invalid effectivity serial numbers: from is larger than to")
+        }
+        return EffectivityRange.SerialNumbers(from, to)
+    }
+
+    fun requireLot(
+        lot: String,
+        size: Int,
+    ): EffectivityRange.Lot {
+        val problem = nameProblem(lot, UsageEffectivity.MAX_ID_CHARS)
+        if (problem != null) throw invalidEffectivity("invalid effectivity lot: $problem")
+        if (size !in 1..UsageEffectivity.MAX_LOT_SIZE) {
+            throw invalidEffectivity("invalid effectivity lot size: must be 1 to ${UsageEffectivity.MAX_LOT_SIZE}")
+        }
+        return EffectivityRange.Lot(lot, size)
     }
 
     fun invalidEffectivity(message: String) = PartException(KStepPartCodes.INVALID_EFFECTIVITY, message)

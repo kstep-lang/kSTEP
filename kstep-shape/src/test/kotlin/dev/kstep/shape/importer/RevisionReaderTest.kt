@@ -512,6 +512,15 @@ class RevisionReaderTest :
             }
         }
 
+        "a year before 1582 is unreadable, 1582 is read".config(timeout = limit) {
+            val old = detailed(date(30, 11, year = "1581", day = "31", month = "12")).of("A")
+            old.approvalDateState shouldBe ImportedApprovalDetailState.UNREADABLE
+            old.approvalDate shouldBe null
+            val first = detailed(date(30, 11, year = "1582", day = "1")).of("A")
+            first.approvalDateState shouldBe ImportedApprovalDetailState.READ
+            first.approvalDate shouldBe LocalDate.of(1582, 1, 1)
+        }
+
         "a date that is none is unreadable, never guessed".config(timeout = limit) {
             val bad =
                 mapOf(

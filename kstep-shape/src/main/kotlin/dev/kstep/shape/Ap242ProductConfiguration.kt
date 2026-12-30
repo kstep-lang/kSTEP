@@ -15,8 +15,8 @@ import dev.kstep.step21.Part21Value
  * CONFIGURATION_DESIGN(#item, #formation)
  * ```
  *
- * No OCCT here. The argument order follows the OCCT classes of the same names; no AP242 schema text is available
- * locally.
+ * No OCCT here. The argument order follows the OCCT classes of the same names and was checked against the AP242 schema
+ * (ADR-0238).
  */
 internal object Ap242ProductConfiguration {
     const val CONTEXT = "PRODUCT_CONCEPT_CONTEXT"

@@ -8,6 +8,7 @@ import dev.kstep.shape.importer.ConfigurationReader
 import dev.kstep.shape.importer.EffectivityReader
 import dev.kstep.shape.importer.ImportedApprovalDetailState
 import dev.kstep.shape.importer.ImportedApprovalState
+import dev.kstep.shape.importer.ImportedEffectivity
 import dev.kstep.shape.importer.ImportedEffectivityState
 import dev.kstep.shape.importer.ImportedRevision
 import dev.kstep.shape.importer.ImportedSequenceState
@@ -143,9 +144,10 @@ object Ap242ShapeExporter {
      *   [revisionStatuses] and before everything optional, so the prefix promises above keep holding. Without entries
      *   nothing changes; what is written is read back before the text is returned.
      *
-     * @param usageEffectivities named effectivities of assembly usages (ADR-0237): one `PRODUCT_DEFINITION_EFFECTIVITY`
-     *   per entry with the id and the usage, a name only (no date, serial number or lot). Every usage must be part of the
-     *   exported structure; ids are unique per usage. Written directly behind the block of [revisionSequences] and before
+     * @param usageEffectivities effectivities of assembly usages (ADR-0237): per entry one
+     *   `PRODUCT_DEFINITION_EFFECTIVITY` (a name only) or, with a range, a complex instance with a dated, serial number
+     *   or lot part and the dates, unit and measure it needs. Every usage must be part of the exported structure; ids
+     *   are unique per usage. Written directly behind the block of [revisionSequences] and before
      *   everything optional; without entries nothing changes. What is written is read back before the text is returned.
      *
      * @param configurations configuration items with their product concepts and designs (ADR-0238): of every design the
@@ -705,21 +707,28 @@ object Ap242ShapeExporter {
     ): List<Part21EntityInstance> {
         val block = Ap242UsageEffectivity.build(effectivities, startId) { usageIds.getValue(it) }
         val read = EffectivityReader.read(structure + bridge + block)
-        val asked = LinkedHashMap<Int, ArrayList<String>>()
-        for (e in effectivities) asked.getOrPut(usageIds.getValue(e.usage)) { ArrayList() }.add(e.id)
+        val asked = LinkedHashMap<Int, ArrayList<UsageEffectivity>>()
+        for (e in effectivities) asked.getOrPut(usageIds.getValue(e.usage)) { ArrayList() }.add(e)
         val complete =
             read.summary.unrecognised == 0 &&
                 read.summary.notEvaluated == 0 &&
                 !read.summary.truncated &&
-                asked.all { (usage, ids) ->
-                    val stated = read.byUsage[usage]
-                    stated != null && stated.state == ImportedEffectivityState.READ && stated.ids == ids
-                }
+                asked.all { (usage, entries) -> readsBack(read.byUsage[usage], entries) }
         if (!complete) {
             throw ShapeExportException("the effectivity written does not read back as requested; nothing was exported")
         }
         return block
     }
+
+    // names and restrictions are reported apart, each in the order written
+    private fun readsBack(
+        stated: ImportedEffectivity?,
+        entries: List<UsageEffectivity>,
+    ): Boolean =
+        stated != null &&
+            stated.state == ImportedEffectivityState.READ &&
+            stated.ids == entries.filter { it.range == null }.map { it.id } &&
+            stated.ranges.map { it.id to it.range } == entries.mapNotNull { e -> e.range?.let { e.id to it } }
 
     private class ConfigurationIds(
         val contexts: java.util.IdentityHashMap<ProductDefinition, Int>,

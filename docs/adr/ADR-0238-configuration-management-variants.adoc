@@ -4,7 +4,9 @@
 == Status
 
 Experimental, a slice. Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run. No CAD or PDM system other than
-OCCT has read the result, and no full AP242 schema was checked.
+OCCT has read the result. The written instances were checked structurally against the AP242 schema `242_mim_lf.exp` (the file of ADR-0221,
+same SHA-256), locally and not in CI; the `WHERE` and `UNIQUE` rules by a hand-written check, global rules only by
+inspection (<<ADR-0232-configuration-management.adoc#,ADR-0232>>).
 
 Builds on <<ADR-0232-configuration-management.adoc#,ADR-0232>>.
 
@@ -31,8 +33,9 @@ read back and reported. Nothing selects or filters by it.
   `unknown entity instances of types CONFIGURATION_ITEM`; the warning is not suppressed
 |===
 
-The header proves an OCCT class, *not* an AP242 schema. The other three entities are not declared by the schema excerpt
-of the repository either.
+The header proves an OCCT class, not an AP242 schema. The other three entities are not declared by the schema excerpt
+of the repository either. The full schema, checked later, confirms the four argument orders, the spelling of the keywords
+and that `configuration_design.design` allows the formation.
 
 == Decisions
 
@@ -92,8 +95,7 @@ concept without an item; a design that is not part of the registered product str
 
 == Not checked
 
-* The full AP242 schema; whether `configuration_design.design` of AP242 allows the formation.
-* The spelling of the keyword `CONFIGURATION_ITEM` against a schema.
+* Global rules by a tool (only inspected, ADR-0232).
 * Foreign CAD or PDM systems.
 * OCCT 7.9, Linux, Windows, Intel Macs; CI not run.
 
@@ -122,6 +124,7 @@ Defaults in this version; to be decided by the project owner:
 
 * `kstep-shape`: `Ap242ProductConfigurationTest`, `ConfigurationReaderTest`.
 * `kstep-tests`: `ProductConfigurationDslTest`, `OcctProductConfigurationTest`.
+* Full schema and `WHERE`/`UNIQUE` rules: see ADR-0232, "Verification".
 * `kstep-cli`: `ImportJsonSchemaTest`, `ExportRevisionNoteTest`.
 
 == Follow-ups

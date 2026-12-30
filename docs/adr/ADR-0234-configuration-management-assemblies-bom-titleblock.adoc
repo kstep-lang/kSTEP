@@ -4,7 +4,9 @@
 == Status
 
 Implemented (unreleased), experimental; tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run. No CAD or PDM
-system other than OCCT has read the result, and no full AP242 schema was checked.
+system other than OCCT has read the result. The written instances were checked structurally against the AP242 schema `242_mim_lf.exp` (the file of ADR-0221,
+same SHA-256), locally and not in CI; the `WHERE` and `UNIQUE` rules by a hand-written check, global rules only by
+inspection (<<ADR-0232-configuration-management.adoc#,ADR-0232>>).
 
 Builds on <<ADR-0232-configuration-management.adoc#,ADR-0232>> and amends it: assemblies and raw product definitions
 can have a revision, and the bill of materials and the title block show it.

@@ -172,8 +172,8 @@ class PartRevisionTest :
             codeOf(approved(erika.copy(firstName = null))).code shouldBe KStepPartCodes.MISSING_RESULT
         }
 
-        "the date is a real yyyy-MM-dd with a year from 1000".config(timeout = limit) {
-            for (good in listOf("1000-01-01", "2024-02-29", "2026-01-15", "9999-12-31")) {
+        "the date is a real yyyy-MM-dd with a year from 1582".config(timeout = limit) {
+            for (good in listOf("1582-01-01", "2024-02-29", "2026-01-15", "9999-12-31")) {
                 withClue(good) { codeOf(approved(date = good)).code shouldBe KStepPartCodes.MISSING_RESULT }
             }
             val bad =
@@ -186,6 +186,8 @@ class PartRevisionTest :
                     "2026-00-10",
                     "2026-01-00",
                     "0999-12-31",
+                    "1000-01-01",
+                    "1581-12-31",
                     "+10000-01-01",
                     "-2026-01-15",
                     "26-01-15",

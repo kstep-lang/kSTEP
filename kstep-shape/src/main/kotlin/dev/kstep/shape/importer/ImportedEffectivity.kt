@@ -1,18 +1,32 @@
 package dev.kstep.shape.importer
 
+import dev.kstep.shape.EffectivityRange
+
 /**
- * What a STEP file states about the effectivity of one assembly usage (ADR-0237). Only a named effectivity is read:
- * [ImportedEffectivity.ids] is filled for [READ] alone. Experimental until 1.0.
+ * What a STEP file states about the effectivity of one assembly usage (ADR-0237). [ImportedEffectivity.ids] and
+ * [ImportedEffectivity.ranges] are filled for [READ] alone. Experimental until 1.0.
  */
 enum class ImportedEffectivityState { READ, NOT_EVALUATED, INVALID, UNREADABLE }
 
 /**
- * The effectivity of one assembly usage. [ids] are names as stated in the file, not interpreted: no date, serial number
- * or lot. Experimental until 1.0.
+ * One effectivity with a stated restriction (ADR-0237). Texts are cleaned and shortened. [lotUnit] is the name of the
+ * unit of a lot size. The restriction is reported as stated, not evaluated. Experimental until 1.0.
+ */
+class ImportedEffectivityRange(
+    val id: String,
+    val range: EffectivityRange,
+    val lotUnit: String? = null,
+)
+
+/**
+ * The effectivity of one assembly usage. [ids] are the names without a restriction, not interpreted; [ranges] are those
+ * with a date, serial number or lot. A reader of [ids] alone therefore never takes a restriction for a plain name.
+ * Experimental until 1.0.
  */
 class ImportedEffectivity(
     val state: ImportedEffectivityState,
     val ids: List<String> = emptyList(),
+    val ranges: List<ImportedEffectivityRange> = emptyList(),
 )
 
 /** Whether the effectivities of a file were read, none are stated, or they could not be read. Experimental until 1.0. */

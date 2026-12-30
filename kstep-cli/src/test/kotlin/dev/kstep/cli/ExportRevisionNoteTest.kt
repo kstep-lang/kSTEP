@@ -13,6 +13,7 @@ import dev.kstep.script.KStepModel
 import dev.kstep.script.RevisionInfo
 import dev.kstep.shape.ConfigurationItem
 import dev.kstep.shape.EarlierRevision
+import dev.kstep.shape.EffectivityRange
 import dev.kstep.shape.ProductConcept
 import dev.kstep.shape.RevisionApprover
 import dev.kstep.shape.RevisionSequence
@@ -106,6 +107,21 @@ class ExportRevisionNoteTest :
                     "kstep export: the effectivity of 1 assembly usage(s) was NOT written: it needs merged geometry.",
                 )
             effective.text shouldBe plain.text
+
+            // the range forms count per usage like the names
+            val ranged =
+                produceStepText(
+                    model.copy(
+                        usageEffectivities =
+                            listOf(
+                                UsageEffectivity(usage, "Secret", EffectivityRange.Lot("Hidden", 3)),
+                                UsageEffectivity(usage, "Other", EffectivityRange.SerialNumbers("1", null)),
+                            ),
+                    ),
+                    requireGeometry = false,
+                ).shouldBeInstanceOf<StepProduction.Ok>()
+            ranged.stderrNotes shouldBe effective.stderrNotes
+            ranged.text shouldBe plain.text
 
             // ADR-0238: nor is a configuration; no id in the note
             val configured =

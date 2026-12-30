@@ -44,7 +44,9 @@ internal object RevisionReader {
     private const val DEFINITION = "PRODUCT_DEFINITION"
     private const val DEFINITION_WITH_DOCUMENTS = "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS"
     private const val MAX_NUMBER_CHARS = 10
-    private const val MIN_YEAR = 1000
+
+    // the schema requires a year above 1581
+    private const val MIN_YEAR = 1582
     private const val MAX_YEAR = 9999
     private const val PERSON_ORGANIZATION = "APPROVAL_PERSON_ORGANIZATION"
     private const val DATE_TIME = "APPROVAL_DATE_TIME"

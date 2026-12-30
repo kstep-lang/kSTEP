@@ -4,7 +4,9 @@
 == Status
 
 Implemented (unreleased), experimental; tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run. No CAD or PDM
-system other than OCCT has read the result, and no full AP242 schema was checked.
+system other than OCCT has read the result. The written instances were checked structurally against the AP242 schema `242_mim_lf.exp` (the file of ADR-0221,
+same SHA-256), locally and not in CI; the `WHERE` and `UNIQUE` rules by a hand-written check, global rules only by
+inspection (<<ADR-0232-configuration-management.adoc#,ADR-0232>>).
 
 Builds on <<ADR-0232-configuration-management.adoc#,ADR-0232>> (release status) and
 <<ADR-0234-configuration-management-assemblies-bom-titleblock.adoc#,ADR-0234>> (assemblies).
@@ -81,7 +83,7 @@ Evidence:
 `kstep import` reports for every part and assembly with a revision a state for the approver and one for the date:
 `none`, `read`, `ambiguous` (different statements, or several approvals of the revision) or `unreadable` (broken, of a
 kind kSTEP does not read, or a limit stopped the reader). Read are a `PERSON_AND_ORGANIZATION`, a `PERSON` alone or an
-`ORGANIZATION` alone, and only a `CALENDAR_DATE` with a year from 1000 to 9999. `DATE_AND_TIME`, `LOCAL_TIME` and
+`ORGANIZATION` alone, and only a `CALENDAR_DATE` with a year from 1582 to 9999 (amended 2026-12: the schema requires a year above 1581; the first version allowed 1000). `DATE_AND_TIME`, `LOCAL_TIME` and
 `DATE` are unreadable; a date is never guessed. Records of an approval that is assigned to something else are ignored;
 records without a resolvable approval and complex instances count as `unrecognised`.
 
@@ -89,7 +91,7 @@ records without a resolvable approval and complex instances count as `unrecognis
 
 * `KSTEP-P-026`: approver or date without a status; a person id (64), last name, first name, organization (128 each) or
   role (64) that is blank, too long, has control, format, line separator or surrogate characters; neither last nor first
-  name; a date that is not a real `yyyy-MM-dd` date with ASCII digits and a year from 1000. The message never repeats a
+  name; a date that is not a real `yyyy-MM-dd` date with ASCII digits and a year from 1582. The message never repeats a
   value. A refused call declares no revision.
 
 == Data protection
@@ -112,8 +114,8 @@ value. What a script states is a statement of its author, not a signature.
 
 == Not checked
 
-* The full AP242 schema and the members of its SELECT types.
-* `UNIQUE` or global rules, for example whether `person.id` must be unique.
+* Global rules by a tool (only inspected, ADR-0232). The schema declares no `UNIQUE` rule for `person` or the approval
+  entities.
 * Usual role texts.
 * Foreign CAD or PDM systems; Linux, Windows, Intel Macs; CI not run.
 
@@ -143,8 +145,9 @@ Defaults in this version; to be decided by the project owner:
   clean `--validate`, same structure, manipulated files, CLI, withheld values).
 * `kstep-cli`: `ImportJsonSchemaTest`, `ExportRevisionNoteTest`.
 * Schema excerpt: the only findings for the block are "unknown entity" for `APPLIED_APPROVAL_ASSIGNMENT` and the four
-  entities that the excerpt does not declare. The check against a full document runs only with
-  `-Pkstep.ap242.schema=<file>` and was *not run*.
+  entities that the excerpt does not declare.
+* Full schema and `WHERE`/`UNIQUE` rules: see ADR-0232, "Verification". The check found that the schema requires a year
+  above 1581; the minimum year was raised from 1000 to 1582.
 
 == Follow-ups
 

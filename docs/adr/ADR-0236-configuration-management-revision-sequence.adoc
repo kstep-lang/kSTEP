@@ -4,7 +4,9 @@
 == Status
 
 Implemented (unreleased), experimental; tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run. No CAD or PDM
-system other than OCCT has read the result, and no full AP242 schema was checked.
+system other than OCCT has read the result. The written instances were checked structurally against the AP242 schema `242_mim_lf.exp` (the file of ADR-0221,
+same SHA-256), locally and not in CI; the `WHERE` and `UNIQUE` rules by a hand-written check, global rules only by
+inspection (<<ADR-0232-configuration-management.adoc#,ADR-0232>>).
 
 Builds on <<ADR-0232-configuration-management.adoc#,ADR-0232>>.
 
@@ -97,7 +99,7 @@ the file names a later revision than the current one. Relationships with another
 
 == Not checked
 
-* The full AP242 schema.
+* Global rules by a tool (only inspected, ADR-0232).
 * Foreign CAD or PDM systems, in particular the direction of the relationship.
 * OCCT 7.9, Linux, Windows, Intel Macs; CI not run.
 
@@ -126,7 +128,8 @@ Defaults in this version; to be decided by the project owner:
   kinematics, manipulated files, direct API calls, CLI).
 * `kstep-cli`: `ImportJsonSchemaTest`, `ExportRevisionNoteTest`.
 * Schema excerpt: the only finding for the block is "unknown entity" for `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP`.
-  The check against a full document runs only with `-Pkstep.ap242.schema=<file>` and was *not run*.
+  Full schema and `WHERE`/`UNIQUE` rules: see ADR-0232, "Verification". The schema settles the argument order and types,
+  not the meaning of relating and related or the text `sequence`.
 
 == Follow-ups
 

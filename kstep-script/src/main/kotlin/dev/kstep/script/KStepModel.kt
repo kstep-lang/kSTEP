@@ -36,6 +36,7 @@ import dev.kstep.rules.report.Subject
 import dev.kstep.shape.ConfigurationItem
 import dev.kstep.shape.ContactStructure
 import dev.kstep.shape.DeclaredContact
+import dev.kstep.shape.EffectivityRange
 import dev.kstep.shape.ProductConcept
 import dev.kstep.shape.RevisionApprover
 import dev.kstep.shape.RevisionSequence
@@ -185,7 +186,7 @@ data class KStepModel(
      */
     val revisionSequences: List<RevisionSequence> = emptyList(),
     /**
-     * The named effectivities of assembly usages declared with [KStepModelBuilder.effectivity] (ADR-0237), in the order of
+     * The effectivities of assembly usages declared with [KStepModelBuilder.effectivity] and its range forms (ADR-0237), in the order of
      * the calls; written by the STEP export of merged geometry. Experimental until 1.0.
      */
     val usageEffectivities: List<UsageEffectivity> = emptyList(),
@@ -1165,14 +1166,118 @@ class KStepModelBuilder internal constructor(
 
     /**
      * Names an effectivity of an assembly usage (ADR-0237). [id] is a name only: kSTEP neither interprets it nor states a
-     * date, serial number or lot. Several different ids per usage are allowed (`KSTEP-P-028`). It takes effect in
-     * `kstep export` when geometry is merged, and the usage must be registered via `root(...)`. Experimental until 1.0.
+     * date, serial number or lot (see [datedEffectivity], [serialEffectivity], [lotEffectivity]). Several different ids
+     * per usage are allowed (`KSTEP-P-028`). It takes effect in `kstep export` when geometry is merged, and the usage
+     * must be registered via `root(...)`. Experimental until 1.0.
      */
     fun effectivity(
         usage: NextAssemblyUsageOccurrence,
         id: String,
     ) {
         PartRules.requireEffectivityId(id)
+        registerEffectivity(usage, id, null)
+    }
+
+    /** [effectivity] for a raw [ValidationResult]: an invalid usage contributes its violations instead of aborting the script. */
+    fun effectivity(
+        usage: ValidationResult<NextAssemblyUsageOccurrence>,
+        id: String,
+    ) {
+        when (usage) {
+            is ValidationResult.Valid -> effectivity(usage.value, id)
+            is ValidationResult.Invalid -> collectedViolations += usage.violations
+        }
+    }
+
+    /**
+     * States an effectivity with a date range (ADR-0237): at least one of [from] and [until] as `yyyy-MM-dd`, year 1582
+     * to 9999, [from] not after [until]. The dates are stated as given; kSTEP takes no date from the system clock and
+     * does not evaluate them. Otherwise as [effectivity]. Experimental until 1.0.
+     */
+    fun datedEffectivity(
+        usage: NextAssemblyUsageOccurrence,
+        id: String,
+        from: String? = null,
+        until: String? = null,
+    ) {
+        PartRules.requireEffectivityId(id)
+        registerEffectivity(usage, id, PartRules.requireEffectivityDates(from, until))
+    }
+
+    /** [datedEffectivity] for a raw [ValidationResult]. */
+    fun datedEffectivity(
+        usage: ValidationResult<NextAssemblyUsageOccurrence>,
+        id: String,
+        from: String? = null,
+        until: String? = null,
+    ) {
+        when (usage) {
+            is ValidationResult.Valid -> datedEffectivity(usage.value, id, from, until)
+            is ValidationResult.Invalid -> collectedViolations += usage.violations
+        }
+    }
+
+    /**
+     * States an effectivity for serial numbers (ADR-0237): [from] and optionally [to], texts like [id]. Where both are
+     * plain digits, [from] must not be the larger number; other texts are not interpreted. Otherwise as [effectivity].
+     * Experimental until 1.0.
+     */
+    fun serialEffectivity(
+        usage: NextAssemblyUsageOccurrence,
+        id: String,
+        from: String,
+        to: String? = null,
+    ) {
+        PartRules.requireEffectivityId(id)
+        registerEffectivity(usage, id, PartRules.requireSerialNumbers(from, to))
+    }
+
+    /** [serialEffectivity] for a raw [ValidationResult]. */
+    fun serialEffectivity(
+        usage: ValidationResult<NextAssemblyUsageOccurrence>,
+        id: String,
+        from: String,
+        to: String? = null,
+    ) {
+        when (usage) {
+            is ValidationResult.Valid -> serialEffectivity(usage.value, id, from, to)
+            is ValidationResult.Invalid -> collectedViolations += usage.violations
+        }
+    }
+
+    /**
+     * States an effectivity for a lot (ADR-0237): [lot] is a text like [id], [size] the number of pieces from 1 to
+     * [UsageEffectivity.MAX_LOT_SIZE]. Otherwise as [effectivity]. Experimental until 1.0.
+     */
+    fun lotEffectivity(
+        usage: NextAssemblyUsageOccurrence,
+        id: String,
+        lot: String,
+        size: Int,
+    ) {
+        PartRules.requireEffectivityId(id)
+        registerEffectivity(usage, id, PartRules.requireLot(lot, size))
+    }
+
+    /** [lotEffectivity] for a raw [ValidationResult]. */
+    fun lotEffectivity(
+        usage: ValidationResult<NextAssemblyUsageOccurrence>,
+        id: String,
+        lot: String,
+        size: Int,
+    ) {
+        when (usage) {
+            is ValidationResult.Valid -> lotEffectivity(usage.value, id, lot, size)
+            is ValidationResult.Invalid -> collectedViolations += usage.violations
+        }
+    }
+
+    // ids are unique per usage across all kinds, and the limits count all of them
+    private fun registerEffectivity(
+        usage: NextAssemblyUsageOccurrence,
+        id: String,
+        range: EffectivityRange?,
+    ) {
         if (registeredEffectivities.size >= UsageEffectivity.MAX_TOTAL) {
             throw PartRules.invalidEffectivity("more than ${UsageEffectivity.MAX_TOTAL} effectivities")
         }
@@ -1189,18 +1294,7 @@ class KStepModelBuilder internal constructor(
             )
         }
         ids.add(id)
-        registeredEffectivities += UsageEffectivity(usage, id)
-    }
-
-    /** [effectivity] for a raw [ValidationResult]: an invalid usage contributes its violations instead of aborting the script. */
-    fun effectivity(
-        usage: ValidationResult<NextAssemblyUsageOccurrence>,
-        id: String,
-    ) {
-        when (usage) {
-            is ValidationResult.Valid -> effectivity(usage.value, id)
-            is ValidationResult.Invalid -> collectedViolations += usage.violations
-        }
+        registeredEffectivities += UsageEffectivity(usage, id, range)
     }
 
     /**

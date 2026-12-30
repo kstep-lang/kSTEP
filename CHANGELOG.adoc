@@ -7,6 +7,12 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Fixed
+
+* **Behaviour change:** an approval date before the year 1582 is now refused (`KSTEP-P-026`) and is reported as
+  unreadable on import. The AP242 schema requires a year above 1581 in `year_number`; kSTEP accepted years from 1000
+  and could therefore write a file that violated the schema (ADR-0235).
+
 === Added (ADR-0238, experimental)
 
 * `productConcept(...)` and `configurationItem(concept, id, name, designs)` state that revisions of parts or assemblies
@@ -15,16 +21,18 @@ minor versions may contain breaking changes.
   (merged geometry only); `kstep import` reports them in text and JSON (`configurations`). Files and reports without
   them are unchanged.
 * OCCT 8.0.2 does not know `CONFIGURATION_ITEM`: importing such a file warns about one unknown entity type. Tested
-  locally on macOS arm64 with OCCT 8.0.2 only; CI not run; no foreign system and no full AP242 schema checked.
+  locally on macOS arm64 with OCCT 8.0.2 only; CI not run; no foreign system; checked against the AP242
+  schema locally, not in CI.
 
 === Added (ADR-0237, experimental)
 
-* `effectivity(usage, id)` names an effectivity of an assembly usage (`KSTEP-P-028`): *a name only, no date, serial
-  number or lot*. kSTEP does not interpret the id.
-* `kstep export` writes `PRODUCT_DEFINITION_EFFECTIVITY` (merged geometry only); `kstep import` reports it in text and
-  JSON (`effectivity` per component, `effectivities`). Files and reports without it are unchanged.
-* The entity follows the OCCT class of the same name. Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run;
-  no foreign system and no full AP242 schema checked.
+* `effectivity(usage, id)` names an effectivity of an assembly usage; `datedEffectivity`, `serialEffectivity` and
+  `lotEffectivity` state a date range, serial numbers or a lot (`KSTEP-P-028`). kSTEP evaluates none of them.
+* `kstep export` writes `PRODUCT_DEFINITION_EFFECTIVITY`, with a range as a complex instance with a dated, serial number
+  or lot part (merged geometry only); `kstep import` reports them in text and JSON (`effectivity` per component with
+  `ids` and, when stated, `ranges`; `effectivities`). Files and reports without them are unchanged.
+* OCCT 8.0.2 reads files with a range but warns about unknown entity instances. Tested locally on macOS arm64 with OCCT
+  8.0.2 only; CI not run; no foreign system; checked against the AP242 schema locally, not in CI.
 
 === Added (ADR-0236, experimental)
 
@@ -33,7 +41,8 @@ minor versions may contain breaking changes.
 * `kstep export` writes further `PRODUCT_DEFINITION_FORMATION` instances and
   `PRODUCT_DEFINITION_FORMATION_RELATIONSHIP`; `kstep import` reports the sequence in text and JSON (`sequence`).
 * Relationship direction and name follow PDM practice without a local source. Tested locally on macOS arm64 with OCCT
-  8.0.2 only; CI not run; no foreign system and no full AP242 schema checked.
+  8.0.2 only; CI not run; no foreign system; checked against the AP242
+  schema locally, not in CI.
 
 === Changed (ADR-0236)
 
@@ -86,7 +95,8 @@ minor versions may contain breaking changes.
 * `kstep import` reports revision and status per part and assembly, in text and in JSON (`revisions`, `revision`).
 * New codes `KSTEP-P-023` and `KSTEP-P-024`, also reported by the MCP parameter tools.
 * Without merged geometry no status is written; `kstep export` says so.
-* Tested locally on macOS arm64 only; CI not run; no foreign system and no full AP242 schema checked.
+* Tested locally on macOS arm64 only; CI not run; no foreign system; checked against the AP242
+  schema locally, not in CI.
 
 === Added (experimental, ADR-0231)
 

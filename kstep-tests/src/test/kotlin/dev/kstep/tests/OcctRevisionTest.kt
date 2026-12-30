@@ -698,6 +698,11 @@ class OcctRevisionTest :
                             definition,
                             RevisionStatus.APPROVED,
                             approvalDate = LocalDate.of(999, 1, 1),
+                        ) +
+                        RevisionStatusAssignment(
+                            definition,
+                            RevisionStatus.APPROVED,
+                            approvalDate = LocalDate.of(1581, 12, 31),
                         )
                 for ((index, assignment) in bad.withIndex()) {
                     withClue(index) {
@@ -755,7 +760,9 @@ class OcctRevisionTest :
                 val checker = Part21SchemaChecker(ExpressSemanticModelBuilder.build(source).schemas.single())
                 val model = evaluate(workDir, "excerpt-approved.kstep.kts", APPROVED_TWO)
                 val lastOld = instances(export(model, emptyList())).maxOf { it.id }
-                val findings = checker.check(instances(export(model))) { it > lastOld }.findings
+                val written = instances(export(model))
+                ConfigurationManagementRules.violations(written).shouldBeEmpty()
+                val findings = checker.check(written) { it > lastOld }.findings
                 findings.map { it.message }.distinct() shouldBe listOf("unknown entity")
                 findings.map { it.entity }.toSet() shouldBe
                     setOf(
@@ -777,11 +784,15 @@ class OcctRevisionTest :
                 val model = evaluate(workDir, "schema.kstep.kts", FOUR)
                 val lastOld = instances(export(model, emptyList())).maxOf { it.id }
                 val all = instances(export(model))
-                checker.check(all) { it > lastOld }.findings.shouldBeEmpty()
+                val result = checker.check(all) { it > lastOld }
+                result.findings.shouldBeEmpty()
+                result.uncheckedTypes.shouldBeEmpty()
 
                 val approved = evaluate(workDir, "schema-approved.kstep.kts", APPROVED_TWO)
                 val before = instances(export(approved, emptyList())).maxOf { it.id }
-                checker.check(instances(export(approved))) { it > before }.findings.shouldBeEmpty()
+                val second = checker.check(instances(export(approved))) { it > before }
+                second.findings.shouldBeEmpty()
+                second.uncheckedTypes.shouldBeEmpty()
 
                 // counter test: the checker must notice one missing argument
                 val broken =
