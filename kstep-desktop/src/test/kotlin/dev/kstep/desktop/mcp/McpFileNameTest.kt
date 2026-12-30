@@ -11,6 +11,7 @@ class McpFileNameTest :
             ok("part") shouldBe "part"
             ok("My Part-2_v1.5") shouldBe "My Part-2_v1.5"
             ok("part.STEP") shouldBe "part"
+            ok("part.stpZ") shouldBe "part"
             ok("part.glb") shouldBe "part"
             ok("a.3mf") shouldBe "a"
         }

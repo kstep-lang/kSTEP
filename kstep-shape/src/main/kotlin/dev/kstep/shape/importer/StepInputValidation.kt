@@ -1,5 +1,7 @@
 package dev.kstep.shape.importer
 
+import dev.kstep.geometry.StepContainer
+import dev.kstep.geometry.StepContainerException
 import dev.kstep.geometry.StepImportLimits
 import dev.kstep.geometry.sanitizeImportText
 import java.io.IOException
@@ -33,6 +35,9 @@ enum class StepImportErrorKind(
     GEOMETRY_UNAVAILABLE("KSTEP-S-007", "geometry_unavailable"),
     IO_ERROR("KSTEP-I-012", "io_error"),
     UNIT_UNRESOLVED("KSTEP-I-013", "unit_unresolved"),
+
+    /** A `.stpZ` file that is not a ZIP or gzip of exactly one STEP file, or is damaged (ADR-0241). */
+    ARCHIVE_REJECTED("KSTEP-I-014", "archive_rejected"),
 }
 
 /** Thrown by [StepInputValidation]; carries the [kind] that maps to the CLI error document. */
@@ -105,6 +110,9 @@ object StepInputValidation {
      * with `NOFOLLOW_LINKS` (`O_NOFOLLOW`, closing the symlink check-to-open gap) and read bounded to
      * `maxBytes + 1` so a file that grew after the size check is still caught.
      *
+     * A path ending in `.stpZ` (any case) is decompressed in memory (ADR-0241): [maxBytes] then bounds both the
+     * compressed file and its content, and the content is returned. The file is read once; nothing is written.
+     *
      * Messages name only the path as given by the caller, never a resolved real path.
      */
     fun readValidated(
@@ -164,13 +172,31 @@ object StepInputValidation {
                     "file is empty: ${sanitize(rawPath)}",
                 )
             }
-            return bytes
+            return if (StepContainer.isCompressedName(rawPath)) decompress(bytes, rawPath, maxBytes) else bytes
         } catch (e: IOException) {
             throw StepInputException(StepImportErrorKind.IO_ERROR, "cannot read file: ${sanitize(rawPath)}")
         } catch (e: UnsupportedOperationException) {
             throw StepInputException(StepImportErrorKind.IO_ERROR, "cannot read file: ${sanitize(rawPath)}")
         }
     }
+
+    private fun decompress(
+        container: ByteArray,
+        rawPath: String,
+        maxBytes: Long,
+    ): ByteArray =
+        try {
+            StepContainer.decompress(container, maxBytes)
+        } catch (e: StepContainerException) {
+            val kind =
+                when (e.reason) {
+                    StepContainerException.Reason.REJECTED -> StepImportErrorKind.ARCHIVE_REJECTED
+                    StepContainerException.Reason.TOO_LARGE -> StepImportErrorKind.FILE_TOO_LARGE
+                    StepContainerException.Reason.RATIO -> StepImportErrorKind.LIMIT_EXCEEDED
+                }
+            // the message of the container never holds anything read from the file (no entry name)
+            throw StepInputException(kind, "${e.message}: ${sanitize(rawPath)}")
+        }
 
     /**
      * Light-weight scan of [content]: must start with `ISO-10303-21;` (an optional UTF-8 BOM and leading
@@ -413,14 +439,17 @@ object StepInputValidation {
         content: ByteArray,
         start: Int,
     ): String {
+        val gzip =
+            content.size - start >= 2 && content[start] == 0x1f.toByte() && content[start + 1] == 0x8b.toByte()
+        val zip =
+            content.size - start >= 2 &&
+                content[start] == 'P'.code.toByte() &&
+                content[start + 1] == 'K'.code.toByte()
         val hint =
             when {
                 content.size - start >= 5 && String(content, start, 5, StandardCharsets.ISO_8859_1) == "<?xml" ->
                     " (STEP-XML is not supported)"
-                content.size - start >= 2 &&
-                    content[start] == 'P'.code.toByte() &&
-                    content[start + 1] == 'K'.code.toByte() ->
-                    " (compressed stpZ/ZIP is not supported)"
+                zip || gzip -> " (a compressed STEP file must be named .stpZ)"
                 else -> ""
             }
         return "not an ISO 10303-21 STEP file$hint"

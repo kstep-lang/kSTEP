@@ -55,6 +55,7 @@ private val ERROR_KINDS =
         "read_failed",
         "limit_exceeded",
         "io_error",
+        "archive_rejected",
     )
 
 /** What the tools make of one worker document. */

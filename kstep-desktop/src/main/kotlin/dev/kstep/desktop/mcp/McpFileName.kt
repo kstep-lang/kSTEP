@@ -34,7 +34,7 @@ class McpSafeFileName private constructor(
         private const val MAX_POINTS = 100
         private val RESERVED =
             setOf("CON", "PRN", "AUX", "NUL") + (1..9).map { "COM$it" } + (1..9).map { "LPT$it" }
-        private val EXTENSIONS = McpExportFormat.entries.map { "." + it.extension } + listOf(".stp")
+        private val EXTENSIONS = McpExportFormat.entries.map { "." + it.extension } + listOf(".stp", ".stpz")
 
         fun parse(raw: String): McpSafeFileName? {
             var name = Normalizer.normalize(raw, Normalizer.Form.NFC)

@@ -18,7 +18,7 @@ fun interface DrawingRunner {
 /** One drawing. [sourcePath] was checked by the tool: a real path inside the working folder, no links. */
 data class DrawingRunRequest(
     val sourcePath: Path,
-    /** `.step`/`.stp` (any case): read by the STEP drawing worker; otherwise a `.kstep.kts` script (export worker). */
+    /** `.step`/`.stp`/`.stpZ` (any case): read by the STEP drawing worker; otherwise a `.kstep.kts` script (export worker). */
     val stepInput: Boolean,
     /** Validated view ids (`front`, `top`, `side`, `isometric`; 1 to 4, distinct), or `null` for the script's block. */
     val views: List<String>?,

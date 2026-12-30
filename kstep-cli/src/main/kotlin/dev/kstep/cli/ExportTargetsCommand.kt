@@ -26,6 +26,7 @@ import dev.kstep.shape.PlacedSketches
 import dev.kstep.shape.SketchDxfWriter
 import dev.kstep.shape.SketchExportException
 import dev.kstep.shape.SketchSvgWriter
+import dev.kstep.shape.StepFileWriter
 import dev.kstep.shape.kinematics.KStepKinematicsCodes
 import dev.kstep.shape.validation.KStepExchangeCodes
 import dev.kstep.step21.Part21EncodingException
@@ -860,7 +861,7 @@ internal fun runExportTargets(command: CliCommand.ExportTargets) {
     val produced = ArrayList<ProducedTarget>()
     for (target in targets) {
         if (target.format == ScriptExportFormat.STEP) {
-            produced += ProducedTarget(target, stepProduction!!.text.toByteArray(Charsets.UTF_8), null)
+            produced += ProducedTarget(target, StepFileWriter.encode(target.fileName, stepProduction!!.text), null)
             continue
         }
         if (target.format == ScriptExportFormat.DXF || target.format == ScriptExportFormat.SVG) {

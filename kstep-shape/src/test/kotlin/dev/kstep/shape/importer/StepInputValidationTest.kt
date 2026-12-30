@@ -1,5 +1,6 @@
 package dev.kstep.shape.importer
 
+import dev.kstep.geometry.StepContainer
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -8,6 +9,9 @@ import io.kotest.matchers.string.shouldNotContain
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.util.zip.GZIPOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 private const val MINIMAL_HEADER =
     "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((),'2;1');\n" +
@@ -223,5 +227,68 @@ class StepInputValidationTest :
             fileName("a''b\\X\\27)") shouldBe "a'b')"
             // the text `a\X\27` itself: its backslashes are doubled, and the raw form stays as it was
             fileName("a\\\\X\\\\27") shouldBe "a\\\\X\\\\27"
+        }
+
+        "a .stpZ file in any case is decompressed, ZIP and gzip (ADR-0241)" {
+            val content = step("#1=PRODUCT('a','b',$,());\n")
+            val gzip = java.io.ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(content) } }
+            listOf("a.stpz", "b.stpZ", "C.STPZ").forEach { name ->
+                val file = File(dir, name).apply { writeBytes(StepContainer.compress(content, name)) }
+                StepInputValidation.readValidated(file.path) shouldBe content
+                file.writeBytes(gzip.toByteArray())
+                StepInputValidation.readValidated(file.path) shouldBe content
+            }
+        }
+
+        "plain text named .stpz and a ZIP named .step are rejected" {
+            val content = step("")
+            val plain = File(dir, "plain.stpz").apply { writeBytes(content) }
+            kindOf { StepInputValidation.readValidated(plain.path) } shouldBe StepImportErrorKind.ARCHIVE_REJECTED
+            val zipped = File(dir, "zipped.step").apply { writeBytes(StepContainer.compress(content, "zipped.stpz")) }
+            val bytes = StepInputValidation.readValidated(zipped.path)
+            val error = shouldThrow<StepInputException> { StepInputValidation.prescan(bytes) }
+            error.kind shouldBe StepImportErrorKind.NOT_STEP
+            error.message!! shouldContain "must be named .stpZ"
+        }
+
+        "the limits apply to the compressed file and to its content, the ratio is limit_exceeded" {
+            val content = step("/* " + "x".repeat(5_000) + " */\n")
+            val file = File(dir, "size.stpz").apply { writeBytes(StepContainer.compress(content, "size.stpz")) }
+            val compressed = file.length()
+            kindOf { StepInputValidation.readValidated(file.path, maxBytes = compressed - 1) } shouldBe
+                StepImportErrorKind.FILE_TOO_LARGE
+            kindOf { StepInputValidation.readValidated(file.path, maxBytes = content.size - 1L) } shouldBe
+                StepImportErrorKind.FILE_TOO_LARGE
+            StepInputValidation.readValidated(file.path, maxBytes = content.size.toLong()) shouldBe content
+
+            val bomb = File(dir, "bomb.stpz")
+            bomb.writeBytes(StepContainer.compress(ByteArray(20_000_000), "bomb.stpz"))
+            kindOf { StepInputValidation.readValidated(bomb.path) } shouldBe StepImportErrorKind.LIMIT_EXCEEDED
+        }
+
+        "a refused archive is archive_rejected with KSTEP-I-014 and a message without the entry name" {
+            val out = java.io.ByteArrayOutputStream()
+            ZipOutputStream(out).use { zip ->
+                zip.putNextEntry(ZipEntry("../SECRET-NAME.stp"))
+                zip.write(step(""))
+            }
+            val file = File(dir, "evil.stpz").apply { writeBytes(out.toByteArray()) }
+            val error = shouldThrow<StepInputException> { StepInputValidation.readValidated(file.path) }
+            error.kind shouldBe StepImportErrorKind.ARCHIVE_REJECTED
+            error.kind.code shouldBe "KSTEP-I-014"
+            error.kind.jsonKind shouldBe "archive_rejected"
+            error.message!! shouldNotContain "SECRET"
+            error.message!! shouldContain "evil.stpz"
+        }
+
+        "a symbolic link to a .stpz file is rejected" {
+            val target = File(dir, "linked.stpz").apply { writeBytes(StepContainer.compress(step(""), "linked.stpz")) }
+            val link = File(dir, "link.stpz")
+            Files.deleteIfExists(link.toPath())
+            val created = runCatching { Files.createSymbolicLink(link.toPath(), target.toPath().toAbsolutePath()) }
+            if (!System.getProperty("os.name").lowercase().contains("windows")) created.isSuccess shouldBe true
+            if (created.isSuccess) {
+                kindOf { StepInputValidation.readValidated(link.path) } shouldBe StepImportErrorKind.SYMLINK_REJECTED
+            }
         }
     })

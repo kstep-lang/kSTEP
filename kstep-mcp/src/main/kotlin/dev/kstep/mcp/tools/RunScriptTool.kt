@@ -1,5 +1,6 @@
 package dev.kstep.mcp.tools
 
+import dev.kstep.geometry.StepContainer
 import dev.kstep.mcp.PmiReadRequest
 import dev.kstep.mcp.PmiReader
 import dev.kstep.mcp.ScriptRunRequest
@@ -59,8 +60,9 @@ private fun inputSchema(withPmi: Boolean) =
                     put("type", "string")
                     put(
                         "description",
-                        "Optional new .step/.stp/.dxf/.svg file inside the working folder; " +
-                            "without it nothing is kept. DXF and SVG draw the registered sketches.",
+                        "Optional new .step/.stp/.stpZ/.dxf/.svg file inside the working folder; " +
+                            "without it nothing is kept. .stpZ is ZIP-compressed STEP. " +
+                            "DXF and SVG draw the registered sketches.",
                     )
                 }
                 if (withPmi) {
@@ -95,7 +97,8 @@ fun registerRunScriptTool(
                 "Runs a *.kstep.kts script from the working folder in a separate, time-limited process, exactly like " +
                 "`kstep export`, and reports sketches (name, status fully_constrained/under_constrained, " +
                 "degrees of freedom, curve count) and the result. Without out nothing is written (dry run); with " +
-                "out a new .step/.stp file (or a .dxf/.svg drawing of the registered sketches, which needs at " +
+                "out a new .step/.stp file or compressed .stpZ file (or a .dxf/.svg drawing of the registered " +
+                "sketches, which needs at " +
                 "least one sketchShape(...)) is written inside the working folder and never replaces a file. " +
                 "validate_model=true checks the model first; findings stop the run. Only the first failing sketch " +
                 "is reported. STEP output reports volume, surface area, bounding box, centroid and validity of every " +
@@ -154,7 +157,7 @@ internal fun resolveScript(
     arg: String,
 ): Path = resolveExistingFile(root, arg, "path", listOf(SCRIPT_SUFFIX), ignoreCase = false)
 
-/** The worker format of an [out] file the tool accepted: `dxf`, `svg` or (`.step`/`.stp`) `step`. */
+/** The worker format of an [out] file the tool accepted: `dxf`, `svg` or (`.step`/`.stp`/`.stpZ`) `step`. */
 internal fun formatOf(out: Path): String {
     val name = out.fileName.toString().lowercase()
     return when {
@@ -164,11 +167,11 @@ internal fun formatOf(out: Path): String {
     }
 }
 
-/** The output file: new `.step`/`.stp`/`.dxf`/`.svg` inside [root], directly in an existing folder without links, never existing. */
+/** The output file: new `.step`/`.stp`/`.stpZ`/`.dxf`/`.svg` inside [root], in an existing folder, never existing. */
 internal fun resolveOut(
     root: Path,
     arg: String,
-): Path = resolveNewFile(root, arg, "out", listOf(".step", ".stp", ".dxf", ".svg"))
+): Path = resolveNewFile(root, arg, "out", StepContainer.STEP_SUFFIXES + listOf(".dxf", ".svg"))
 
 /**
  * A new file for the tools that write one: ending in one of [suffixes] (any case), inside [root], directly in an existing

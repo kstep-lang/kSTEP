@@ -1,0 +1,96 @@
+= ADR-0241: Compressed STEP files (.stpZ)
+:toc:
+
+== Status
+
+Experimental. Tested locally on macOS arm64 with OCCT 8.0.2 only.
+
+== Context
+
+kSTEP rejected compressed STEP files, although they are a usual way to exchange large models.
+
+The reference used is the CAx-IF "Recommended Practices for STEP File Compression", Release 1.3, April 2023
+(https://mbx-if.org/home/wp-content/uploads/2024/05/rec_prac_file_compression_v13.pdf). In short, as far as this ADR
+uses it:
+
+* The form to write is ZIP. The document refers to ISO 10303-21:2016, Annex A.4, for it; kSTEP's authors have not read
+  the standard.
+* Many senders use gzip. A reader should support both.
+* A `.stpZ` file holds exactly one Part 21 file, directly in the package (no folder), named like the outer file with
+  the ending `.stp`. No encryption, no Unicode file names.
+* `.stpxZ` (compressed Domain Model XML) and `.stpA` (an archive of several files) are different formats.
+
+FreeCAD's `stepZ.py` (read in an installed copy) reads ZIP and gzip and writes gzip. A comment there says that some
+other systems differ in the same way; this was not verified. OCCT 8.0.2 names the ending `.stpz` in its DE configuration
+node, but the STEP libraries used here do not link zlib (`otool -L`). Whether OCCT could decompress was not tried, and
+it does not matter: OCCT always gets the decompressed bytes.
+
+== Decisions
+
+D1. Only the name decides. A name ending in `.stpz` (any letter case) is decompressed; the first bytes then decide
+between ZIP and gzip. A `.stpz` without either, plain STEP included, is rejected. A `.step` file that holds an archive
+stays `not_step`, with a hint to the ending.
+
+D2. Reading works in memory. The file is read once without following a link; no temporary file is written.
+
+D3. Limits: the compressed file at most 50 000 000 bytes, the content at most 50 000 000 bytes, and at most 100:1,
+checked from 1 MiB of content on. The bytes produced are counted; no size from a header is trusted or used to reserve
+memory. For comparison, the 71 STEP fixtures of this repository compress between 1.6:1 and 5.9:1 with gzip.
+
+D4. A new error code `KSTEP-I-014` (`archive_rejected`) for a broken, truncated or encrypted archive, a wrong checksum,
+more than one entry, a disallowed entry name and a nested archive. Too large is `file_too_large`, too high a ratio is
+`limit_exceeded`. Messages never contain names from inside the archive.
+
+D5. kSTEP parses ZIP and gzip strictly itself and uses `java.util.zip` for DEFLATE and CRC only. `ZipInputStream` does
+not look at the central directory, and `GZIPInputStream` accepts further members and trailing bytes.
+
+D6. kSTEP writes ZIP with one DEFLATE entry. The entry name is the file stem with `.stp`, never a path; a stem with
+characters outside printable ASCII, or with path characters, gives `model.stp`. The entry time is fixed at
+1980-01-01 00:00:02 local time: at 00:00:00 the JDK adds an extended time stamp that depends on the time zone. The same
+input gives the same bytes on the same JVM and zlib; other platforms may compress differently, with the same content.
+
+D7. All other outputs are byte-identical to before and the default name stays `.step`. Reports have no new fields;
+`byteLength` is the size of the written, compressed file.
+
+D8. Worker processes, MCP flags and folder rules are unchanged.
+
+D9. STEP-XML is not part of this step. It needs the XML schema of the AP242 Domain Model (source and licence not
+checked), a parser that is safe against entities and DTDs, a mapping of its own, and external references (the geometry
+is mostly in separate Part 21 files), which kSTEP rejects today.
+
+== Where it applies
+
+Reading: `kstep import`, `kstep drawing`, and the MCP tools `read_pmi`, `measure`, `read_configuration` and `drawing`.
+Writing: `kstep export --out` and the `export { }` targets, `run_script` with `out`, and the export of kSTEP Desktop.
+The kind of file follows from a name ending in `.stpZ` alone.
+
+== Rejected
+
+* Writing gzip, as FreeCAD does: it is not the form the recommendation asks to write.
+* Detection by content only: a file would be treated differently from what its name says.
+* Decompressing to a temporary file: more to clean up, and content on disk.
+
+== Limits
+
+* A content above 50 000 000 bytes or above 100:1 can be written but not read back by kSTEP.
+* ZIP64 is rejected.
+* A ZIP made by macOS Finder with a `__MACOSX` entry has more than one entry and is rejected.
+* A gzip stored name with bytes 0x80 to 0x9F is rejected.
+* `StepImporter.read(ByteArray)` and `StepPmiReader.read(ByteArray)` expect uncompressed bytes.
+* The library `timeout` does not cover reading and decompressing, as it did not cover reading before.
+* `OcctShape.writeStepFile` does not compress.
+* The desktop MCP server saves with the ending of the format, so it does not write `.stpZ`.
+* `kstep convert` reads `.kstep.kts` and Markdown only, no STEP, and is unchanged.
+* Not checked against CATIA, Inventor or any other foreign system.
+
+== Open
+
+* STEP-XML and `.stpA`.
+* A check with a foreign system.
+
+== Verification
+
+Automated tests cover the container (both forms, bombs, truncation at every length, every single flipped byte), the CLI,
+the MCP tools and the desktop export; tests that need OCCT were run locally with OCCT 8.0.2. A generated file was checked
+with `unzip -t` and Python's `zipfile`. Reading it in FreeCAD was not checked (its import module needs the graphical
+interface). CI not run.

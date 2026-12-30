@@ -114,6 +114,14 @@ class McpReadPmiTest :
             args: Map<String, Any?>,
         ): CallToolResult = pmiClientFor(pmiServerWith(reader, root)).callTool("read_pmi", args)!!
 
+        "a .stpz path inside the folder is accepted and archive_rejected comes through (ADR-0241)" {
+            val packed = Files.writeString(root.resolve("packed.stpZ"), "x")
+            val reader = FakePmiReader(failure("archive_rejected"))
+            val result = call(reader, mapOf("path" to "packed.stpZ"))
+            reader.requests.single().stepPath shouldBe packed
+            result.errorKind() shouldBe "archive_rejected"
+        }
+
         "the tool is listed only with a reader" {
             val without = pmiClientFor(buildServer()).listTools().tools.map { it.name }
             without shouldNotContain "read_pmi"

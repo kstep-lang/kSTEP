@@ -17,6 +17,23 @@ placed occurrences (the assembly is expanded, a part used twice is two occurrenc
 millimetres. For `export-placed-assembly.kstep.kts` that is 4 occurrences, volume 17384 mm3 and bounding box
 `[0,0,0]..[40,40,22]`. Warnings (unknown entity types, ignored or unrecognised PMI, missing units) go to stderr.
 
+=== Compressed files (.stpZ)
+
+A file whose name ends in `.stpZ` (any letter case) is read as a compressed STEP file (experimental, ADR-0241): a ZIP
+archive with exactly one Part 21 file (`.stp`, `.step` or `.p21`, no folder), or a gzip stream. The ending decides: a
+`.stpZ` that holds neither is rejected (`KSTEP-I-014`), also when it is plain STEP, and an archive named `.step` is
+`not_step`. The same applies to `kstep drawing` and the MCP tools `read_pmi`, `measure`, `read_configuration` and
+`drawing`.
+
+----
+kstep export bracket.kstep.kts --out bracket.stpZ
+kstep import bracket.stpZ
+----
+
+Writing gives a ZIP with one entry. The file and its content may each have 50 000 000 bytes, at most 100:1. Several
+entries (also the `__MACOSX` entry of a ZIP made by the macOS Finder), folders, encryption and ZIP64 are rejected.
+`.stpA`, `.stpxZ` and STEP-XML are not supported.
+
 === Colours, layers and units
 
 Since ADR-0038 colours and layers are imported. The text report adds a line under a part with its colour and layers, and
@@ -54,7 +71,7 @@ curve-only colours on assembly instances (counted in `presentation.instanceStyle
 
 `kstep import` is read-only: it writes nothing unless `--render` names a file. It refuses symbolic links,
 non-regular files, files above 50 MB and files that reference other files (`DOCUMENT_FILE` and friends); the
-limits are in ADR-0030. Errors are `KSTEP-I-001`..`KSTEP-I-013` (`--output json` carries `errorKind`, `code`
+limits are in ADR-0030. Errors are `KSTEP-I-001`..`KSTEP-I-014` (`--output json` carries `errorKind`, `code`
 and `message`). It needs the OCCT bridge; without it the command reports `geometry_unavailable`.
 See docs/adr/ADR-0030-read-geometry.adoc for what is and is not covered.
 
@@ -241,7 +258,7 @@ The same data can be read over MCP with the tool `read_configuration` (ADR-0240,
 |`KSTEP-I-004` |`not_a_regular_file` |Directory, FIFO or device
 |`KSTEP-I-005` |`empty_file` |Zero bytes
 |`KSTEP-I-006` |`file_too_large` |More than 50 000 000 bytes
-|`KSTEP-I-007` |`not_step` |Not a Part 21 file (STEP-XML and stpZ are not supported)
+|`KSTEP-I-007` |`not_step` |Not a Part 21 file (STEP-XML is not supported; a compressed file must be named `.stpZ`)
 |`KSTEP-I-008` |`external_reference` |The file references other files
 |`KSTEP-I-009` |`read_failed` |OCCT cannot read or transfer the file, the product structure is cyclic, or the import
 worker process ended abnormally (crash, signal, incomplete report; see "Worker process" below)
@@ -251,6 +268,8 @@ worker
 |`KSTEP-I-011` |`no_content` |No part with B-Rep geometry (structure-only files), or nothing to render
 |`KSTEP-I-012` |`io_error` |The file cannot be read, or the `--render` target cannot be written
 |`KSTEP-I-013` |`unit_unresolved` |The file's length unit cannot be resolved
+|`KSTEP-I-014` |`archive_rejected` |A `.stpZ` file that is no valid archive with exactly one STEP file (damaged,
+truncated, encrypted, several entries, a disallowed name, nested)
 |===
 
 === Limits
@@ -264,6 +283,8 @@ expansion. Background and measurements: ADR-0030 and ADR-0038.
 |Limit |Value |Checked
 
 |File size |50 000 000 bytes |before reading (`KSTEP-I-006`)
+|Content of a `.stpZ` file |50 000 000 bytes |while decompressing (`KSTEP-I-006`)
+|Compression ratio of a `.stpZ` file |100:1, from 1 MiB of content on |while decompressing
 |STEP entity instances |1 000 000 |before the transfer
 |Assembly depth (longest usage chain) |32 levels |before the transfer, and during the expansion
 |Part occurrences after expansion (a part used twice counts twice, also through shared sub-assemblies) |10 000

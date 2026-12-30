@@ -531,7 +531,7 @@ private const val FIRST_PART_CODE = 10
 
 /**
  * A `read_pmi` failure (ADR-0164 wave 6h). [errorKind] is one of the import error kinds of the worker (`not_step`,
- * `external_reference`, `file_not_found`, `read_failed`, ...); the message is cut and cleaned like a `run_script` one.
+ * `external_reference`, `file_not_found`, `read_failed`, `archive_rejected`, ...); the message is cut and cleaned like a `run_script` one.
  */
 fun readPmiFailedError(
     errorKind: String,
@@ -581,7 +581,7 @@ fun drawingFailedError(
 /**
  * A `measure` failure (ADR-0188). [errorKind] is one of `geometry_unavailable`, `not_step`, `read_failed`,
  * `external_reference`, `invalid_path`, `file_not_found`, `symlink_rejected`, `not_a_regular_file`, `empty_file`,
- * `no_content`, `unit_unresolved`, `io_error` or `invalid_result`; the message is cut and cleaned like a `run_script` one.
+ * `no_content`, `unit_unresolved`, `io_error`, `archive_rejected` or `invalid_result`; the message is cut and cleaned like a `run_script` one.
  */
 fun measureFailedError(
     errorKind: String,

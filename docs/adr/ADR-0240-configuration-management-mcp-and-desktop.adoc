@@ -108,7 +108,6 @@ script text (`kstep_desktop_get_script`); what becomes newly visible are the rea
 == Open
 
 * Automatic announcement of status changes to screen readers, in the whole desktop app.
-* An independent UI review of the dialog.
 * A `kind` (part or assembly) in the projection, so that a card need not say "Part or assembly".
 * A copy button and copying with the keyboard; text that is copied loses the indent of the effectivity lines.
 * The focus tint of buttons in the whole app.

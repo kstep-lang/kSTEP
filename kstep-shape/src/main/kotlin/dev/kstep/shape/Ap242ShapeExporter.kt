@@ -1,6 +1,5 @@
 package dev.kstep.shape
 
-import dev.kstep.core.io.AtomicFileWriter
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.generated.ap242v1.ProductDefinitionFormation
 import dev.kstep.shape.importer.ChangeRead
@@ -1298,7 +1297,7 @@ object Ap242ShapeExporter {
                 changeRequests,
                 changeOrders,
             )
-        return AtomicFileWriter.writeString(target, text)
+        return StepFileWriter.write(target, text)
     }
 
     /** [export] plus writing the result to [target]. Returns the absolute, normalized path actually written. */
@@ -1308,7 +1307,7 @@ object Ap242ShapeExporter {
         target: Path,
     ): Path {
         val text = export(header, assignment)
-        return AtomicFileWriter.writeString(target, text)
+        return StepFileWriter.write(target, text)
     }
 
     private class WrittenStep(

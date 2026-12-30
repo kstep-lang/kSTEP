@@ -2,6 +2,7 @@ package dev.kstep.tests
 
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
+import dev.kstep.geometry.StepContainer
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -88,6 +89,31 @@ class CliImportErrorPathsIntegrationTest :
             val result = runner.run("import", "not-step.txt")
             result.exitCode shouldBe 1
             result.stdout.trim() shouldBe "Error: not an ISO 10303-21 STEP file"
+        }
+
+        "a .stpZ file that is no archive, is cut off or names a path is archive_rejected (KSTEP-I-014)" {
+            val plain = fixture("import/not-step.txt").readBytes()
+            val archive = StepContainer.compress(plain, "a.stpz")
+            File(workDir, "plain.stpZ").writeBytes(plain)
+            errorOf("import", "plain.stpZ") shouldBe ("archive_rejected" to "KSTEP-I-014")
+            File(workDir, "cut.stpz").writeBytes(archive.copyOf(archive.size - 5))
+            errorOf("import", "cut.stpz") shouldBe ("archive_rejected" to "KSTEP-I-014")
+        }
+
+        "a zip bomb is limit_exceeded and a text file inside an archive is not_step" {
+            File(workDir, "bomb.stpz").writeBytes(StepContainer.compress(ByteArray(20_000_000), "bomb.stpz"))
+            errorOf("import", "bomb.stpz") shouldBe ("limit_exceeded" to "KSTEP-I-010")
+            val text = fixture("import/not-step.txt").readBytes()
+            File(workDir, "text.stpz").writeBytes(StepContainer.compress(text, "text.stpz"))
+            errorOf("import", "text.stpz") shouldBe ("not_step" to "KSTEP-I-007")
+        }
+
+        "a compressed input leaves no file behind" {
+            val text = fixture("import/not-step.txt").readBytes()
+            File(workDir, "beside.stpz").writeBytes(StepContainer.compress(text, "beside.stpz"))
+            val before = workDir.list()!!.toSet()
+            runner.run("import", "beside.stpz")
+            workDir.list()!!.toSet() shouldBe before
         }
 
         "an import never writes a file next to its input" {

@@ -7,6 +7,16 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (ADR-0241, experimental)
+
+* Compressed STEP files (`.stpZ`): `kstep import`, `kstep drawing` and the MCP tools `read_pmi`, `measure`,
+  `read_configuration` and `drawing` read ZIP and gzip; `kstep export`, `run_script` and kSTEP Desktop write a ZIP with
+  one entry when the target name ends in `.stpZ`.
+* New error code `KSTEP-I-014` (`archive_rejected`). A `.stpZ` file without ZIP or gzip content is rejected, also when
+  it is plain STEP. Content is limited to 50 000 000 bytes and 100:1.
+* STEP-XML and `.stpA` are not supported. Not checked with a foreign system. Tested locally on macOS arm64 with
+  OCCT 8.0.2 only; CI not run.
+
 === Added (ADR-0240, experimental)
 
 * `kstep mcp --allow-configuration-read` adds the tool `read_configuration`. It reads the revisions, approval status,

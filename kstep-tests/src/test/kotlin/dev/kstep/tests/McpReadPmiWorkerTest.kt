@@ -1,6 +1,7 @@
 package dev.kstep.tests
 
 import dev.kstep.cli.McpPmiReader
+import dev.kstep.geometry.StepContainer
 import dev.kstep.mcp.tools.registerReadPmiTool
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContain
@@ -96,6 +97,30 @@ class McpReadPmiWorkerTest :
             val distance = items.single { it["kind"]!!.jsonPrimitive.content == "linearDistance" }
             distance["nominal"]!!.jsonPrimitive.content shouldBe "10.0"
             result.text() shouldBe "PMI: 5 item(s)"
+        }
+
+        "a .stpz file is read by the real worker, a refused archive arrives as archive_rejected (ADR-0241)".config(
+            timeout = 120.seconds,
+        ) {
+            val plain = root.resolve(fixture("pmi-handwritten.part21", "packed-source.step"))
+            Files.write(root.resolve("packed.stpz"), StepContainer.compress(Files.readAllBytes(plain), "packed.stpz"))
+            val result = workerCall(McpPmiReader(), root, "packed.stpz")
+            result.isError shouldBe null
+            result.text() shouldBe "PMI: 5 item(s)"
+
+            Files.writeString(root.resolve("broken.stpz"), "SECRET-CONTENT is not an archive")
+            val refused = workerCall(McpPmiReader(), root, "broken.stpz")
+            refused.errorKind() shouldBe "archive_rejected"
+            refused.text() shouldNotContain "SECRET-CONTENT"
+        }
+
+        "another compressed file renamed to .stpz gives away none of its content".config(timeout = 120.seconds) {
+            val values = """{"format":"rule-values/0","secret":"SECRET-CONTENT"}""".toByteArray()
+            Files.write(root.resolve("values.stpz"), StepContainer.compress(values, "values.stpz"))
+            val result = workerCall(McpPmiReader(), root, "values.stpz")
+            result.errorKind() shouldBe "not_step"
+            result.text() shouldNotContain "SECRET-CONTENT"
+            result.structuredContent.toString() shouldNotContain "SECRET-CONTENT"
         }
 
         "a file that is not STEP ends as not_step, without echoing the file".config(timeout = 120.seconds) {

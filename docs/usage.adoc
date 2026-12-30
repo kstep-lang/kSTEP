@@ -285,7 +285,7 @@ with code `0`; no explicit shutdown call is needed on that path.
 `kstep mcp --allow-scripts` additionally offers the tool `run_script` (Welle L3, ADR-0133). It runs a `*.kstep.kts` file from the
 server's working folder, with the rights of the user who started the server, so use it only with scripts you trust. The tool
 takes `path` (relative to the working folder; a file outside it, a symbolic link on the way or another extension is refused),
-optional `validate_model` (a JSON boolean) and optional `out` (a new `.step`, `.stp`, `.dxf` or `.svg` file in the working folder; an existing
+optional `validate_model` (a JSON boolean) and optional `out` (a new `.step`, `.stp`, `.stpZ` (compressed, ADR-0241), `.dxf` or `.svg` file in the working folder; an existing
 file is never replaced; without `out` nothing is kept; the extension decides the format, and DXF/SVG draw the registered sketches, so the script
 needs at least one `sketchShape(...)`, otherwise the tool answers `sketch_required`; `validate_model` applies to STEP output only; Welle L6, ADR-0137). The script runs in a separate process like `kstep export` and is stopped
 after 120 s (`timeout`). The answer lists each sketch with `status` (`fully_constrained`, `under_constrained`,
@@ -299,7 +299,7 @@ Each flag may be given once, in any order; a duplicate or unknown flag is a usag
 
 `kstep mcp --allow-pmi-read` offers `read_pmi` (wave 6h, ADR-0164): it reads the semantic PMI (datums, a linear distance,
 diameter, radius and width, flatness, cylindricity, straightness, parallelism, perpendicularity and position) of a STEP file
-in the working folder. The only argument is `path`: a `.step` or `.stp` file (any letter case), relative to the working
+in the working folder. The only argument is `path`: a `.step`, `.stp` or `.stpZ` file (any letter case), relative to the working
 folder; a file outside it, a symbolic link on the way, a folder or another extension is refused. The file is read in a
 separate process with the limits of `kstep import` (60 s, 2 GiB heap, whole process tree killed, output bounded, one
 read at a time) and needs no OCCT. The answer has the form of the `pmi` object of `kstep import --output json`: `status`
@@ -313,8 +313,8 @@ file that is STEP but cannot be examined for PMI gives `status` `not_read`, not 
 way and reported as `pmi`; if that read fails, the run still succeeds with `pmi.status` `not_read`. The models built with the `build_*` tools have no geometry
 and therefore no PMI. Without `--allow-pmi-read` neither `read_pmi` nor `include_pmi` exists (`include_pmi` requires `--allow-pmi-read`).
 
-`kstep mcp --allow-measure` offers `measure` (S6, ADR-0188). It reads a STEP file in the working folder (`path`, `.step` or
-`.stp`, same path rules as `read_pmi`) in a separate, supervised process with the limits of `kstep import`, runs no script and needs
+`kstep mcp --allow-measure` offers `measure` (S6, ADR-0188). It reads a STEP file in the working folder (`path`, `.step`,
+`.stp` or `.stpZ`, same path rules as `read_pmi`) in a separate, supervised process with the limits of `kstep import`, runs no script and needs
 OpenCascade. The answer lists, per part definition, `volume` (mm3), `area` (mm2), `boundingBox`, `centroid` (the volume
 centroid, or the surface centroid for a part without volume, `centroidKind` says which), `valid` and `solidCount`. These
 values are in part coordinates and are not placed; `totals` (`occurrenceCount`, summed `volume`, `boundingBox` of the
@@ -323,7 +323,7 @@ Errors: `geometry_unavailable`, `not_step`, `read_failed`, `external_reference`,
 file errors of `read_pmi`.
 
 `kstep mcp --allow-configuration-read` offers `read_configuration` (experimental, ADR-0240). It reads what a STEP file in
-the working folder (`path`, `.step` or `.stp`, same path rules as `measure`) states about revisions, approval status,
+the working folder (`path`, `.step`, `.stp` or `.stpZ`, same path rules as `measure`) states about revisions, approval status,
 approver and date, earlier revisions, effectivity of assembly usages, configuration items, change requests and change
 orders, in a separate, supervised process; it runs no code and needs OpenCascade. The values are statements of the file,
 not a verified approval.
@@ -374,8 +374,8 @@ process (60 s, 2 GiB heap, one render at a time) and needs OpenCascade and at le
 `too_large`, `io_error`, `invalid_result`.
 
 `kstep mcp --allow-drawing` offers `drawing`, which runs `*.kstep.kts` scripts as local code (wave 7b, ADR-0168): orthographic views with hidden lines (millimetres,
-scale 1:1 by default, optionally on a sheet A4 to A0 at a standard scale, needs OpenCascade) of a `*.kstep.kts` script or a `.step`/`.stp` file in the working folder. Arguments: `path`
-(required; a script ending is case-sensitive, `.step`/`.stp` in any case; a file outside the working folder, a link, a
+scale 1:1 by default, optionally on a sheet A4 to A0 at a standard scale, needs OpenCascade) of a `*.kstep.kts` script or a `.step`/`.stp`/`.stpZ` file in the working folder. Arguments: `path`
+(required; a script ending is case-sensitive, `.step`/`.stp`/`.stpZ` in any case; a file outside the working folder, a link, a
 folder or another ending is refused), `views` (a JSON array of `front`, `top`, `side`, `isometric`, one to four, no
 duplicates, in drawing order), `projection` (`first_angle`, the default, or `third_angle`), `isometric` (a JSON boolean that
 adds the isometric view), `sheet` (`A4` to `A0`), `orientation` (`landscape` or `portrait`, needs `sheet`), `scale` (`auto` or an ISO 5455 scale such as `1:2`; ADR-0170), `centerlines` (a JSON boolean: centre lines of holes, shafts and spheres, off by default; ADR-0180), `dimensions` (`overall`: adds the overall width and height of every view, off by default; ADR-0172), `section` (an object `{name, plane, offset}` or an array of up to four of them: hatched full section views; ADR-0176, ADR-0178), `title_block` (an object with the optional strings `title`, `drawingNumber`, `owner`, `creator`, `approver`, `date` (the value `today` becomes the current date as `YYYY-MM-DD`; ADR-0179), `revision`, `documentType`, each 1 to 120 characters; draws a title block, needs `sheet`, otherwise ignored with a warning; ADR-0171) and `png_width` (a JSON integer from 800 to 8000, only with a `.png` `out`; ADR-0181), `parts_list` (a JSON boolean, scripts only: the parts list of the single top assembly on the sheet, off by default; ADR-0215) and `out` (a new `.svg`, `.pdf`, `.dxf` or `.png` in an existing folder of the working folder; an existing file is never
@@ -539,6 +539,10 @@ kstep export bracket.kstep.kts
 
 A single shape may produce up to 250 000 STEP instances (12 500 000 characters), roughly 3 000 faces; above that the export fails and
 names the shape (ADR-0104).
+
+*Compressed output.* When the target name ends in `.stpZ` (any letter case), the STEP file is written as a ZIP with one
+entry (`--out bracket.stpZ`, experimental, ADR-0241, see xref:usage-import.adoc[usage-import]). Every other name is
+written uncompressed, and the default name stays `.step`.
 
 A script that calls `sketchShape(definition, solved)` writes the sketch as wireframe curves (no OCCT; `--output json` adds
 `curveCount` to `geometry`). Several sketches and sketches next to `shape(...)` and `root(...)` are written as one wireframe
@@ -2607,7 +2611,7 @@ the status line does not count it. The inspector of a part shows its STEP opacit
 Export names (ADR-0063): a script can suggest file names for the `Export...` dialog with an `export { }` block, for example
 `stepFile(fileName = "bracket.step") { export { step("bracket.step"); glb("bracket-view.glb") } }`. The methods are `step`, `glb`,
 `stl`, `threeMf`, `dxf` and `svg`; at most one block, at most six names, each format once. A name must be a plain file name with the extension of
-its format (`.step` or `.stp`, `.glb`, `.stl`, `.3mf`, `.dxf`, `.svg`) and is rejected, not corrected, if it has a path part, a control or direction
+its format (`.step`, `.stp` or `.stpZ` (compressed), `.glb`, `.stl`, `.3mf`, `.dxf`, `.svg`) and is rejected, not corrected, if it has a path part, a control or direction
 character, a reserved Windows device name or more than 120 characters. The block writes nothing: the dialog shows the names ("From
 script"), a click sets format and name, and you still choose the folder. The dialog also remembers the last format and folder
 between sessions (`export.json` in the kSTEP config folder). A script without a block behaves as before. While an export is running,
@@ -3468,11 +3472,11 @@ drawn in one hidden-line pass, so parts hide each other; shapes outside the stru
 Without a structure the first shape is drawn; `drawing(of = part)` draws just that part at its own origin (a
 sub-assembly cannot be selected yet).
 
-*STEP files.* An input ending in `.step` or `.stp` is read in a separate, supervised worker process (60 s, 2 GiB, the
+*STEP files.* An input ending in `.step`, `.stp` or `.stpZ` is read in a separate, supervised worker process (60 s, 2 GiB, the
 bounds of `kstep import`; external references, links and non-STEP files are rejected) and every placed occurrence with
 geometry is drawn. An occurrence with a non-rigid placement (scaling, reflection) makes the drawing fail instead of
 being skipped. The error `kind` can then also be one of `kstep import` (`file_not_found`, `not_step`, `external_reference`,
-`limit_exceeded`, ...). A script file must not end in `.step`.
+`limit_exceeded`, ...). A script file must not end in `.step`, `.stp` or `.stpZ`.
 
 Over MCP the same drawing is the tool `drawing` (see the MCP section, ADR-0168), and kSTEP Desktop exports it as the format
 "SVG drawing", "PDF drawing" and "DXF drawing" (see the export dialog). The desktop dialog has no sheet, scale or title block option yet (a title block declared in the script applies when the script also sets a sheet); a dimensions block declared in the script applies (ADR-0172).

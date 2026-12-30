@@ -7,6 +7,7 @@ import dev.kstep.cli.SectionViewRequest
 import dev.kstep.desktop.TestSupport
 import dev.kstep.desktop.run.DesktopError
 import dev.kstep.desktop.run.DesktopErrorCodes
+import dev.kstep.geometry.StepContainer
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -173,6 +174,62 @@ class ExportControllerTest :
                 done.note shouldBe "Saved with 1 sketch(es) (4 curve(s))."
             } finally {
                 h.cleanup()
+            }
+        }
+
+        "a .stpz target gets an archive of the worker output, a .step target its bytes (ADR-0241)"
+            .config(timeout = 60.seconds) {
+                lateinit var h: Harness
+                h = harness { _, _, g, _ -> h.produce(g) }
+                val content = "ISO-10303-21;\nDATA;".toByteArray()
+                try {
+                    for (name in listOf("part.step", "part.stpZ")) {
+                        h.controller.begin(h.script, ExportFormat.STEP, h.out)
+                        h.controller.chooseTarget(h.out.resolve(name))
+                        h.controller.start()
+                        val done = h.awaitState { it is ExportState.Succeeded }
+                        done.shouldBeInstanceOf<ExportState.Succeeded>().fileName shouldBe name
+                        done.shouldBeInstanceOf<ExportState.Succeeded>().bytes shouldBe Files.size(h.out.resolve(name))
+                        h.controller.closeDialog()
+                    }
+                    Files.readAllBytes(h.out.resolve("part.step")) shouldBe content
+                    StepContainer.decompress(Files.readAllBytes(h.out.resolve("part.stpZ"))) shouldBe content
+                    names(h.out) shouldBe listOf("part.step", "part.stpZ")
+                    check(TestSupport.await(20_000) { names(h.session).isEmpty() }) { names(h.session).toString() }
+                } finally {
+                    h.cleanup()
+                }
+            }
+
+        "a failed write of a .stpz export leaves no temporary file behind".config(timeout = 60.seconds) {
+            val dir = TestSupport.newDir()
+            val out = Files.createDirectory(dir.resolve("out"))
+            val session = Files.createDirectory(dir.resolve("session"))
+            val script = TestSupport.script(dir, "bracket", "// x\n")
+            val controller =
+                ExportController(
+                    worker = { _, _, gen, _ ->
+                        ExportWorkerResult.Produced(
+                            Files.write(session.resolve("export-$gen.step"), "ISO-10303-21;\nDATA;".toByteArray()),
+                        )
+                    },
+                    writer = ExportAtomicWriter(beforeMove = { throw java.io.IOException("disk full") }),
+                )
+            try {
+                controller.begin(script, ExportFormat.STEP, out)
+                controller.chooseTarget(out.resolve("part.stpz"))
+                controller.start()
+                check(
+                    TestSupport.await(20_000) {
+                        (controller.state.value as? ExportState.Configuring)?.error?.code ==
+                            DesktopErrorCodes.EXPORT_WRITE_FAILED
+                    },
+                ) { controller.state.value.toString() }
+                names(out) shouldBe emptyList()
+                check(TestSupport.await(20_000) { names(session).isEmpty() }) { names(session).toString() }
+            } finally {
+                controller.close()
+                dir.toFile().deleteRecursively()
             }
         }
 

@@ -247,9 +247,27 @@ class UsageErrorTest :
                     "                                            at most 16; read once, never searched for (experimental)",
                 )
             valueLines.forEach { line -> old.lines().count { it == line } shouldBe 2 }
+            // ADR-0241 names .stpZ: two added lines, and two lines that changed.
+            val compressedLines =
+                listOf(
+                    "                                            ending in .stpZ is written as a ZIP-compressed STEP file",
+                    "                                            (a .stpZ file, ZIP or gzip, is decompressed in memory)",
+                )
+            compressedLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
+            val outLine =
+                "      --out <file.step>                    " + "Output path (default: derived from the script name)"
+            val stepLine = "                                            shape or assembly, or from a STEP file "
+            val changedByCompression =
+                mapOf(
+                    "$outLine; a name" to outLine,
+                    "$stepLine(.step/.stp/.stpZ, read in a supervised" to
+                        "$stepLine(.step/.stp, read in a supervised",
+                )
+            changedByCompression.keys.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
             val allLines =
-                old.lines().filterNot {
+                old.lines().map { changedByCompression[it] ?: it }.filterNot {
                     it == mcpLine ||
+                        it in compressedLines ||
                         it in standardsListLines ||
                         it in motionVideoMcpLines ||
                         it in configurationLines ||

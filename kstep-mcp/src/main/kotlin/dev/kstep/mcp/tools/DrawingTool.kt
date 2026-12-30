@@ -1,6 +1,7 @@
 package dev.kstep.mcp.tools
 
 import dev.kstep.core.io.AtomicFileWriter
+import dev.kstep.geometry.StepContainer
 import dev.kstep.geometry.drawing.TitleBlockDate
 import dev.kstep.mcp.DrawingDocumentFormat
 import dev.kstep.mcp.DrawingRunRequest
@@ -105,9 +106,8 @@ val DRAWING_SCALE_IDS =
         "1:10000",
     )
 
-private val STEP_SUFFIXES = listOf(".step", ".stp")
 private const val SCRIPT_SUFFIX_ARG = ".kstep.kts"
-private const val PATH_ERROR = "path must be a .kstep.kts, .step or .stp file inside the working folder"
+private const val PATH_ERROR = "path must be a .kstep.kts, .step, .stp or .stpZ file inside the working folder"
 private val DIRECTION_SHAPE = Regex("[a-z][a-z_]{0,39}")
 private val KIND_SHAPE = Regex("[a-z][a-z_]{0,39}")
 
@@ -119,7 +119,7 @@ private val INPUT_SCHEMA =
                     put("type", "string")
                     put(
                         "description",
-                        "A *.kstep.kts script or a .step/.stp file, relative to the server's working folder.",
+                        "A *.kstep.kts script or a .step/.stp/.stpZ file, relative to the server's working folder.",
                     )
                 }
                 putJsonObject("views") {
@@ -289,7 +289,7 @@ fun registerDrawingTool(
         description =
             "Runs .kstep.kts scripts as local code. " +
                 "Draws orthographic views with hidden lines (mm, scale 1:1 by default, optionally on a sheet A4..A0 " +
-                "at a standard scale) of a *.kstep.kts script or a .step/.stp file " +
+                "at a standard scale) of a *.kstep.kts script or a .step/.stp/.stpZ file " +
                 "in the working folder, in a separate, time-limited process. It needs the native geometry bridge " +
                 "(OpenCascade). Views: front, top, side, isometric (at most four); projection first_angle " +
                 "(default) or third_angle. Without out the SVG comes back in the answer if it is at most 48 KiB; " +
@@ -404,13 +404,13 @@ private fun resolveDrawingSource(
     arg: String,
 ): Pair<Path, Boolean> {
     // `.kstep.kts` stays case-sensitive (as for run_script), the STEP endings are not.
-    val step = arg.endsWith(".step", ignoreCase = true) || arg.endsWith(".stp", ignoreCase = true)
+    val step = StepContainer.isStepName(arg)
     val script = arg.endsWith(SCRIPT_SUFFIX_ARG)
     if (!step && !script) {
         checkText(arg, "path")
         throw ToolInputException(PATH_ERROR)
     }
-    val suffixes = if (step) STEP_SUFFIXES else listOf(SCRIPT_SUFFIX_ARG)
+    val suffixes = if (step) StepContainer.STEP_SUFFIXES else listOf(SCRIPT_SUFFIX_ARG)
     return resolveExistingFile(root, arg, "path", suffixes, ignoreCase = step) to step
 }
 

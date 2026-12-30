@@ -8,12 +8,14 @@ import dev.kstep.desktop.run.DesktopErrorCodes
 import dev.kstep.desktop.run.ErrorParser
 import dev.kstep.desktop.run.LiveRunController
 import dev.kstep.desktop.run.UserScriptSandbox
+import dev.kstep.geometry.StepContainer
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -297,6 +299,7 @@ class ExportController(
                     result.file
                 }
             }
+        var packed: Path? = null
         try {
             if (!isActive(generation)) return PipelineOutcome.Cancelled
             dispatch(ExportEvent.PhaseChanged(generation, ExportPhase.VALIDATING))
@@ -309,12 +312,28 @@ class ExportController(
                 if (throttle.admit(written, total)) dispatch(ExportEvent.WriteProgress(generation, written, total))
             }
             val stopped = { !isActive(generation) }
+            // ADR-0241: the worker writes plain STEP text (checked above); a .stpZ target gets it packed
+            var source = file
+            if (effect.format == ExportFormat.STEP && StepContainer.isCompressedName(ok.file.fileName.toString())) {
+                try {
+                    val archive = Files.createTempFile(file.parent, "export-", StepContainer.COMPRESSED_SUFFIX)
+                    packed = archive
+                    if (!pack(file, archive, ok.file.fileName.toString(), stopped)) return PipelineOutcome.Cancelled
+                    source = archive
+                } catch (e: IOException) {
+                    logger.warn { "export compression failed (${e::class.simpleName})" }
+                    return failed(
+                        DesktopErrorCodes.EXPORT_WRITE_FAILED,
+                        "the file could not be compressed (disk full?)",
+                    )
+                }
+            }
             return when (
                 val written =
                     if (effect.exclusive) {
-                        writer.writeExclusive(file, ok.file, onProgress, stopped)
+                        writer.writeExclusive(source, ok.file, onProgress, stopped)
                     } else {
-                        writer.write(file, ok.file, effect.replaceConfirmed, onProgress, stopped)
+                        writer.write(source, ok.file, effect.replaceConfirmed, onProgress, stopped)
                     }
             ) {
                 is WriteResult.Written ->
@@ -324,13 +343,28 @@ class ExportController(
                 is WriteResult.Failed -> failed(written.code, written.message)
             }
         } finally {
-            try {
-                Files.deleteIfExists(file)
-            } catch (_: IOException) {
-                logger.warn { "could not remove a temporary export file" }
+            listOfNotNull(file, packed).forEach { temporary ->
+                try {
+                    Files.deleteIfExists(temporary)
+                } catch (_: IOException) {
+                    logger.warn { "could not remove a temporary export file" }
+                }
             }
         }
     }
+
+    /** Streams [source] into the archive [target]; `false` when the run was stopped. Both are closed on return. */
+    private fun pack(
+        source: Path,
+        target: Path,
+        fileName: String,
+        isCancelled: () -> Boolean,
+    ): Boolean =
+        Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS).use { input ->
+            Files.newOutputStream(target).use { output ->
+                StepContainer.compress(input, output, fileName, isCancelled)
+            }
+        }
 
     private fun failed(
         code: String,

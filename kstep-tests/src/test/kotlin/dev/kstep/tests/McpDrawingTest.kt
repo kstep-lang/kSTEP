@@ -221,7 +221,7 @@ class McpDrawingTest :
                 runner.requests.size shouldBe 0
             }
             call(FakeDrawingRunner(), mapOf("path" to "x.txt")).text() shouldContain
-                "path must be a .kstep.kts, .step or .stp file inside the working folder"
+                "path must be a .kstep.kts, .step, .stp or .stpZ file inside the working folder"
             if (symlinks) {
                 for (p in listOf("link.step", "linkdir/evil.step")) {
                     val runner = FakeDrawingRunner()

@@ -45,6 +45,11 @@ class ExportTargetsParserTest :
                 )
         }
 
+        "a compressed STEP name is a valid declared name (ADR-0241)" {
+            ExportTargetsParser.parse(list(entry("step", "a.stpZ"))) shouldBe
+                ExportTargetsResult.Valid(listOf(ScriptExportTarget(ExportFormat.STEP, "a.stpZ")))
+        }
+
         val hostile =
             mapOf(
                 "traversal" to list(entry("step", "../a.step")),

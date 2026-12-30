@@ -1,5 +1,6 @@
 package dev.kstep.mcp.tools
 
+import dev.kstep.geometry.StepContainer
 import dev.kstep.mcp.MeasureReader
 import dev.kstep.mcp.MeasureRequest
 import dev.kstep.mcp.ToolInputException
@@ -36,7 +37,10 @@ private val INPUT_SCHEMA =
             buildJsonObject {
                 putJsonObject("path") {
                     put("type", "string")
-                    put("description", "STEP file (*.step or *.stp), relative to the server's working folder.")
+                    put(
+                        "description",
+                        "STEP file (*.step, *.stp or compressed *.stpZ), relative to the server's working folder.",
+                    )
                 }
             },
         required = listOf("path"),
@@ -57,6 +61,7 @@ internal val STEP_READ_ERROR_KINDS =
         "no_content",
         "unit_unresolved",
         "io_error",
+        "archive_rejected",
     )
 
 /**
@@ -93,7 +98,7 @@ fun registerMeasureTool(
                     root,
                     strictString(args["path"], "path") ?: throw ToolInputException("path is required"),
                     "path",
-                    listOf(".step", ".stp"),
+                    StepContainer.STEP_SUFFIXES,
                     ignoreCase = true,
                 )
             logger.info { "measure started" }

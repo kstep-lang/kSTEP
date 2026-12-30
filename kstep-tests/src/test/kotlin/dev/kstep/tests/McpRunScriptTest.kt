@@ -317,6 +317,7 @@ class McpRunScriptTest :
                 "P.DXF" to "dxf",
                 "q.SVG" to "svg",
                 "r.STP" to "step",
+                "s.stpZ" to "step",
                 "r.step" to "step",
             )
             ) {
@@ -568,6 +569,28 @@ class McpRunScriptTest :
                 .jsonPrimitive.content shouldBe
                 "under_constrained"
             Files.exists(root.resolve("never.step")) shouldBe false
+        }
+
+        "a real run writes out=.stpz compressed, reads its PMI and never replaces it (ADR-0241)".config(
+            timeout = kotlin.time.Duration.parse("120s"),
+        ) {
+            val name = fixture("export-sketch-handbuilt.kstep.kts")
+            val client = clientFor(serverWith(dev.kstep.cli.McpScriptRunner(), root, dev.kstep.cli.McpPmiReader()))
+            val args = mapOf("path" to name, "out" to "packed.stpz", "include_pmi" to true)
+            val result = client.callTool("run_script", args)!!
+            result.isError shouldBe null
+            result.structuredContent!!["pmi"]!!
+                .jsonObject["status"]!!
+                .jsonPrimitive.content shouldBe "read"
+            val bytes = Files.readAllBytes(root.resolve("packed.stpz"))
+            String(
+                dev.kstep.geometry.StepContainer
+                    .decompress(bytes),
+                0,
+                13,
+            ) shouldBe "ISO-10303-21;"
+            client.callTool("run_script", args)!!.isError shouldBe true
+            Files.readAllBytes(root.resolve("packed.stpz")) shouldBe bytes
         }
 
         "a real run with out writes the file and never replaces it".config(

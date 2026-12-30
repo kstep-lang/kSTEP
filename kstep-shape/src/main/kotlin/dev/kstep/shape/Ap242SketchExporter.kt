@@ -1,6 +1,5 @@
 package dev.kstep.shape
 
-import dev.kstep.core.io.AtomicFileWriter
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.sketch.SolvedSketch
 import dev.kstep.step21.Part21Document
@@ -274,5 +273,5 @@ object Ap242SketchExporter {
     private fun write(
         text: String,
         target: Path,
-    ): Path = AtomicFileWriter.writeString(target, text)
+    ): Path = StepFileWriter.write(target, text)
 }

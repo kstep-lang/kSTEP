@@ -1,5 +1,6 @@
 package dev.kstep.desktop.export
 
+import dev.kstep.geometry.StepContainer
 import java.text.Normalizer
 
 /**
@@ -34,7 +35,7 @@ object ExportNaming {
             0x2029,
         )
     private val reserved = Regex("^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\\..*)?$", RegexOption.IGNORE_CASE)
-    private val knownExtensions = listOf(".step", ".stp", ".glb", ".stl", ".3mf", ".dxf", ".svg", ".pdf")
+    private val knownExtensions = listOf(".step", ".stp", ".stpz", ".glb", ".stl", ".3mf", ".dxf", ".svg", ".pdf")
 
     /** The script's name without `.kstep.kts` (else `.kts`), cleaned; [FALLBACK_STEM] if nothing is left. */
     fun stem(scriptFileName: String): String {
@@ -84,19 +85,21 @@ object ExportNaming {
     ): String {
         val adjusted = withExtension(userFileName, to)
         if ((from.kind == FormatKind.DRAWING) == (to.kind == FormatKind.DRAWING)) return adjusted
-        val stem = adjusted.dropLast(to.extension.length)
+        val extension = typedExtension(adjusted, to)
+        val stem = adjusted.dropLast(extension.length)
         val newStem =
             if (to.kind == FormatKind.DRAWING) {
                 forFormat(stem, to)
             } else {
                 if (stem.endsWith(DRAWING_SUFFIX, ignoreCase = true)) stem.dropLast(DRAWING_SUFFIX.length) else stem
             }
-        return finish(newStem, to.extension)
+        return finish(newStem, extension)
     }
 
     /**
      * Makes [userFileName] end with the extension of [format]: a missing one is appended, another known export extension
-     * is replaced, an unknown one is kept (`my.v2` becomes `my.v2.step`), so nothing is cut silently.
+     * is replaced, an unknown one is kept (`my.v2` becomes `my.v2.step`), so nothing is cut silently. For STEP a typed
+     * `.stpZ` stays (ADR-0241): the ending is how the compressed form is chosen.
      */
     fun withExtension(
         userFileName: String,
@@ -104,10 +107,23 @@ object ExportNaming {
     ): String {
         val cleaned = clean(userFileName)
         val lower = cleaned.lowercase()
+        val typed = typedExtension(cleaned, format)
+        if (typed != format.extension) return finish(cleaned.dropLast(typed.length), typed)
         val known = knownExtensions.firstOrNull { lower.endsWith(it) }
         val stem = if (known != null) cleaned.dropLast(known.length) else cleaned
         return finish(stem, format.extension)
     }
+
+    /** The extension [fileName] keeps for [format]: a typed `.stpZ` of a STEP export, else the format's own one. */
+    private fun typedExtension(
+        fileName: String,
+        format: ExportFormat,
+    ): String =
+        if (format == ExportFormat.STEP && StepContainer.isCompressedName(fileName)) {
+            fileName.takeLast(StepContainer.COMPRESSED_SUFFIX.length)
+        } else {
+            format.extension
+        }
 
     /**
      * Strict check of a name a script declared (ADR-0063): rejects, never cleans. Same rules as
@@ -131,7 +147,7 @@ object ExportNaming {
         if (name.endsWith(".") || name.endsWith(" ")) return false
         if (reserved.matches(name)) return false
         val lower = name.lowercase()
-        val extensions = if (format == ExportFormat.STEP) listOf(".step", ".stp") else listOf(format.extension)
+        val extensions = if (format == ExportFormat.STEP) StepContainer.STEP_SUFFIXES else listOf(format.extension)
         return extensions.any { lower.endsWith(it) && lower.length > it.length }
     }
 

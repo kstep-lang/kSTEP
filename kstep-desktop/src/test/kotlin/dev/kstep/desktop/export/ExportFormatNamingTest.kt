@@ -94,6 +94,13 @@ class ExportFormatNamingTest :
             ExportNaming.withExtension("report.step", ExportFormat.STEP) shouldBe "report.step"
             ExportNaming.withExtension("report.glb", ExportFormat.STEP) shouldBe "report.step"
             ExportNaming.withExtension("x.STP", ExportFormat.STEP) shouldBe "x.step"
+            // ADR-0241: a typed .stpZ is how the compressed form is chosen, so it stays for STEP only
+            ExportNaming.withExtension("x.stpZ", ExportFormat.STEP) shouldBe "x.stpZ"
+            ExportNaming.withExtension("x.stpz", ExportFormat.GLB) shouldBe "x.glb"
+            ExportNaming.withFormatChange("x.stpz", ExportFormat.STEP, ExportFormat.DRAWING_SVG) shouldBe
+                "x-drawing.svg"
+            ExportNaming.withFormatChange("x-drawing.stpz", ExportFormat.DRAWING_SVG, ExportFormat.STEP) shouldBe
+                "x.stpz"
             ExportNaming.withExtension("model.stl", ExportFormat.GLB) shouldBe "model.glb"
             ExportNaming.withExtension("my.v2", ExportFormat.STEP) shouldBe "my.v2.step"
         }

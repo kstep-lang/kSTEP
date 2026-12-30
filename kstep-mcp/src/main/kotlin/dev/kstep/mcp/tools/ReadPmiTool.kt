@@ -1,5 +1,6 @@
 package dev.kstep.mcp.tools
 
+import dev.kstep.geometry.StepContainer
 import dev.kstep.mcp.PmiReadRequest
 import dev.kstep.mcp.PmiReader
 import dev.kstep.mcp.ToolInputException
@@ -30,7 +31,10 @@ private val INPUT_SCHEMA =
             buildJsonObject {
                 putJsonObject("path") {
                     put("type", "string")
-                    put("description", "STEP file (*.step or *.stp), relative to the server's working folder.")
+                    put(
+                        "description",
+                        "STEP file (*.step, *.stp or compressed *.stpZ), relative to the server's working folder.",
+                    )
                 }
             },
         required = listOf("path"),
@@ -66,7 +70,7 @@ fun registerReadPmiTool(
                     root,
                     strictString(args["path"], "path") ?: throw ToolInputException("path is required"),
                     "path",
-                    listOf(".step", ".stp"),
+                    StepContainer.STEP_SUFFIXES,
                     ignoreCase = true,
                 )
             logger.info { "read_pmi started" }

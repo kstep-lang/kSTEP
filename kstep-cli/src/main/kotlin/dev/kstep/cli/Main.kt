@@ -1,7 +1,7 @@
 package dev.kstep.cli
 
 import dev.kstep.asciidoc.OnErrorPolicy
-import dev.kstep.core.io.AtomicFileWriter
+import dev.kstep.geometry.StepContainer
 import dev.kstep.mcp.McpCapabilities
 import dev.kstep.mcp.runStdioServerWith
 import dev.kstep.preview.PictureAnimation
@@ -17,6 +17,7 @@ import dev.kstep.script.SketchFailure
 import dev.kstep.script.StandardsException
 import dev.kstep.script.passedText
 import dev.kstep.shape.SectionViewException
+import dev.kstep.shape.StepFileWriter
 import dev.kstep.shape.kinematics.JointPosition
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
 import kotlinx.coroutines.runBlocking
@@ -66,7 +67,8 @@ val COMMAND_HELP: Map<String, String> =
 """,
         "export" to
             """  kstep export <script.kstep.kts> [opts]   Export a *.kstep.kts script to a STEP Part 21 file
-      --out <file.step>                    Output path (default: derived from the script name)
+      --out <file.step>                    Output path (default: derived from the script name); a name
+                                            ending in .stpZ is written as a ZIP-compressed STEP file
       --output json                        Emit the result as a JSON document instead of text
       --set <part>.<name>=<number>         Override a part parameter (by param) of the script; repeatable,
                                             also with --target/--all-targets
@@ -121,6 +123,7 @@ val COMMAND_HELP: Map<String, String> =
         "import" to
             """  kstep import <file.step> [opts]          Read a STEP file (kSTEP, OCCT, FreeCAD, ...) and report
                                             its product structure and per-part geometry
+                                            (a .stpZ file, ZIP or gzip, is decompressed in memory)
       --output json                        Emit the result as a JSON document instead of text
       --validate                           Also validate the AP242 V1 entities (exit 1 on findings
                                             or when no verdict is available)
@@ -164,7 +167,7 @@ val COMMAND_HELP: Map<String, String> =
             """  kstep drawing <script.kstep.kts|file.step> --out <file.svg|file.pdf|file.dxf|file.png> [opts]
                                             Derive a 2D drawing (SVG, vector PDF, DXF R12 or greyscale PNG by the --out extension; millimetres,
                                             scale 1:1 by default, PDF page = drawing size, no text) from the script's
-                                            shape or assembly, or from a STEP file (.step/.stp, read in a supervised
+                                            shape or assembly, or from a STEP file (.step/.stp/.stpZ, read in a supervised
                                             worker): orthographic views with hidden lines (dashed), not the sketch
                                             drawing of export { svg(...) }; needs OpenCascade
       --projection <first|third|1|3>       ISO 5456-2 method (default: the script's drawing { } block, else first)
@@ -473,7 +476,7 @@ sealed interface CliCommand {
 
     /**
      * `kstep drawing <script|file.step> --out <file.svg|file.pdf|file.dxf>` (ADR-0166, ADR-0167): 2D views with hidden lines from the
-     * script's shape or assembly, or from the placed geometry of a STEP file ([stepInput], by the `.step`/`.stp` ending).
+     * script's shape or assembly, or from the placed geometry of a STEP file ([stepInput], by the `.step`/`.stp`/`.stpZ` ending).
      */
     data class Drawing(
         val inputPath: String,
@@ -485,7 +488,7 @@ sealed interface CliCommand {
         /** `--isometric`: add the isometric view to whatever views result from flag, block or default. */
         val addIsometric: Boolean,
         val jsonOutput: Boolean,
-        /** The input is a STEP file (ending `.step` or `.stp`, any case), read in the supervised drawing worker. */
+        /** The input is a STEP file (ending `.step`, `.stp` or `.stpZ`, any case), read in the supervised drawing worker. */
         val stepInput: Boolean = false,
         /** Decided by the `--out` extension (`.svg`, `.pdf`, `.dxf` or `.png`, ADR-0169, ADR-0173, ADR-0181). */
         val format: dev.kstep.render.drawing.DrawingFormat = dev.kstep.render.drawing.DrawingFormat.SVG,
@@ -1335,7 +1338,7 @@ private fun resolveDrawingCommand(
     ) {
         return notWith("drawing", "--png-width", "a --out that is not .png")
     }
-    val stepInput = script.endsWith(".step", ignoreCase = true) || script.endsWith(".stp", ignoreCase = true)
+    val stepInput = StepContainer.isStepName(script)
     if (orientation != null && sheetSize == null) return needs("drawing", "--orientation", "--sheet")
     val sheet =
         sheetSize?.let {
@@ -1838,7 +1841,7 @@ private fun exportModel(
     val measurements = if (command.measure) measureModel(model) else null
     // The complete text exists before the file is opened, so a failure above never leaves a
     // partial or truncated output file behind.
-    AtomicFileWriter.writeString(Path.of(outPath), text, createParentDirectories = false)
+    StepFileWriter.write(Path.of(outPath), text, createParentDirectories = false)
     if (command.jsonOutput) {
         // ADR-0194: with a partReport the masses are already in it; twice would strain the worker's output limit.
         val masses = if (command.partReport) null else partMassesJson(model.parts)

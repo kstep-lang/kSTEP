@@ -7,7 +7,7 @@ enum class ScriptExportFormat(
     val id: String,
     val extensions: List<String>,
 ) {
-    STEP("step", listOf(".step", ".stp")),
+    STEP("step", listOf(".step", ".stp", ".stpz")),
     GLB("glb", listOf(".glb")),
     STL("stl", listOf(".stl")),
     THREE_MF("3mf", listOf(".3mf")),

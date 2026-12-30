@@ -463,6 +463,8 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   `REV` column in the parts list of a drawing, several approvers, time of day, revisions with their own shape, branches
   and the sequence for assemblies, evaluating effectivities, choosing a configuration and configuration effectivity, status and approval of a change;
   automatic announcement of status changes to screen readers, in the whole desktop app;
+  **(First step done, unreleased, ADR-0241)** compressed STEP files (`.stpZ`) read and written; open: STEP-XML, `.stpA`,
+  a check with a foreign system;
   **(Planned next, decided 2026-12-14)**
   kinematics with video export; AP242 PMI (wave 6f-2); electrics and electronics (AP210, harnesses, AP212; later possibly circuit value simulation through an external SPICE solver, only after AP210 and once the exchange with KiCad is settled); buildings via IFC (license
   question first); simulation with external solvers (linear statics, fluid flow, thermodynamics including thermoacoustics and

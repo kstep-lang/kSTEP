@@ -1,5 +1,6 @@
 package dev.kstep.shape.importer
 
+import dev.kstep.geometry.StepContainer
 import dev.kstep.shape.pmi.Ap242Pmi
 import dev.kstep.shape.pmi.PROBE_CYL
 import dev.kstep.shape.pmi.PROBE_Z0
@@ -98,6 +99,25 @@ class StepPmiReaderTest :
                 .pmi()
                 .items
                 .map { it.item } shouldBe direct.items
+        }
+
+        "a .stpz file gives the same PMI as the .step file (ADR-0241)" {
+            val bytes = stepText(geometry + all())
+            val folder = Files.createTempDirectory("kstep-pmi-stpz")
+            try {
+                val plain = Files.write(folder.resolve("a.step"), bytes)
+                val packed = Files.write(folder.resolve("a.stpz"), StepContainer.compress(bytes, "a.stpz"))
+                val expected = StepPmiReader.read(plain.toString()).pmi()
+                expected.items shouldHaveSize 5
+                StepPmiReader
+                    .read(packed.toString())
+                    .pmi()
+                    .items
+                    .map { it.item } shouldBe
+                    expected.items.map { it.item }
+            } finally {
+                folder.toFile().deleteRecursively()
+            }
         }
 
         "a file without PMI is read with an empty list" {

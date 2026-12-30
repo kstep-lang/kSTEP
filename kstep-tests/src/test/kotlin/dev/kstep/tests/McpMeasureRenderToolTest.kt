@@ -118,6 +118,26 @@ class McpMeasureRenderToolTest :
             args: Map<String, Any?>,
         ) = connect { registerRenderTool(it, runner, root) }.callTool("render", args)!!
 
+        "measure accepts a .stpz file and passes archive_rejected through; outside and links stay refused" {
+            val packed = Files.writeString(root.resolve("packed.stpz"), "x")
+            val reader =
+                FakeMeasure(
+                    obj("""{"status":"error","command":"measure","errorKind":"archive_rejected","message":"m"}"""),
+                )
+            val result = measure(reader, mapOf("path" to "packed.stpz"))
+            reader.last!!.stepPath shouldBe packed
+            result.kind() shouldBe "archive_rejected"
+
+            val outsidePacked = Files.writeString(outside.resolve("evil.stpz"), "x")
+            val fake = FakeMeasure(success)
+            measure(fake, mapOf("path" to outsidePacked.toString())).isError shouldBe true
+            if (symlinks) {
+                Files.createSymbolicLink(root.resolve("link.stpz"), outsidePacked)
+                measure(fake, mapOf("path" to "link.stpz")).isError shouldBe true
+            }
+            fake.calls shouldBe 0
+        }
+
         "measure passes a regular answer through" {
             val reader = FakeMeasure(success)
             val result = measure(reader, mapOf("path" to "a.step"))

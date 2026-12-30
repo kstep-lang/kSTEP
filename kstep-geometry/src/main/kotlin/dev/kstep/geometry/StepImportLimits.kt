@@ -14,6 +14,15 @@ object StepImportLimits {
     /** Maximum input size in bytes (checked before and while reading the file). */
     const val MAX_FILE_BYTES: Long = 50_000_000
 
+    /**
+     * Maximum ratio of decompressed to compressed bytes of a `.stpZ` file (ADR-0241), checked once the output has
+     * reached [COMPRESSION_RATIO_FLOOR_BYTES]. The decompressed size is bounded by [MAX_FILE_BYTES] as well.
+     */
+    const val MAX_COMPRESSION_RATIO: Int = 100
+
+    /** Below this many decompressed bytes [MAX_COMPRESSION_RATIO] is not checked (small files compress very well). */
+    const val COMPRESSION_RATIO_FLOOR_BYTES: Long = 1_048_576
+
     /** Maximum STEP entity instances, checked natively before the XCAF transfer. */
     const val MAX_ENTITIES: Int = 1_000_000
 
