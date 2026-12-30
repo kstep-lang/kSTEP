@@ -41,8 +41,8 @@ import java.awt.datatransfer.StringSelection
 private val STRIPE = Color(0xFFC62828)
 private val BACKGROUND_LIGHT = Color(0xFFFDECEA)
 private val BACKGROUND_DARK = Color(0xFF3B1F1F)
-private val WARNING_BACKGROUND_LIGHT = Color(0xFFFFF4D6)
-private val WARNING_BACKGROUND_DARK = Color(0xFF3A3017)
+internal val WARNING_BACKGROUND_LIGHT = Color(0xFFFFF4D6)
+internal val WARNING_BACKGROUND_DARK = Color(0xFF3A3017)
 
 /**
  * The error bar (ADR-0051): collapsed it is one 32 dp line with the first error (code, line:column, message), a

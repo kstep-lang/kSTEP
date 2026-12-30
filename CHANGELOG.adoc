@@ -15,9 +15,18 @@ minor versions may contain breaking changes.
 * The answer can contain personal data (names, person ids, organizations and roles); it goes to the MCP client.
   Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run.
 * kSTEP Desktop: *View > Configuration Data...* shows the declared configuration data of the last successful run and says
-  how current it is; kSTEP has not verified any approval. The desktop MCP server has a new read tool
+  how current it is; kSTEP has not verified any approval. The dialog names the file, marks data that is not current as a
+  warning, counts the entries per section, says which lists are cut, names each card by its kind and draws a frame
+  around the focused list. The desktop MCP server has a new read tool
   `kstep_desktop_get_configuration` (24 tools) behind its own permission, off after every restart; the answer can contain
   personal data.
+
+=== Changed
+
+* kSTEP Desktop, *MCP Server* dialog: a scroll bar when the content does not fit, Page Up and Page Down scroll it, and
+  new texts under "Allow reading configuration data" and "Allow changes" say what an agent can read, what a run can do
+  and when each permission ends. The permissions themselves are unchanged: "Allow changes" ends with a restart of kSTEP,
+  but not when the server is turned off or a new token is made.
 
 === Added (ADR-0239, experimental)
 

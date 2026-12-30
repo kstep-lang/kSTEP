@@ -1836,7 +1836,9 @@ fun FrameWindowScope.DesktopApp(
                         editorShowsRunFile = editing != null && editing.path == state.file,
                     )
                 // 0: the dialog asks its own window for the height
-                ConfigurationDialog(shown, windowHeightDp = 0f) { configurationDialogVisible = false }
+                ConfigurationDialog(shown, windowHeightDp = 0f, fileName = state.file?.fileName?.toString()) {
+                    configurationDialogVisible = false
+                }
             }
             if (providerDialog) {
                 AiProviderDialog(

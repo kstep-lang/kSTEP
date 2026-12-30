@@ -2763,11 +2763,14 @@ discards the key.
 *View > Configuration Data...* opens a dialog with what the script of the last successful run declares (ADR-0240): parts and
 assemblies with revision, approval and earlier revisions, effectivity of assembly components, change requests, change orders
 and configuration items. These are statements of the script; kSTEP has not verified any approval. The dialog shows names,
-person ids, organizations and roles as declared.
+person ids, organizations and roles as declared. Under the title it names the open file. A card is called "Assembly" when the
+script gives it components, otherwise "Part or assembly".
 
-One status line says how current the data is (for example after a failed run, or when the script text has changed since the
-run) and why there is no data. Lists are limited; a cut list says how many entries are shown. Arrows, Page Up, Page Down,
-Home and End scroll; Escape or *Close* closes. Changes of the status are probably not announced by screen readers.
+One status line says how current the data is and why there is none. Data that is older than what the window shows (a run
+failed or is running, or the script text has changed) begins with "Not current." on a warning surface. Above the list a line
+counts the entries of each section. Lists are limited; for a cut list it says how many entries are shown. Arrows, Page Up,
+Page Down, Home and End scroll; Escape or *Close* closes. Changes of the status are probably not announced by screen
+readers.
 
 === MCP server for agents (Desktop)
 
@@ -2782,6 +2785,8 @@ the token; "Copy Command" puts the whole command on the clipboard:
 ----
 claude mcp add --transport http kstep-desktop http://127.0.0.1:7391/mcp --header "Authorization: Bearer <token>"
 ----
+
+In a small window the dialog scrolls; Page Up and Page Down (on a Mac: Fn and arrow up or down) move it.
 
 If the port is busy the server takes the next free one (up to nine further) and the dialog says so; "Use ... from now on" stores
 that port. "Regenerate Token..." replaces the token at once; agents that use the old one lose access. While the server runs, the
@@ -2819,7 +2824,8 @@ script, not a verified approval.
 ==== Letting an agent make changes
 
 Under the server switch, "Allow changes (this session only)" is off by default. You can turn it on only while the server runs, and you can
-always turn it off. It is checked at every call, so switching it off acts at once and also stops a call that is already waiting. While it is on,
+always turn it off. It ends when kSTEP is restarted, but it stays on when you turn the server off or make a new token; turn it
+off yourself if you do not want that. It is checked at every call, so switching it off acts at once and also stops a call that is already waiting. While it is on,
 the indicator reads "MCP: changes allowed". The ten tools below do nothing without it (`ACTIONS_DISABLED`). None of them can save or export a file,
 open a file or use the clipboard, and only `kstep_desktop_set_camera` moves the camera.
 

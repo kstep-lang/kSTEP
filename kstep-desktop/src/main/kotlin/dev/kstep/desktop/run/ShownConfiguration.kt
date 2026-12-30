@@ -45,29 +45,39 @@ internal fun shownConfiguration(
             model.origin == PreviewOrigin.SavedFile -> dirty
             else -> null
         }
+    // "Shown: ..." only when there is something to show
+    val hasData = data is ConfigurationData.Data
     val (lastRun, line) =
         when (state) {
             DesktopState.Idle -> LastRun.NONE to RUN_FIRST
             is DesktopState.Ok ->
                 LastRun.OK to
-                    if (changed == true) "The script has changed since this run." else "Shown: the latest run."
+                    when {
+                        changed == true -> "The script has changed since this run."
+                        hasData -> "Shown: the latest run."
+                        else -> "The latest run finished."
+                    }
             is DesktopState.Running ->
                 LastRun.RUNNING to
-                    if (data != null) {
+                    if (hasData) {
                         "The preview is running. Shown: the last successful run."
                     } else {
                         "The preview is running."
                     }
             is DesktopState.Error ->
                 LastRun.FAILED to
-                    if (data != null) {
-                        "The last run failed. Shown: the last successful run."
-                    } else {
-                        "The last run failed. There is no configuration data to show."
+                    when {
+                        hasData -> "The last run failed. Shown: the last successful run."
+                        data == null -> "The last run failed. There is no configuration data to show."
+                        else -> "The last run failed."
                     }
             is DesktopState.Waiting ->
                 LastRun.WAITING to
-                    if (data != null) "The script was not run again. Shown: the last successful run." else RUN_FIRST
+                    when {
+                        hasData -> "The script was not run again. Shown: the last successful run."
+                        data == null -> RUN_FIRST
+                        else -> "The script was not run again."
+                    }
             is DesktopState.NativeUnavailable ->
                 LastRun.UNAVAILABLE to "Geometry is unavailable, so the script gave no result."
         }

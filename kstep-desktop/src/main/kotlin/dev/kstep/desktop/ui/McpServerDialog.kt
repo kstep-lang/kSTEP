@@ -1,14 +1,18 @@
 package dev.kstep.desktop.ui
 
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -36,6 +40,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -52,6 +57,8 @@ import kotlinx.coroutines.launch
 
 private const val MCP_DIALOG_WIDTH_DP = 520
 private const val COPIED_MS = 1500L
+private const val ARROW_STEP_DP = 40
+private val SCROLLBAR_SPACE = 16.dp
 
 /**
  * The dialog of the built-in MCP server (ADR-0095). Closing it (Esc or Close) stores a valid port that was typed and
@@ -100,120 +107,135 @@ internal fun McpServerDialog(
         onClose()
     }
     val closeFocus = remember { FocusRequester() }
+    val scroll = rememberScrollState()
+    val step = with(LocalDensity.current) { ARROW_STEP_DP.dp.toPx() }
     AlertDialog(
         onDismissRequest = closeWithCommit,
-        modifier = Modifier.width(MCP_DIALOG_WIDTH_DP.dp),
+        // only Page Up/Down: the arrows, Home and End belong to the port field
+        modifier =
+            Modifier.width(MCP_DIALOG_WIDTH_DP.dp).onPreviewKeyEvent {
+                scrollByKey(it, scroll, step, pagesOnly = true)
+            },
         title = { Text(McpDialogText.TITLE) },
         text = {
             // Scrollable: a Column hands each child only the height that is left, so in a window that is too low for
             // all the content the lower children (the copy buttons) were squeezed to nothing instead of scrolling.
-            Column(
-                Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                LabeledSwitch(
-                    title = McpDialogText.SWITCH,
-                    subtitle = state.statusText,
-                    extra = state.warningText,
-                    checked = settings.enabled,
-                    onCheckedChange = { manager.setEnabled(it) },
-                    modifier = Modifier,
-                    alignment = Alignment.CenterVertically,
-                )
-                LabeledSwitch(
-                    title = McpDialogText.CONFIG_SWITCH,
-                    subtitle = McpDialogText.CONFIG_SUBTITLE,
-                    reason = state.configurationReason,
-                    checked = state.configurationChecked,
-                    enabled = state.configurationEnabled,
-                    onCheckedChange = { manager.setAllowConfiguration(it) },
-                )
-                LabeledSwitch(
-                    title = McpDialogText.ACTIONS_SWITCH,
-                    subtitle = McpDialogText.ACTIONS_SUBTITLE,
-                    reason = state.actionsReason,
-                    checked = state.actionsChecked,
-                    enabled = state.actionsEnabled,
-                    onCheckedChange = { manager.setAllowActions(it) },
-                )
-                LabeledSwitch(
-                    title = McpDialogText.FILES_SWITCH,
-                    subtitle = McpDialogText.FILES_SUBTITLE,
-                    reason = state.filesReason,
-                    checked = state.filesChecked,
-                    enabled = state.filesEnabled,
-                    onCheckedChange = { manager.setAllowFiles(it) },
-                )
-                state.useActualPortLabel?.let { label ->
-                    TextButton(onClick = { manager.adoptActualPort() }) { Text(label) }
-                }
-                OutlinedTextField(
-                    value = portText,
-                    onValueChange = {
-                        portText = it
-                        portInvalid = parsePortInput(it) == null
-                    },
-                    label = { Text("Port") },
-                    singleLine = true,
-                    enabled = state.portEditable,
-                    isError = portInvalid,
-                    supportingText = {
-                        val reason = if (portInvalid) McpDialogText.PORT_RANGE else state.portReason
-                        if (reason != null) Text(reason, fontSize = 12.sp)
-                    },
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .reportsTextInputFocus()
-                            .onFocusChanged { if (!it.isFocused && state.portEditable) commitPort() }
-                            .onPreviewKeyEvent { event ->
-                                if (event.key == Key.Enter &&
-                                    event.type == KeyEventType.KeyDown &&
-                                    state.portEditable
-                                ) {
-                                    commitPort()
-                                    true
-                                } else {
-                                    false
+            Box {
+                Column(
+                    Modifier.verticalScroll(scroll).padding(end = SCROLLBAR_SPACE),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    LabeledSwitch(
+                        title = McpDialogText.SWITCH,
+                        subtitle = state.statusText,
+                        extra = state.warningText,
+                        checked = settings.enabled,
+                        onCheckedChange = { manager.setEnabled(it) },
+                        modifier = Modifier,
+                        alignment = Alignment.CenterVertically,
+                    )
+                    LabeledSwitch(
+                        title = McpDialogText.CONFIG_SWITCH,
+                        subtitle = McpDialogText.CONFIG_SUBTITLE,
+                        reason = state.configurationReason,
+                        checked = state.configurationChecked,
+                        enabled = state.configurationEnabled,
+                        onCheckedChange = { manager.setAllowConfiguration(it) },
+                    )
+                    LabeledSwitch(
+                        title = McpDialogText.ACTIONS_SWITCH,
+                        subtitle = McpDialogText.ACTIONS_SUBTITLE,
+                        reason = state.actionsReason,
+                        checked = state.actionsChecked,
+                        enabled = state.actionsEnabled,
+                        onCheckedChange = { manager.setAllowActions(it) },
+                    )
+                    LabeledSwitch(
+                        title = McpDialogText.FILES_SWITCH,
+                        subtitle = McpDialogText.FILES_SUBTITLE,
+                        reason = state.filesReason,
+                        checked = state.filesChecked,
+                        enabled = state.filesEnabled,
+                        onCheckedChange = { manager.setAllowFiles(it) },
+                    )
+                    state.useActualPortLabel?.let { label ->
+                        TextButton(onClick = { manager.adoptActualPort() }) { Text(label) }
+                    }
+                    OutlinedTextField(
+                        value = portText,
+                        onValueChange = {
+                            portText = it
+                            portInvalid = parsePortInput(it) == null
+                        },
+                        label = { Text("Port") },
+                        singleLine = true,
+                        enabled = state.portEditable,
+                        isError = portInvalid,
+                        supportingText = {
+                            val reason = if (portInvalid) McpDialogText.PORT_RANGE else state.portReason
+                            if (reason != null) Text(reason, fontSize = 12.sp)
+                        },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .reportsTextInputFocus()
+                                .onFocusChanged { if (!it.isFocused && state.portEditable) commitPort() }
+                                .onPreviewKeyEvent { event ->
+                                    if (event.key == Key.Enter &&
+                                        event.type == KeyEventType.KeyDown &&
+                                        state.portEditable
+                                    ) {
+                                        commitPort()
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                },
+                    )
+                    Text(state.hintText, fontSize = 12.sp, color = DIM)
+                    // not wrapped in a SelectionContainer: the preview cannot be selected, only copied with the buttons
+                    Text(
+                        state.commandPreview,
+                        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                    )
+                    Text("Token  ${McpDialogText.TOKEN_MASK}", fontSize = 12.sp, color = DIM)
+                    if (regenerateFailed) Text(McpDialogText.TOKEN_FAILED, fontSize = 12.sp, color = DIM)
+                    state.copyReason?.let { Text(it, fontSize = 12.sp, color = DIM) }
+                    // FlowRow, not Row: three buttons do not fit in one line of the dialog, and a Row squeezes the later
+                    // ones to nothing (empty buttons, "Regenerate Token…" gone).
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            enabled = state.copyEnabled,
+                            onClick = {
+                                manager.copyCommand()?.let { text ->
+                                    scope.launch { if (ClipboardText.write(clipboard, text)) copied = "command" }
                                 }
                             },
-                )
-                Text(state.hintText, fontSize = 12.sp, color = DIM)
-                // not wrapped in a SelectionContainer: the preview cannot be selected, only copied with the buttons
-                Text(
-                    state.commandPreview,
-                    style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
-                )
-                Text("Token  ${McpDialogText.TOKEN_MASK}", fontSize = 12.sp, color = DIM)
-                if (regenerateFailed) Text(McpDialogText.TOKEN_FAILED, fontSize = 12.sp, color = DIM)
-                state.copyReason?.let { Text(it, fontSize = 12.sp, color = DIM) }
-                // FlowRow, not Row: three buttons do not fit in one line of the dialog, and a Row squeezes the later
-                // ones to nothing (empty buttons, "Regenerate Token…" gone).
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Button(
-                        enabled = state.copyEnabled,
-                        onClick = {
-                            manager.copyCommand()?.let { text ->
-                                scope.launch { if (ClipboardText.write(clipboard, text)) copied = "command" }
-                            }
-                        },
-                    ) { Text(if (copied == "command") "Copied" else "Copy Command") }
-                    OutlinedButton(
-                        enabled = state.copyEnabled,
-                        onClick = {
-                            manager.copyToken()?.let { text ->
-                                scope.launch { if (ClipboardText.write(clipboard, text)) copied = "token" }
-                            }
-                        },
-                    ) { Text(if (copied == "token") "Copied" else "Copy Token") }
-                    TextButton(
-                        enabled = state.copyEnabled,
-                        onClick = { confirmRegenerate = true },
-                    ) { Text("Regenerate Token…") }
+                        ) { Text(if (copied == "command") "Copied" else "Copy Command") }
+                        OutlinedButton(
+                            enabled = state.copyEnabled,
+                            onClick = {
+                                manager.copyToken()?.let { text ->
+                                    scope.launch { if (ClipboardText.write(clipboard, text)) copied = "token" }
+                                }
+                            },
+                        ) { Text(if (copied == "token") "Copied" else "Copy Token") }
+                        TextButton(
+                            enabled = state.copyEnabled,
+                            onClick = { confirmRegenerate = true },
+                        ) { Text("Regenerate Token…") }
+                    }
+                }
+                // as high as the content and no higher: the scrollbar must not stretch the dialog
+                Box(Modifier.matchParentSize()) {
+                    VerticalScrollbar(
+                        rememberScrollbarAdapter(scroll),
+                        Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                    )
                 }
             }
         },

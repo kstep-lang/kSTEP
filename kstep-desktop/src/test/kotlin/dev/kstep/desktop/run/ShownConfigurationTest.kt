@@ -1,5 +1,6 @@
 package dev.kstep.desktop.run
 
+import dev.kstep.desktop.ui.ConfigurationSample
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -11,6 +12,7 @@ private val file: Path = Path.of("a.kstep.kts")
 private fun model(
     sourceText: String? = "text",
     origin: PreviewOrigin = PreviewOrigin.SavedFile,
+    data: ConfigurationData = ConfigurationData.None,
 ) = DesktopModel(
     null,
     0,
@@ -20,7 +22,7 @@ private fun model(
     emptyList(),
     origin = origin,
     sourceText = sourceText,
-    configurationData = ConfigurationData.None,
+    configurationData = data,
 )
 
 /** One function for the dialog and the MCP tool (ADR-0240): which data is shown and how current it is. */
@@ -47,12 +49,12 @@ class ShownConfigurationTest :
             val rows =
                 listOf(
                     Row(DesktopState.Idle, false, LastRun.NONE, "Run the script to see its configuration data.", false),
-                    Row(DesktopState.Ok(file, 1, good), true, LastRun.OK, "Shown: the latest run.", false),
+                    Row(DesktopState.Ok(file, 1, good), true, LastRun.OK, "The latest run finished.", false),
                     Row(
                         DesktopState.Running(file, 2, good, 0),
                         true,
                         LastRun.RUNNING,
-                        "The preview is running. Shown: the last successful run.",
+                        "The preview is running.",
                         true,
                     ),
                     Row(
@@ -66,7 +68,7 @@ class ShownConfigurationTest :
                         DesktopState.Error(file, 2, error, good, Instant.EPOCH),
                         true,
                         LastRun.FAILED,
-                        "The last run failed. Shown: the last successful run.",
+                        "The last run failed.",
                         true,
                     ),
                     Row(
@@ -80,7 +82,7 @@ class ShownConfigurationTest :
                         DesktopState.Waiting(file, 2, "h", good),
                         true,
                         LastRun.WAITING,
-                        "The script was not run again. Shown: the last successful run.",
+                        "The script was not run again.",
                         true,
                     ),
                     Row(
@@ -106,6 +108,24 @@ class ShownConfigurationTest :
                     result.line shouldBe row.line
                     result.stale shouldBe row.stale
                 }
+            }
+        }
+
+        "with data to show the line names the run it is shown from" {
+            val model = model(data = ConfigurationSample.data())
+            val error = emptyList<DesktopError>()
+            val rows =
+                listOf(
+                    DesktopState.Ok(file, 1, model) to "Shown: the latest run.",
+                    DesktopState.Running(file, 2, model, 0) to
+                        "The preview is running. Shown: the last successful run.",
+                    DesktopState.Error(file, 2, error, model, Instant.EPOCH) to
+                        "The last run failed. Shown: the last successful run.",
+                    DesktopState.Waiting(file, 2, "h", model) to
+                        "The script was not run again. Shown: the last successful run.",
+                )
+            for ((state, line) in rows) {
+                withClue(line) { shown(state).line shouldBe line }
             }
         }
 

@@ -76,6 +76,13 @@ class McpDialogStateTest :
             mcpDialogState(running, acts, true, false, allowFiles = true).filesChecked shouldBe true
         }
 
+        "the permission subtitles say when the permission ends" {
+            for (part in listOf("names", "person ids", "AI model", "turned off", "new token", "restart")) {
+                McpDialogText.CONFIG_SUBTITLE shouldContain part
+            }
+            McpDialogText.ACTIONS_SUBTITLE shouldContain "stays on"
+        }
+
         "the hint says it cannot save, export or open files, until the file switch is on" {
             McpDialogText.hint(true).contains("It cannot save, export or open files itself") shouldBe true
             McpDialogText.hint(true, true).contains("It cannot save, export or open files itself") shouldBe false

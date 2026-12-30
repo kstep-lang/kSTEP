@@ -428,6 +428,25 @@ class DesktopMcpServerManagerTest :
             }
         }
 
+        "the permission to make changes survives a server stop and a new token, as its subtitle says" {
+            withDir { dir ->
+                val base = freeBase()
+                val rig = Rig(dir, McpSettings(true, base))
+                try {
+                    rig.manager.startFromSettings()
+                    rig.settle()
+                    rig.manager.setAllowActions(true) shouldBe ActionsChange.CHANGED
+                    rig.manager.regenerateToken() shouldBe true
+                    rig.manager.allowActions.value shouldBe true
+                    rig.manager.setEnabled(false)
+                    rig.settle()
+                    rig.manager.allowActions.value shouldBe true
+                } finally {
+                    rig.manager.shutdown()
+                }
+            }
+        }
+
         "a file with allowActions true starts with the permission off, and turning it on does not write it" {
             withDir { dir ->
                 val base = freeBase()

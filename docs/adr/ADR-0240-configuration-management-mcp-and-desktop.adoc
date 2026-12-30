@@ -60,7 +60,11 @@ D11. When the run read a values file the whole block is withheld. Both desktop w
 (ADR-0205), so this is defensive only.
 
 D12. *View > Configuration Data...* shows the data of the last successful run, one status line saying how current it is, and
-nothing when geometry is unavailable. References name the declared revision. It shows the local user everything.
+nothing when geometry is unavailable. References name the declared revision. It shows the local user everything. Under the
+title it names the open file (invisible characters shown, long names cut in the middle). Data that is not current begins
+with "Not current." on a warning surface, and a run without data never claims that data is shown. A line above the list
+counts the entries per section and names the cut record types. A card is titled by its kind; only a usage shows that
+something is an assembly, so every other part card says "Part or assembly". The focused list has a frame.
 
 D13. `kstep_desktop_get_configuration` shows the same data through the same function, so dialog and tool never disagree. It
 needs its own permission ("Allow reading configuration data, including names"), off by default, never stored, off again
@@ -97,14 +101,20 @@ script text (`kstep_desktop_get_script`); what becomes newly visible are the rea
 * Two formations of one product without a declared revision cannot be told apart.
 * Texts longer than 256 characters are cut, so the exact `productId` filter misses such ids.
 * Lists are limited (200 items and usages, 100 others, 50 per entry); the dialog and the tool say when they are cut.
-* Compose Desktop 1.11.1 does not pass `liveRegion` and `stateDescription` on to the operating system (read from the library,
-  not checked with a screen reader), so changes of the status are probably not announced. Tests prove only Compose
-  semantics. VoiceOver is unchecked.
+* Compose Desktop 1.11.1 does not pass `liveRegion`, `stateDescription` and probably `heading()` on to the operating system
+  (read from the library, not checked with a screen reader), so changes of the status are probably not announced. Tests
+  prove only Compose semantics. VoiceOver is unchecked.
 
 == Open
 
 * Automatic announcement of status changes to screen readers, in the whole desktop app.
 * An independent UI review of the dialog.
+* A `kind` (part or assembly) in the projection, so that a card need not say "Part or assembly".
+* A copy button and copying with the keyboard; text that is copied loses the indent of the effectivity lines.
+* The focus tint of buttons in the whole app.
+* Buttons that jump to a section (not built).
+* The permission to make changes in the MCP server survives a server stop and a new token; only the configuration and file
+  permissions end there.
 
 == Verification
 

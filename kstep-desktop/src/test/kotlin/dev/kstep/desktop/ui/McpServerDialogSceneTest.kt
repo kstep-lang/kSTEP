@@ -2,11 +2,19 @@
 
 package dev.kstep.desktop.ui
 
+import androidx.compose.foundation.LocalScrollbarStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.LocalSystemTheme
+import androidx.compose.ui.SystemTheme
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -22,6 +30,7 @@ import dev.kstep.desktop.mcp.McpPreferencesStore
 import dev.kstep.desktop.mcp.McpSettings
 import dev.kstep.desktop.mcp.McpTokenStore
 import dev.kstep.desktop.mcp.snap
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.floats.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.shouldBe
@@ -74,6 +83,8 @@ class McpServerDialogSceneTest :
 
         fun withDialog(
             running: Boolean = false,
+            width: Int = 640,
+            height: Int = 800,
             body: (Dialog) -> Unit,
         ) {
             val dir = Files.createTempDirectory("mcp-dialog-keys")
@@ -83,18 +94,25 @@ class McpServerDialogSceneTest :
             val manager = DesktopMcpServerManager(prefs, McpTokenStore(dir), FakeHost(snap()), McpActivityTracker())
             manager.startFromSettings() // loads the settings; starts the server only when they say on
             manager.awaitIdle()
-            val scene = ImageComposeScene(width = 640, height = 800)
+            val scene = ImageComposeScene(width = width, height = height)
             val clock = SceneClock(scene)
             val dialog = Dialog(clock, manager, port, dir)
             var shown by mutableStateOf(true)
             try {
                 scene.setContent {
-                    dialog.back.Provide {
-                        if (shown) {
-                            McpServerDialog(manager, onClose = {
-                                dialog.closed++
-                                shown = false
-                            })
+                    MaterialTheme(lightColorScheme()) {
+                        CompositionLocalProvider(
+                            LocalSystemTheme provides SystemTheme.Light,
+                            LocalScrollbarStyle provides scrollbarStyle(MaterialTheme.colorScheme),
+                        ) {
+                            dialog.back.Provide {
+                                if (shown) {
+                                    McpServerDialog(manager, onClose = {
+                                        dialog.closed++
+                                        shown = false
+                                    })
+                                }
+                            }
                         }
                     }
                 }
@@ -106,6 +124,23 @@ class McpServerDialogSceneTest :
                 manager.setEnabled(false)
                 scene.close()
             }
+        }
+
+        fun Dialog.scroller(): SemanticsNode =
+            clock.nodes().single { it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null }
+
+        fun Dialog.scrolled(): Float = scroller().config[SemanticsProperties.VerticalScrollAxisRange].value()
+
+        /** True if the pixel where the thumb starts differs from the dialog's ground beside the list. */
+        fun Dialog.thumbShown(): Boolean {
+            val box = scroller().boundsInWindow
+            val pixels =
+                clock.scene
+                    .render(clock.nanos)
+                    .toComposeImageBitmap()
+                    .toPixelMap()
+            val y = box.top.toInt() + 4
+            return pixels[box.right.toInt() - 4, y] != pixels[box.left.toInt() - 6, y]
         }
 
         fun Dialog.enterPort(text: String) {
@@ -185,6 +220,100 @@ class McpServerDialogSceneTest :
                 d.clock.pressKey(Key.Enter)
                 d.manager.lastSaveFailed.value shouldBe false
                 McpPreferencesStore(d.dir).load().port shouldBe port
+            }
+        }
+
+        "in a small window every control can be reached".config(timeout = 90.seconds) {
+            for (running in listOf(false, true)) {
+                withDialog(running, 640, 480) { d ->
+                    fun controls() =
+                        d.clock.nodes().filter {
+                            it.config.getOrNull(SemanticsProperties.ToggleableState) != null ||
+                                it.config.getOrNull(SemanticsProperties.EditableText) != null ||
+                                (
+                                    it.config.getOrNull(SemanticsProperties.Role) == Role.Button &&
+                                        it.config.getOrNull(SemanticsActions.OnClick) != null
+                                )
+                        }
+                    val count = controls().size
+                    (count >= 8) shouldBe true
+                    for (index in 0 until count) {
+                        val view = d.scroller().boundsInWindow
+                        val node = controls()[index]
+                        val outside =
+                            node.positionInRoot.y + node.size.height > view.bottom ||
+                                node.positionInRoot.y < view.top
+                        // "Close" is outside of the scrolled list and always in view
+                        if (outside) {
+                            checkNotNull(d.scroller().config[SemanticsActions.ScrollBy].action)
+                                .invoke(0f, node.positionInRoot.y - view.top)
+                            d.clock.advance(1_000)
+                        }
+                        withClue("control $index of $count") { controls()[index].fullyVisible() shouldBe true }
+                    }
+                }
+            }
+        }
+
+        "the scrollbar shows only when the content does not fit".config(timeout = 60.seconds) {
+            withDialog(true, 640, 480) { d -> d.thumbShown() shouldBe true }
+            withDialog(true, 640, 1600) { d -> d.thumbShown() shouldBe false }
+        }
+
+        "Page Up and Page Down read the whole subtitle of the changes switch".config(timeout = 90.seconds) {
+            for (onSwitch in listOf(false, true)) {
+                withDialog(true, 640, 480) { d ->
+                    if (onSwitch) {
+                        val changes =
+                            d.clock.nodes().filter {
+                                it.config.getOrNull(SemanticsProperties.ToggleableState) != null
+                            }[2]
+                        checkNotNull(changes.config[SemanticsActions.RequestFocus].action).invoke()
+                        d.clock.advance(500)
+                    }
+                    repeat(6) { d.clock.pressKey(Key.PageUp) }
+                    d.scrolled() shouldBe 0f
+                    val seen = mutableListOf<ClosedFloatingPointRange<Float>>()
+                    var height = 0f
+                    var before = -1f
+                    while (d.scrolled() != before) {
+                        before = d.scrolled()
+                        val view = d.scroller().boundsInWindow
+                        val text = checkNotNull(d.clock.nodeWithText(McpDialogText.ACTIONS_SUBTITLE))
+                        height = text.size.height.toFloat()
+                        val from = maxOf(0f, view.top - text.positionInRoot.y)
+                        val to = minOf(height, view.bottom - text.positionInRoot.y)
+                        if (from < to) seen.add(from..to)
+                        d.clock.pressKey(Key.PageDown)
+                    }
+                    var covered = 0f
+                    for (part in seen.sortedBy { it.start }) {
+                        if (part.start <= covered + 0.5f) covered = maxOf(covered, part.endInclusive)
+                    }
+                    (height > 0f) shouldBe true
+                    covered shouldBeGreaterThanOrEqual height - 0.5f
+                    val png =
+                        d.clock.scene
+                            .render(d.clock.nanos)
+                            .encodeToData()!!
+                            .bytes
+                    Files.write(Path.of("build/mcp-dialog-small-end.png"), png)
+                }
+            }
+        }
+
+        "arrows, Home and End in the port field do not scroll the dialog".config(timeout = 60.seconds) {
+            withDialog(false, 640, 480) { d ->
+                val field = d.clock.textFields().single()
+                checkNotNull(field.config[SemanticsActions.RequestFocus].action).invoke()
+                d.clock.advance(1_000)
+                val at = d.scrolled()
+                for (key in listOf(Key.DirectionUp, Key.DirectionDown, Key.MoveHome, Key.MoveEnd)) {
+                    d.clock.pressKey(key)
+                    d.scrolled() shouldBe at
+                }
+                d.clock.pressKey(Key.PageUp)
+                (d.scrolled() < at) shouldBe true
             }
         }
 

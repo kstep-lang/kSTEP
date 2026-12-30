@@ -11,10 +11,10 @@ object McpDialogText {
     const val NO_TOKEN = "Turn the server on once to create a token"
     const val ACTIONS_SWITCH = "Allow changes (this session only)"
     const val ACTIONS_SUBTITLE =
-        "Agents may then change the editor text (never saved to disk), start runs, and change the selection and " +
-            "the visibility of parts. A run executes the script an agent wrote, as you: inside the script sandbox it " +
-            "can still read your files; without a sandbox (Windows, or Linux without bubblewrap) agent runs are " +
-            "refused, even if you agreed to run a script yourself. Undo reverts an edit. Off after every restart."
+        "Agents may change the editor text (not saved; Undo reverts), start runs, and change selection and " +
+            "visibility. A run executes the agent's script as you: in the sandbox it can still read your files. " +
+            "Without a sandbox (Windows, Linux without bubblewrap) agent runs are refused. Off after a restart; " +
+            "stays on when you turn the server off or make a new token."
     const val ACTIONS_LOCKED = "Turn the server on to change this"
     const val FILES_SWITCH = "Allow agents to save and export files"
     const val FILES_HINT =
@@ -25,9 +25,9 @@ object McpDialogText {
 
     const val CONFIG_SWITCH = "Allow reading configuration data, including names (this session only)"
     const val CONFIG_SUBTITLE =
-        "Agents can then read the revisions, approvals, effectivity, configuration items and changes of the last " +
-            "successful run, including names, person ids, organizations and roles, and may pass them to their AI " +
-            "model. Agents can read the script text without this. Off after every restart."
+        "Agents can read the configuration data of the last successful run, including names, person ids, " +
+            "organizations and roles, and may pass it to their AI model. The script text is readable without this. " +
+            "Off when the server is turned off, on a new token and after a restart."
 
     private const val HINT_LOCAL =
         "Only reachable from this computer (127.0.0.1). Any program on this computer that has the token can use " +
