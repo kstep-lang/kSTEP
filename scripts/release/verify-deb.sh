@@ -69,16 +69,16 @@ printf '%s\n' "$CONTENTS" | awk '$1 == "-rwxr-xr-x" && $6 == "./usr/lib/kstep/bi
 SYMS="$(printf '%s\n' "$CONTENTS" | awk '$1 ~ /^l/ {print $6 " " $7 " " $8}')"
 [ "$SYMS" = "./usr/bin/kstep -> ../lib/kstep/bin/kstep" ] || fail "the only symlink must be /usr/bin/kstep -> ../lib/kstep/bin/kstep (found: $SYMS)"
 FILES="$(printf '%s\n' "$CONTENTS" | awk '$1 !~ /^d/ {print $6}')"
-SOS="$(printf '%s\n' "$FILES" | grep -E '\.so(\.|$)' || true)"
+SOS="$(grep -E '\.so(\.|$)' <<<"$FILES" || true)"
 WANT_SOS="$(printf './usr/lib/kstep/lib/native/linux-x86-64/libkstep_occt_bridge.so\n./usr/lib/kstep/lib/native/linux-x86-64/libkstep_planegcs_bridge.so')"
 [ "$SOS" = "$WANT_SOS" ] || fail "expected exactly the two bridge libraries, found: $SOS"
-OCCT_BUNDLED="$(printf '%s\n' "$FILES" | grep -E '(^|/)(libTK|libOCC|libocct)' || true)"
+OCCT_BUNDLED="$(grep -E '(^|/)(libTK|libOCC|libocct)' <<<"$FILES" || true)"
 [ -z "$OCCT_BUNDLED" ] || fail "OCCT libraries must not be bundled: $OCCT_BUNDLED"
-JAVA_BUNDLED="$(printf '%s\n' "$FILES" | grep -E '/(runtime|jre|jdk)/|(^|/)bin/java(\.exe)?$|(^|/)libjvm\.(so|dylib)$|\.jmod$' || true)"
+JAVA_BUNDLED="$(grep -E '/(runtime|jre|jdk)/|(^|/)bin/java(\.exe)?$|(^|/)libjvm\.(so|dylib)$|\.jmod$' <<<"$FILES" || true)"
 [ -z "$JAVA_BUNDLED" ] || fail "a Java runtime must not be bundled: $JAVA_BUNDLED"
 for need in ./usr/share/doc/kstep/copyright ./usr/share/doc/kstep/NOTICE ./usr/share/doc/kstep/changelog.gz \
   "./usr/lib/kstep/lib/kstep-cli-$VERSION.jar"; do
-  printf '%s\n' "$FILES" | grep -qxF -- "$need" || fail "missing $need"
+  grep -qxF -- "$need" <<<"$FILES" || fail "missing $need"
 done
 
 # ---- md5sums --------------------------------------------------------------------------------------------
@@ -136,12 +136,12 @@ if command -v readelf >/dev/null 2>&1 && command -v ldd >/dev/null 2>&1; then
   ALL_NEEDED=""
   parse_ok=1
   for b in "${BRIDGES[@]}"; do
-    if ! d="$(readelf -d "$b" 2>/dev/null)" || ! printf '%s\n' "$d" | grep -q NEEDED; then parse_ok=0; break; fi
+    if ! d="$(readelf -d "$b" 2>/dev/null)" || ! grep -q NEEDED <<<"$d"; then parse_ok=0; break; fi
     ALL_NEEDED="$ALL_NEEDED"$'\n'"$(printf '%s\n' "$d" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')"
   done
   if [ "$parse_ok" = "1" ]; then
     for b in "${BRIDGES[@]}"; do
-      if ldd "$b" 2>&1 | grep -q 'not found'; then
+      if grep -q 'not found' <<<"$(ldd "$b" 2>&1)"; then
         ldd "$b" >&2
         fail "unresolved libraries for $(basename "$b"): a runtime dependency is missing from Depends"
       fi
@@ -180,7 +180,7 @@ if [ "$DRIFT_DONE" = "0" ]; then
 fi
 
 # Native smoke test.
-if printf '%s\n' "$VER_OUT" | grep -q '^occt: available' && printf '%s\n' "$VER_OUT" | grep -q '^planegcs: available'; then
+if grep -q '^occt: available' <<<"$VER_OUT" && grep -q '^planegcs: available' <<<"$VER_OUT"; then
   if [ -n "$FIXTURE" ]; then
     kstep render "$FIXTURE" --format stl --out "$TMP/box.stl" >/dev/null 2>&1 || fail "kstep render --format stl failed"
     [ -s "$TMP/box.stl" ] || fail "render produced no/empty STL"
@@ -188,7 +188,7 @@ if printf '%s\n' "$VER_OUT" | grep -q '^occt: available' && printf '%s\n' "$VER_
 elif [ "${KSTEP_VERIFY_ALLOW_NO_OCCT:-0}" = "1" ]; then
   echo "SKIP: native geometry smoke test NOT run (OCCT/PlaneGCS not loadable; KSTEP_VERIFY_ALLOW_NO_OCCT=1)"
 else
-  echo "::error::verify-deb: occt/planegcs not available after installation: $(printf '%s\n' "$VER_OUT" | grep -E '^(occt|planegcs):' | tr '\n' ' ')" >&2
+  echo "::error::verify-deb: occt/planegcs not available after installation: $(grep -E '^(occt|planegcs):' <<<"$VER_OUT" | tr '\n' ' ')" >&2
   exit 3
 fi
 

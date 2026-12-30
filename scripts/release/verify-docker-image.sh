@@ -86,8 +86,8 @@ if [ "$OCCT" = 0 ]; then
   LIBS="$(run --entrypoint /bin/sh "$IMAGE" -c "find / -xdev \\( -name 'libTK*' -o -name 'libkstep_*' \\) 2>/dev/null; true")" || fail "library scan failed"
   [ -z "$LIBS" ] || fail "the JVM-only image contains native libraries (OCCT must not be distributed): $LIBS"
 else
-  printf '%s\n' "$VERSION_OUT" | grep -q 'occt: available 7.9' || fail "--version does not report occt: available 7.9 (got: $VERSION_OUT)"
-  printf '%s\n' "$VERSION_OUT" | grep -q 'planegcs: available' || fail "--version does not report planegcs: available (got: $VERSION_OUT)"
+  grep -q 'occt: available 7.9' <<<"$VERSION_OUT" || fail "--version does not report occt: available 7.9 (got: $VERSION_OUT)"
+  grep -q 'planegcs: available' <<<"$VERSION_OUT" || fail "--version does not report planegcs: available (got: $VERSION_OUT)"
   # Licence material (LGPL, ADR-0103 D3) must be present, and the OCCT libraries must come from the distribution.
   # shellcheck disable=SC2016  # evaluated by the shell inside the container
   DOCPROBE='set -e
@@ -102,8 +102,8 @@ grep -q "source=opencascade" /usr/share/doc/kstep/OCCT-PACKAGES.txt || { echo "O
   run --entrypoint /bin/sh "$IMAGE" -c "$DOCPROBE" || fail "licence material check failed (see output above)"
   BRIDGE=/opt/kstep/lib/native/linux-x86-64/libkstep_occt_bridge.so
   LDD="$(run --entrypoint /bin/sh "$IMAGE" -c "ldd $BRIDGE")" || fail "ldd of the OCCT bridge failed"
-  if printf '%s\n' "$LDD" | grep -q 'not found'; then fail "the OCCT bridge has unresolved libraries: $LDD"; fi
-  printf '%s\n' "$LDD" | grep -E 'libTKernel\.so' | grep -q '=> /usr/lib/x86_64-linux-gnu/' \
+  if grep -q 'not found' <<<"$LDD"; then fail "the OCCT bridge has unresolved libraries: $LDD"; fi
+  grep -E 'libTKernel\.so' <<<"$LDD" | grep -q '=> /usr/lib/x86_64-linux-gnu/' \
     || fail "libTKernel does not resolve to /usr/lib/x86_64-linux-gnu (got: $LDD)"
   TKS="$(run --entrypoint /bin/sh "$IMAGE" -c "find /opt/kstep \\( -name 'libTK*' \\) 2>/dev/null; true")" || fail "library scan failed"
   [ -z "$TKS" ] || fail "OCCT libraries are bundled under /opt/kstep (they must come from the distribution packages): $TKS"
@@ -132,7 +132,7 @@ if [ "$OCCT" = 0 ]; then
   rc=0
   IMP="$(run "${HARDEN[@]}" "$IMAGE" import /out/hello.step --output json 2>/dev/null)" || rc=$?
   [ "$rc" -eq 1 ] || fail "import in the JVM-only image exited $rc, expected 1"
-  printf '%s' "$IMP" | grep -q '"errorKind":"geometry_unavailable"' \
+  grep -q '"errorKind":"geometry_unavailable"' <<<"$IMP" \
     || fail "import did not report geometry_unavailable (got: $IMP)"
 else
   BOX="$FIXTURES/export-box-20x30x40.kstep.kts"

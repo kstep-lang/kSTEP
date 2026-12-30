@@ -41,6 +41,9 @@ minor versions may contain breaking changes.
 
 === Fixed
 
+* Release checks: `printf ... | grep -q` under `pipefail` could fail with a broken pipe although the text was
+  there (seen in CI), and checks that must *not* find a value could pass for the same reason. The scripts now use
+  here-strings.
 * **Behaviour change (foreign files):** `APPLIED_EFFECTIVITY_ASSIGNMENT`, `CONFIGURED_EFFECTIVITY_ASSIGNMENT` and
   `APPLIED_INEFFECTIVITY_ASSIGNMENT` are now counted on import, and a usage they refer to is reported as
   `effectivity not evaluated` (ADR-0239).

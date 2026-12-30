@@ -50,10 +50,10 @@ if [ "$PLATFORM" = "macos-aarch64" ]; then
         @rpath/libkstep_*_bridge.dylib) continue ;;
         /usr/lib/* | /System/*) continue ;;
       esac
-      if printf '%s' "$dep" | grep -Eq "$FORBIDDEN"; then
+      if grep -Eq "$FORBIDDEN" <<<"$dep"; then
         fail "$(basename "$lib") depends on a build-machine or versioned path: $dep"
       fi
-      if [ "$allow" = "1" ] && printf '%s' "$dep" | grep -Eq "$OPT_RE"; then continue; fi
+      if [ "$allow" = "1" ] && grep -Eq "$OPT_RE" <<<"$dep"; then continue; fi
       fail "$(basename "$lib") has a disallowed dependency: $dep"
     done < <(otool -L "$lib" | tail -n +2 | sed -E 's/^[[:space:]]+//; s/ \(compatibility version.*$//')
   }
@@ -76,12 +76,12 @@ else
     DYN="$(readelf -d "$lib")"
     while IFS= read -r n; do
       [ -n "$n" ] || continue
-      if [ "$lib" = "$PGCS" ] && printf '%s' "$n" | grep -q '^libTK'; then
+      if [ "$lib" = "$PGCS" ] && grep -q '^libTK' <<<"$n"; then
         fail "$(basename "$lib") must not depend on OCCT: $n"
       fi
-      printf '%s' "$n" | grep -Eq "$NEEDED_RE" || fail "$(basename "$lib") has a disallowed NEEDED entry: $n"
+      grep -Eq "$NEEDED_RE" <<<"$n" || fail "$(basename "$lib") has a disallowed NEEDED entry: $n"
     done < <(printf '%s\n' "$DYN" | sed -nE 's/.*\(NEEDED\).*\[(.*)\].*/\1/p')
-    if printf '%s\n' "$DYN" | grep -q '(RUNPATH)'; then
+    if grep -q '(RUNPATH)' <<<"$DYN"; then
       fail "$(basename "$lib") has a RUNPATH; the OCCT bridge must carry a plain DT_RPATH"
     fi
     RPATHS="$(printf '%s\n' "$DYN" | sed -nE 's/.*\(RPATH\).*\[(.*)\].*/\1/p')"
@@ -91,13 +91,13 @@ else
     else
       [ -z "$RPATHS" ] || fail "$(basename "$lib") must not carry an RPATH (got: $RPATHS)"
     fi
-    if printf '%s\n%s\n' "$DYN" "$RPATHS" | grep -Eq '/home/|/runner/|/Users/'; then
+    if grep -Eq '/home/|/runner/|/Users/' <<<"$DYN"$'\n'"$RPATHS"; then
       fail "$(basename "$lib") references a build-machine path"
     fi
   done
   SYMS="$(for lib in "$OCCT" "$PGCS"; do objdump -T "$lib"; done)"
   floor() { # prefix -> highest version
-    printf '%s\n' "$SYMS" | grep -oE "$1_[0-9]+(\.[0-9]+)*" | sed "s/^$1_//" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1
+    grep -oE "$1_[0-9]+(\.[0-9]+)*" <<<"$SYMS" | sed "s/^$1_//" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1
   }
   echo "glibc_floor=$(floor GLIBC)"
   echo "glibcxx_floor=$(floor GLIBCXX)"

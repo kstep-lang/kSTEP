@@ -37,28 +37,28 @@ check_zip() {
       /*|*..*|*\\*) fail "unsafe path in zip: $entry" ;;
     esac
   done <<<"$list"
-  if unzip -Z "$zip" | grep -qE '^l'; then fail "$zip contains symbolic links"; fi
+  if grep -qE '^l' <<<"$(unzip -Z "$zip")"; then fail "$zip contains symbolic links"; fi
   local total
   total="$(unzip -Zt "$zip" | awk '{print $3}')"
   [[ "$total" =~ ^[0-9]+$ ]] || fail "cannot read the unpacked size of $zip"
   [ "$total" -le "$MAX_BYTES" ] || fail "$zip unpacks to $total bytes (limit $MAX_BYTES)"
-  printf '%s\n' "$list" | grep -qxF "$root/LICENSE" || fail "$zip lacks $root/LICENSE"
-  printf '%s\n' "$list" | grep -qxF "$root/NOTICE" || fail "$zip lacks $root/NOTICE"
+  grep -qxF "$root/LICENSE" <<<"$list" || fail "$zip lacks $root/LICENSE"
+  grep -qxF "$root/NOTICE" <<<"$list" || fail "$zip lacks $root/NOTICE"
   local libs
-  libs="$(printf '%s\n' "$list" | grep -E '\.(so|dylib|dll)(\.|$)' || true)"
+  libs="$(grep -E '\.(so|dylib|dll)(\.|$)' <<<"$list" || true)"
   if [ "$native" = 0 ]; then
     [ -z "$libs" ] || fail "native libraries in the JVM-only zip: $libs"
   else
     local bad
-    bad="$(printf '%s\n' "$libs" | grep -vE "^$root/lib/native/linux-x86-64/lib(kstep_occt_bridge|kstep_planegcs_bridge)\.so$" | grep -v '^$' || true)"
+    bad="$(grep -vE "^$root/lib/native/linux-x86-64/lib(kstep_occt_bridge|kstep_planegcs_bridge)\.so$" <<<"$libs" | grep -v '^$' || true)"
     [ -z "$bad" ] || fail "unexpected native libraries in the native zip (no libTK*, only the two bridges): $bad"
-    printf '%s\n' "$list" | grep -qxF "$root/bin/kstep" || fail "$zip lacks $root/bin/kstep"
+    grep -qxF "$root/bin/kstep" <<<"$list" || fail "$zip lacks $root/bin/kstep"
   fi
 }
 
 ROOT="kstep-cli-$VERSION"
 check_zip "$ZIP" "kstep-cli-$VERSION.zip" "$ROOT" 0
-printf '%s\n' "$(unzip -Z1 "$ZIP")" | grep -qxF "$ROOT/bin/kstep-cli" || fail "$ZIP lacks $ROOT/bin/kstep-cli"
+grep -qxF "$ROOT/bin/kstep-cli" <<<"$(unzip -Z1 "$ZIP")" || fail "$ZIP lacks $ROOT/bin/kstep-cli"
 
 NROOT="kstep-$VERSION-linux-x86-64-native"
 if [ -n "$NZIP" ]; then

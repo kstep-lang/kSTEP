@@ -54,7 +54,7 @@ while IFS= read -r e; do
   fail "unexpected entry (not on the whitelist): $e"
 done <<< "$LIST"
 
-has() { printf '%s\n' "$LIST" | grep -qxF -- "$ROOT/$1"; }
+has() { grep -qxF -- "$ROOT/$1" <<<"$LIST"; }
 for need in "bin/kstep" "lib/kstep-cli-$VERSION.jar" "$PLAT/libkstep_occt_bridge.so" "$PLAT/libkstep_planegcs_bridge.so" \
   "NATIVE-README.txt" "LICENSE" "NOTICE"; do
   has "$need" || fail "missing $ROOT/$need"

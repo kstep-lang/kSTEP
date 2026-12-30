@@ -34,7 +34,7 @@ fi
 
 ROOT="kstep-$VERSION-$PLATFORM-native"
 LIST="$(unzip -Z1 "$ZIP")"
-has() { printf '%s\n' "$LIST" | grep -qxF -- "$1"; }
+has() { grep -qxF -- "$1" <<<"$LIST"; }
 
 for entry in "bin/kstep" "lib/kstep-cli-$VERSION.jar" "lib/native/$PLATFORM/libkstep_occt_bridge.$EXT" \
   "lib/native/$PLATFORM/libkstep_planegcs_bridge.$EXT" "NATIVE-README.txt" "LICENSE" "NOTICE"; do
@@ -44,15 +44,15 @@ done
 DUPES="$(printf '%s\n' "$LIST" | sort | uniq -d)"
 [ -z "$DUPES" ] || fail "duplicate zip entries (Gradle 9 duplicate strategy): $DUPES"
 
-NATIVE="$(printf '%s\n' "$LIST" | grep -E '\.(so|dylib|dll)$' || true)"
+NATIVE="$(grep -E '\.(so|dylib|dll)$' <<<"$LIST" || true)"
 [ "$(printf '%s\n' "$NATIVE" | grep -c .)" = "2" ] || fail "expected exactly two native libraries, found: $NATIVE"
-BAD="$(printf '%s\n' "$NATIVE" | grep -vE "^$ROOT/lib/native/$PLATFORM/libkstep_(occt|planegcs)_bridge\.$EXT\$" || true)"
+BAD="$(grep -vE "^$ROOT/lib/native/$PLATFORM/libkstep_(occt|planegcs)_bridge\.$EXT\$" <<<"$NATIVE" || true)"
 [ -z "$BAD" ] || fail "unexpected native library location: $BAD"
-OCCT_BUNDLED="$(printf '%s\n' "$LIST" | grep -E '(^|/)(libTK|libOCC|libocct)' || true)"
+OCCT_BUNDLED="$(grep -E '(^|/)(libTK|libOCC|libocct)' <<<"$LIST" || true)"
 [ -z "$OCCT_BUNDLED" ] || fail "OCCT libraries must not be bundled: $OCCT_BUNDLED"
 
 # No Java runtime may ship in the archive (ADR-0100): the launcher uses the host's JDK 21.
-JAVA_BUNDLED="$(printf '%s\n' "$LIST" | grep -E "^$ROOT/(runtime|jre|jdk)/|(^|/)bin/java(\.exe)?$|(^|/)libjvm\.(so|dylib)$|\.jmod$" || true)"
+JAVA_BUNDLED="$(grep -E "^$ROOT/(runtime|jre|jdk)/|(^|/)bin/java(\.exe)?$|(^|/)libjvm\.(so|dylib)$|\.jmod$" <<<"$LIST" || true)"
 [ -z "$JAVA_BUNDLED" ] || fail "a Java runtime must not be bundled: $JAVA_BUNDLED"
 
 TMP="$(mktemp -d)"
@@ -61,7 +61,7 @@ unzip -q "$ZIP" -d "$TMP/x"
 for pat in kstep-geometry kstep-constraints kstep-sketch; do
   for jar in "$TMP/x/$ROOT/lib/$pat"-*.jar; do
     [ -f "$jar" ] || continue
-    if unzip -Z1 "$jar" | grep -qE '^dev/kstep/[^/]+/native/'; then
+    if grep -qE '^dev/kstep/[^/]+/native/' <<<"$(unzip -Z1 "$jar")"; then
       fail "$(basename "$jar") embeds native bridge resources (dev/kstep/*/native/)"
     fi
   done
@@ -71,7 +71,7 @@ done
 BIN="$TMP/x/$ROOT/bin/kstep"
 chmod +x "$BIN"
 HELP="$("$BIN" --help 2>/dev/null)" || fail "bin/kstep --help exited non-zero"
-printf '%s' "$HELP" | grep -q 'Usage:' || fail "--help output lacks 'Usage:'"
+grep -q 'Usage:' <<<"$HELP" || fail "--help output lacks 'Usage:'"
 VER_OUT="$("$BIN" --version 2>/dev/null)" || fail "bin/kstep --version exited non-zero"
 [ "$(printf '%s\n' "$VER_OUT" | head -n 1)" = "kstep $VERSION" ] \
   || fail "--version first line is not 'kstep $VERSION' (got: $(printf '%s\n' "$VER_OUT" | head -n 1))"
@@ -99,8 +99,8 @@ LINK_OUT="$(cd "$TMP/elsewhere" && "$TMP/kstep-link" --version 2>/dev/null | hea
 [ "$LINK_OUT" = "kstep $VERSION" ] || fail "symlinked launcher printed '$LINK_OUT'"
 
 # Native smoke test.
-if printf '%s\n' "$VER_OUT" | grep -q '^occt: available'; then
-  printf '%s\n' "$VER_OUT" | grep -q '^planegcs: available' || fail "OCCT loads but the PlaneGCS bridge does not"
+if grep -q '^occt: available' <<<"$VER_OUT"; then
+  grep -q '^planegcs: available' <<<"$VER_OUT" || fail "OCCT loads but the PlaneGCS bridge does not"
   [ -f "$FIXTURE" ] || fail "fixture $FIXTURE not found"
   STL="$TMP/box.stl"
   "$BIN" render "$FIXTURE" --format stl --out "$STL" 2>/dev/null || fail "kstep render --format stl failed"
@@ -108,7 +108,7 @@ if printf '%s\n' "$VER_OUT" | grep -q '^occt: available'; then
 else
   echo "OCCT could not be loaded: $(printf '%s\n' "$VER_OUT" | grep '^occt:' || echo '(no occt line)')" >&2
   HINT="$("$BIN" render "$FIXTURE" --format stl --out "$TMP/x.stl" 2>&1 >/dev/null || true)"
-  printf '%s' "$HINT" | grep -q 'hint: the OCCT geometry bridge could not be loaded' \
+  grep -q 'hint: the OCCT geometry bridge could not be loaded' <<<"$HINT" \
     || fail "OCCT unavailable and the install hint was not printed"
   if [ "${KSTEP_VERIFY_ALLOW_NO_OCCT:-0}" = "1" ]; then
     echo "SKIP: native geometry smoke test NOT run (OCCT missing; KSTEP_VERIFY_ALLOW_NO_OCCT=1) -- hint verified only"

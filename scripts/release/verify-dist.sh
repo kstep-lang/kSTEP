@@ -20,7 +20,7 @@ fail() { echo "::error::verify-dist: $*" >&2; exit 1; }
 command -v unzip >/dev/null 2>&1 || fail "unzip not available"
 
 LIST="$(unzip -Z1 "$ZIP")"
-has() { printf '%s\n' "$LIST" | grep -qxF -- "$1"; }
+has() { grep -qxF -- "$1" <<<"$LIST"; }
 
 has "$ROOT/bin/kstep-cli" || fail "missing $ROOT/bin/kstep-cli"
 has "$ROOT/bin/kstep-cli.bat" || fail "missing $ROOT/bin/kstep-cli.bat"
@@ -32,17 +32,17 @@ has "$ROOT/NOTICE" || fail "missing $ROOT/NOTICE"
 DUPES="$(printf '%s\n' "$LIST" | sort | uniq -d)"
 [ -z "$DUPES" ] || fail "duplicate zip entries (Gradle 9 duplicate strategy): $DUPES"
 
-NATIVE="$(printf '%s\n' "$LIST" | grep -E '\.(so|dylib|dll)$' || true)"
+NATIVE="$(grep -E '\.(so|dylib|dll)$' <<<"$LIST" || true)"
 [ -z "$NATIVE" ] || fail "native libraries found in zip: $NATIVE"
 
 # The CLI zip must stay free of the AI module and an HTTP client (ADR-0056, ADR-0195). Checked before the UI guard,
 # whose `kstep-desktop-` pattern would otherwise swallow the AI module. The CLI zip legitimately carries the Ktor
 # SERVER jars of kstep-mcp, so only the client artifacts are rejected, not every ktor-* jar.
-AI_JARS="$(printf '%s\n' "$LIST" | grep -E "/lib/(kstep-desktop-ai-|ktor-client-)" || true)"
+AI_JARS="$(grep -E "/lib/(kstep-desktop-ai-|ktor-client-)" <<<"$LIST" || true)"
 [ -z "$AI_JARS" ] || fail "AI/LLM client jars found in CLI zip: $AI_JARS"
 
 # ... and free of the Compose desktop/viewer modules (ADR-0051).
-UI_JARS="$(printf '%s\n' "$LIST" | grep -E "/lib/(kstep-desktop-|kstep-viewer-|skiko|desktop-jvm|org\.jetbrains\.compose)" || true)"
+UI_JARS="$(grep -E "/lib/(kstep-desktop-|kstep-viewer-|skiko|desktop-jvm|org\.jetbrains\.compose)" <<<"$LIST" || true)"
 [ -z "$UI_JARS" ] || fail "desktop/compose jars found in CLI zip: $UI_JARS"
 
 TMP="$(mktemp -d)"
@@ -51,7 +51,7 @@ unzip -q "$ZIP" -d "$TMP/x"
 for pat in kstep-geometry kstep-constraints kstep-sketch; do
   for jar in "$TMP/x/$ROOT/lib/$pat"-*.jar; do
     [ -f "$jar" ] || continue
-    if unzip -Z1 "$jar" | grep -qE '^dev/kstep/[^/]+/native/'; then
+    if grep -qE '^dev/kstep/[^/]+/native/' <<<"$(unzip -Z1 "$jar")"; then
       fail "$(basename "$jar") embeds native bridge resources (dev/kstep/*/native/)"
     fi
   done
@@ -61,7 +61,7 @@ done
 BIN="$TMP/x/$ROOT/bin/kstep-cli"
 chmod +x "$BIN"
 HELP="$("$BIN" --help)" || fail "kstep-cli --help exited non-zero"
-printf '%s' "$HELP" | grep -q 'Usage:' || fail "--help output lacks 'Usage:'"
+grep -q 'Usage:' <<<"$HELP" || fail "--help output lacks 'Usage:'"
 
 [ -f "$FIXTURE" ] || fail "fixture $FIXTURE not found"
 OUTFILE="$TMP/smoke.step"
@@ -76,7 +76,7 @@ rc=0
 IMP="$("$BIN" import "$OUTFILE" --output json 2>"$TMP/import.err")" || rc=$?
 [ "$rc" -eq 1 ] || fail "kstep-cli import (no native bridge) exited $rc, expected 1"
 [ "$(printf '%s\n' "$IMP" | wc -l | tr -d ' ')" = "1" ] || fail "import stdout is not one JSON line"
-printf '%s' "$IMP" | grep -q '"errorKind":"geometry_unavailable"' \
+grep -q '"errorKind":"geometry_unavailable"' <<<"$IMP" \
   || fail "import did not report geometry_unavailable (got: $IMP)"
 
 # Convert smoke test (ADR-0060): script -> note -> script, text only (no native bridge needed), and the round trip must
@@ -98,7 +98,7 @@ mkdir -p "$TMP/okf-json" "$TMP/kts-dir"
 J="$("$BIN" convert "$FIXTURE" --to okf --out "$TMP/okf-json" --output json --tag smoke)" \
   || fail "kstep-cli convert --output json failed"
 [ "$(printf '%s\n' "$J" | wc -l | tr -d ' ')" = "1" ] || fail "convert json is not one line"
-{ printf '%s' "$J" | grep -q '"status":"success"' && printf '%s' "$J" | grep -q '"command":"convert"'; } \
+{ grep -q '"status":"success"' <<<"$J" && grep -q '"command":"convert"' <<<"$J"; } \
   || fail "convert json did not report success (got: $J)"
 "$BIN" convert "$TMP/okf" --to kts --out "$TMP/kts-dir" >/dev/null || fail "kstep-cli convert of a folder failed"
 [ -f "$TMP/kts-dir/$STEM.kstep.kts" ] || fail "folder convert produced no $STEM.kstep.kts"
@@ -109,8 +109,8 @@ cp "$TMP/okf/$STEM.md" "$TMP/tree/a/b/x.md"
 J="$("$BIN" convert "$TMP/tree" --to kts --out "$TMP/tree-out" --recursive --output json)" \
   || fail "kstep-cli convert --recursive failed"
 [ "$(printf '%s\n' "$J" | wc -l | tr -d ' ')" = "1" ] || fail "convert --recursive json is not one line"
-printf '%s' "$J" | grep -q '"recursive":true' || fail "convert --recursive json does not say recursive (got: $J)"
-printf '%s' "$J" | grep -q '"target":"a/b/x.kstep.kts"' \
+grep -q '"recursive":true' <<<"$J" || fail "convert --recursive json does not say recursive (got: $J)"
+grep -q '"target":"a/b/x.kstep.kts"' <<<"$J" \
   || fail "convert --recursive json names no relative target (got: $J)"
 [ -f "$TMP/tree-out/a/b/x.kstep.kts" ] || fail "convert --recursive did not mirror a/b/x.kstep.kts"
 
@@ -121,7 +121,7 @@ mkdir -p "$TMP/targets"
 J="$("$BIN" export "$TARGETS_FIXTURE" --all-targets --out-dir "$TMP/targets" --output json)" \
   || fail "kstep-cli export --all-targets failed"
 [ "$(printf '%s\n' "$J" | wc -l | tr -d ' ')" = "1" ] || fail "export --all-targets json is not one line"
-{ printf '%s' "$J" | grep -q '"status":"success"' && printf '%s' "$J" | grep -q '"command":"export"'; } \
+{ grep -q '"status":"success"' <<<"$J" && grep -q '"command":"export"' <<<"$J"; } \
   || fail "export --all-targets json did not report success (got: $J)"
 [ -f "$TMP/targets/export-block-smoke.step" ] || fail "declared target not written"
 [ "$(head -n 1 "$TMP/targets/export-block-smoke.step" | tr -d '\r')" = "ISO-10303-21;" ] \
@@ -163,10 +163,10 @@ rc=0
 OUT="$("$BIN" verify "$TMP/skel/v.kstep.kts" --standard-values "$TMP/values/demo.kstep-values.json" \
   --out "$TMP/skel/report.json" 2>&1)" || rc=$?
 [ "$rc" -eq 4 ] || fail "kstep-cli verify with a values file exited $rc, expected 4 (incomplete): $OUT"
-printf '%s' "$OUT" | grep -q 'KSTEP-N-015' && fail "the value of the values file was not used"
+grep -q 'KSTEP-N-015' <<<"$OUT" && fail "the value of the values file was not used"
 [ -f "$TMP/skel/report.json" ] || fail "verify with a values file wrote no report"
 grep -q '73\.125' "$TMP/skel/report.json" && fail "the report contains a value of the values file"
-printf '%s' "$OUT" | grep -q '73\.125' && fail "the output contains a value of the values file"
+grep -q '73\.125' <<<"$OUT" && fail "the output contains a value of the values file"
 
 # Missing value smoke test (ADR-0206): without the values file the run is incomplete with a report that names it.
 rc=0
@@ -175,7 +175,7 @@ OUT="$("$BIN" verify "$TMP/skel/v.kstep.kts" --out "$TMP/skel/missing.json" 2>&1
 [ -f "$TMP/skel/missing.json" ] || fail "verify without a values file wrote no report"
 grep -q 'kstep#missingStandardValue/1' "$TMP/skel/missing.json" || fail "the report names no missing value"
 grep -q '73\.125' "$TMP/skel/missing.json" && fail "the report contains a value of the values file"
-printf '%s' "$OUT" | grep -q '73\.125' && fail "the output contains a value of the values file"
+grep -q '73\.125' <<<"$OUT" && fail "the output contains a value of the values file"
 
 # Capture smoke test (ADR-0207): new, export-template, a filled CSV (CRLF), import; the value is only 'entered', so
 # verify does not deliver it and the number stays out of output and report.
@@ -188,16 +188,16 @@ printf 'size;d [mm]\r\na;73.125\r\n' > "$TMP/values/demo.kstep-values.csv"
 OUT="$("$BIN" standards import "$TMP/values/demo.kstep-values.csv" --skeleton "$TMP/skel/demo.kstep-skeleton.json" \
   --values "$TMP/values/demo.kstep-values.json" --table t --separator semicolon --decimal point --place p --by a 2>&1)" \
   || fail "kstep-cli standards import failed: $OUT"
-printf '%s' "$OUT" | grep -q '1 captured' || fail "standards import captured nothing: $OUT"
-printf '%s' "$OUT" | grep -q '73\.125' && fail "the output of the import contains a value"
+grep -q '1 captured' <<<"$OUT" || fail "standards import captured nothing: $OUT"
+grep -q '73\.125' <<<"$OUT" && fail "the output of the import contains a value"
 rc=0
 OUT="$("$BIN" verify "$TMP/skel/v.kstep.kts" --standard-values "$TMP/values/demo.kstep-values.json" \
   --out "$TMP/skel/entered.json" 2>&1)" || rc=$?
 [ "$rc" -eq 4 ] || fail "kstep-cli verify with an imported value exited $rc, expected 4 (incomplete): $OUT"
-printf '%s' "$OUT" | grep -q 'KSTEP-N-015' || fail "an entered value was delivered"
+grep -q 'KSTEP-N-015' <<<"$OUT" || fail "an entered value was delivered"
 grep -q 'kstep#missingStandardValue/1' "$TMP/skel/entered.json" || fail "the report names no missing value"
 grep -q '73\.125' "$TMP/skel/entered.json" && fail "the report contains a value of the values file"
-printf '%s' "$OUT" | grep -q '73\.125' && fail "the output contains a value of the values file"
+grep -q '73\.125' <<<"$OUT" && fail "the output contains a value of the values file"
 
 # Check smoke test (ADR-0208): the imported value is not on the declared grid (exit 3); a skeleton without checks is
 # incomplete (exit 4). Neither run changes the values file or shows a value.
@@ -209,14 +209,14 @@ rc=0
 OUT="$("$BIN" standards check --skeleton "$TMP/skel/check.kstep-skeleton.json" \
   --values "$TMP/values/demo.kstep-values.json" 2>&1)" || rc=$?
 [ "$rc" -eq 3 ] || fail "kstep-cli standards check exited $rc, expected 3 (finding): $OUT"
-printf '%s' "$OUT" | grep -q 'KSTEP-N-021' || fail "standards check names no finding: $OUT"
-printf '%s' "$OUT" | grep -q '73\.125' && fail "the output of the check contains a value"
+grep -q 'KSTEP-N-021' <<<"$OUT" || fail "standards check names no finding: $OUT"
+grep -q '73\.125' <<<"$OUT" && fail "the output of the check contains a value"
 rc=0
 OUT="$("$BIN" standards check --skeleton "$TMP/skel/demo.kstep-skeleton.json" \
   --values "$TMP/values/demo.kstep-values.json" 2>&1)" || rc=$?
 [ "$rc" -eq 4 ] || fail "kstep-cli standards check without checks exited $rc, expected 4 (incomplete): $OUT"
-printf '%s' "$OUT" | grep -q 'not performed' || fail "standards check does not say what it did not perform: $OUT"
-printf '%s' "$OUT" | grep -q '73\.125' && fail "the output of the check contains a value"
+grep -q 'not performed' <<<"$OUT" || fail "standards check does not say what it did not perform: $OUT"
+grep -q '73\.125' <<<"$OUT" && fail "the output of the check contains a value"
 cmp -s "$TMP/values/demo.kstep-values.json" "$TMP/values/before-check.json" || fail "standards check changed the values file"
 
 # Second entry smoke test (ADR-0209): another number is a difference (exit 3) and leaves the values file alone; the same
@@ -231,23 +231,23 @@ second_entry() {
 rc=0
 OUT="$(second_entry "$TMP/values/second-wrong.kstep-values.csv")" || rc=$?
 [ "$rc" -eq 3 ] || fail "kstep-cli standards verify-entry with another number exited $rc, expected 3 (difference): $OUT"
-printf '%s' "$OUT" | grep -q 'KSTEP-N-022' || fail "standards verify-entry names no difference: $OUT"
+grep -q 'KSTEP-N-022' <<<"$OUT" || fail "standards verify-entry names no difference: $OUT"
 cmp -s "$TMP/values/demo.kstep-values.json" "$TMP/values/before-second.json" \
   || fail "standards verify-entry changed the values file despite the difference"
-printf '%s' "$OUT" | grep -qE '73\.125|73\.152' && fail "the output of the second entry contains a value"
+grep -qE '73\.125|73\.152' <<<"$OUT" && fail "the output of the second entry contains a value"
 rc=0
 OUT="$(second_entry "$TMP/values/second.kstep-values.csv")" || rc=$?
 [ "$rc" -eq 0 ] || fail "kstep-cli standards verify-entry exited $rc, expected 0: $OUT"
-printf '%s' "$OUT" | grep -q '1 verified' || fail "standards verify-entry verified nothing: $OUT"
-printf '%s' "$OUT" | grep -q '73\.125' && fail "the output of the second entry contains a value"
+grep -q '1 verified' <<<"$OUT" || fail "standards verify-entry verified nothing: $OUT"
+grep -q '73\.125' <<<"$OUT" && fail "the output of the second entry contains a value"
 rc=0
 OUT="$("$BIN" verify "$TMP/skel/v.kstep.kts" --standard-values "$TMP/values/demo.kstep-values.json" \
   --out "$TMP/skel/second.json" 2>&1)" || rc=$?
 [ "$rc" -eq 4 ] || fail "kstep-cli verify after the second entry exited $rc, expected 4 (incomplete): $OUT"
-printf '%s' "$OUT" | grep -q 'KSTEP-N-015' && fail "a value entered twice was not delivered"
+grep -q 'KSTEP-N-015' <<<"$OUT" && fail "a value entered twice was not delivered"
 grep -q 'kstep#missingStandardValue/1' "$TMP/skel/second.json" && fail "a value entered twice is reported as missing"
 grep -q 'verified by double-entry' "$TMP/skel/second.json" || fail "the report does not name the double entry"
 grep -q '73\.125' "$TMP/skel/second.json" && fail "the report contains a value of the values file"
-printf '%s' "$OUT" | grep -q '73\.125' && fail "the output contains a value of the values file"
+grep -q '73\.125' <<<"$OUT" && fail "the output contains a value of the values file"
 
 echo "OK: $ZIP verified (layout, no natives, --help, export, export targets, import, convert incl. json, folder and recursive, verify, values file, missing value, value capture, value check and second entry smoke tests)"

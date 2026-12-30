@@ -13,8 +13,10 @@ ldd_resolve() {
 # Depends field (split on "," and "|", version constraints stripped). No regular expressions: names such as
 # libstdc++6 contain metacharacters.
 depends_has_pkg() {
-  printf '%s\n' "$1" | tr ',|' '\n\n' | sed 's/([^)]*)//g; s/:[a-z0-9]*$//; s/^[[:space:]]*//; s/[[:space:]]*$//' \
-    | grep -Fxq -- "$2"
+  local names
+  names="$(printf '%s\n' "$1" | tr ',|' '\n\n' | sed 's/([^)]*)//g; s/:[a-z0-9]*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
+  # Here-string, not a pipe: with pipefail an early exit of grep -q must not turn a match into a failure.
+  grep -Fxq -- "$2" <<<"$names"
 }
 
 # dpkg_owner_pkg : reads `dpkg -S <path>` output on stdin, prints the owning package name (arch qualifier
