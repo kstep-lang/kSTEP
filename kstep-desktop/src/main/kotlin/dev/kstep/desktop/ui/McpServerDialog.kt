@@ -36,6 +36,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -66,7 +69,8 @@ internal fun McpServerDialog(
     val saveFailed by manager.lastSaveFailed.collectAsState()
     val hasToken by manager.hasToken.collectAsState()
     val allowFiles by manager.allowFiles.collectAsState()
-    val state = mcpDialogState(status, settings, hasToken, saveFailed, allowFiles)
+    val allowConfiguration by manager.allowConfiguration.collectAsState()
+    val state = mcpDialogState(status, settings, hasToken, saveFailed, allowFiles, allowConfiguration)
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var copied by remember { mutableStateOf<String?>(null) }
@@ -107,49 +111,39 @@ internal fun McpServerDialog(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Switch(checked = settings.enabled, onCheckedChange = { manager.setEnabled(it) })
-                    Column {
-                        Text(McpDialogText.SWITCH, fontSize = 14.sp)
-                        Text(state.statusText, fontSize = 12.sp, color = DIM)
-                        state.warningText?.let { Text(it, fontSize = 12.sp, color = DIM) }
-                    }
-                }
-                Row(
-                    Modifier.padding(start = 24.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Switch(
-                        checked = state.actionsChecked,
-                        enabled = state.actionsEnabled,
-                        onCheckedChange = { manager.setAllowActions(it) },
-                    )
-                    Column {
-                        Text(McpDialogText.ACTIONS_SWITCH, fontSize = 14.sp)
-                        Text(McpDialogText.ACTIONS_SUBTITLE, fontSize = 12.sp, color = DIM)
-                        state.actionsReason?.let { Text(it, fontSize = 12.sp, color = DIM) }
-                    }
-                }
-                Row(
-                    Modifier.padding(start = 24.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Switch(
-                        checked = state.filesChecked,
-                        enabled = state.filesEnabled,
-                        onCheckedChange = { manager.setAllowFiles(it) },
-                    )
-                    Column {
-                        Text(McpDialogText.FILES_SWITCH, fontSize = 14.sp)
-                        Text(McpDialogText.FILES_SUBTITLE, fontSize = 12.sp, color = DIM)
-                        state.filesReason?.let { Text(it, fontSize = 12.sp, color = DIM) }
-                    }
-                }
+                LabeledSwitch(
+                    title = McpDialogText.SWITCH,
+                    subtitle = state.statusText,
+                    extra = state.warningText,
+                    checked = settings.enabled,
+                    onCheckedChange = { manager.setEnabled(it) },
+                    modifier = Modifier,
+                    alignment = Alignment.CenterVertically,
+                )
+                LabeledSwitch(
+                    title = McpDialogText.CONFIG_SWITCH,
+                    subtitle = McpDialogText.CONFIG_SUBTITLE,
+                    reason = state.configurationReason,
+                    checked = state.configurationChecked,
+                    enabled = state.configurationEnabled,
+                    onCheckedChange = { manager.setAllowConfiguration(it) },
+                )
+                LabeledSwitch(
+                    title = McpDialogText.ACTIONS_SWITCH,
+                    subtitle = McpDialogText.ACTIONS_SUBTITLE,
+                    reason = state.actionsReason,
+                    checked = state.actionsChecked,
+                    enabled = state.actionsEnabled,
+                    onCheckedChange = { manager.setAllowActions(it) },
+                )
+                LabeledSwitch(
+                    title = McpDialogText.FILES_SWITCH,
+                    subtitle = McpDialogText.FILES_SUBTITLE,
+                    reason = state.filesReason,
+                    checked = state.filesChecked,
+                    enabled = state.filesEnabled,
+                    onCheckedChange = { manager.setAllowFiles(it) },
+                )
                 state.useActualPortLabel?.let { label ->
                     TextButton(onClick = { manager.adoptActualPort() }) { Text(label) }
                 }
@@ -245,5 +239,46 @@ internal fun McpServerDialog(
                 ) { Text("Regenerate") }
             },
         )
+    }
+}
+
+/**
+ * A switch with its title and subtitle. The switch carries the title as its name, so a screen reader can tell the four
+ * apart; a locked one says why in its name. The row is not clickable.
+ */
+@Composable
+private fun LabeledSwitch(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier.padding(start = 24.dp),
+    enabled: Boolean = true,
+    reason: String? = null,
+    extra: String? = null,
+    alignment: Alignment.Vertical = Alignment.Top,
+) {
+    Row(
+        modifier,
+        verticalAlignment = alignment,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            modifier =
+                Modifier.semantics {
+                    contentDescription = if (enabled || reason == null) title else "$title. $reason"
+                    stateDescription =
+                        listOfNotNull(if (checked) "On" else "Off", reason, subtitle, extra).joinToString(". ")
+                },
+        )
+        Column {
+            Text(title, fontSize = 14.sp)
+            Text(subtitle, fontSize = 12.sp, color = DIM)
+            reason?.let { Text(it, fontSize = 12.sp, color = DIM) }
+            extra?.let { Text(it, fontSize = 12.sp, color = DIM) }
+        }
     }
 }

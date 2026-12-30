@@ -167,6 +167,9 @@ enum class ViewAction(
 
     /** Moves the keyboard focus to the buttons of the banner above the text (ADR-0086). */
     FOCUS_BANNER("Banner Actions", null),
+
+    /** Opens the dialog with the declared configuration data (ADR-0240). Always available, no key. */
+    CONFIGURATION_DATA("Configuration Data…", null),
     ;
 
     /** The menu text, with the single-key hint in brackets (two blanks before the bracket). */
@@ -234,6 +237,7 @@ fun shortcutOf(
         ViewAction.SECTION_FLIP,
         ViewAction.SOFT_WRAP,
         ViewAction.PREVIEW_UNSAVED,
+        ViewAction.CONFIGURATION_DATA,
         -> null
     }
 
@@ -515,6 +519,7 @@ fun stateOf(
                 else -> ENABLED
             }
         ViewAction.MCP_SERVER -> ENABLED
+        ViewAction.CONFIGURATION_DATA -> ENABLED
         ViewAction.SOFT_WRAP -> ENABLED
         ViewAction.PREVIEW_UNSAVED ->
             if (ctx.knowledgeOpen || !ctx.editorIsScript) disabled(MenuReasons.NOTES_SAVED_ONLY) else ENABLED
@@ -681,6 +686,8 @@ fun viewMenu(motionPresent: Boolean = false): List<MenuEntry> =
         MenuEntry.ViewItem(ViewAction.PREVIEW_UNSAVED),
         MenuEntry.Separator,
         MenuEntry.ViewItem(ViewAction.FOCUS_BANNER),
+        MenuEntry.Separator,
+        MenuEntry.ViewItem(ViewAction.CONFIGURATION_DATA),
     )
 
 /** The AI menu (ADR-0153). */

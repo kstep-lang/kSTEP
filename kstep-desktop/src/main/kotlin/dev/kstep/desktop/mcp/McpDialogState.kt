@@ -23,19 +23,30 @@ object McpDialogText {
     const val FILES_SUBTITLE = FILES_HINT
     const val FILES_LOCKED = "Allow agents to make changes first"
 
+    const val CONFIG_SWITCH = "Allow reading configuration data, including names (this session only)"
+    const val CONFIG_SUBTITLE =
+        "Agents can then read the revisions, approvals, effectivity, configuration items and changes of the last " +
+            "successful run, including names, person ids, organizations and roles, and may pass them to their AI " +
+            "model. Agents can read the script text without this. Off after every restart."
+
     private const val HINT_LOCAL =
         "Only reachable from this computer (127.0.0.1). Any program on this computer that has the token can use " +
             "kSTEP Desktop through it"
     private const val HINT_READ =
         "to read: the status, the editor text, the errors of the last run, the parts, the assembly tree and the " +
             "selection."
+    private const val HINT_READ_CONFIGURATION =
+        "to read: the status, the editor text, the errors of the last run, the parts, the assembly tree, the " +
+            "selection and the configuration data."
 
     /** The hint under the port, for the state of the permission to make changes. */
     fun hint(
         allowActions: Boolean,
         allowFiles: Boolean = false,
-    ): String =
-        if (allowActions) {
+        allowConfiguration: Boolean = false,
+    ): String {
+        val read = if (allowConfiguration) HINT_READ_CONFIGURATION else HINT_READ
+        return if (allowActions) {
             val files =
                 if (allowFiles) {
                     "It may also save the open file, export to your last export folder and open recent files, " +
@@ -43,13 +54,14 @@ object McpDialogText {
                 } else {
                     "It cannot save, export or open files itself"
                 }
-            "$HINT_LOCAL, $HINT_READ It may also change things: the editor text (not saved to disk), runs, the " +
+            "$HINT_LOCAL, $read It may also change things: the editor text (not saved to disk), runs, the " +
                 "selection and the visibility of parts. $files, but it can have " +
                 "the app run a script it wrote: that script runs as you and can read any file; without a sandbox " +
                 "agent runs are always refused, even after you agreed to run a script yourself."
         } else {
-            "$HINT_LOCAL, but only $HINT_READ Agents cannot change anything. Changes are turned off."
+            "$HINT_LOCAL, but only $read Agents cannot change anything. Changes are turned off."
         }
+    }
 
     const val REGEN_TITLE = "Regenerate token?"
     const val REGEN_TEXT = "Agents using the current token lose access until you add the new command again."
@@ -93,6 +105,9 @@ data class McpDialogState(
     val filesEnabled: Boolean,
     val filesReason: String?,
     val hintText: String,
+    val configurationChecked: Boolean,
+    val configurationEnabled: Boolean,
+    val configurationReason: String?,
 )
 
 fun mcpDialogState(
@@ -101,6 +116,7 @@ fun mcpDialogState(
     hasToken: Boolean,
     saveFailed: Boolean,
     allowFiles: Boolean = false,
+    allowConfiguration: Boolean = false,
 ): McpDialogState {
     val running = status as? McpServerStatus.Running
     val statusText =
@@ -140,7 +156,12 @@ fun mcpDialogState(
             } else {
                 McpDialogText.FILES_LOCKED
             },
-        hintText = McpDialogText.hint(settings.allowActions, allowFiles),
+        hintText = McpDialogText.hint(settings.allowActions, allowFiles, allowConfiguration),
+        configurationChecked = allowConfiguration,
+        // turning it off always works; turning it on needs a running server, nothing else
+        configurationEnabled = running != null || allowConfiguration,
+        configurationReason =
+            if (running != null || allowConfiguration) null else McpDialogText.ACTIONS_LOCKED,
     )
 }
 

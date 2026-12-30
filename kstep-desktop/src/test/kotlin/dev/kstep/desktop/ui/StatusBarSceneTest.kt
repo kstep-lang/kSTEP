@@ -29,6 +29,7 @@ class StatusBarSceneTest :
             phase: McpPhase = McpPhase.Ready,
             withMcp: Boolean = true,
             editable: Boolean = false,
+            all: Boolean = false,
         ): Map<String, Rect> {
             val bounds = HashMap<String, Rect>()
             val scene = ImageComposeScene(width = widthDp, height = 24, density = Density(1f))
@@ -43,7 +44,12 @@ class StatusBarSceneTest :
                             StatusSegments.build(null, "● Ok", 12L, 4312, null, null, null, null, 2, 0, true),
                         previewLabel = PreviewOriginLabel.UNSAVED_OLDER,
                         accent = ACCENT_LIGHT,
-                        mcp = if (withMcp) McpIndicatorModel(4711, editable, false, McpActivity(phase)) else null,
+                        mcp =
+                            if (withMcp) {
+                                McpIndicatorModel(4711, editable || all, all, McpActivity(phase), configuration = all)
+                            } else {
+                                null
+                            },
                         onMcpClick = {},
                         probe = { tag, rect -> bounds[tag] = rect },
                     )
@@ -79,6 +85,14 @@ class StatusBarSceneTest :
                 measure(900, editable = true).getValue(TAG_MCP_INDICATOR).width >
                     measure(900).getValue(TAG_MCP_INDICATOR).width
             ) shouldBe true
+        }
+
+        "the longest label with all three permissions fits at 640 without overlap".config(timeout = 60.seconds) {
+            val bounds = measure(640, all = true)
+            val mcp = bounds.getValue(TAG_MCP_INDICATOR)
+            (mcp.right <= 640f) shouldBe true
+            (mcp.width > measure(640, editable = true).getValue(TAG_MCP_INDICATOR).width) shouldBe true
+            bounds.filterKeys { it != TAG_MCP_INDICATOR }.values.forEach { (it.right <= mcp.left + 0.5f) shouldBe true }
         }
 
         "without a running server there is no indicator".config(timeout = 60.seconds) {

@@ -75,6 +75,8 @@ internal data class McpIndicatorModel(
     val editable: Boolean,
     val files: Boolean,
     val activity: McpActivity,
+    /** Agents may read configuration data (ADR-0240). */
+    val configuration: Boolean = false,
 )
 
 /**
@@ -170,7 +172,7 @@ internal fun StatusBarLink(
 }
 
 /**
- * The MCP indicator (ADR-0099): a dot and the word "MCP" (with "edit" or "files" when agents may change things). The dot
+ * The MCP indicator (ADR-0099): a dot and the word "MCP" (with what agents are allowed: changes, files, config data). The dot
  * pulses while a call runs, turns red when the last call failed and flashes once when a call ends. The tooltip lists the
  * last calls; a click opens the MCP dialog.
  */
@@ -197,14 +199,13 @@ internal fun McpIndicator(
     val dark = isSystemInDarkTheme()
     val warn = warningTextColor(dark)
     val dot = mcpDotColor(activity.phase, flash, dark, accent, MaterialTheme.colorScheme.error)
-    val label =
-        if (model.files) {
-            "MCP: changes + files allowed"
-        } else if (model.editable) {
-            "MCP: changes allowed"
-        } else {
-            "MCP"
-        }
+    val allowed =
+        listOfNotNull(
+            "changes".takeIf { model.editable || model.files },
+            "files".takeIf { model.files },
+            "config data".takeIf { model.configuration },
+        )
+    val label = if (allowed.isEmpty()) "MCP" else "MCP: ${allowed.joinToString(" + ")} allowed"
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val hovered by source.collectIsHoveredAsState()
@@ -212,7 +213,13 @@ internal fun McpIndicator(
         tooltip = {
             Box(Modifier.background(Color.Black.copy(alpha = 0.8f)).padding(6.dp)) {
                 Text(
-                    McpTooltipText.of(model.port, model.editable, model.files, activity),
+                    McpTooltipText.of(
+                        model.port,
+                        model.editable,
+                        model.files,
+                        activity,
+                        configuration = model.configuration,
+                    ),
                     color = Color.White,
                     fontSize = 12.sp,
                 )
@@ -233,7 +240,7 @@ internal fun McpIndicator(
                 .focusable(interactionSource = source)
                 .semantics {
                     contentDescription =
-                        McpTooltipText.description(model.editable, model.files, activity.phase)
+                        McpTooltipText.description(model.editable, model.files, activity.phase, model.configuration)
                 }.padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -254,7 +261,7 @@ internal fun McpIndicator(
             Text(
                 label,
                 fontSize = 12.sp,
-                color = if (model.editable || model.files) warn else DIM,
+                color = if (allowed.isEmpty()) DIM else warn,
                 softWrap = false,
                 maxLines = 1,
                 textDecoration = if (hovered) TextDecoration.Underline else null,

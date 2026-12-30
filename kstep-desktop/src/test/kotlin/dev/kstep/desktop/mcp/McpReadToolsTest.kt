@@ -621,7 +621,7 @@ class McpReadToolsTest :
         "every call reads the snapshot exactly once" {
             var reads = 0
             val host = FakeHost(snap(scene = scene3(), runReport = report(errorList(2))), onRead = { reads++ })
-            val reg = McpToolRegistry(host)
+            val reg = McpToolRegistry(host, actions = mayReadConfiguration())
             for (t in reg.all.filter { !it.acting }) {
                 reads = 0
                 val args = if (t.name == FIND) """{"query":"box"}""" else "{}"
@@ -632,7 +632,7 @@ class McpReadToolsTest :
 
         "snapshotRevision is in the answer of every tool" {
             val s = snap(scene = scene3(), revision = 42)
-            val reg = McpToolRegistry(FakeHost(s))
+            val reg = McpToolRegistry(FakeHost(s), actions = mayReadConfiguration())
             for (t in reg.all.filter { !it.acting }) {
                 val args = if (t.name == FIND) """{"query":"box"}""" else "{}"
                 val r = reg.call(t.name, Json.parseToJsonElement(args).jsonObject, V)
@@ -647,3 +647,10 @@ class McpReadToolsTest :
             JsonArray(emptyList()).size shouldBe 0
         }
     })
+
+private fun mayReadConfiguration() =
+    McpActionContext(
+        McpActionHost(McpUiBridge(kotlinx.coroutines.Dispatchers.Default, { false })),
+        allowActions = { false },
+        allowConfiguration = { true },
+    )

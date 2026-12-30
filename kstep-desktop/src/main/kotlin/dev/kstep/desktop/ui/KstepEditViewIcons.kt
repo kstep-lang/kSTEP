@@ -505,6 +505,22 @@ internal object KstepEditViewIcons {
                         lineTo(8.5f, 9.5f)
                     },
                 )
+            // A tag with its hole: a revision label.
+            MenuIconId.CONFIGURATION_DATA ->
+                listOf(
+                    {
+                        moveTo(2.5f, 2.5f)
+                        horizontalLineTo(8.5f)
+                        lineTo(14.5f, 8.5f)
+                        lineTo(8.5f, 14.5f)
+                        lineTo(2.5f, 8.5f)
+                        close()
+                    },
+                    {
+                        moveTo(5.5f, 5.5f)
+                        lineTo(5.5f, 5.5f)
+                    },
+                )
             else -> error("Not an Edit, View or Help icon: $id")
         }
 

@@ -1,5 +1,6 @@
 package dev.kstep.desktop.ui
 
+import androidx.compose.foundation.LocalScrollbarStyle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
@@ -218,6 +219,7 @@ import dev.kstep.desktop.run.PackagedHint
 import dev.kstep.desktop.run.PreviewOrigin
 import dev.kstep.desktop.run.UserSandboxState
 import dev.kstep.desktop.run.sandboxNotice
+import dev.kstep.desktop.run.shownConfiguration
 import dev.kstep.desktop.settings.LayoutPreferences
 import dev.kstep.desktop.settings.LayoutPreferencesStore
 import dev.kstep.desktop.status.AgentNotice
@@ -398,12 +400,14 @@ fun FrameWindowScope.DesktopApp(
     var aiWindowWideEnough by remember { mutableStateOf(true) }
     // The MCP server (ADR-0095): its dialog and the indicator in the status bar (ADR-0099).
     var mcpDialogVisible by remember { mutableStateOf(false) }
+    var configurationDialogVisible by remember { mutableStateOf(false) }
     // The AI provider dialog belongs to the window: the AI menu and the panel open the same one (ADR-0153).
     var providerDialog by remember { mutableStateOf(false) }
     val promptHistory by ai.history.collectAsState()
     val mcpStatus by mcp.status.collectAsState()
     val mcpAllowActions by mcp.allowActions.collectAsState()
     val mcpAllowFiles by mcp.allowFiles.collectAsState()
+    val mcpAllowConfiguration by mcp.allowConfiguration.collectAsState()
     val mcpConfirm by mcpActions.confirmations.pending.collectAsState()
     val mcpActivityState by mcpActivity.state.collectAsState()
     var aiFocus by remember { mutableStateOf(0) }
@@ -1633,6 +1637,7 @@ fun FrameWindowScope.DesktopApp(
                 }
             }
             ViewAction.FOCUS_BANNER -> bannerFocusSignal++
+            ViewAction.CONFIGURATION_DATA -> configurationDialogVisible = true
         }
     }
     val openScriptPath: () -> Path? = { (session.view.value.state as? EditorState.Editing)?.path }
@@ -1821,6 +1826,18 @@ fun FrameWindowScope.DesktopApp(
             }
             convertHost.ConvertDialogHost()
             if (mcpDialogVisible) McpServerDialog(mcp) { mcpDialogVisible = false }
+            if (configurationDialogVisible) {
+                val editing = editorView.state as? EditorState.Editing
+                val shown =
+                    shownConfiguration(
+                        state,
+                        editing?.text,
+                        editorView.dirty,
+                        editorShowsRunFile = editing != null && editing.path == state.file,
+                    )
+                // 0: the dialog asks its own window for the height
+                ConfigurationDialog(shown, windowHeightDp = 0f) { configurationDialogVisible = false }
+            }
             if (providerDialog) {
                 AiProviderDialog(
                     aiUi,
@@ -2358,7 +2375,13 @@ fun FrameWindowScope.DesktopApp(
                         accent = if (dark) ACCENT_DARK else ACCENT_LIGHT,
                         mcp =
                             mcpRunning?.let {
-                                McpIndicatorModel(it.port, mcpAllowActions, mcpAllowFiles, mcpActivityState)
+                                McpIndicatorModel(
+                                    it.port,
+                                    mcpAllowActions,
+                                    mcpAllowFiles,
+                                    mcpActivityState,
+                                    mcpAllowConfiguration,
+                                )
                             },
                         onMcpClick = { mcpDialogVisible = true },
                     )
@@ -2381,8 +2404,12 @@ private fun WindowTheme(
     textInputFocus: TextInputFocusTracker,
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalTextInputFocus provides textInputFocus) {
-        MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme(), content = content)
+    val colors = if (dark) darkColorScheme() else lightColorScheme()
+    CompositionLocalProvider(
+        LocalTextInputFocus provides textInputFocus,
+        LocalScrollbarStyle provides scrollbarStyle(colors),
+    ) {
+        MaterialTheme(colorScheme = colors, content = content)
     }
 }
 

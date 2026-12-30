@@ -18,8 +18,8 @@ bridging to the PlaneGCS 2D geometric constraint solver via JNI; see the
 `docs/adr/ADR-0006-planegcs-constraint-bridge.adoc`. Concretely, as of
 this writing:
 
-* **ADR-0240 (unreleased, experimental):** the MCP tool `read_configuration` (`--allow-configuration-read`) reads the
-  configuration data of a STEP file; the answer can contain personal data. The desktop display is open. Tested locally
+* **ADR-0240 (unreleased, experimental):** kSTEP Desktop shows the declared configuration data (View > Configuration Data) and offers it as `kstep_desktop_get_configuration` behind a per-session permission; the MCP tool `read_configuration` (`--allow-configuration-read`) reads the
+  configuration data of a STEP file; the answer can contain personal data. Tested locally
   on macOS arm64 with OCCT 8.0.2 only; CI not run.
 * **ADR-0239 (unreleased, experimental):** `changeRequest(...)` and `changeOrder(...)` state change requests and
   orders; `kstep export` writes and `kstep import` reads them. OCCT 8.0.2 does not know `ACTION_DIRECTIVE`. Tested

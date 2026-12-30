@@ -123,6 +123,7 @@ class DesktopMcpHttpServerTest :
                         "kstep_desktop_get_selection",
                         "kstep_desktop_get_view",
                         "kstep_desktop_find_in_script",
+                        "kstep_desktop_get_configuration",
                         "kstep_desktop_set_script",
                         "kstep_desktop_replace_in_script",
                         "kstep_desktop_run",

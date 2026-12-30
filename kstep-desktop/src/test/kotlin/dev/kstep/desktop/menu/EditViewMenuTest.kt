@@ -64,6 +64,8 @@ class EditViewMenuTest :
                     MenuEntry.ViewItem(ViewAction.PREVIEW_UNSAVED),
                     MenuEntry.Separator,
                     MenuEntry.ViewItem(ViewAction.FOCUS_BANNER),
+                    MenuEntry.Separator,
+                    MenuEntry.ViewItem(ViewAction.CONFIGURATION_DATA),
                 )
         }
 

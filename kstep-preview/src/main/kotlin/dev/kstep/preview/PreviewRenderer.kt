@@ -678,6 +678,7 @@ object PreviewRenderer {
             positionMechanism = position?.let { display.clean(it.mechanism.name) },
             withholds = display.withholds,
             motion = motion,
+            configuration = if (request.includeConfiguration) model?.let(::projectConfiguration) else null,
         )
     }
 

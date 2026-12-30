@@ -55,7 +55,7 @@ class McpActionToolsHttpTest :
                             .getValue("tools")
                             .jsonArray
                             .map { it.jsonObject }
-                    tools.size shouldBe 23
+                    tools.size shouldBe 24
                     for (t in tools) {
                         val name = t.getValue("name").jsonPrimitive.content
                         val schema = t.getValue("inputSchema").jsonObject

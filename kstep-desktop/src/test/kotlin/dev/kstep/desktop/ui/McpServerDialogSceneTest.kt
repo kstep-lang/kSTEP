@@ -8,9 +8,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import dev.kstep.desktop.mcp.DesktopMcpServerManager
 import dev.kstep.desktop.mcp.FakeHost
 import dev.kstep.desktop.mcp.McpActivityTracker
@@ -20,8 +23,11 @@ import dev.kstep.desktop.mcp.McpSettings
 import dev.kstep.desktop.mcp.McpTokenStore
 import dev.kstep.desktop.mcp.snap
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.floats.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldStartWith
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -179,6 +185,52 @@ class McpServerDialogSceneTest :
                 d.clock.pressKey(Key.Enter)
                 d.manager.lastSaveFailed.value shouldBe false
                 McpPreferencesStore(d.dir).load().port shouldBe port
+            }
+        }
+
+        "there are four switches with their own names; a locked one says why".config(timeout = 90.seconds) {
+            for (running in listOf(false, true)) {
+                withDialog(running) { d ->
+                    fun toggles() =
+                        d.clock.nodes().filter { it.config.getOrNull(SemanticsProperties.ToggleableState) != null }
+
+                    fun name(node: SemanticsNode) =
+                        node.config
+                            .getOrNull(SemanticsProperties.ContentDescription)
+                            ?.joinToString()
+                            .orEmpty()
+                    val switches = toggles()
+                    switches.size shouldBe 4
+                    switches.forEach {
+                        it.config.getOrNull(SemanticsProperties.Role) shouldBe Role.Switch
+                        it.size.width.toFloat() shouldBeGreaterThanOrEqual 24f
+                        it.size.height.toFloat() shouldBeGreaterThanOrEqual 24f
+                    }
+                    val titles =
+                        listOf(
+                            McpDialogText.SWITCH,
+                            McpDialogText.CONFIG_SWITCH,
+                            McpDialogText.ACTIONS_SWITCH,
+                            McpDialogText.FILES_SWITCH,
+                        )
+                    switches.zip(titles).forEach { (node, title) -> name(node) shouldStartWith title }
+                    switches.count { name(it).startsWith(McpDialogText.CONFIG_SWITCH) } shouldBe 1
+                    val config = switches[1]
+                    (config.config.getOrNull(SemanticsProperties.Disabled) != null) shouldBe !running
+                    name(config).contains(McpDialogText.ACTIONS_LOCKED) shouldBe !running
+                    config.config.getOrNull(SemanticsProperties.StateDescription)!! shouldContain
+                        McpDialogText.CONFIG_SUBTITLE
+                    // the subtitle is not a second way to switch
+                    d.clock.click(McpDialogText.CONFIG_SUBTITLE)
+                    d.manager.allowConfiguration.value shouldBe false
+                    if (running) {
+                        checkNotNull(toggles()[1].config.getOrNull(SemanticsActions.OnClick)?.action).invoke()
+                        d.clock.advance(300)
+                        d.manager.allowConfiguration.value shouldBe true
+                        toggles()[1].config.getOrNull(SemanticsProperties.ToggleableState) shouldBe ToggleableState.On
+                        d.manager.allowActions.value shouldBe false
+                    }
+                }
             }
         }
     })

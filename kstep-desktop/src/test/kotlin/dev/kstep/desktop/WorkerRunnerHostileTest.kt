@@ -1,5 +1,6 @@
 package dev.kstep.desktop
 
+import dev.kstep.desktop.run.ConfigurationData
 import dev.kstep.desktop.run.DesktopErrorCodes
 import dev.kstep.desktop.run.RunResult
 import dev.kstep.desktop.run.WorkerRunner
@@ -109,6 +110,32 @@ class WorkerRunnerHostileTest :
                 result.model.triangles shouldBe 0
                 result.model.parts shouldBe null
                 result.model.warnings.shouldBeEmpty()
+            }
+        }
+
+        "the configuration data of a run without geometry arrives (ADR-0240)".config(timeout = 120.seconds) {
+            withRunner { runner, dir ->
+                val script =
+                    """
+                    val appCtx = applicationContext { application = "config control" }.getOrThrow()
+                    val prodCtx = productContext { name = "e"; frameOfReference = appCtx; disciplineType = "m" }.getOrThrow()
+                    val defCtx = productDefinitionContext { name = "e"; frameOfReference = appCtx; lifeCycleStage = "d" }.getOrThrow()
+                    val top = productDefinition("T-D") {
+                        formation = productDefinitionFormation("B") {
+                            ofProduct = product("T") { name = "საყრდენი"; frameOfReference = setOf(prodCtx) }.getOrThrow()
+                        }.getOrThrow()
+                        frameOfReference = defCtx
+                    }.getOrThrow()
+                    stepFile(fileName = "t.step") {
+                        root(top)
+                        revision(top)
+                    }
+                    """.trimIndent() + "\n"
+                val result = run(runner, dir, "config", script).shouldBeInstanceOf<RunResult.Success>()
+                val data = result.model.configurationData.shouldBeInstanceOf<ConfigurationData.Data>()
+                data.items.entries
+                    .single()
+                    .target.name shouldBe "საყრდენი"
             }
         }
 

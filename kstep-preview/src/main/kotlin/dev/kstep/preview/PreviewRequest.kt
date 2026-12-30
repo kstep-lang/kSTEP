@@ -75,4 +75,6 @@ data class PreviewRequest(
     val at: JointPosition? = null,
     /** Also precompute the motion of the mechanisms (ADR-0225); only for a GLB in the `place(...)` position. */
     val includeMotion: Boolean = false,
+    /** Also project the declared configuration data (ADR-0240) for the desktop. */
+    val includeConfiguration: Boolean = false,
 )

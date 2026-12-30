@@ -342,7 +342,7 @@ private fun writeSystemClipboard(text: String) {
     Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
 }
 
-private fun closeOnEscape(
+internal fun closeOnEscape(
     event: androidx.compose.ui.input.key.KeyEvent,
     onClose: () -> Unit,
 ): Boolean {

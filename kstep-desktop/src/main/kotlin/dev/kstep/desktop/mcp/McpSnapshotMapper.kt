@@ -6,6 +6,7 @@ import dev.kstep.desktop.run.DesktopError
 import dev.kstep.desktop.run.DesktopState
 import dev.kstep.desktop.run.PreviewOrigin
 import dev.kstep.desktop.run.Severity
+import dev.kstep.desktop.run.shownConfiguration
 
 /** Turns the editor view and the run state into a [DesktopStateSnapshot]. Pure; the UI calls it, the tools never. */
 object McpSnapshotMapper {
@@ -52,6 +53,13 @@ object McpSnapshotMapper {
             explodeStep = view.explodeStep,
             explodeReason = view.explodeReason,
             camera = camera,
+            configuration =
+                shownConfiguration(
+                    state,
+                    editing?.text,
+                    editor.dirty,
+                    editorShowsRunFile = editing != null && editing.path == state.file,
+                ),
         )
     }
 

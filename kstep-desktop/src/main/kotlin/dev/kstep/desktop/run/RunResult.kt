@@ -38,6 +38,8 @@ data class DesktopModel(
     val sketchCount: Int = 0,
     /** The precomputed motion (ADR-0225); null without one. Only read with a valid part list. */
     val motion: MotionModel? = null,
+    /** The declared configuration data (ADR-0240). Never [ConfigurationData.None] by default: that is a statement. */
+    val configurationData: ConfigurationData = ConfigurationData.Unreadable,
 )
 
 /** The end of one run of the render worker. */

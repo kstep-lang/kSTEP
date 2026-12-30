@@ -2,6 +2,7 @@ package dev.kstep.desktop.mcp
 
 import dev.kstep.desktop.pick.SelectionState
 import dev.kstep.desktop.pick.VisibilityState
+import dev.kstep.desktop.run.ShownConfiguration
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
 
@@ -43,6 +44,8 @@ class DesktopStateSnapshot(
     val explodeReason: String? = null,
     /** Published with a short delay while the camera moves (ADR-0157). */
     val camera: McpCameraView = McpCameraView.HOME,
+    /** The configuration data as the dialog shows it (ADR-0240), or `null` before the first publish. */
+    val configuration: ShownConfiguration? = null,
 ) {
     override fun toString(): String = "DesktopStateSnapshot(kind=$editorKind, run=$run, dirty=$dirty)"
 

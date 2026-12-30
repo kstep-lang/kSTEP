@@ -61,6 +61,7 @@ enum class MenuIconId {
     SECTION_FLIP,
     EXPORT_SECTION,
     RESET_MOTION,
+    CONFIGURATION_DATA,
 }
 
 /** The icon of a File action. Exhaustive: a new [FileAction] does not compile without an icon. */
@@ -129,6 +130,7 @@ fun iconOf(action: ViewAction): MenuIconId =
         ViewAction.SOFT_WRAP -> MenuIconId.SOFT_WRAP
         ViewAction.PREVIEW_UNSAVED -> MenuIconId.PREVIEW_UNSAVED
         ViewAction.FOCUS_BANNER -> MenuIconId.BANNER
+        ViewAction.CONFIGURATION_DATA -> MenuIconId.CONFIGURATION_DATA
     }
 
 /** The icon of a Help action. Exhaustive. */

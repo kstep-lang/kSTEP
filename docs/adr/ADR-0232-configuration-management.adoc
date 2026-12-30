@@ -35,9 +35,9 @@ Each wave is at most about two hours of work. The order is a default.
   <<ADR-0238-configuration-management-variants.adoc#,ADR-0238>>:* concept, item and design, no selection.
 . Change request and change order. *Partly done in
   <<ADR-0239-configuration-management-change-request.adoc#,ADR-0239>>:* request, order and requester, no workflow.
-. MCP access and display in the desktop. *Partly done in
-  <<ADR-0240-configuration-management-mcp-and-desktop.adoc#,ADR-0240>>:* MCP access (`read_configuration`); the desktop
-  display is open.
+. MCP access and display in the desktop. *Done in
+  <<ADR-0240-configuration-management-mcp-and-desktop.adoc#,ADR-0240>>:* MCP access (`read_configuration`,
+  `kstep_desktop_get_configuration`) and *View > Configuration Data* in kSTEP Desktop.
 
 == Decisions
 

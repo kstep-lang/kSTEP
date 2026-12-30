@@ -421,7 +421,7 @@ class WorkerRunner(
         }
     }
 
-    private fun judgeReport(
+    internal fun judgeReport(
         last: String,
         notes: List<String>,
         out: Path,
@@ -431,8 +431,15 @@ class WorkerRunner(
     ): RunResult {
         val result = judgeReportKind(last, notes, out, generation, durationMs, stderr)
         val sketches = ErrorParser.sketchCountOf(last)
-        return if (result is RunResult.Success && sketches > 0) {
-            result.copy(model = result.model.copy(sketchCount = sketches))
+        return if (result is RunResult.Success) {
+            // ADR-0240: a broken block touches nothing else of the model.
+            result.copy(
+                model =
+                    result.model.copy(
+                        sketchCount = maxOf(sketches, 0),
+                        configurationData = ConfigurationDataParser.of(last),
+                    ),
+            )
         } else {
             result
         }

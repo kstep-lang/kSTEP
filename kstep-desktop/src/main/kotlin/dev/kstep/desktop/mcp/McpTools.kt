@@ -21,6 +21,9 @@ object McpToolCodes {
 
     // ADR-0097: the action tools
     const val ACTIONS_DISABLED = "ACTIONS_DISABLED"
+
+    // ADR-0240: the permission to read configuration data
+    const val CONFIGURATION_DISABLED = "CONFIGURATION_DISABLED"
     const val STALE_REVISION = "STALE_REVISION"
     const val NOT_A_SCRIPT = "NOT_A_SCRIPT"
     const val DRAFT_OFFER_OPEN = "DRAFT_OFFER_OPEN"
@@ -53,6 +56,8 @@ object McpToolCodes {
             INVALID_ARGUMENTS to "The arguments do not match the input schema of the tool.",
             INVALID_PATTERN to "The search pattern is not valid.",
             SEARCH_TIMEOUT to "The search took too long.",
+            CONFIGURATION_DISABLED to
+                "Agents may not read configuration data. The user can allow it in Tools > MCP Server.",
             ACTIONS_DISABLED to "Agents may not make changes. The user can allow it in Tools > MCP Server.",
             STALE_REVISION to "The editor text changed since it was read. Read it again.",
             NOT_A_SCRIPT to "The editor shows a knowledge note, not a kSTEP script.",
@@ -108,6 +113,8 @@ internal class McpToolDef(
     val acting: Boolean = false,
     /** A file tool (ADR-0098): also needs the third switch. */
     val files: Boolean = false,
+    /** A read tool that needs the user's permission for configuration data (ADR-0240). */
+    val configuration: Boolean = false,
     val actingCall: ((args: McpParsedArgs, ctx: McpActionContext) -> JsonObject)? = null,
     val call: (args: McpParsedArgs, snapshot: DesktopStateSnapshot, protocolVersion: String) -> JsonObject =
         { _, _, _ -> throw McpToolException(McpToolCodes.INTERNAL) },
@@ -178,7 +185,8 @@ internal class McpToolRegistry(
                         "unsaved changes, with a revision hash. Long text is shortened. Read only.",
                 args = none,
             ) { _, snapshot, _ -> script(snapshot) },
-        ) + McpReadTools.definitions(limits) + McpActionTools.definitions() +
+        ) + McpReadTools.definitions(limits) + McpConfigurationTool.definitions(limits) +
+            McpActionTools.definitions() +
             McpViewTools.definitions() + McpFileTools.definitions()
 
     private val byName = all.associateBy { it.name }
@@ -222,6 +230,10 @@ internal class McpToolRegistry(
             if (tool.acting) {
                 callActing(tool, args, structured)
             } else {
+                // before the arguments: without the permission nothing about the data can be told (ADR-0240)
+                if (tool.configuration && actions?.allowConfiguration?.invoke() != true) {
+                    throw McpToolException(McpToolCodes.CONFIGURATION_DISABLED)
+                }
                 val parsed = tool.args.parse(args ?: JsonObject(emptyMap()))
                 mcpToolResult(tool.call(parsed, host.snapshot, protocolVersion), structured)
             }

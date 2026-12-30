@@ -40,6 +40,9 @@ enum class ActionsChange { CHANGED, SERVER_NOT_RUNNING }
 /** The outcome of [DesktopMcpServerManager.setAllowFiles] (ADR-0098). */
 enum class FilesChange { CHANGED, ACTIONS_OFF, SERVER_NOT_RUNNING }
 
+/** The outcome of [DesktopMcpServerManager.setAllowConfiguration] (ADR-0240). */
+enum class ConfigurationChange { CHANGED, SERVER_NOT_RUNNING }
+
 /** The outcome of [DesktopMcpServerManager.setPort]. */
 enum class PortChange { CHANGED, OUT_OF_RANGE, SERVER_RUNNING, SAVE_FAILED }
 
@@ -55,11 +58,21 @@ class DesktopMcpServerManager(
     private val activity: McpActivityTracker,
     /** The UI link of the action tools (ADR-0097); without a port in it every action answers `UI_BUSY`. */
     private val actions: McpActionHost = McpActionHost(McpUiBridge(Dispatchers.Default, { false })),
-    private val serverFactory:
-        (token: () -> McpToken?, allowActions: () -> Boolean, allowFiles: () -> Boolean) -> DesktopMcpServerHandle =
-        { token, allowActions, allowFiles ->
+    private val serverFactory: (
+        token: () -> McpToken?,
+        allowActions: () -> Boolean,
+        allowFiles: () -> Boolean,
+        allowConfiguration: () -> Boolean,
+    ) -> DesktopMcpServerHandle =
+        { token, allowActions, allowFiles, allowConfiguration ->
             // the permissions are read at every call, never copied at start (ADR-0097 D1, ADR-0098 D1)
-            val context = McpActionContext(actions, allowActions = allowActions, allowFiles = allowFiles)
+            val context =
+                McpActionContext(
+                    actions,
+                    allowActions = allowActions,
+                    allowFiles = allowFiles,
+                    allowConfiguration = allowConfiguration,
+                )
             DesktopMcpServerHandle.of(
                 DesktopMcpHttpServer(
                     McpProtocol(McpToolRegistry(host, actions = context), host.appVersion),
@@ -87,6 +100,9 @@ class DesktopMcpServerManager(
     // Never saved and never restored: off after every start (ADR-0098 D1).
     private val allowFilesFlow = MutableStateFlow(false)
 
+    // Never saved and never restored: off after every start (ADR-0240). Independent of actions and files.
+    private val allowConfigurationFlow = MutableStateFlow(false)
+
     val status: StateFlow<McpServerStatus> get() = statusFlow
 
     /** Agents may change things (ADR-0097); off by default and saved with the settings. */
@@ -95,6 +111,9 @@ class DesktopMcpServerManager(
 
     /** Agents may save, export and open files, each after the user agreed (ADR-0098); this session only. */
     val allowFiles: StateFlow<Boolean> get() = allowFilesFlow
+
+    /** Agents may read the configuration data of the script, which can name people (ADR-0240); this session only. */
+    val allowConfiguration: StateFlow<Boolean> get() = allowConfigurationFlow
 
     /** `KSTEP-D-052`: the last attempt to save the settings failed. */
     val lastSaveFailed: StateFlow<Boolean> get() = saveFailedFlow
@@ -109,6 +128,7 @@ class DesktopMcpServerManager(
         settingsFlow.value = loaded.copy(allowActions = false)
         allowActionsFlow.value = false
         filesOff()
+        configurationOff()
         scope.launch {
             hasTokenFlow.value = tokens.current() != null
             if (loaded.enabled) doStart(loaded.port)
@@ -126,7 +146,25 @@ class DesktopMcpServerManager(
         actions.confirmations.cancelAll(McpToolCodes.FILES_DISABLED)
     }
 
+    private fun configurationOff() = synchronized(saveLock) { allowConfigurationFlow.value = false }
+
+    /**
+     * Switches the permission to read configuration data (ADR-0240). Turning it on needs a running server; turning it
+     * off always works. Never saved.
+     */
+    fun setAllowConfiguration(on: Boolean): ConfigurationChange =
+        synchronized(saveLock) {
+            if (on && statusFlow.value !is McpServerStatus.Running) {
+                ConfigurationChange.SERVER_NOT_RUNNING
+            } else {
+                allowConfigurationFlow.value = on
+                ConfigurationChange.CHANGED
+            }
+        }
+
     fun setEnabled(on: Boolean) {
+        // at once, not after the queued stop
+        if (!on) configurationOff()
         val next = settingsFlow.value.copy(enabled = on)
         settingsFlow.value = next
         scope.launch {
@@ -203,6 +241,7 @@ class DesktopMcpServerManager(
             tokenRef = fresh
             // a new token means a new trust decision: the file permission does not survive it (ADR-0098 D1)
             filesOff()
+            configurationOff()
             hasTokenFlow.value = true
             true
         } catch (_: McpTokenWriteException) {
@@ -237,12 +276,14 @@ class DesktopMcpServerManager(
             activity.reset()
             statusFlow.value = McpServerStatus.Off
             filesOff()
+            configurationOff()
         }
     }
 
     private fun doStart(preferred: Int) {
         synchronized(lock) {
             if (closed || running != null) return
+            configurationOff()
             val token =
                 try {
                     tokens.getOrCreate()
@@ -263,6 +304,7 @@ class DesktopMcpServerManager(
                                 allowFilesFlow.value &&
                                 statusFlow.value is McpServerStatus.Running
                         },
+                        { allowConfigurationFlow.value && statusFlow.value is McpServerStatus.Running },
                     )
                 try {
                     val actual = server.start(candidate)

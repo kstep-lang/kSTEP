@@ -71,6 +71,7 @@ fun runRender(
             standardValues = standardValues,
             at = command.at,
             includeMotion = includeParts,
+            includeConfiguration = includeParts,
         )
     // ImageIO.write has no registered PNG writer on some stripped-down jlink runtime images (see
     // PreviewEncodingException's own KDoc) -- caught here so that failure mode degrades into the
@@ -182,12 +183,31 @@ private fun reportSuccess(
 ) {
     if (command.jsonOutput) {
         val document = successJson(outPath, outcome, command.toleranceMm, includeParts).toString()
-        outLine(if (!includeParts && outcome.standardValues.isNotEmpty()) asciiJson(document) else document)
+        outLine(
+            when {
+                includeParts -> encodableDocument(document, System.out.charset())
+                outcome.standardValues.isNotEmpty() -> asciiJson(document)
+                else -> document
+            },
+        )
     } else {
         outLine("Wrote $outPath")
         outcome.position?.let { outLine("Position: ${positionValuesText(it)}") }
         outcome.validation?.let { outLine(it.passedText()) }
     }
+}
+
+/**
+ * ADR-0240: the desktop worker writes in the encoding of its launch; a name it cannot hold (Georgian in cp1252) would
+ * become `?`, so the document is then written in ASCII, if that still fits.
+ */
+internal fun encodableDocument(
+    document: String,
+    charset: java.nio.charset.Charset,
+): String {
+    if (charset.newEncoder().canEncode(document)) return document
+    val ascii = asciiJson(document)
+    return if (ascii.length <= DesktopMotionLimits.MAX_DOCUMENT_BYTES) ascii else document
 }
 
 private fun reportFailure(
@@ -311,9 +331,11 @@ internal fun successJson(
     includeParts: Boolean = false,
 ): JsonObject {
     val document = successDocument(outPath, outcome, toleranceMm, includeParts)
+    if (!includeParts) return document
     // ADR-0225: desktop worker only, and only while the document stays within the limits of the worker.
-    val motion = outcome.motion?.takeIf { includeParts } ?: return document
-    return withMotion(document, motion)
+    val moved = outcome.motion?.let { withMotion(document, it) } ?: document
+    // ADR-0240: after the motion, which it never displaces.
+    return withConfiguration(moved, outcome.configuration)
 }
 
 private fun successDocument(

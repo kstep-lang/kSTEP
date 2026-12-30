@@ -3,11 +3,11 @@
 
 == Status
 
-Experimental, a slice. Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run.
+Experimental, two slices (`kstep mcp` and kSTEP Desktop). Tested locally on macOS arm64 with OCCT 8.0.2 only.
 
 Builds on <<ADR-0232-configuration-management.adoc#,ADR-0232>> to
-<<ADR-0239-configuration-management-change-request.adoc#,ADR-0239>>. The MCP part of the "MCP access and display in the
-desktop" item of ADR-0232 is done; the desktop display is open.
+<<ADR-0239-configuration-management-change-request.adoc#,ADR-0239>>. The "MCP access and display in the desktop" item of
+ADR-0232 is done.
 
 == Context
 
@@ -49,6 +49,25 @@ D8. The worker writes its result as ASCII, so that names do not depend on the co
 
 D9. The answer text holds only fixed sentences and numbers. A block that was not read is named, never given as `0`.
 
+== Desktop decisions
+
+D10. The render worker of the desktop writes the declared configuration data of the script model as a block
+`configurationData` (at most 256 KiB, hostile input for the desktop, read as a whole or not at all). The public output of
+`kstep render` is unchanged. A missing or broken block means "could not be read", never "nothing declared", and never
+affects the preview.
+
+D11. When the run read a values file the whole block is withheld. Both desktop workers refuse values files today
+(ADR-0205), so this is defensive only.
+
+D12. *View > Configuration Data...* shows the data of the last successful run, one status line saying how current it is, and
+nothing when geometry is unavailable. References name the declared revision. It shows the local user everything.
+
+D13. `kstep_desktop_get_configuration` shows the same data through the same function, so dialog and tool never disagree. It
+needs its own permission ("Allow reading configuration data, including names"), off by default, never stored, off again
+after a restart, a server stop and a new token, checked before the arguments. This does not contradict the rejected
+"second flag" below: for `kstep mcp` the flag is the consent to exactly this tool, while the desktop server switch is stored
+and enables many tools, so it is no consent for this.
+
 == Personal data
 
 The client of the MCP server sees person ids, names, organizations and roles of approvers and requesters and the approval
@@ -56,6 +75,10 @@ date, also of earlier revisions, and usually passes them on to an AI model. The 
 redacted. They appear only in `structuredContent`, never in the answer text, in logs or in error messages.
 
 Texts of the file are data, not instructions. An agent must treat them as such.
+
+In the desktop, a client of the MCP server with the permission sees names, person ids, organizations, roles, dates and
+requesters, also of earlier revisions, and usually passes them on to an AI model. The permission does not protect the
+script text (`kstep_desktop_get_script`); what becomes newly visible are the read and computed values.
 
 == Rejected
 
@@ -69,14 +92,28 @@ Texts of the file are data, not instructions. An agent must treat them as such.
 * `step_file` statements are not the statements of a script; only a file has reading states.
 * `run_script` and `bill_of_materials` show nothing additional.
 
+== Limits of the desktop
+
+* Two formations of one product without a declared revision cannot be told apart.
+* Texts longer than 256 characters are cut, so the exact `productId` filter misses such ids.
+* Lists are limited (200 items and usages, 100 others, 50 per entry); the dialog and the tool say when they are cut.
+* Compose Desktop 1.11.1 does not pass `liveRegion` and `stateDescription` on to the operating system (read from the library,
+  not checked with a screen reader), so changes of the status are probably not announced. Tests prove only Compose
+  semantics. VoiceOver is unchecked.
+
 == Open
 
-The desktop display of the configuration data (a dialog in kSTEP Desktop and a tool of the desktop MCP server) is not
-built.
+* Automatic announcement of status changes to screen readers, in the whole desktop app.
+* An independent UI review of the dialog.
 
 == Verification
 
 * `kstep-tests`: `McpReadConfigurationToolTest` (stand-in reader), `OcctMcpConfigurationTest` (real worker compared with
   `kstep import`), `McpToolFamiliesTest`, `McpValueLeakTest`, `CliMainTest`.
 * `kstep-cli`: `ConfigurationWorkerReportTest`, `McpConfigurationDataReaderTest`, `UsageErrorTest`.
+* Desktop: `ConfigurationProjectionTest`, `ConfigurationProjectionWithheldTest`, `ConfigurationJsonTest`,
+  `DesktopWarmRenderWorkerProcessTest`, `ConfigurationDataParserTest`, `ConfigurationJudgeTest`, `ShownConfigurationTest`,
+  `ConfigurationCardsTest`, `ConfigurationDialogSceneTest`, `McpConfigurationToolTest`, `DesktopMcpServerManagerTest`,
+  `McpServerDialogSceneTest`, `StatusBarSceneTest`. The dialog was looked at in headless pictures only, not in a running
+  window.
 * OCCT 7.9, Linux, Windows and Intel Macs not tested. No MCP client other than the SDK client of the tests.

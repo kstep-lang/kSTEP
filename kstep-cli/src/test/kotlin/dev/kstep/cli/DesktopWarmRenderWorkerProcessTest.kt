@@ -115,6 +115,43 @@ class DesktopWarmRenderWorkerProcessTest :
             }
         }
 
+        "declared configuration data is answered like the cold worker".config(timeout = 300.seconds) {
+            val dir = Files.createTempDirectory("warm-proc")
+            val w = Worker(maxRuns = 5)
+            try {
+                WarmRenderProtocol.isHello(w.line()) shouldBe true
+                val declared =
+                    script(
+                        dir,
+                        "config",
+                        """
+                        val appCtx = applicationContext { application = "config control" }.getOrThrow()
+                        val prodCtx = productContext { name = "e"; frameOfReference = appCtx; disciplineType = "m" }.getOrThrow()
+                        val defCtx = productDefinitionContext { name = "e"; frameOfReference = appCtx; lifeCycleStage = "d" }.getOrThrow()
+                        val top = productDefinition("T-D") {
+                            formation = productDefinitionFormation("B") {
+                                ofProduct = product("T") { name = "საყრდენი"; frameOfReference = setOf(prodCtx) }.getOrThrow()
+                            }.getOrThrow()
+                            frameOfReference = defCtx
+                        }.getOrThrow()
+                        stepFile(fileName = "t.step") {
+                            root(top)
+                            revision(top)
+                        }
+                        """.trimIndent() + "\n",
+                    )
+                val out = dir.resolve("o.glb")
+                val warm = w.request(1, declared, out)
+                val (code, text) = cold(declared, out)
+                warm.exit shouldBe code
+                warm.stdout.decodeToString() shouldBe text
+                text.contains("\"configurationData\":{\"version\":1,\"status\":\"ok\"") shouldBe true
+            } finally {
+                w.close()
+                dir.toFile().deleteRecursively()
+            }
+        }
+
         "maxRuns 1 ends the process after the first reply".config(timeout = 300.seconds) {
             val dir = Files.createTempDirectory("warm-proc")
             val w = Worker(maxRuns = 1)

@@ -42,6 +42,7 @@ fun snap(
     selection: SelectionState? = null,
     visibility: VisibilityState = VisibilityState(),
     settings: McpViewSettings = McpViewSettings(),
+    configuration: dev.kstep.desktop.run.ShownConfiguration? = null,
 ) = DesktopStateSnapshot(
     path,
     kind,
@@ -60,6 +61,7 @@ fun snap(
     selection,
     visibility,
     settings,
+    configuration = configuration,
 )
 
 /** A part with a unit box at [x] (mm), [triangles] triangles. */

@@ -3,6 +3,7 @@ package dev.kstep.desktop.mcp
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -10,6 +11,7 @@ import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
+import kotlin.time.Duration.Companion.seconds
 
 private val loopback: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
@@ -452,6 +454,79 @@ class DesktopMcpServerManagerTest :
                     again.manager.allowActions.value shouldBe false
                 } finally {
                     again.manager.shutdown()
+                }
+            }
+        }
+
+        "reading configuration data is off by default, needs a running server and is never restored (ADR-0240)" {
+            withDir { dir ->
+                val base = freeBase()
+                Files.writeString(
+                    dir.resolve(McpPreferencesStore.FILE_NAME),
+                    """{"version":1,"enabled":false,"port":$base,"allowConfiguration":true}""",
+                )
+                val rig = Rig(dir)
+                try {
+                    rig.manager.startFromSettings()
+                    rig.settle()
+                    rig.manager.allowConfiguration.value shouldBe false
+                    rig.manager.setAllowConfiguration(true) shouldBe ConfigurationChange.SERVER_NOT_RUNNING
+                    rig.manager.allowConfiguration.value shouldBe false
+
+                    fun on() {
+                        rig.manager.setAllowConfiguration(true) shouldBe ConfigurationChange.CHANGED
+                        rig.manager.allowConfiguration.value shouldBe true
+                    }
+                    rig.manager.setEnabled(true)
+                    rig.settle()
+                    on()
+                    // independent of the permissions for changes and files
+                    rig.manager.allowActions.value shouldBe false
+                    rig.manager.allowFiles.value shouldBe false
+                    Files.readString(dir.resolve(McpPreferencesStore.FILE_NAME)) shouldNotContain "true,\"allowC"
+                    rig.manager.regenerateToken() shouldBe true
+                    rig.manager.allowConfiguration.value shouldBe false
+                    on()
+                    rig.manager.setEnabled(false)
+                    rig.manager.allowConfiguration.value shouldBe false
+                    rig.settle()
+                    rig.manager.setEnabled(true)
+                    rig.settle()
+                    rig.manager.allowConfiguration.value shouldBe false
+                    on()
+                } finally {
+                    rig.manager.shutdown()
+                }
+                rig.manager.allowConfiguration.value shouldBe false
+                val again = Rig(dir)
+                try {
+                    again.manager.startFromSettings()
+                    again.settle()
+                    again.manager.allowConfiguration.value shouldBe false
+                } finally {
+                    again.manager.shutdown()
+                }
+            }
+        }
+
+        "the running server reads the permission at every call".config(timeout = 60.seconds) {
+            withDir { dir ->
+                val base = freeBase()
+                val rig = Rig(dir, McpSettings(true, base))
+                try {
+                    rig.manager.startFromSettings()
+                    rig.settle()
+                    val token = rig.manager.copyToken()!!
+                    val call = rpc("tools/call", params = """{"name":"kstep_desktop_get_configuration"}""")
+
+                    fun answer() = Raw.mcp(base, call, token).body
+                    answer() shouldContain "CONFIGURATION_DISABLED"
+                    rig.manager.setAllowConfiguration(true)
+                    answer() shouldNotContain "CONFIGURATION_DISABLED"
+                    rig.manager.setAllowConfiguration(false)
+                    answer() shouldContain "CONFIGURATION_DISABLED"
+                } finally {
+                    rig.manager.shutdown()
                 }
             }
         }

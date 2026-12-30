@@ -22,6 +22,8 @@ internal class McpActionContext(
     val clock: () -> Long = System::currentTimeMillis,
     /** The third switch (ADR-0098): read live at every file call, never copied. */
     val allowFiles: () -> Boolean = { false },
+    /** Reading configuration data (ADR-0240): read live at every call. */
+    val allowConfiguration: () -> Boolean = { false },
 ) {
     val window = SlidingWindow()
     val runSpacing = RunSpacing()

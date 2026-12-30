@@ -14,6 +14,10 @@ minor versions may contain breaking changes.
   supervised process, runs no code, answers with at most 64 KiB and pages long lists.
 * The answer can contain personal data (names, person ids, organizations and roles); it goes to the MCP client.
   Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run.
+* kSTEP Desktop: *View > Configuration Data...* shows the declared configuration data of the last successful run and says
+  how current it is; kSTEP has not verified any approval. The desktop MCP server has a new read tool
+  `kstep_desktop_get_configuration` (24 tools) behind its own permission, off after every restart; the answer can contain
+  personal data.
 
 === Added (ADR-0239, experimental)
 

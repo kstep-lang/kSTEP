@@ -18,18 +18,23 @@ internal object McpTooltipText {
             McpPhase.Failed -> "last call failed"
         }
 
-    /** The line of permissions, `null` when agents may only read. */
+    /** The line of permissions, `null` when agents may only read without the configuration data. */
     fun permissions(
         editable: Boolean,
         files: Boolean,
-    ): String? =
-        when {
-            files ->
-                "Agents may make changes and save, export and open files (each asks you). " +
-                    "Allowed until kSTEP quits"
-            editable -> "Agents may make changes. Allowed until kSTEP quits"
-            else -> null
-        }
+        configuration: Boolean = false,
+    ): String? {
+        val allowed =
+            listOfNotNull(
+                when {
+                    files -> "Agents may make changes and save, export and open files (each asks you)."
+                    editable -> "Agents may make changes."
+                    else -> null
+                },
+                "Agents may read configuration data.".takeIf { configuration },
+            )
+        return if (allowed.isEmpty()) null else allowed.joinToString(" ") + " Allowed until kSTEP quits"
+    }
 
     fun of(
         port: Int,
@@ -37,10 +42,11 @@ internal object McpTooltipText {
         files: Boolean,
         activity: McpActivity,
         zone: ZoneId = ZoneId.systemDefault(),
+        configuration: Boolean = false,
     ): String =
         buildList {
             add("MCP server running on 127.0.0.1:$port — ${phaseWord(activity.phase)}")
-            permissions(editable, files)?.let(::add)
+            permissions(editable, files, configuration)?.let(::add)
             if (activity.running > 0) add("${activity.running} running")
             activity.recent.forEach { call ->
                 val time = CLOCK.format(Instant.ofEpochMilli(call.startedAtMs).atZone(zone))
@@ -60,7 +66,8 @@ internal object McpTooltipText {
         editable: Boolean,
         files: Boolean,
         phase: McpPhase,
+        configuration: Boolean = false,
     ): String =
-        "MCP server, ${phaseWord(phase)}" + (permissions(editable, files)?.let { ", $it" } ?: "") +
+        "MCP server, ${phaseWord(phase)}" + (permissions(editable, files, configuration)?.let { ", $it" } ?: "") +
             ". Opens the MCP server settings."
 }
