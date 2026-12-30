@@ -3,11 +3,15 @@ package dev.kstep.shape
 import dev.kstep.core.io.AtomicFileWriter
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.generated.ap242v1.ProductDefinitionFormation
+import dev.kstep.shape.importer.ChangeRead
+import dev.kstep.shape.importer.ChangeReadStatus
+import dev.kstep.shape.importer.ChangeReader
 import dev.kstep.shape.importer.ConfigurationReadStatus
 import dev.kstep.shape.importer.ConfigurationReader
 import dev.kstep.shape.importer.EffectivityReader
 import dev.kstep.shape.importer.ImportedApprovalDetailState
 import dev.kstep.shape.importer.ImportedApprovalState
+import dev.kstep.shape.importer.ImportedChangeRequest
 import dev.kstep.shape.importer.ImportedEffectivity
 import dev.kstep.shape.importer.ImportedEffectivityState
 import dev.kstep.shape.importer.ImportedRevision
@@ -155,6 +159,13 @@ object Ap242ShapeExporter {
      *   part of the exported structure. Written directly behind the block of [usageEffectivities] and before everything
      *   optional; without entries nothing changes. What is written is read back before the text is returned.
      *
+     * @param changeRequests change requests with the revisions they name and, optionally, their requester (ADR-0239).
+     *   Every revision must be part of the exported structure. The requester is personal data, written unencrypted.
+     *   Written directly behind the block of [configurations] and before everything optional; without entries nothing
+     *   changes. What is written is read back before the text is returned.
+     *
+     * @param changeOrders change orders (ADR-0239), each naming requests of [changeRequests].
+     *
      * @throws dev.kstep.shape.validation.ValidationPropertyException if a part has no usable values (checked before any
      *   OCCT STEP write) or the units are not millimetres.
      * @throws dev.kstep.shape.kinematics.KinematicsException if a mechanism cannot be written (checked before any
@@ -181,6 +192,8 @@ object Ap242ShapeExporter {
         revisionSequences: List<RevisionSequence> = emptyList(),
         usageEffectivities: List<UsageEffectivity> = emptyList(),
         configurations: List<ConfigurationItem> = emptyList(),
+        changeRequests: List<ChangeRequest> = emptyList(),
+        changeOrders: List<ChangeOrder> = emptyList(),
     ): String {
         if (assignments.isEmpty()) throw ShapeExportException("at least one shape assignment is required")
         if (assignments.size > MAX_SHAPES) {
@@ -203,6 +216,7 @@ object Ap242ShapeExporter {
         Ap242RevisionSequence.check(revisionSequences)
         Ap242UsageEffectivity.check(usageEffectivities)
         Ap242ProductConfiguration.check(configurations)
+        Ap242ChangeManagement.check(changeRequests, changeOrders)
         // every part is measured before the first OCCT STEP write (ADR-0223): refuse early, write nothing
         val measured = if (validationProperties) assignments.map { measureForExport(it) } else emptyList()
 
@@ -242,6 +256,7 @@ object Ap242ShapeExporter {
         val sequenceIds = sequenceTargetIds(revisionSequences, structure)
         val effectivityUsageIds = usageEffectivityIds(usageEffectivities, structure)
         val configurationIds = configurationTargetIds(configurations, structure)
+        val changeIds = changeTargetIds(changeRequests, structure)
 
         // sketch products targeted by a placement or an instance colour take part like solids (ADR-0144, opt-in)
         val placedSketchDefs = PlacedSketches.definitions(sketches, placements, usageStyles)
@@ -460,6 +475,21 @@ object Ap242ShapeExporter {
                     structure.instances,
                     bridge,
                     configurationIds,
+                )
+            bridge += block
+            tailId = block.maxOf { it.id }
+        }
+
+        // Change requests and orders (ADR-0239) directly behind the configurations; without any, nothing here runs.
+        if (changeRequests.isNotEmpty()) {
+            val block =
+                buildChangeBlock(
+                    changeRequests,
+                    changeOrders,
+                    addExactId(tailId, 1),
+                    structure.instances,
+                    bridge,
+                    changeIds,
                 )
             bridge += block
             tailId = block.maxOf { it.id }
@@ -802,6 +832,97 @@ object Ap242ShapeExporter {
             )
         }
         return block
+    }
+
+    // ADR-0239: every revision must be part of the structure. No value is repeated in a message.
+    private fun changeTargetIds(
+        requests: List<ChangeRequest>,
+        structure: Part21EmitResult,
+    ): java.util.IdentityHashMap<ProductDefinitionFormation, Int> {
+        val ids = java.util.IdentityHashMap<ProductDefinitionFormation, Int>()
+        for (request in requests) {
+            for (revision in request.revisions) {
+                try {
+                    structure.idOf(revision)
+                    ids[revision.formation] = structure.idOf(revision.formation)
+                } catch (e: NoSuchElementException) {
+                    throw ShapeExportException(
+                        "a change request names a revision that is not reachable from the exported roots",
+                        e,
+                    )
+                }
+            }
+        }
+        return ids
+    }
+
+    // ADR-0239: built and read back, like the configurations
+    private fun buildChangeBlock(
+        requests: List<ChangeRequest>,
+        orders: List<ChangeOrder>,
+        startId: Int,
+        structure: List<Part21EntityInstance>,
+        bridge: List<Part21EntityInstance>,
+        formationIds: java.util.IdentityHashMap<ProductDefinitionFormation, Int>,
+    ): List<Part21EntityInstance> {
+        val block = Ap242ChangeManagement.build(requests, orders, startId) { formationIds.getValue(it) }
+        val read = ChangeReader.read(structure + bridge + block)
+        val summary = read.summary
+        val complete =
+            summary.status == ChangeReadStatus.READ &&
+                summary.unrecognised == 0 &&
+                summary.notEvaluated == 0 &&
+                !summary.truncated &&
+                summary.requests.size == requests.size &&
+                summary.orders.size == orders.size &&
+                requests.indices.all { index ->
+                    val asked = requests[index]
+                    val found = summary.requests[index]
+                    found.id == asked.id &&
+                        found.version == null &&
+                        found.purpose == null &&
+                        found.description == asked.description &&
+                        read.requestFormations[index] == asked.revisions.map { formationIds.getValue(it.formation) } &&
+                        readsBack(found, asked.requester)
+                } &&
+                ordersReadBack(read, requests, orders)
+        if (!complete) {
+            throw ShapeExportException(
+                "the change request written does not read back as requested; nothing was exported",
+            )
+        }
+        return block
+    }
+
+    // nothing may appear that was not asked for
+    private fun readsBack(
+        found: ImportedChangeRequest,
+        asked: ChangeRequester?,
+    ): Boolean {
+        if (asked == null) return found.requesterState == ImportedApprovalDetailState.NONE
+        val read = found.requester
+        return found.requesterState == ImportedApprovalDetailState.READ &&
+            read != null &&
+            read.personId == asked.personId &&
+            read.lastName == asked.lastName &&
+            read.firstName == asked.firstName &&
+            read.organization == asked.organization
+    }
+
+    private fun ordersReadBack(
+        read: ChangeRead,
+        requests: List<ChangeRequest>,
+        orders: List<ChangeOrder>,
+    ): Boolean {
+        val instanceOf = java.util.IdentityHashMap<ChangeRequest, Int>()
+        requests.forEachIndexed { index, request -> instanceOf[request] = read.requestInstances[index] }
+        return orders.indices.all { index ->
+            val asked = orders[index]
+            val found = read.summary.orders[index]
+            found.id == asked.id &&
+                found.description == asked.description &&
+                read.orderRequestInstances[index] == asked.requests.map { instanceOf.getValue(it) }
+        }
     }
 
     // ADR-0235: approver and date must come back exactly, and nothing may appear that was not asked for. A text that
@@ -1156,6 +1277,8 @@ object Ap242ShapeExporter {
         revisionSequences: List<RevisionSequence> = emptyList(),
         usageEffectivities: List<UsageEffectivity> = emptyList(),
         configurations: List<ConfigurationItem> = emptyList(),
+        changeRequests: List<ChangeRequest> = emptyList(),
+        changeOrders: List<ChangeOrder> = emptyList(),
     ): Path {
         val text =
             export(
@@ -1172,6 +1295,8 @@ object Ap242ShapeExporter {
                 revisionSequences,
                 usageEffectivities,
                 configurations,
+                changeRequests,
+                changeOrders,
             )
         return AtomicFileWriter.writeString(target, text)
     }

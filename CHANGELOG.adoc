@@ -7,7 +7,22 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (ADR-0239, experimental)
+
+* `changeRequest(id, description, revisions, requester)` and `changeOrder(id, requests, description)` state a change
+  request, the affected revisions, who asked and the order (`KSTEP-P-030`). There is no workflow.
+* `kstep export` writes `VERSIONED_ACTION_REQUEST`, `CHANGE_REQUEST`, the requester as person and organization and
+  `ACTION_DIRECTIVE` (merged geometry only); `kstep import` reports them in text and JSON (`changes`). Files and
+  reports without them are unchanged. The requester is personal data, written unencrypted.
+* OCCT 8.0.2 does not know `ACTION_DIRECTIVE`: importing a file with an order warns about one unknown entity type.
+  Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run; no foreign system; checked against the AP242 schema
+  locally, not in CI.
+
 === Fixed
+
+* **Behaviour change (foreign files):** `APPLIED_EFFECTIVITY_ASSIGNMENT`, `CONFIGURED_EFFECTIVITY_ASSIGNMENT` and
+  `APPLIED_INEFFECTIVITY_ASSIGNMENT` are now counted on import, and a usage they refer to is reported as
+  `effectivity not evaluated` (ADR-0239).
 
 * **Behaviour change:** an approval date before the year 1582 is now refused (`KSTEP-P-026`) and is reported as
   unreadable on import. The AP242 schema requires a year above 1581 in `year_number`; kSTEP accepted years from 1000

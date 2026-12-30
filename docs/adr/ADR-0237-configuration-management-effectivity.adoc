@@ -123,8 +123,11 @@ repeats no value of a range.
 * Only the DSL of the script and `kstep export` with merged geometry write it; the structure-only export says that it did
   not.
 * The text report prints at most 16 entries per component.
-* `APPLIED_EFFECTIVITY_ASSIGNMENT`, `CONFIGURED_EFFECTIVITY_ASSIGNMENT` and `APPLIED_INEFFECTIVITY_ASSIGNMENT` are not
-  counted by the reader. A foreign file could restrict a statement that way, and kSTEP would not say so.
+* `APPLIED_EFFECTIVITY_ASSIGNMENT`, `CONFIGURED_EFFECTIVITY_ASSIGNMENT` and `APPLIED_INEFFECTIVITY_ASSIGNMENT` are
+  counted and mark usages as not evaluated since
+  <<ADR-0239-configuration-management-change-request.adoc#,ADR-0239>>. An assignment to a product or formation only is
+  only counted. `EFFECTIVITY_RELATIONSHIP` and the `*_EFFECTIVITY_CONTEXT_ASSIGNMENT` entities are still not looked
+  at.
 * A component whose usage name or component name is not unique shows no effectivity (`unassigned`).
 
 == Not checked

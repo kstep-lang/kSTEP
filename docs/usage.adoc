@@ -1155,6 +1155,42 @@ stepFile(fileName = "pumps.step") {
 * `kstep export` writes it only with merged geometry and says so otherwise. The parts list, the title block, the desktop
   and MCP do not show it. `kstep import` reports it (see xref:usage-import.adoc[STEP import]).
 
+[#usage-change]
+==== Change request and change order (ADR-0239, experimental)
+
+`changeRequest(id, description, revisions, requester)` asks for a change of the *revisions* of parts or assemblies and
+returns the request; `changeOrder(id, requests, description)` directs requests of the same `stepFile`. The requester is
+optional. Nothing has a status, a date or an approval.
+
+[source,kotlin]
+----
+val app = applicationContext { application = "configuration control" }.getOrThrow()
+val pc = productContext { name = "e"; frameOfReference = app; disciplineType = "m" }.getOrThrow()
+val dc = productDefinitionContext { name = "e"; frameOfReference = app; lifeCycleStage = "d" }.getOrThrow()
+val p = product("PLATE") { name = "plate"; frameOfReference = setOf(pc) }.getOrThrow()
+val f = productDefinitionFormation("B") { ofProduct = p }.getOrThrow()
+val plate = productDefinition("PLATE-D") { formation = f; frameOfReference = dc }.getOrThrow()
+
+stepFile(fileName = "bracket.step") {
+    root(plate)
+    shape(plate, dev.kstep.geometry.OcctKernel.makeBox(40.0, 30.0, 10.0))
+    val request = changeRequest(
+        "CR-1", "Wider flange", listOf(plate),
+        ChangeRequester("p-1", "Design", lastName = "Doe", firstName = "Jane"),
+    )
+    changeOrder("CO-1", listOf(request))
+}
+----
+
+* Ids have 1 to 64 characters, descriptions 1 to 256, the person id 1 to 64, names and the organization 1 to 128,
+  without control or format characters. A requester needs a last or a first name. Request and order ids are unique. A
+  request names 1 to 1000 different revisions of the registered product structure, an order 1 to 1000 different
+  requests. At most 1000 requests and 1000 orders, 30000 revisions and 30000 requests in orders together. Otherwise
+  `KSTEP-P-030`.
+* The requester is *personal data* and is written unencrypted into the STEP file.
+* `kstep export` writes it only with merged geometry and says so otherwise. The parts list, the title block, the desktop
+  and MCP do not show it. `kstep import` reports it (see xref:usage-import.adoc[STEP import]).
+
 [#mcp-parameters]
 === Parameters over MCP (experimental, ADR-0193)
 
@@ -1258,6 +1294,9 @@ reference, a cycle, a revision without a stated place, or more than 64 earlier r
 | `KSTEP-P-029` | A product concept or configuration item with a bad text, a repeated id, no design or one revision
   twice, an exceeded limit, a concept of another `stepFile` or without an item, or a design outside the registered
   product structure.
+| `KSTEP-P-030` | A change request or order with a bad text, a repeated id, no revision or request or one of them twice,
+  an exceeded limit, a request of another `stepFile`, a requester without a name, or a revision outside the registered
+  product structure. The message never repeats a value of a requester.
 |===
 
 [#mcp-verify]

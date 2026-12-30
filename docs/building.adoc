@@ -130,8 +130,8 @@ are not supported.
 written kinematics (ADR-0221, which names the file used and its checksum). The schema is not shipped with this
 repository; without the property the test is not registered. The same property registers a schema check of the
 validation property block in `OcctValidationPropertiesTest` (ADR-0223). It also registers the schema checks of the
-configuration management blocks (ADR-0232, 0234 to 0238) in `OcctRevisionTest`, `OcctRevisionSequenceTest`,
-`OcctUsageEffectivityTest` and `OcctProductConfigurationTest`, and two checks of the hand-written rule list in
+configuration management blocks (ADR-0232, 0234 to 0239) in `OcctRevisionTest`, `OcctRevisionSequenceTest`,
+`OcctUsageEffectivityTest`, `OcctProductConfigurationTest` and `OcctChangeManagementTest`, and two checks of the hand-written rule list in
 `ConfigurationManagementRulesTest`.
 `BRepFilletAPI_MakeFillet` (Geometrie Welle 5a) lives in `TKFillet`, from
 the same `libocct-modeling-algorithms-dev` package as `TKPrim`/`TKTopAlgo`

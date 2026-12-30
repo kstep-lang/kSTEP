@@ -314,6 +314,7 @@ private fun produceUncleanedStepText(
                 revisionSequenceNote(model)?.let { notes += it }
                 usageEffectivityNote(model)?.let { notes += it }
                 configurationNote(model)?.let { notes += it }
+                changeNote(model)?.let { notes += it }
                 plan.ignoredPlacementsNote?.let { notes += "kstep export: $it." }
                 plan.unmergedShapesReason?.let {
                     notes +=
@@ -354,6 +355,7 @@ private fun produceUncleanedStepText(
             revisionSequenceNote(model)?.let { notes += it }
             usageEffectivityNote(model)?.let { notes += it }
             configurationNote(model)?.let { notes += it }
+            changeNote(model)?.let { notes += it }
             plan.ignoredPlacementsNote?.let { notes += "kstep export: $it." }
             var geometry: GeometryReport? = null
             if (plan.unmergedReason != null) {
@@ -405,6 +407,13 @@ private fun configurationNote(model: KStepModel): String? =
     model.configurations.size.takeIf { it > 0 }?.let {
         "kstep export: $it configuration item(s) were NOT written: they need merged geometry."
     }
+
+// ADR-0239: only written with merged geometry. Counts only: no id and no name in the note.
+private fun changeNote(model: KStepModel): String? {
+    if (model.changeRequests.isEmpty() && model.changeOrders.isEmpty()) return null
+    return "kstep export: ${model.changeRequests.size} change request(s) and ${model.changeOrders.size} change " +
+        "order(s) were NOT written: they need merged geometry."
+}
 
 internal fun stepSuccessText(
     rootCount: Int,

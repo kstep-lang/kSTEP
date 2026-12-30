@@ -18,6 +18,10 @@ bridging to the PlaneGCS 2D geometric constraint solver via JNI; see the
 `docs/adr/ADR-0006-planegcs-constraint-bridge.adoc`. Concretely, as of
 this writing:
 
+* **ADR-0239 (unreleased, experimental):** `changeRequest(...)` and `changeOrder(...)` state change requests and
+  orders; `kstep export` writes and `kstep import` reads them. OCCT 8.0.2 does not know `ACTION_DIRECTIVE`. Tested
+  locally on macOS arm64 with OCCT 8.0.2 only; CI not run; no foreign system; checked against the AP242 schema locally,
+  not in CI.
 * **ADR-0238 (unreleased, experimental):** `productConcept(...)` and `configurationItem(...)` name revisions as designs
   of a configuration; `kstep export` writes and `kstep import` reads them. OCCT 8.0.2 does not know
   `CONFIGURATION_ITEM`. Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run; no foreign system; checked against the AP242

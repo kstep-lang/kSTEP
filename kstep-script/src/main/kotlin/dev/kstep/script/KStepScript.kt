@@ -145,7 +145,9 @@ object KStepScriptCompilationConfiguration : ScriptCompilationConfiguration({
         "dev.kstep.geometry.style.*",
         // Welle L (ADR-0031): sketch { }, Sketch, SketchException and the sketch error types.
         "dev.kstep.sketch.*",
-        // ShapeAssignment -- the type `shape(...)` registers on KStepModel.shapes.
+        // ShapeAssignment -- the type `shape(...)` registers on KStepModel.shapes. ADR-0239 adds ChangeRequester,
+        // ChangeRequest and ChangeOrder; checked by grep: none of these names exists in the generated AP242 types or
+        // other default imports.
         "dev.kstep.shape.*",
         // ADR-0192 adds ParamInfo, ParamProvider and ParamType for `by param(...)`; checked by grep: none of these names
         // exists in the generated AP242 types or any other default import.

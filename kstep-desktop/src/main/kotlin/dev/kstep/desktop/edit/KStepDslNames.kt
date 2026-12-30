@@ -43,6 +43,8 @@ object KStepDslNames {
             "lotEffectivity",
             "productConcept",
             "configurationItem",
+            "changeRequest",
+            "changeOrder",
             "pmi",
             "sketchShape",
             "export",

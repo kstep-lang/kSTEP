@@ -33,7 +33,8 @@ Each wave is at most about two hours of work. The order is a default.
   evaluates them.
 . Variants: `PRODUCT_CONCEPT`, `CONFIGURATION_ITEM`, `CONFIGURATION_DESIGN`, choosing a configuration. *Partly done in
   <<ADR-0238-configuration-management-variants.adoc#,ADR-0238>>:* concept, item and design, no selection.
-. Change request and change order.
+. Change request and change order. *Partly done in
+  <<ADR-0239-configuration-management-change-request.adoc#,ADR-0239>>:* request, order and requester, no workflow.
 . MCP access and display in the desktop.
 
 == Decisions
@@ -91,6 +92,8 @@ Evidence for the names:
   `PRODUCT_DEFINITION_EFFECTIVITY` (used since ADR-0237) | OCCT strings
 | `CONFIGURATION_ITEM` (used since ADR-0238) | header `StepRepr_ConfigurationItem` and check labels; measured: the
   OCCT 8.0.2 protocol does not know it (type number 0), so OCCT reads it as an undefined entity and does not write it
+| `VERSIONED_ACTION_REQUEST`, `CHANGE_REQUEST`, `ACTION_DIRECTIVE` (used since ADR-0239) | measured, see ADR-0239:
+  OCCT 8.0.2 reads the first two, ignores `ACTION_DIRECTIVE` as unknown
 | Dated, serial and lot effectivity (since ADR-0237) | no OCCT header or string; taken from the AP242 schema
 |===
 
@@ -133,7 +136,7 @@ Evidence for the names:
 * `kstep-cli`: JSON keys and text lines (`ImportJsonSchemaTest`), the note of an export without geometry.
 * Schema excerpt: the only finding for the block is "unknown entity" for `APPLIED_APPROVAL_ASSIGNMENT`.
 * Full schema (added later, together with ADR-0237): `-Pkstep.ap242.schema=<file>` registers a structural check of the
-  instances of ADR-0232 and 0234 to 0238 (argument number, order, types, `$`, select members). It passed locally with the
+  instances of ADR-0232 and 0234 to 0239 (argument number, order, types, `$`, select members). It passed locally with the
   file of ADR-0221, not in CI.
 * `WHERE` and `UNIQUE`: the structural check reads neither. `ConfigurationManagementRules` in `kstep-tests` checks the
   rules of the written entities by hand (without a schema, so it also runs in CI); with the schema a test pins the list of

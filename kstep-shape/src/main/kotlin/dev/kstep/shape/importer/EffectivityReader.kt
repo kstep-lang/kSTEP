@@ -51,8 +51,11 @@ internal class EffectivityRead(
 /**
  * Reads effectivities of assembly usages (ADR-0237). The simple `PRODUCT_DEFINITION_EFFECTIVITY(id, usage)` gives a
  * name. A complex instance of exactly `EFFECTIVITY`, `PRODUCT_DEFINITION_EFFECTIVITY` and one of the dated, serial
- * numbered or lot kind gives a range. Every other entity whose name is `EFFECTIVITY`, ends in `_EFFECTIVITY` or is
- * `EFFECTIVITY_ASSIGNMENT` is only counted, and marks the usages it refers to as not evaluated.
+ * numbered or lot kind gives a range. Every other entity whose name is `EFFECTIVITY`, ends in `_EFFECTIVITY` or ends
+ * in `EFFECTIVITY_ASSIGNMENT` (ADR-0239) is only counted, and marks the usages it refers to as not evaluated. An
+ * assignment also marks the usages in a list (one level) and the usage that its assigned
+ * `PRODUCT_DEFINITION_EFFECTIVITY` names. `EFFECTIVITY_RELATIONSHIP` and the `*_EFFECTIVITY_CONTEXT_ASSIGNMENT`
+ * entities are not looked at.
  * Pure, linear in the size of the file, no recursion; texts are shortened before they are copied. No text of the file
  * appears in any reason.
  */
@@ -67,6 +70,7 @@ internal object EffectivityReader {
     private const val RELATIONSHIP = "PRODUCT_DEFINITION_RELATIONSHIP"
     private const val NAMED = "PRODUCT_DEFINITION_EFFECTIVITY"
     private const val PLAIN = "EFFECTIVITY"
+    private const val ASSIGNMENT_SUFFIX = "EFFECTIVITY_ASSIGNMENT"
     private const val DATED = "DATED_EFFECTIVITY"
     private const val SERIAL = "SERIAL_NUMBERED_EFFECTIVITY"
     private const val LOT = "LOT_EFFECTIVITY"
@@ -187,9 +191,13 @@ internal object EffectivityReader {
         var notEvaluated = 0
         var unrecognised = 0
 
+        // both per instance id: one instance may be referred to very often
+        private val isUsageById = HashMap<Int, Boolean>()
+        private val usageOfEffectivity = HashMap<Int, Int?>()
+
         fun usageOf(value: Part21Value?): Int? {
             val id = (value as? Part21Value.Ref)?.id ?: return null
-            return id.takeIf { byId[it]?.let { found -> isUsage(found, tick) } == true }
+            return id.takeIf { isUsageById.getOrPut(id) { byId[id]?.let { found -> isUsage(found, tick) } == true } }
         }
 
         fun stated(usage: Int): Stated = usages.getOrPut(usage) { Stated() }
@@ -207,6 +215,9 @@ internal object EffectivityReader {
         fun simple(instance: Part21SimpleInstance) {
             if (instance.entityName == NAMED) {
                 named(instance.args)
+            } else if (instance.entityName.endsWith(ASSIGNMENT_SUFFIX)) {
+                notEvaluated++
+                assignment(instance.args)
             } else {
                 // any other kind, also CONFIGURATION_EFFECTIVITY: counted, its usages are not evaluated
                 notEvaluated++
@@ -240,9 +251,57 @@ internal object EffectivityReader {
             }
         }
 
+        // ADR-0239: the items of an assignment are a list, and it names the effectivity that may name a usage
+        private fun assignment(args: List<Part21Value>) {
+            for (arg in args) {
+                tick()
+                if (arg is Part21Value.ListValue) {
+                    markAll(arg.items, ImportedEffectivityState.NOT_EVALUATED)
+                } else {
+                    val usage = usageOf(arg) ?: assignedUsage(arg) ?: continue
+                    stated(usage).mark(ImportedEffectivityState.NOT_EVALUATED)
+                }
+            }
+        }
+
+        private fun assignedUsage(value: Part21Value): Int? {
+            val id = (value as? Part21Value.Ref)?.id ?: return null
+            if (usageOfEffectivity.containsKey(id)) return usageOfEffectivity[id]
+            val usage =
+                when (val found = byId[id]) {
+                    is Part21SimpleInstance ->
+                        usageOf(found.args.getOrNull(1)).takeIf { found.entityName == NAMED }
+                    is Part21ComplexInstance ->
+                        usageOf(
+                            found.parts
+                                .firstOrNull {
+                                    tick()
+                                    it.entityName == NAMED
+                                }?.args
+                                ?.firstOrNull(),
+                        )
+                    null -> null
+                }
+            usageOfEffectivity[id] = usage
+            return usage
+        }
+
         // a complex instance states a restriction: never read it as a name only
         fun complex(instance: Part21ComplexInstance) {
-            if (!restricted(instance)) other(instance)
+            val isAssignment =
+                instance.parts.any {
+                    tick()
+                    it.entityName.endsWith(ASSIGNMENT_SUFFIX)
+                }
+            if (isAssignment) {
+                notEvaluated++
+                for (part in instance.parts) {
+                    tick()
+                    assignment(part.args)
+                }
+            } else if (!restricted(instance)) {
+                other(instance)
+            }
         }
 
         // false: not one of the three combinations that are read
@@ -459,7 +518,7 @@ internal object EffectivityReader {
     }
 
     private fun isEffectivityName(name: String): Boolean =
-        name == "EFFECTIVITY" || name.endsWith("_EFFECTIVITY") || name == "EFFECTIVITY_ASSIGNMENT"
+        name == PLAIN || name.endsWith("_EFFECTIVITY") || name.endsWith(ASSIGNMENT_SUFFIX)
 
     private fun isCandidate(
         instance: Part21EntityInstance,

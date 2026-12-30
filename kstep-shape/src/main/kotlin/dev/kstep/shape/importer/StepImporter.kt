@@ -261,6 +261,9 @@ object StepImporter {
         val configurations = parsed.instances?.let { ConfigurationReader.examine(it, deadline).summary }
         configurations?.let { warnings.addAll(configurationWarnings(it)) }
 
+        val changes = parsed.instances?.let { ChangeReader.examine(it, deadline).summary }
+        changes?.let { warnings.addAll(changeWarnings(it)) }
+
         val denseIndex = denseIndices(nodes)
         val componentsByParent = nodes.filter { it.kind == XcafNodeKind.COMPONENT }.groupBy { it.parentIndex }
 
@@ -480,6 +483,7 @@ object StepImporter {
                 revisions = revisions.summary,
                 effectivities = effectivity?.second,
                 configurations = configurations,
+                changes = changes,
             )
         return StepImportResult.Success(model)
     }
@@ -583,6 +587,27 @@ object StepImporter {
                 add(
                     "configurations truncated: more than ${ConfigurationReader.MAX_ITEMS} items, " +
                         "${ConfigurationReader.MAX_DESIGNS_TOTAL} designs or the instance limit",
+                )
+            }
+        }
+
+    // counts only, no text of the file
+    internal fun changeWarnings(changes: ImportedChanges): List<String> =
+        buildList {
+            if (changes.status == ChangeReadStatus.NOT_READ) {
+                add("change requests not read: ${changes.reason}")
+            }
+            if (changes.unrecognised > 0) {
+                add("change requests: ${changes.unrecognised} instance(s) or reference(s) not recognised")
+            }
+            if (changes.notEvaluated > 0) {
+                add("change requests: ${changes.notEvaluated} instance(s) or reference(s) not evaluated")
+            }
+            if (changes.truncated) {
+                add(
+                    "change requests truncated: more than ${ChangeReader.MAX_REQUESTS} requests, " +
+                        "${ChangeReader.MAX_ORDERS} orders, ${ChangeReader.MAX_REVISIONS_TOTAL} revisions or " +
+                        "the instance limit",
                 )
             }
         }

@@ -9,7 +9,7 @@ import java.time.DateTimeException
 import java.time.LocalDate
 
 /**
- * Hand-written checks of the WHERE and UNIQUE rules that concern the instances of ADR-0232 and 0234-0238, which
+ * Hand-written checks of the WHERE and UNIQUE rules that concern the instances of ADR-0232 and 0234-0239, which
  * [Part21SchemaChecker] does not read. No schema text is copied: entity names, rule labels and own wording only. Global
  * rules are not covered (ADR-0232). Test helper, not part of the product.
  */
@@ -45,6 +45,14 @@ internal object ConfigurationManagementRules {
             "configuration_item" to emptySet(),
             "configuration_design" to
                 setOf("configuration_design.UR1", "configuration_design.WR1", "configuration_design.WR2"),
+            "versioned_action_request" to emptySet(),
+            "action_directive" to emptySet(),
+            // at most one ROLE_ASSOCIATION: kSTEP writes none
+            "change_request" to setOf("action_request_assignment.WR1"),
+            // at most one description attribute: kSTEP writes none
+            "person_and_organization_role" to setOf("person_and_organization_role.WR1"),
+            "cc_design_person_and_organization_assignment" to
+                setOf("cc_design_person_and_organization_assignment.WR1"),
         )
 
     // entities whose presence alone would make one of the "at most one" rules depend on a count
@@ -85,12 +93,28 @@ internal object ConfigurationManagementRules {
                             report("product_definition_formation.UR1")
                         }
                     "product_concept" -> if (!concepts.add(args.getOrNull(0))) report("product_concept.UR1")
+                    // the role "initiator" allows only a change request, a start request, start work or a change
+                    "cc_design_person_and_organization_assignment" ->
+                        if (!initiatorFits(args, byId)) report("cc_design_person_and_organization_assignment.WR1")
                     "configuration_design" ->
                         if (!designs.add(args.getOrNull(0) to args.getOrNull(1))) report("configuration_design.UR1")
                 }
             }
         }
         return out
+    }
+
+    private fun initiatorFits(
+        args: List<Part21Value>,
+        byId: Map<Int, Part21EntityInstance>,
+    ): Boolean {
+        val role = (args.getOrNull(1) as? Part21Value.Ref)?.let { byId[it.id] } as? Part21SimpleInstance
+        if ((role?.args?.singleOrNull() as? Part21Value.Str)?.text != "initiator") return true
+        val allowed = setOf("CHANGE_REQUEST", "START_REQUEST", "START_WORK", "CHANGE")
+        return (args.getOrNull(2) as? Part21Value.ListValue)?.items.orEmpty().all { item ->
+            val target = (item as? Part21Value.Ref)?.let { byId[it.id] }
+            target != null && parts(target).any { it.entityName.uppercase() in allowed }
+        }
     }
 
     private fun parts(instance: Part21EntityInstance): List<Part21InstancePart> =

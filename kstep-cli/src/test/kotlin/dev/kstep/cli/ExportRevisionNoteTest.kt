@@ -11,6 +11,9 @@ import dev.kstep.core.getOrThrow
 import dev.kstep.script.DeclaredRevision
 import dev.kstep.script.KStepModel
 import dev.kstep.script.RevisionInfo
+import dev.kstep.shape.ChangeOrder
+import dev.kstep.shape.ChangeRequest
+import dev.kstep.shape.ChangeRequester
 import dev.kstep.shape.ConfigurationItem
 import dev.kstep.shape.EarlierRevision
 import dev.kstep.shape.EffectivityRange
@@ -142,6 +145,29 @@ class ExportRevisionNoteTest :
             configured.stderrNotes shouldBe
                 listOf("kstep export: 1 configuration item(s) were NOT written: they need merged geometry.")
             configured.text shouldBe plain.text
+
+            // ADR-0239: nor is a change request; counts only, no id and no name in the note
+            val request =
+                ChangeRequest(
+                    "Secret",
+                    "Hidden",
+                    listOf(definition),
+                    ChangeRequester("Secret", "Hidden", "Name"),
+                )
+            val changed =
+                produceStepText(
+                    model.copy(
+                        changeRequests = listOf(request),
+                        changeOrders = listOf(ChangeOrder("Secret", listOf(request))),
+                    ),
+                    requireGeometry = false,
+                ).shouldBeInstanceOf<StepProduction.Ok>()
+            changed.stderrNotes shouldBe
+                listOf(
+                    "kstep export: 1 change request(s) and 1 change order(s) were NOT written: they need merged " +
+                        "geometry.",
+                )
+            changed.text shouldBe plain.text
 
             // ADR-0234: a status declared for an assembly or a raw product definition
             val assembly =

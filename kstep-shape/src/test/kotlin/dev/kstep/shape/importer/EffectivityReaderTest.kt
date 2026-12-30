@@ -192,8 +192,9 @@ class EffectivityReaderTest :
                         val read = EffectivityReader.read(instances)
                         read.summary.notEvaluated shouldBe 1
                         val found = read.byUsage[1]
-                        // a list argument is not followed: the assignment alone marks nothing
-                        if (found != null && name != "assignment") {
+                        // since ADR-0239 the usages in a list of an assignment are followed too
+                        if (name == "assignment") found!!.state shouldBe ImportedEffectivityState.NOT_EVALUATED
+                        if (found != null) {
                             found.state shouldBe ImportedEffectivityState.NOT_EVALUATED
                             found.ids.shouldBeEmpty()
                         }
@@ -203,6 +204,69 @@ class EffectivityReaderTest :
             val plain = read(usage(1), simple(10, "EFFECTIVITY", str("C")))
             plain.byUsage.isEmpty() shouldBe true
             plain.summary.notEvaluated shouldBe 1
+        }
+
+        "every effectivity assignment marks the usages in its list and of its effectivity".config(timeout = limit) {
+            val items = { entity: String -> simple(10, entity, ref(50), listOfRefs(1)) }
+            val cases =
+                mapOf(
+                    "applied" to listOf(items("APPLIED_EFFECTIVITY_ASSIGNMENT")),
+                    "configured" to listOf(items("CONFIGURED_EFFECTIVITY_ASSIGNMENT")),
+                    "ineffectivity" to listOf(items("APPLIED_INEFFECTIVITY_ASSIGNMENT")),
+                    "complex assignment" to
+                        listOf(
+                            complex(
+                                10,
+                                "APPLIED_EFFECTIVITY_ASSIGNMENT" to listOf(listOfRefs(1)),
+                                "EFFECTIVITY_ASSIGNMENT" to listOf(ref(50)),
+                            ),
+                        ),
+                    "assigned effectivity" to
+                        listOf(
+                            effectivity(50, "E", 1),
+                            simple(10, "APPLIED_EFFECTIVITY_ASSIGNMENT", ref(50), listOfRefs()),
+                        ),
+                    "assigned complex effectivity" to
+                        listOf(
+                            complex(
+                                50,
+                                "EFFECTIVITY" to listOf(str("E")),
+                                "SERIAL_NUMBERED_EFFECTIVITY" to listOf(str("1"), Part21Value.Unset),
+                                PDE to listOf(ref(1)),
+                            ),
+                            simple(10, "APPLIED_EFFECTIVITY_ASSIGNMENT", ref(50), listOfRefs()),
+                        ),
+                )
+            for ((name, instances) in cases) {
+                withClue(name) {
+                    val valid = listOf(usage(1), effectivity(9, "G", 1))
+                    for (order in listOf(valid + instances, instances + valid)) {
+                        val read = EffectivityReader.read(order)
+                        read.byUsage.getValue(1).state shouldBe ImportedEffectivityState.NOT_EVALUATED
+                        read.byUsage
+                            .getValue(1)
+                            .ids
+                            .shouldBeEmpty()
+                        (read.summary.notEvaluated >= 1) shouldBe true
+                    }
+                }
+            }
+            val counted = read(simple(10, "APPLIED_EFFECTIVITY_ASSIGNMENT", ref(50), listOfRefs(900)))
+            counted.summary.notEvaluated shouldBe 1
+            counted.summary.status shouldBe EffectivityReadStatus.READ
+            counted.byUsage.isEmpty() shouldBe true
+            // only one level of list is followed
+            val nested =
+                simple(10, "APPLIED_EFFECTIVITY_ASSIGNMENT", ref(50), Part21Value.ListValue(listOf(listOfRefs(1))))
+            read(usage(1), nested).byUsage.isEmpty() shouldBe true
+        }
+
+        "a long assignment list is walked with the deadline".config(timeout = limit) {
+            val many =
+                simple(10, "APPLIED_EFFECTIVITY_ASSIGNMENT", ref(50), listOfRefs(*IntArray(100_000) { 1 }))
+            var checks = 0
+            EffectivityReader.read(listOf(usage(1), many)) { checks++ }.byUsage.size shouldBe 1
+            (checks > 300) shouldBe true
         }
 
         "256 ids per usage are read, one more makes the usage unreadable".config(timeout = limit) {

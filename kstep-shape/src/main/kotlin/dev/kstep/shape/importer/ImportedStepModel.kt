@@ -167,6 +167,8 @@ class ImportedStepModel(
     val effectivities: ImportedEffectivities? = null,
     /** Configuration items (ADR-0238); `null` when not built by [StepImporter] or the file was not parsed. */
     val configurations: ImportedConfigurations? = null,
+    /** Change requests and orders (ADR-0239); `null` when not built by [StepImporter] or the file was not parsed. */
+    val changes: ImportedChanges? = null,
 ) : AutoCloseable {
     override fun close() {
         parts.forEach { it.shape?.close() }

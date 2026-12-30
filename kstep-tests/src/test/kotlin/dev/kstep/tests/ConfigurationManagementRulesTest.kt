@@ -74,6 +74,18 @@ class ConfigurationManagementRulesTest :
             val assigned = { to: Int ->
                 simple(7, "APPLIED_EFFECTIVITY_ASSIGNMENT", ref(to), Part21Value.ListValue(emptyList()))
             }
+            val role = simple(3, "PERSON_AND_ORGANIZATION_ROLE", str("initiator"))
+            val initiator = { to: Int ->
+                simple(
+                    7,
+                    "CC_DESIGN_PERSON_AND_ORGANIZATION_ASSIGNMENT",
+                    ref(2),
+                    ref(3),
+                    Part21Value.ListValue(listOf(ref(to))),
+                )
+            }
+            val change = simple(4, "CHANGE_REQUEST", ref(5), Part21Value.ListValue(emptyList()))
+            val request = simple(5, "VERSIONED_ACTION_REQUEST", str("r"), str(""), str("p"), unset)
             val cases: Map<String, Pair<List<Part21EntityInstance>, List<Part21EntityInstance>>> =
                 mapOf(
                     "person.WR1" to (listOf(person(unset, str("f"))) to listOf(person(unset, unset))),
@@ -94,6 +106,11 @@ class ConfigurationManagementRulesTest :
                         (listOf(concept(1, "A"), concept(2, "B")) to listOf(concept(1, "A"), concept(2, "A"))),
                     "configuration_design.UR1" to
                         (listOf(design(1, 6), design(2, 8)) to listOf(design(1, 6), design(2, 6))),
+                    "cc_design_person_and_organization_assignment.WR1" to
+                        (
+                            listOf(role, change, request, initiator(4)) to
+                                listOf(role, change, request, initiator(5))
+                        ),
                     "USEDIN" to (listOf(concept(1, "A")) to listOf(simple(1, "ROLE_ASSOCIATION", ref(2), ref(3)))),
                 )
             for ((rule, case) in cases) {

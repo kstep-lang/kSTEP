@@ -33,6 +33,9 @@ import dev.kstep.rules.report.RequirementRef
 import dev.kstep.rules.report.RuleResult
 import dev.kstep.rules.report.RuleStatus
 import dev.kstep.rules.report.Subject
+import dev.kstep.shape.ChangeOrder
+import dev.kstep.shape.ChangeRequest
+import dev.kstep.shape.ChangeRequester
 import dev.kstep.shape.ConfigurationItem
 import dev.kstep.shape.ContactStructure
 import dev.kstep.shape.DeclaredContact
@@ -196,6 +199,13 @@ data class KStepModel(
      * 1.0.
      */
     val configurations: List<ConfigurationItem> = emptyList(),
+    /**
+     * The change requests declared with [KStepModelBuilder.changeRequest] (ADR-0239), in the order of the calls; written
+     * by the STEP export of merged geometry. A requester is personal data. Experimental until 1.0.
+     */
+    val changeRequests: List<ChangeRequest> = emptyList(),
+    /** The change orders declared with [KStepModelBuilder.changeOrder] (ADR-0239). Experimental until 1.0. */
+    val changeOrders: List<ChangeOrder> = emptyList(),
 ) {
     val isValid: Boolean get() = violations.isEmpty()
 
@@ -246,6 +256,15 @@ class KStepModelBuilder internal constructor(
     private val registeredConfigurations = mutableListOf<ConfigurationItem>()
     private val configurationIds = HashSet<String>()
     private var configurationDesigns = 0
+
+    // Change requests by identity, their ids, and the change orders (ADR-0239).
+    private val registeredChanges = java.util.IdentityHashMap<ChangeRequest, Boolean>()
+    private val registeredChangeRequests = mutableListOf<ChangeRequest>()
+    private val changeRequestIds = HashSet<String>()
+    private var changeRevisions = 0
+    private val registeredChangeOrders = mutableListOf<ChangeOrder>()
+    private val changeOrderIds = HashSet<String>()
+    private var changeOrderRequests = 0
 
     // The ids per usage, by identity (ADR-0237).
     private val effectivityIds = java.util.IdentityHashMap<NextAssemblyUsageOccurrence, LinkedHashSet<String>>()
@@ -1382,6 +1401,131 @@ class KStepModelBuilder internal constructor(
         registeredConfigurations += ConfigurationItem(concept, id, name, copy, description, purpose)
     }
 
+    /**
+     * Declares a change request (ADR-0239, `KSTEP-P-030`) that names the revisions of [revisions]: the formation of
+     * every entry is written. [requester] is the initiator; it is personal data, written unencrypted, and a statement of
+     * the script author. It takes effect in `kstep export` when geometry is merged; every revision must be part of the
+     * registered product structure at the end of the `stepFile` block. Nothing is approved, executed or tracked.
+     * Experimental until 1.0.
+     */
+    fun changeRequest(
+        id: String,
+        description: String,
+        revisions: List<ProductDefinition>,
+        requester: ChangeRequester? = null,
+    ): ChangeRequest {
+        PartRules.requireChangeText("change request id", id, ChangeRequest.MAX_ID_CHARS)
+        PartRules.requireChangeText("change request description", description, ChangeRequest.MAX_TEXT_CHARS)
+        requester?.let { PartRules.requireRequester(it) }
+        val shownId = PartRules.shown(id)
+        if (registeredChangeRequests.size >= ChangeRequest.MAX_REQUESTS) {
+            throw PartRules.invalidChange("more than ${ChangeRequest.MAX_REQUESTS} change requests")
+        }
+        if (id in changeRequestIds) {
+            throw PartRules.invalidChange("change request '$shownId' is declared twice")
+        }
+        if (revisions.size > ChangeRequest.MAX_REVISIONS_PER_REQUEST) {
+            throw PartRules.invalidChange(
+                "change request '$shownId' names more than ${ChangeRequest.MAX_REVISIONS_PER_REQUEST} revisions",
+            )
+        }
+        val copy = revisions.toList()
+        if (copy.isEmpty()) throw PartRules.invalidChange("change request '$shownId' names no revision")
+        val formations = java.util.IdentityHashMap<ProductDefinitionFormation, Boolean>()
+        for (revision in copy) {
+            if (formations.put(revision.formation, true) != null) {
+                throw PartRules.invalidChange("change request '$shownId' names one revision twice")
+            }
+        }
+        if (changeRevisions + copy.size > ChangeRequest.MAX_REVISIONS_TOTAL) {
+            throw PartRules.invalidChange(
+                "more than ${ChangeRequest.MAX_REVISIONS_TOTAL} revisions in change requests",
+            )
+        }
+        val request = ChangeRequest(id, description, copy, requester)
+        changeRevisions += copy.size
+        changeRequestIds.add(id)
+        registeredChanges[request] = true
+        registeredChangeRequests += request
+        return request
+    }
+
+    /**
+     * Declares a change order (ADR-0239, `KSTEP-P-030`) that names change requests of this `stepFile`. The id is
+     * written as the name of an action directive. Experimental until 1.0.
+     */
+    fun changeOrder(
+        id: String,
+        requests: List<ChangeRequest>,
+        description: String? = null,
+    ) {
+        PartRules.requireChangeText("change order id", id, ChangeRequest.MAX_ID_CHARS)
+        description?.let {
+            PartRules.requireChangeText("change order description", it, ChangeRequest.MAX_TEXT_CHARS)
+        }
+        val shownId = PartRules.shown(id)
+        if (registeredChangeOrders.size >= ChangeOrder.MAX_ORDERS) {
+            throw PartRules.invalidChange("more than ${ChangeOrder.MAX_ORDERS} change orders")
+        }
+        if (id in changeOrderIds) {
+            throw PartRules.invalidChange("change order '$shownId' is declared twice")
+        }
+        if (requests.size > ChangeOrder.MAX_REQUESTS_PER_ORDER) {
+            throw PartRules.invalidChange(
+                "change order '$shownId' names more than ${ChangeOrder.MAX_REQUESTS_PER_ORDER} requests",
+            )
+        }
+        val copy = requests.toList()
+        if (copy.isEmpty()) throw PartRules.invalidChange("change order '$shownId' names no request")
+        val named = java.util.IdentityHashMap<ChangeRequest, Boolean>()
+        for (request in copy) {
+            if (!registeredChanges.containsKey(request)) {
+                throw PartRules.invalidChange(
+                    "change order '$shownId': a change request was not declared in this stepFile",
+                )
+            }
+            if (named.put(request, true) != null) {
+                throw PartRules.invalidChange("change order '$shownId' names one request twice")
+            }
+        }
+        if (changeOrderRequests + copy.size > ChangeOrder.MAX_REQUESTS_TOTAL) {
+            throw PartRules.invalidChange("more than ${ChangeOrder.MAX_REQUESTS_TOTAL} requests in change orders")
+        }
+        changeOrderRequests += copy.size
+        changeOrderIds.add(id)
+        registeredChangeOrders += ChangeOrder(id, copy, description)
+    }
+
+    // ADR-0239: every named revision must be part of the written structure.
+    private fun requireWalkableChanges() {
+        if (registeredChangeRequests.isEmpty()) return
+        val emitted =
+            try {
+                Part21Writer.emit(validRoots + registeredSketches.map { it.productDefinition }, startId = 1)
+            } catch (e: Part21WriteException) {
+                throw unwalkableChange()
+            } catch (e: Part21LimitExceededException) {
+                throw unwalkableChange()
+            }
+        for (request in registeredChangeRequests) {
+            for (revision in request.revisions) {
+                try {
+                    emitted.idOf(revision)
+                    emitted.idOf(revision.formation)
+                } catch (e: NoSuchElementException) {
+                    throw PartRules.invalidChange(
+                        "change request '${PartRules.shown(request.id)}': the revision of product " +
+                            "'${PartRules.shown(revision.formation.ofProduct.id)}' is not part of the registered " +
+                            "product structure",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun unwalkableChange() =
+        PartRules.invalidChange("the product structure of the change requests cannot be written")
+
     // ADR-0238: a concept without an item would be lost, and every design must be part of the written structure.
     private fun requireWalkableConfigurations() {
         for (concept in registeredConcepts.keys) {
@@ -1614,6 +1758,7 @@ class KStepModelBuilder internal constructor(
         if (collectedViolations.isEmpty()) requireWalkableRevisions()
         if (collectedViolations.isEmpty()) requireEffectivityUsages()
         if (collectedViolations.isEmpty()) requireWalkableConfigurations()
+        if (collectedViolations.isEmpty()) requireWalkableChanges()
         val part = declaredDrawing?.part
         if (part != null) {
             require(registeredShapes.any { it.productDefinition === part }) {
@@ -1651,6 +1796,8 @@ class KStepModelBuilder internal constructor(
             revisionSequences = registeredRevisionSequences.toList(),
             usageEffectivities = registeredEffectivities.toList(),
             configurations = registeredConfigurations.toList(),
+            changeRequests = registeredChangeRequests.toList(),
+            changeOrders = registeredChangeOrders.toList(),
         )
     }
 }

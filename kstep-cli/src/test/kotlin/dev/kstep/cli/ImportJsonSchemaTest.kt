@@ -9,16 +9,22 @@ import dev.kstep.geometry.select.Point3
 import dev.kstep.shape.EffectivityRange
 import dev.kstep.shape.RevisionStatus
 import dev.kstep.shape.Vec3
+import dev.kstep.shape.importer.ChangeReadStatus
 import dev.kstep.shape.importer.CheckedCentroid
 import dev.kstep.shape.importer.CheckedValue
 import dev.kstep.shape.importer.ConfigurationReadStatus
 import dev.kstep.shape.importer.EffectivityReadStatus
 import dev.kstep.shape.importer.ImportPresentation
+import dev.kstep.shape.importer.ImportedAffectedRevision
 import dev.kstep.shape.importer.ImportedApprovalDetailState
 import dev.kstep.shape.importer.ImportedApprovalState
 import dev.kstep.shape.importer.ImportedApprover
 import dev.kstep.shape.importer.ImportedAssembly
 import dev.kstep.shape.importer.ImportedBody
+import dev.kstep.shape.importer.ImportedChangeOrder
+import dev.kstep.shape.importer.ImportedChangeRequest
+import dev.kstep.shape.importer.ImportedChangeRequester
+import dev.kstep.shape.importer.ImportedChanges
 import dev.kstep.shape.importer.ImportedComponent
 import dev.kstep.shape.importer.ImportedConfigurationItem
 import dev.kstep.shape.importer.ImportedConfigurations
@@ -525,6 +531,128 @@ class ImportJsonSchemaTest :
                 warnings = m.warnings,
                 configurations = configurations,
             )
+        }
+
+        fun changed(changes: ImportedChanges?): ImportedStepModel {
+            val m = model(plain)
+            return ImportedStepModel(
+                prescan = m.prescan,
+                stats = m.stats,
+                lengthUnit = m.lengthUnit,
+                structureSource = m.structureSource,
+                parts = m.parts,
+                assemblies = m.assemblies,
+                roots = m.roots,
+                occurrences = m.occurrences,
+                totals = m.totals,
+                warnings = m.warnings,
+                changes = changes,
+            )
+        }
+
+        fun changes(
+            requests: List<ImportedChangeRequest> = emptyList(),
+            orders: List<ImportedChangeOrder> = emptyList(),
+            status: ChangeReadStatus = ChangeReadStatus.READ,
+            reason: String? = null,
+            count: Int = 0,
+        ) = ImportedChanges(status, requests, orders, count, count, count > 0, reason)
+
+        "without a stated change the key is left out (ADR-0239)" {
+            for (none in listOf(null, changes(status = ChangeReadStatus.NONE))) {
+                json(changed(none)).keys shouldBe json(model(plain)).keys
+                importText(command, changed(none), null, null) shouldNotContain "Change requests"
+            }
+        }
+
+        "the changes have their JSON and text form" {
+            val who = ImportedChangeRequester("p1", "Last", "First", "Org")
+            val full =
+                ImportedChangeRequest(
+                    "CR-1",
+                    "2",
+                    "why",
+                    "wider",
+                    listOf(ImportedAffectedRevision("P", "B"), ImportedAffectedRevision("Q", null)),
+                    ImportedApprovalDetailState.READ,
+                    who,
+                )
+            val bare =
+                ImportedChangeRequest(
+                    "CR-2",
+                    null,
+                    null,
+                    null,
+                    emptyList(),
+                    ImportedApprovalDetailState.NONE,
+                    null,
+                )
+            val unclear =
+                ImportedChangeRequest(
+                    "CR-3",
+                    null,
+                    null,
+                    null,
+                    emptyList(),
+                    ImportedApprovalDetailState.AMBIGUOUS,
+                    null,
+                )
+            val order = ImportedChangeOrder("CO-1", "do it", listOf("CR-1", "CR-2"))
+            val m = changed(changes(listOf(full, bare, unclear), listOf(order)))
+            val block = json(m)["changes"]!!.jsonObject
+            block.keys shouldBe setOf("status", "requests", "orders", "notEvaluated", "unrecognised", "truncated")
+            val requests = block["requests"]!!.jsonArray.map { it.jsonObject }
+            requests[0].keys shouldBe
+                setOf("id", "version", "purpose", "description", "revisions", "requester")
+            requests[0]["requester"]!!.jsonObject.keys shouldBe
+                setOf("state", "personId", "lastName", "firstName", "organization")
+            requests[1].keys shouldBe setOf("id", "revisions")
+            requests[2]["requester"]!!.jsonObject.keys shouldBe setOf("state")
+            block["orders"]!!.jsonArray[0].jsonObject.keys shouldBe setOf("id", "description", "requests")
+            val text = importText(command, m, null, null)
+            text shouldContain "Change requests (stated in the file):"
+            text shouldContain "  request [CR-1]  wider"
+            text shouldContain "    affects P  revision B"
+            text shouldContain "    affects Q  no revision stated"
+            text shouldContain "    requester First Last [p1] of Org"
+            text shouldContain "    requester ambiguous"
+            text shouldContain "  order [CO-1]  do it"
+            text shouldContain "    requests CR-1, CR-2"
+        }
+
+        "the change report is bounded" {
+            val revisions = (1..1000).map { ImportedAffectedRevision("D$it", null) }
+            val requests =
+                (1..40).map {
+                    ImportedChangeRequest(
+                        "R$it",
+                        null,
+                        null,
+                        null,
+                        revisions,
+                        ImportedApprovalDetailState.NONE,
+                        null,
+                    )
+                }
+            val m = changed(changes(requests))
+            val text = importText(command, m, null, null)
+            text shouldContain "    and 984 more"
+            text shouldContain "  and 8 more"
+            text shouldNotContain "[R33]"
+            val block = json(m)["changes"]!!.jsonObject
+            val listed = block["requests"]!!.jsonArray.map { it.jsonObject }
+            val entries = listed.size + listed.sumOf { it["revisions"]!!.jsonArray.size }
+            entries shouldBe MAX_JSON_CHANGE_ENTRIES
+            block["truncated"]!!.jsonPrimitive.content shouldBe "true"
+        }
+
+        "omissions and a failed change read are reported" {
+            val omitted = changed(changes(count = 2))
+            importText(command, omitted, null, null) shouldContain
+                "  omitted: 2 not evaluated, 2 not recognised, truncated"
+            val failed = changed(changes(status = ChangeReadStatus.NOT_READ, reason = "why"))
+            json(failed)["changes"]!!.jsonObject["reason"]!!.jsonPrimitive.content shouldBe "why"
+            importText(command, failed, null, null) shouldContain "Change requests: not read (why)"
         }
 
         fun configurations(

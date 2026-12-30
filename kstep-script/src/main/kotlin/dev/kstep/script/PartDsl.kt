@@ -4,6 +4,8 @@ import dev.kstep.generated.ap242v1.ProductContext
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.generated.ap242v1.ProductDefinitionContext
 import dev.kstep.geometry.OcctShape
+import dev.kstep.shape.ChangeRequest
+import dev.kstep.shape.ChangeRequester
 import dev.kstep.shape.EarlierRevision
 import dev.kstep.shape.EffectivityRange
 import dev.kstep.shape.RevisionApprover
@@ -126,6 +128,14 @@ object KStepPartCodes {
      * design that is not part of the registered product structure.
      */
     const val INVALID_CONFIGURATION = "KSTEP-P-029"
+
+    /**
+     * A change request or change order that is not acceptable (ADR-0239): a blank, too long or unprintable text, a
+     * requester without a last or first name, a repeated id, no or repeated revisions or requests, an exceeded limit, a
+     * request of another `stepFile` or a revision that is not part of the registered product structure. A message never
+     * repeats a value of the requester.
+     */
+    const val INVALID_CHANGE = "KSTEP-P-030"
 }
 
 /**
@@ -791,6 +801,36 @@ internal object PartRules {
                 "must not contain control or format characters, line separators or lone surrogates"
             else -> null
         }
+
+    fun requireChangeText(
+        what: String,
+        value: String,
+        max: Int,
+    ) {
+        val problem = nameProblem(value, max) ?: return
+        throw invalidChange("invalid $what '${shown(value)}': $problem")
+    }
+
+    /** Never repeats a value: it is personal data (ADR-0239). */
+    fun requireRequester(requester: ChangeRequester) {
+        fun check(
+            what: String,
+            value: String,
+            max: Int,
+        ) {
+            val problem = nameProblem(value, max) ?: return
+            throw invalidChange("invalid requester $what: $problem")
+        }
+        check("person id", requester.personId, ChangeRequest.MAX_PERSON_ID_CHARS)
+        requester.lastName?.let { check("last name", it, ChangeRequest.MAX_NAME_CHARS) }
+        requester.firstName?.let { check("first name", it, ChangeRequest.MAX_NAME_CHARS) }
+        if (requester.lastName == null && requester.firstName == null) {
+            throw invalidChange("invalid requester: a last name or a first name is required")
+        }
+        check("organization", requester.organization, ChangeRequest.MAX_NAME_CHARS)
+    }
+
+    fun invalidChange(message: String) = PartException(KStepPartCodes.INVALID_CHANGE, message)
 
     fun requireEffectivityId(id: String) {
         val problem = nameProblem(id, UsageEffectivity.MAX_ID_CHARS) ?: return

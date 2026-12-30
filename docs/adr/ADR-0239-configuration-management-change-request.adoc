@@ -1,0 +1,168 @@
+= ADR-0239: Configuration management, seventh slice: change request and change order
+:toc:
+
+== Status
+
+Experimental, a slice. Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run. No CAD or PDM system other than
+OCCT has read the result. The written instances were checked structurally against the AP242 schema `242_mim_lf.exp`
+(the file of ADR-0221, same SHA-256), locally and not in CI; the `WHERE` and `UNIQUE` rules by a hand-written check,
+global rules only by inspection (<<ADR-0232-configuration-management.adoc#,ADR-0232>>).
+
+Builds on <<ADR-0232-configuration-management.adoc#,ADR-0232>>.
+
+== Context
+
+Configuration management needs to say that a change was asked for, which revisions it affects, who asked and which
+order directs the work. This slice states these facts. There is no workflow, no status and no approval of a change.
+
+== Evidence
+
+Own measurements: a box with the instances appended (and the files written by this slice), `kstep import --validate`
+and, with DRAWEXE 8.0.2, `stepread` followed by `data c`.
+
+[cols="2,3,2",options="header"]
+|===
+| Entity | Measured with OCCT 8.0.2 | Consequence
+| `VERSIONED_ACTION_REQUEST` with `''` as version | no entry in the check list | written with `''`
+| `VERSIONED_ACTION_REQUEST` with `$` as version | check fail "Parameter n0.2 (version) not a quoted String", although
+  the schema declares the attribute optional | `$` is never written
+| `CHANGE_REQUEST` | no entry in the check list | written
+| `ACTION_DIRECTIVE` | no entry in the check list; `kstep import` says
+  `1 unknown entity instances of types ACTION_DIRECTIVE, ignored` | written and read by kSTEP, documented
+| `APPLIED_PERSON_AND_ORGANIZATION_ASSIGNMENT` on a request | check fail `items: Entity has illegal type` | not used
+| `CC_DESIGN_PERSON_AND_ORGANIZATION_ASSIGNMENT` with role `initiator` on the change request | no entry in the check
+  list | written
+|===
+
+== Decisions
+
+D1. The DSL calls are `changeRequest(id, description, revisions, requester)` and `changeOrder(id, requests,
+description)` (experimental). There is no CLI flag.
+
+D2. A request names *formations* (revisions): the schema allows nothing else in `change_request.items`.
+
+D3. The version is `''`; `purpose`, `analysis` and `comment` are `unspecified`, because the schema requires them and a
+script does not state them.
+
+D4. The id of an order is written as `action_directive.name`; the entity has no id attribute.
+
+D5. The requester is a person and organization with the role `initiator`. The data is personal data, written
+unencrypted. No value of it appears in a message or a log. No signature, system user or date is added.
+
+D6. The block is written directly behind the configurations of ADR-0238 and before the instance colours: first every
+request with its change request, then the persons and assignments, then the orders. Without calls the file is
+byte-identical, and it is a prefix of the file with calls as long as no later block follows.
+
+D7. The exporter reads its own block back and writes nothing unless it gives exactly what was declared.
+
+D8. A request without an order is allowed. An order needs at least one request of the same `stepFile`.
+
+== Rejected
+
+* `$` as the version of a request (OCCT check fail).
+* `APPLIED_PERSON_AND_ORGANIZATION_ASSIGNMENT` for the requester (OCCT check fail).
+
+== Mapping
+
+[source,kotlin]
+----
+stepFile(fileName = "bracket.step") {
+    // plate is a product definition reachable from root(...)
+    val request = changeRequest(
+        "CR-1", "Wider flange", listOf(plate),
+        ChangeRequester("p-1", "Design", lastName = "Doe", firstName = "Jane"),
+    )
+    changeOrder("CO-1", listOf(request), "Release the wider flange")
+}
+----
+
+----
+VERSIONED_ACTION_REQUEST(id, '', 'unspecified', description)
+CHANGE_REQUEST(#request, (#formation, ...))
+PERSON(person_id, last|$, first|$, $, $, $)
+ORGANIZATION($, name, $)
+PERSON_AND_ORGANIZATION(#person, #organization)
+PERSON_AND_ORGANIZATION_ROLE('initiator')
+CC_DESIGN_PERSON_AND_ORGANIZATION_ASSIGNMENT(#person_and_organization, #role, (#change_request))
+ACTION_DIRECTIVE(order_id, description|$, 'unspecified', 'unspecified', (#request, ...))
+----
+
+== Import
+
+`kstep import` lists requests with their revisions and requester, and orders with the ids of their requests, in text
+and JSON (`changes`).
+
+* A `VERSIONED_ACTION_REQUEST` without a `CHANGE_REQUEST` is listed with no revisions.
+* `analysis` and `comment` are not reported; `unspecified` as `purpose` is left out.
+* A requester is read only from the `CC_DESIGN_...` assignment with the role `initiator` on a change request. Two
+  different persons are reported as ambiguous, a broken statement as not readable.
+* The `APPLIED_...` form, another role, an assignment on the request itself, complex instances and the related entities
+  (status, solution, start request, relationships and others) are only counted as `notEvaluated`.
+
+The same slice changes the effectivity reader: `APPLIED_EFFECTIVITY_ASSIGNMENT`, `CONFIGURED_EFFECTIVITY_ASSIGNMENT`
+and `APPLIED_INEFFECTIVITY_ASSIGNMENT`, a limit of <<ADR-0237-configuration-management-effectivity.adoc#,ADR-0237>>,
+are now counted and mark the usages they refer to as not evaluated. Only foreign files are affected.
+
+== Codes
+
+`KSTEP-P-030`: a text that is blank, too long or holds control or format characters, line separators or lone
+surrogates; a repeated request or order id; no revision or one revision twice; no request or one request twice in an
+order; a limit exceeded; a request of another `stepFile`; a requester without last and first name; a revision that is
+not part of the registered product structure. Messages show an id cleaned and shortened and never a value of a
+requester.
+
+== Limits
+
+* Writing: ids 64, descriptions 256, person id 64, names 128 characters; 1000 requests, 1000 revisions per request,
+  1000 orders, 1000 requests per order; 30000 revisions and 30000 requests in orders together.
+* Reading: 33000 instances of the three change entities, 30000 person assignments, and the same counts as for writing;
+  each limit sets `truncated`.
+* The text report prints at most 32 requests and 32 orders and 16 revisions per request; the JSON report at most 5000
+  entries in total (then `truncated` is `true`).
+* Only merged geometry writes the block; the structure-only export says that it did not.
+
+== Personal data
+
+The requester is written to the STEP file and shown by `kstep import` as stated. Whoever passes on the file passes on
+these data. kSTEP neither encrypts nor removes them.
+
+== Not checked
+
+* Global rules by a tool (only inspected, ADR-0232).
+* Foreign CAD or PDM systems.
+* OCCT 7.9, Linux, Windows, Intel Macs; CI not run.
+
+== MCP gaps
+
+* No tool builds or reads the change entities.
+* `export_part21` and `--with-step` write none.
+* `run_script` writes them only when it exports with geometry.
+* `bill_of_materials`, the parameter tools and the desktop show nothing.
+* `KSTEP-P-030` over MCP was not tested.
+
+== What is left
+
+`ACTION`, `DIRECTED_ACTION`, `CHANGE`, `START_REQUEST`, `ACTION_REQUEST_STATUS`, `ACTION_REQUEST_SOLUTION`,
+relationships, date, approval, workflow, display in the bill of materials, the drawing, the desktop and MCP.
+
+== Open decisions
+
+Defaults in this version; to be decided by the project owner:
+
+. The order id in `action_directive.name`.
+. Writing `ACTION_DIRECTIVE` although OCCT does not know it (default: yes, documented).
+. `unspecified` for the attributes a script does not state.
+. The requester as `initiator` through the `CC_DESIGN_...` assignment.
+. The DSL names stay experimental until 1.0.
+
+== Verification
+
+* `kstep-shape`: `Ap242ChangeManagementTest`, `ChangeReaderTest`, `EffectivityReaderTest`.
+* `kstep-tests`: `ChangeManagementDslTest`, `OcctChangeManagementTest`, `ConfigurationManagementRulesTest`.
+* `kstep-cli`: `ImportJsonSchemaTest`, `ExportRevisionNoteTest`.
+* Full schema and `WHERE`/`UNIQUE` rules: see ADR-0232, "Verification".
+
+== Follow-ups
+
+* Status and solution of a request, date and approval of a change.
+* Display in the desktop and MCP.

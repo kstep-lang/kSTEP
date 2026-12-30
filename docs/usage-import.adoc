@@ -216,6 +216,16 @@ items, notEvaluated, unrecognised, truncated}`, with `reason` for `not_read`, an
 is absent when the file states none. OCCT 8.0.2 does not know `CONFIGURATION_ITEM`, so the import also warns about one
 unknown entity type. When the file cannot be parsed at all, there is no `configurations` key.
 
+*Change requests (ADR-0239, experimental).* A file with change requests or orders gets a block
+`Change requests (stated in the file):` with at most 32 requests (description, version, purpose, at most 16 affected
+revisions, requester) and 32 orders with the ids of their requests; omissions are counted. In JSON the document has
+`changes: {status, requests, orders, notEvaluated, unrecognised, truncated}`, with `reason` for `not_read`, and at most
+5000 entries in total. A request has `id`, `revisions` and, when stated, `version`, `purpose`, `description` and
+`requester: {state, personId, lastName, firstName, organization}`. A request without a change request has no revisions.
+The requester may contain personal data. The key is absent when the file states none. OCCT 8.0.2 does not know
+`ACTION_DIRECTIVE`, so an import of a file with an order also warns about one unknown entity type. When the file cannot
+be parsed at all, there is no `changes` key.
+
 === Error codes
 
 [cols="1,2,4"]

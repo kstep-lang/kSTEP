@@ -162,6 +162,8 @@ with `--ffmpeg <program>` also a video). The maximum is therefore 34 tools. The 
   written by `Ap242ShapeExporter` and read by the `EffectivityReader` of the same importer.
   Product concepts and configuration items (experimental, ADR-0238; no selection) are written by the same exporter and
   read by the `ConfigurationReader`.
+  Change requests and change orders (experimental, ADR-0239) are written by the same exporter and read by the
+  `ChangeReader`.
   `kstep motion` (experimental, ADR-0219) proves the travel of a mechanism with `TravelProof` of the same package.
   `kstep motion-video` (experimental, ADR-0228, ADR-0229, ADR-0230) draws the travel of one freedom, an explosion, a
   turntable or a moving section plane with `kstep-preview` and can run an ffmpeg named by the user.

@@ -30,16 +30,13 @@ internal object ConfigurationReader {
     const val MAX_ID_CHARS = 64
     const val MAX_TEXT_CHARS = 256
     const val MAX_SEGMENT_CHARS = 64
-    const val MAX_PRODUCT_ID_CHARS = 256
-    const val MAX_REVISION_CHARS = 64
+    const val MAX_PRODUCT_ID_CHARS = FormationReferences.MAX_PRODUCT_ID_CHARS
+    const val MAX_REVISION_CHARS = FormationReferences.MAX_REVISION_CHARS
     private const val CHECKPOINT_MASK = 0xFF
     private const val CONTEXT = "PRODUCT_CONCEPT_CONTEXT"
     private const val CONCEPT = "PRODUCT_CONCEPT"
     private const val ITEM = "CONFIGURATION_ITEM"
     private const val DESIGN = "CONFIGURATION_DESIGN"
-    private const val PRODUCT = "PRODUCT"
-    private const val DEFINITION = "PRODUCT_DEFINITION"
-    private const val DEFINITION_WITH_DOCUMENTS = "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS"
     private val NAMES = setOf(CONTEXT, CONCEPT, ITEM, DESIGN)
 
     fun notRead(reason: String): ConfigurationRead =
@@ -100,7 +97,7 @@ internal object ConfigurationReader {
         // per instance id, so that a shared instance is converted and counted once
         private val segments = HashMap<Int, String?>()
         private val concepts = HashMap<Int, ImportedProductConcept?>()
-        private val productIds = HashMap<Int, String?>()
+        private val references = FormationReferences(byId)
         private val designOfFormation = HashMap<Int, ImportedDesign?>()
 
         val items = LinkedHashMap<Int, Item>()
@@ -187,47 +184,10 @@ internal object ConfigurationReader {
         private fun isComplex(value: Part21Value?): Boolean =
             (value as? Part21Value.Ref)?.let { byId[it.id] } is Part21ComplexInstance
 
-        /** The formation instance a design names, directly or through a product definition; `null` if neither. */
-        private fun formationOf(value: Part21Value): Part21SimpleInstance? {
-            val id = (value as? Part21Value.Ref)?.id ?: return null
-            val named = byId[id] as? Part21SimpleInstance ?: return null
-            if (RevisionReader.isFormation(named)) return named
-            if (named.entityName != DEFINITION && named.entityName != DEFINITION_WITH_DOCUMENTS) return null
-            val formation = (named.args.getOrNull(2) as? Part21Value.Ref)?.id ?: return null
-            return (byId[formation] as? Part21SimpleInstance)?.takeIf { RevisionReader.isFormation(it) }
-        }
-
-        private fun productIdOf(value: Part21Value?): String? {
-            val product = simple(value, PRODUCT) ?: return null
-            return productIds.getOrPut(product.id) { text(product.args.getOrNull(0), MAX_PRODUCT_ID_CHARS) }
-        }
-
-        private fun designOf(formation: Part21SimpleInstance): ImportedDesign? {
-            if (designOfFormation.containsKey(formation.id)) return designOfFormation[formation.id]
-            val productId = productIdOf(formation.args.getOrNull(2))
-            val raw = (formation.args.getOrNull(0) as? Part21Value.Str)?.text
-            val rawProductId =
-                (simple(formation.args.getOrNull(2), PRODUCT)?.args?.getOrNull(0) as? Part21Value.Str)?.text
-            val design = productId?.let { ImportedDesign(it, statedRevision(raw, rawProductId)) }
-            designOfFormation[formation.id] = design
-            return design
-        }
-
-        // empty and the placeholder "<productId>-F" mean "no revision stated"; lengths first, the texts may be long
-        private fun statedRevision(
-            raw: String?,
-            productId: String?,
-        ): String? {
-            if (raw.isNullOrEmpty()) return null
-            if (productId != null &&
-                raw.length == productId.length + 2 &&
-                raw.endsWith("-F") &&
-                raw.startsWith(productId)
-            ) {
-                return null
+        private fun designOf(formation: Part21SimpleInstance): ImportedDesign? =
+            designOfFormation.getOrPut(formation.id) {
+                references.revisionOf(formation)?.let { ImportedDesign(it.productId, it.revision) }
             }
-            return shown(raw, MAX_REVISION_CHARS).takeIf { it.isNotEmpty() }
-        }
 
         var totalDesigns = 0
 
@@ -247,7 +207,7 @@ internal object ConfigurationReader {
                 }
                 return
             }
-            val formation = formationOf(args[1])
+            val formation = references.formationOrThroughDefinition(args[1])
             val design = formation?.let { designOf(it) }
             if (formation == null || design == null) {
                 if (isComplex(args[1])) notEvaluated++ else unrecognised++
@@ -340,12 +300,8 @@ internal object ConfigurationReader {
                 }
         }
 
-    // the copy is bounded: one long text may be read very often
     private fun shown(
         raw: String,
         max: Int,
-    ): String {
-        val cleaned = StepInputValidation.sanitize(raw.take(max))
-        return if (cleaned.isNotEmpty() && cleaned.last().isHighSurrogate()) cleaned.dropLast(1) else cleaned
-    }
+    ): String = FormationReferences.shown(raw, max)
 }

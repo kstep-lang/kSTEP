@@ -222,6 +222,8 @@ internal fun mergeGeometry(
                 revisionSequences = model.revisionSequences,
                 usageEffectivities = model.usageEffectivities,
                 configurations = model.configurations,
+                changeRequests = model.changeRequests,
+                changeOrders = model.changeOrders,
             ),
         )
     } catch (e: ValidationPropertyException) {

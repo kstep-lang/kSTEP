@@ -572,6 +572,7 @@ internal fun importText(
     revisionSummaryText(model.revisions)?.let { sb.appendLine(it) }
     effectivitySummaryText(model.effectivities)?.let { sb.appendLine(it) }
     configurationText(model.configurations)?.let { sb.appendLine(it) }
+    changeText(model.changes)?.let { sb.appendLine(it) }
     val volume = model.totals.volume?.let { "volume ${fixed3(it)} mm3, " } ?: ""
     sb.append("Total: ${model.totals.occurrenceCount} occurrences, ${volume}bbox ${box(model.totals.boundingBox)}")
     if (validation != null) {
@@ -888,6 +889,7 @@ internal fun importJson(
         put("revisions", jsonRevisions(model.revisions))
         jsonEffectivities(model.effectivities)?.let { put("effectivities", it) }
         jsonConfigurations(model.configurations)?.let { put("configurations", it) }
+        jsonChanges(model.changes)?.let { put("changes", it) }
         put(
             "parts",
             buildJsonArray {
