@@ -42,7 +42,8 @@ private val INPUT_SCHEMA =
         required = listOf("path"),
     )
 
-private val ERROR_KINDS =
+/** The error kinds a worker that reads a STEP file may report; shared with `read_configuration` (ADR-0240). */
+internal val STEP_READ_ERROR_KINDS =
     setOf(
         "geometry_unavailable",
         "not_step",
@@ -120,7 +121,7 @@ private fun errorResult(json: JsonObject): CallToolResult {
                 "geometry_unavailable",
                 "measure needs the OCCT geometry bridge, which is not available: $message",
             )
-        kind in ERROR_KINDS -> measureFailedError(kind, message)
+        kind in STEP_READ_ERROR_KINDS -> measureFailedError(kind, message)
         else -> measureFailedError("invalid_result", "the worker reported an unknown error")
     }
 }

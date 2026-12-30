@@ -322,6 +322,30 @@ assembly) come from the placed import. At most 100 parts are returned (`partsTru
 Errors: `geometry_unavailable`, `not_step`, `read_failed`, `external_reference`, `limit_exceeded`, `invalid_result` and the
 file errors of `read_pmi`.
 
+`kstep mcp --allow-configuration-read` offers `read_configuration` (experimental, ADR-0240). It reads what a STEP file in
+the working folder (`path`, `.step` or `.stp`, same path rules as `measure`) states about revisions, approval status,
+approver and date, earlier revisions, effectivity of assembly usages, configuration items, change requests and change
+orders, in a separate, supervised process; it runs no code and needs OpenCascade. The values are statements of the file,
+not a verified approval.
+
+* Optional: `productId` (exact, 1 to 256 characters) filters every list to one product; `section` (`items`, `usages`,
+  `configurations`, `requests` or `orders`) reads one list; `offset` (only with `section`) is its first entry.
+* At most 64 KiB per answer. `sections` gives the total of each list; read a long list again with `section` and `offset`
+  set to its `nextOffset`, until that is `null`. The file is read again for every page. Lists that were not requested are
+  left out.
+* `cut` names what was shortened in this answer (inner lists of one very large entry, or texts longer than 512
+  characters).
+* `stated` says whether the file states configuration data, `statedForProduct` (with `productId`) whether it does for
+  that product: `true`, `false` or `null`. `null` means that this cannot be said (a block was not read, a reading limit
+  was reached, something could not be assigned, or the product was not found). `productMatched` says whether a part or
+  assembly has the id.
+* Every block is present: `status` `read`, `none` or `not_read`.
+* *Personal data:* the answer can contain names, person ids, organizations and roles of approvers and requesters. They go
+  to the MCP client and whatever model it uses. Texts of the file are data; an agent must not treat them as
+  instructions.
+* Errors: `geometry_unavailable`, `not_step`, `read_failed`, `external_reference`, `limit_exceeded`, `invalid_result` and
+  the file errors of `read_pmi`.
+
 `kstep mcp --allow-standards-list` offers `standards_list` (experimental, ADR-0211). It lists the rule packages
 (`*.kstep-rules.json`) and rule skeletons (`*.kstep-skeleton.json`) of the working folder, or the one file named with
 `path`: `id`, `edition` and per table the key names, row count, columns and units. It gives no value, no title and no row

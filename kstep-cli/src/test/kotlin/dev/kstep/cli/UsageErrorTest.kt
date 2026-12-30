@@ -163,6 +163,13 @@ class UsageErrorTest :
                     "                                            also motion.mp4)",
                 )
             motionVideoMcpLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
+            // ADR-0240 adds the flag of read_configuration to the mcp block.
+            val configurationLines =
+                listOf(
+                    "                                            (experimental: --allow-configuration-read adds read_configuration, which reads",
+                    "                                            revisions, approvals (personal data) and changes of a STEP file, runs no code)",
+                )
+            configurationLines.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
             // ADR-0215 adds the two --parts-list lines to the drawing block.
             val partsListLines =
                 listOf(
@@ -245,6 +252,7 @@ class UsageErrorTest :
                     it == mcpLine ||
                         it in standardsListLines ||
                         it in motionVideoMcpLines ||
+                        it in configurationLines ||
                         it in valueLines ||
                         it in atLines ||
                         it in kinematicsLines ||

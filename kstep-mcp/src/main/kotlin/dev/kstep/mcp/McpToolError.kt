@@ -599,6 +599,23 @@ fun measureFailedError(
     )
 }
 
+/** A `read_configuration` failure (ADR-0240). The message never holds a value of the file. */
+fun configurationReadFailedError(
+    errorKind: String,
+    message: String,
+): CallToolResult {
+    val cleanMessage = runErrorText(message)
+    return CallToolResult(
+        content = listOf(TextContent(text = "read_configuration failed ($errorKind): $cleanMessage")),
+        isError = true,
+        structuredContent =
+            buildJsonObject {
+                put("errorKind", errorKind)
+                put("message", cleanMessage)
+            },
+    )
+}
+
 /**
  * A `render` failure (ADR-0188). [errorKind] is one of `geometry_unavailable`, `script_failed`, `expectation_failed`,
  * `timeout`, `too_large`, `too_large_inline`, `io_error` or `invalid_result`. The message and the few detail [lines] are cut

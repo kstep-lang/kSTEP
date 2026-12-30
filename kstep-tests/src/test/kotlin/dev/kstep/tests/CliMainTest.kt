@@ -68,6 +68,17 @@ class CliMainTest :
             message("--allow-motion-video", "--ffmpeg=x") shouldBe "unknown option '--ffmpeg=x'"
         }
 
+        "--allow-configuration-read is a flag of its own, also with the others (ADR-0240)" {
+            resolveCommand(arrayOf("mcp", "--allow-configuration-read")) shouldBe
+                CliCommand.StartMcpServer(allowConfigurationRead = true)
+            resolveCommand(arrayOf("mcp", "--allow-configuration-read", "--allow-measure")) shouldBe
+                CliCommand.StartMcpServer(allowMeasure = true, allowConfigurationRead = true)
+            resolveCommand(
+                arrayOf("mcp", "--allow-configuration-read", "--allow-configuration-read"),
+            ).shouldBeInstanceOf<CliCommand.UsageError>()
+            resolveCommand(arrayOf("--allow-configuration-read", "mcp")).shouldBeInstanceOf<CliCommand.UsageError>()
+        }
+
         "duplicate, unknown and misplaced mcp flags are a usage error" {
             resolveCommand(arrayOf("mcp", "--allow-script")).shouldBeInstanceOf<CliCommand.UsageError>()
             resolveCommand(

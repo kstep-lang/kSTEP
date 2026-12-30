@@ -27,6 +27,7 @@ import dev.kstep.mcp.tools.registerMeasureTool
 import dev.kstep.mcp.tools.registerMotionTool
 import dev.kstep.mcp.tools.registerMotionVideoTool
 import dev.kstep.mcp.tools.registerParameterTools
+import dev.kstep.mcp.tools.registerReadConfigurationTool
 import dev.kstep.mcp.tools.registerReadPmiTool
 import dev.kstep.mcp.tools.registerRenderTool
 import dev.kstep.mcp.tools.registerRunScriptTool
@@ -73,6 +74,7 @@ private const val BASE_TOOL_COUNT = 20
  * and `interference` when an [InterferenceCheckRunner] is given (ADR-0216) —
  * and `motion` and `list_joints` when a [MotionCheckRunner] is given (ADR-0226) —
  * and `motion_video` when a [MotionVideoRunner] is given (ADR-0231) —
+ * and `read_configuration` when a [ConfigurationDataReader] is given (ADR-0240) —
  * all sharing one [EntityStore], scoped to
  * this [Server] instance for its process lifetime (one store per server, reset only on restart;
  * see [EntityStore]'s own KDoc for why that's the right session boundary given what the
@@ -123,6 +125,8 @@ data class McpCapabilities(
      * flag, `--allow-scripts` does not include it.
      */
     val motionVideoRunner: MotionVideoRunner? = null,
+    /** `read_configuration` (`--allow-configuration-read`), ADR-0240: reads a STEP file, runs no script. */
+    val configurationReader: ConfigurationDataReader? = null,
 )
 
 /** The server with exactly the tool families of [capabilities] (ADR-0188). */
@@ -240,6 +244,13 @@ fun buildServer(
         toolCount++
     } else {
         logger.info { "motion_video disabled; start with 'kstep mcp --allow-motion-video' to enable" }
+    }
+    val configurationReader = capabilities.configurationReader
+    if (configurationReader != null) {
+        registerReadConfigurationTool(server, SerializingConfigurationDataReader(configurationReader))
+        toolCount++
+    } else {
+        logger.info { "read_configuration disabled; start with 'kstep mcp --allow-configuration-read' to enable" }
     }
     logger.info { "kSTEP MCP server assembled: $toolCount tools registered" }
     return server

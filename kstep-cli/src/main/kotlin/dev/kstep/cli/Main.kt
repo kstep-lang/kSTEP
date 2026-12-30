@@ -61,6 +61,8 @@ val COMMAND_HELP: Map<String, String> =
                                             (experimental: --allow-motion-video [--ffmpeg <program>] adds motion_video, which
                                             runs scripts as local code and writes a new folder of pictures; with --ffmpeg
                                             also motion.mp4)
+                                            (experimental: --allow-configuration-read adds read_configuration, which reads
+                                            revisions, approvals (personal data) and changes of a STEP file, runs no code)
 """,
         "export" to
             """  kstep export <script.kstep.kts> [opts]   Export a *.kstep.kts script to a STEP Part 21 file
@@ -363,6 +365,8 @@ sealed interface CliCommand {
         val allowMotionVideo: Boolean = false,
         /** `kstep mcp --ffmpeg <program>`: with [allowMotionVideo], every run also makes a video. */
         val ffmpegPath: String? = null,
+        /** `kstep mcp --allow-configuration-read`: offer `read_configuration`, which runs no script (ADR-0240). */
+        val allowConfigurationRead: Boolean = false,
     ) : CliCommand
 
     data class Export(
@@ -846,6 +850,7 @@ internal fun usageErrorLines(e: CliCommand.UsageError): String =
 // or unknown flag is a usage error (exit 2, ADR-0189).
 private const val ALLOW_MOTION_VIDEO = "--allow-motion-video"
 private const val MCP_FFMPEG = "--ffmpeg"
+private const val ALLOW_CONFIGURATION_READ = "--allow-configuration-read"
 
 private fun resolveMcpCommand(rest: List<String>): CliCommand {
     val known =
@@ -857,6 +862,7 @@ private fun resolveMcpCommand(rest: List<String>): CliCommand {
             "--allow-render",
             "--allow-standards-list",
             ALLOW_MOTION_VIDEO,
+            ALLOW_CONFIGURATION_READ,
         )
     if (rest.any { it == STANDARD_VALUES || it.startsWith("$STANDARD_VALUES=") }) {
         return usageError("mcp", "$STANDARD_VALUES is not available: values files are never loaded over MCP")
@@ -891,6 +897,7 @@ private fun resolveMcpCommand(rest: List<String>): CliCommand {
         allowStandardsList = "--allow-standards-list" in flags,
         allowMotionVideo = ALLOW_MOTION_VIDEO in flags,
         ffmpegPath = ffmpeg,
+        allowConfigurationRead = ALLOW_CONFIGURATION_READ in flags,
     )
 }
 
@@ -1679,6 +1686,8 @@ fun main(args: Array<String>) {
                         interferenceRunner = if (command.allowScripts) McpInterferenceRunner() else null,
                         motionRunner = if (command.allowScripts) McpMotionRunner() else null,
                         motionVideoRunner = if (command.allowMotionVideo) McpMotionVideoRunner(ffmpeg) else null,
+                        configurationReader =
+                            if (command.allowConfigurationRead) McpConfigurationDataReader() else null,
                     ),
                 )
             }

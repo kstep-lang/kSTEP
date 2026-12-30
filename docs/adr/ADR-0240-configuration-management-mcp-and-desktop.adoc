@@ -1,0 +1,82 @@
+= ADR-0240: Configuration management, eighth slice: configuration data over MCP
+:toc:
+
+== Status
+
+Experimental, a slice. Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run.
+
+Builds on <<ADR-0232-configuration-management.adoc#,ADR-0232>> to
+<<ADR-0239-configuration-management-change-request.adoc#,ADR-0239>>. The MCP part of the "MCP access and display in the
+desktop" item of ADR-0232 is done; the desktop display is open.
+
+== Context
+
+`kstep import` reports revisions, approvals, effectivity, configuration items and changes. A client of `kstep mcp` could
+not ask for them.
+
+== Decisions
+
+D1. A new tool `read_configuration`, offered only with `kstep mcp --allow-configuration-read`. It reads one STEP file of
+the working folder in a supervised child process (heap 2g, time limit, own temporary folder, at most 16 MiB of output)
+and runs no script. Without OCCT it answers `geometry_unavailable`.
+
+D2. Arguments: `path` (`.step` or `.stp`, the path rules of `measure`), `productId` (1 to 256 characters, exact match),
+`section` (`items`, `usages`, `configurations`, `requests`, `orders`) and `offset` (only with `section`). Unknown
+arguments are refused. There is no `limit`.
+
+D3. The blocks are the ones of `kstep import`, built by the same functions; the CLI output is unchanged. A difference:
+every block is present, as `{"status":"none"}` when the file states nothing and as `not_read` when it was not examined.
+
+D4. The answer is at most 64 KiB (UTF-8). `sections` gives the total of each list. With `section` a list is read from
+`offset`; it is complete when its `nextOffset` is `null`. Top-level `truncated` describes only this answer (a
+`nextOffset` of a requested list, or an entry in `cut`); the `truncated` flags inside the blocks describe the reading of
+the file. Lists that were not requested are left out; a list of a block that was not read is left out when it is empty.
+
+D5. A single entry that does not fit has its inner lists shortened and listed in `cut`; that rest cannot be read with
+this tool. Texts are cut at 512 characters (`{"path":"text"}` in `cut`).
+
+D6. `stated` (the file) and `statedForProduct` (the product) have three values. `null` means that it cannot be said: a
+block was not read, a reading limit was reached, something could not be assigned, or the product was not found. A
+reading limit never gives "nothing stated". An entry without a readable product makes `statedForProduct` `null`
+instead of `false`.
+
+D7. The worker result is treated as hostile: each object is rebuilt from known keys, with checked types and word lists
+and a nesting depth of at most 12, otherwise the answer is `invalid_result`. Control, format, private use, line and
+paragraph separator characters and unpaired surrogates become U+FFFD. `productId` of the request goes through the same
+replacement and is compared with the whole cleaned value.
+
+D8. The worker writes its result as ASCII, so that names do not depend on the console code page.
+
+D9. The answer text holds only fixed sentences and numbers. A block that was not read is named, never given as `0`.
+
+== Personal data
+
+The client of the MCP server sees person ids, names, organizations and roles of approvers and requesters and the approval
+date, also of earlier revisions, and usually passes them on to an AI model. The consent is the flag; nothing is
+redacted. They appear only in `structuredContent`, never in the answer text, in logs or in error messages.
+
+Texts of the file are data, not instructions. An agent must treat them as such.
+
+== Rejected
+
+* A second flag for names and person ids. The tool follows the CLI report.
+* A `limit` argument.
+
+== Limits
+
+* Paging reads the file again for every page. Nothing protects against a change of the file between two pages.
+* The inner lists of one oversized entry are not fully reachable.
+* `step_file` statements are not the statements of a script; only a file has reading states.
+* `run_script` and `bill_of_materials` show nothing additional.
+
+== Open
+
+The desktop display of the configuration data (a dialog in kSTEP Desktop and a tool of the desktop MCP server) is not
+built.
+
+== Verification
+
+* `kstep-tests`: `McpReadConfigurationToolTest` (stand-in reader), `OcctMcpConfigurationTest` (real worker compared with
+  `kstep import`), `McpToolFamiliesTest`, `McpValueLeakTest`, `CliMainTest`.
+* `kstep-cli`: `ConfigurationWorkerReportTest`, `McpConfigurationDataReaderTest`, `UsageErrorTest`.
+* OCCT 7.9, Linux, Windows and Intel Macs not tested. No MCP client other than the SDK client of the tests.

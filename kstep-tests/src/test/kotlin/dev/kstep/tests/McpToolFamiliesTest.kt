@@ -3,6 +3,8 @@ package dev.kstep.tests
 import dev.kstep.mcp.BomFailureKind
 import dev.kstep.mcp.BomRunResponse
 import dev.kstep.mcp.BomRunner
+import dev.kstep.mcp.ConfigurationDataReader
+import dev.kstep.mcp.ConfigurationReadResponse
 import dev.kstep.mcp.DrawingRunResponse
 import dev.kstep.mcp.DrawingRunner
 import dev.kstep.mcp.EntityStore
@@ -72,6 +74,8 @@ class McpToolFamiliesTest :
                 override suspend fun export(request: MotionVideoRunRequest): MotionVideoRunResponse =
                     MotionVideoRunResponse.Failed(MotionVideoFailureKind.WORKER_FAILED, "unused")
             }
+
+        val configuration = ConfigurationDataReader { ConfigurationReadResponse(null) }
 
         suspend fun toolsOf(server: Server) =
             run {
@@ -245,6 +249,41 @@ class McpToolFamiliesTest :
             val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
             names shouldContain "motion_video"
             names.size shouldBe 34
+        }
+
+        "only the configuration reader: just read_configuration" {
+            val caps = McpCapabilities(configurationReader = configuration)
+            val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
+            names shouldContain "read_configuration"
+            names shouldNotContain "measure"
+            names shouldNotContain "run_script"
+            names.size shouldBe 21
+        }
+
+        "scripts alone give no read_configuration" {
+            val names = toolsOf(buildServer(EntityStore(), McpCapabilities(scriptRunner = scripts))).map { it.name }
+            names shouldNotContain "read_configuration"
+        }
+
+        "all twelve capabilities give all twelve families" {
+            val caps =
+                McpCapabilities(
+                    scripts,
+                    pmi,
+                    drawing,
+                    { MeasureResponse(null) },
+                    { RenderRunResponse(null, null) },
+                    verify,
+                    true,
+                    bom,
+                    interference,
+                    motion,
+                    motionVideo,
+                    configuration,
+                )
+            val names = toolsOf(buildServer(EntityStore(), caps)).map { it.name }
+            names shouldContain "read_configuration"
+            names.size shouldBe 35
         }
 
         "scripts alone give no motion" {

@@ -47,7 +47,7 @@ private val SCRIPT_TOOLS =
     )
 
 /** The tools that read a STEP file. */
-private val STEP_TOOLS = listOf("read_pmi", "measure", "drawing")
+private val STEP_TOOLS = listOf("read_pmi", "measure", "drawing", "read_configuration")
 
 private fun CallToolResult.everything(): String =
     content.joinToString("") { (it as? TextContent)?.text ?: it.toString() } + structuredContent.toString()
@@ -121,6 +121,7 @@ class McpValueLeakTest :
                         "--allow-render",
                         "--allow-standards-list",
                         "--allow-motion-video",
+                        "--allow-configuration-read",
                     ),
             ).directory(workDir)
                 .redirectError(errors)
@@ -166,8 +167,8 @@ class McpValueLeakTest :
                     else -> emptyMap()
                 }
 
-        "34 tools, no resources and no prompts".config(timeout = limit) {
-            client.listTools().tools.size shouldBe 34
+        "35 tools, no resources and no prompts".config(timeout = limit) {
+            client.listTools().tools.size shouldBe 35
             client.serverCapabilities!!.resources shouldBe null
             client.serverCapabilities!!.prompts shouldBe null
         }
@@ -192,11 +193,11 @@ class McpValueLeakTest :
             }
         }
 
-        "a renamed JSON values file is refused by all thirteen tools that read a file".config(timeout = limit) {
+        "a renamed JSON values file is refused by all fourteen tools that read a file".config(timeout = limit) {
             val calls =
                 SCRIPT_TOOLS.map { (tool, field) -> tool to scriptArgs(tool, field, "json.kstep.kts") } +
                     STEP_TOOLS.map { it to mapOf("path" to "json.step") }
-            calls.map { it.first }.distinct().size shouldBe 13
+            calls.map { it.first }.distinct().size shouldBe 14
             for ((tool, args) in calls) {
                 val answer = call(tool, args)
                 withClue("$tool $args ${answer.everything()}") {

@@ -226,6 +226,9 @@ The requester may contain personal data. The key is absent when the file states 
 `ACTION_DIRECTIVE`, so an import of a file with an order also warns about one unknown entity type. When the file cannot
 be parsed at all, there is no `changes` key.
 
+The same data can be read over MCP with the tool `read_configuration` (ADR-0240, `kstep mcp
+--allow-configuration-read`, see `usage.adoc`).
+
 === Error codes
 
 [cols="1,2,4"]

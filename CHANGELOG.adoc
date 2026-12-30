@@ -7,6 +7,14 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (ADR-0240, experimental)
+
+* `kstep mcp --allow-configuration-read` adds the tool `read_configuration`. It reads the revisions, approval status,
+  approver and date, earlier revisions, effectivity, configuration items, change requests and orders of a STEP file in a
+  supervised process, runs no code, answers with at most 64 KiB and pages long lists.
+* The answer can contain personal data (names, person ids, organizations and roles); it goes to the MCP client.
+  Tested locally on macOS arm64 with OCCT 8.0.2 only; CI not run.
+
 === Added (ADR-0239, experimental)
 
 * `changeRequest(id, description, revisions, requester)` and `changeOrder(id, requests, description)` state a change
