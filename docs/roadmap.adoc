@@ -477,6 +477,14 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   native bridges, viewer and CLI beyond Linux x86-64 and macOS arm64 (Windows
   and Intel Macs are not supported).
 
+  *Windows support (planned 2026-12-30, position in the order open).* Today the bridges only build in an experimental
+  probe (ADR-0217). Waves, each small: (1) build the OCCT and PlaneGCS bridges regularly and make the Windows geometry
+  tests a CI gate, including the command line argument outside the ANSI code page; (2) load and bundle the native
+  libraries, with the licence texts and LGPL obligations; (3) protect private files and isolate worker processes on
+  Windows (today: no ACL hardening, no sandbox); (4) an installation package for kSTEP Desktop and the command line with
+  geometry (code signing is an open decision); (5) tests by hand on a real Windows computer. Until then Windows is not
+  supported.
+
 == Open decisions
 
 The edition identifier of exported AP242 files (edition 1 in `FILE_SCHEMA`, PMI checked against an edition 2 draft) is an open
