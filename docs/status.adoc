@@ -18,6 +18,7 @@ bridging to the PlaneGCS 2D geometric constraint solver via JNI; see the
 `docs/adr/ADR-0006-planegcs-constraint-bridge.adoc`. Concretely, as of
 this writing:
 
+* **ADR-0242 (unreleased):** in kSTEP Desktop, turning the MCP server off or making a new token ends every agent permission (changes, files, configuration data), also for requests that were already authenticated. Nothing is stored. Tested locally on macOS arm64; CI not run; VoiceOver not checked.
 * **ADR-0241 (unreleased, experimental):** compressed STEP files (`.stpZ`) are read and written; a new error code
   `KSTEP-I-014`. STEP-XML is not supported; no foreign system checked. Tested locally on macOS arm64 with OCCT 8.0.2
   only; CI not run.
@@ -956,7 +957,7 @@ scan before either lands.
   2 s deadline that is reported as `SEARCH_TIMEOUT`). Tests: tools (44), publisher, mapper, real-server cases for protocol 2025-06-18
   and 2025-03-26, dialog hint, two more architecture rules (no own regex, no run or file access in the package). Not done: a hand test
   with a real agent, any run on Windows or Linux, UI-local error texts in `get_errors`, an isolate flag, acting tools (MCP-3).
-* Welle MCP-3 (ADR-0097): six action tools in `kstep-desktop` behind the switch "Allow agents to make changes" (`McpSettings.allowActions`,
+* Welle MCP-3 (ADR-0097): six action tools in `kstep-desktop` behind the switch "Allow agents to make changes" (`McpSettings.allowActions`, superseded by ADR-0186 D3 and removed by ADR-0242,
   `DesktopMcpServerManager.setAllowActions`, read at every call and again inside each UI block). `McpActionPort` (no save, export, open,
   close or clipboard method, checked by a test) with `DesktopMcpActionPort` in `ui`; `McpUiBridge.onUiMutating` (never half done);
   `McpAgentText` (limits, forbidden characters, linear search), `McpRateLimiter`, `McpActionTools`; `EditorSession.applyAgentEdit` (one undo
@@ -1177,7 +1178,7 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
   (ADR-0028), the colour is a curve style on every curve, written as the last block, opaque only (alpha below 1 fails closed).
   Opt-in: without a placement or colour on a sketch usage the files are byte-identical to before. Pure Kotlin for sketch-only
   scripts. Not covered: kSTEP Desktop/MCP UI, 3D preview, translucent wireframe colours, sketch colour via a sub-assembly, DXF/SVG placement.
-* S4 (ADR-0186, unreleased, partly done): split MCP flags (`--allow-scripts`, `--allow-pmi-read`, `--allow-drawing`), `allowActions` per session only, consent gate for runs without a sandbox in kSTEP Desktop. The macOS read scope (D1) is open.
+* S4 (ADR-0186, unreleased, partly done): split MCP flags (`--allow-scripts`, `--allow-pmi-read`, `--allow-drawing`), `allowActions` per session only (since ADR-0242 it also ends when the server is turned off or a new token is made), consent gate for runs without a sandbox in kSTEP Desktop. The macOS read scope (D1) is open.
 * Wave 6h (ADR-0164, v0.10.0): PMI over MCP. `kstep mcp --allow-scripts` adds `read_pmi` (PMI of a STEP file in the working folder, read in a supervised worker without OCCT, 500 items, 256 KiB) and `run_script` takes `include_pmi` (PMI of the written file, also in a dry run). Same JSON as the `pmi` key of `kstep import`, but `partIndex` is always `null`. Written with local tests only; the CI run of the pushed commit (`e0a7876b`, run 50724869342) succeeded afterwards (ADR-0164, "Verification status at release"). Not checked with foreign CAD.
 * Welle L3 (ADR-0133, v0.9.0): sketches and the model check in MCP and kSTEP Desktop. `kstep mcp --allow-scripts` adds `run_script`
   (opt-in, local code with the user's rights, working-folder boundary without links, 120 s limit, 1 MiB output bound, child process

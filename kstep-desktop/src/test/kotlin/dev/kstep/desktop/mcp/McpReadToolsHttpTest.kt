@@ -26,7 +26,12 @@ private fun <T> serve(
     withDir { dir ->
         val token = McpTokenStore(dir).getOrCreate()
         val server =
-            DesktopMcpHttpServer(McpProtocol(McpToolRegistry(host), host.appVersion), { token }, McpActivityTracker())
+            DesktopMcpHttpServer(
+                McpProtocol(McpToolRegistry(host), host.appVersion),
+                { token },
+                McpActivityTracker(),
+                { { true } },
+            )
         try {
             block(server.start(0), token.value)
         } finally {

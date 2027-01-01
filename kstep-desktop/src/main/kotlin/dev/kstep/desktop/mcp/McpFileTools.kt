@@ -183,7 +183,7 @@ internal object McpFileTools {
         scope: String,
     ) {
         val outcome =
-            ctx.host.confirmations.request { id ->
+            ctx.host.confirmations.request({ ctx.allowActions() && ctx.allowFiles() }) { id ->
                 McpConfirmRequest(
                     id,
                     action,

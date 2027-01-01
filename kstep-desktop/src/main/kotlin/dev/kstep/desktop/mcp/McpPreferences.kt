@@ -15,8 +15,6 @@ import java.nio.file.Path
 data class McpSettings(
     val enabled: Boolean = false,
     val port: Int = McpPreferencesStore.DEFAULT_PORT,
-    /** ADR-0097: agents may change things (editor text, runs, selection, visibility). Off by default. */
-    val allowActions: Boolean = false,
 )
 
 /**
@@ -52,8 +50,8 @@ class McpPreferencesStore(
                 is JsonPrimitive -> if (element.isString) null else element.intOrNull
                 else -> null
             }?.takeIf { it in MIN_PORT..MAX_PORT } ?: return McpSettings()
-        // allowActions is never restored either (ADR-0186 D3, superseding ADR-0097): only a JSON boolean or nothing
-        // is accepted, the value is ignored and the result is always false
+        // allowActions is never restored either (ADR-0186 D3, ADR-0242): only a JSON boolean or nothing is accepted,
+        // the value is ignored; the permission is no setting
         when (val element = obj["allowActions"]) {
             null -> Unit
             is JsonPrimitive -> if (element.isString || element.booleanOrNull == null) return McpSettings()
@@ -65,7 +63,7 @@ class McpPreferencesStore(
             is JsonPrimitive -> if (element.isString || element.booleanOrNull == null) return McpSettings()
             else -> return McpSettings()
         }
-        return McpSettings(enabled, port, false)
+        return McpSettings(enabled, port)
     }
 
     /** `false` when the file could not be written (shown as `KSTEP-D-052`); never throws. */
@@ -75,7 +73,7 @@ class McpPreferencesStore(
                 put("version", 1)
                 put("enabled", settings.enabled)
                 put("port", settings.port.coerceIn(MIN_PORT, MAX_PORT))
-                // always false: the permission for changes lasts for one session only (ADR-0186 D3)
+                // always false: the permission for changes ends with the server, a new token or kSTEP (ADR-0242)
                 put("allowActions", false)
                 // always false: the permission for file actions lasts for one session only (ADR-0098 D1)
                 put("allowFiles", false)

@@ -64,23 +64,30 @@ class McpDialogStateTest :
             McpDialogText.FILES_SWITCH shouldBe "Allow agents to save and export files"
             McpDialogText.FILES_HINT shouldBe
                 "Agents can save the open file, export to your last export folder and open recent files. Every file " +
-                "action asks you first. Off after every restart."
+                "action asks you first. Off when changes or the server are turned off, on a new token and after a restart."
             McpDialogText.FILES_LOCKED shouldBe "Allow agents to make changes first"
             val running = McpServerStatus.Running(7391, 7391)
-            val acts = McpSettings(true, 7391, allowActions = true)
-            mcpDialogState(running, acts, true, false).filesEnabled shouldBe true
-            mcpDialogState(running, settings, true, false).filesEnabled shouldBe false
-            mcpDialogState(running, settings, true, false).filesReason shouldBe McpDialogText.FILES_LOCKED
-            mcpDialogState(McpServerStatus.Off, acts, true, false).filesEnabled shouldBe false
-            mcpDialogState(McpServerStatus.Off, acts, true, false, allowFiles = true).filesEnabled shouldBe true
-            mcpDialogState(running, acts, true, false, allowFiles = true).filesChecked shouldBe true
+            val open = McpGrants(open = true)
+            val acts = McpGrants(open = true, actions = true)
+            val files = McpGrants(open = true, actions = true, files = true)
+            mcpDialogState(running, settings, true, false, acts).filesEnabled shouldBe true
+            mcpDialogState(running, settings, true, false, open).filesEnabled shouldBe false
+            mcpDialogState(running, settings, true, false, open).filesReason shouldBe McpDialogText.FILES_LOCKED
+            mcpDialogState(McpServerStatus.Off, settings, true, false).filesEnabled shouldBe false
+            mcpDialogState(running, settings, true, false, files).filesChecked shouldBe true
         }
 
-        "the permission subtitles say when the permission ends" {
+        "the permission texts say when the permission ends" {
             for (part in listOf("names", "person ids", "AI model", "turned off", "new token", "restart")) {
                 McpDialogText.CONFIG_SUBTITLE shouldContain part
             }
-            McpDialogText.ACTIONS_SUBTITLE shouldContain "stays on"
+            for (text in listOf(McpDialogText.ACTIONS_SUBTITLE, McpDialogText.FILES_HINT)) {
+                for (part in listOf("turned off", "new token", "restart")) text shouldContain part
+                text shouldNotContain "stays on"
+            }
+            McpDialogText.REGEN_TEXT shouldBe
+                "Agents using the current token lose access until you add the new command again. Changes, file " +
+                "actions and reading configuration data are turned off; turn on again what you need."
         }
 
         "the hint says it cannot save, export or open files, until the file switch is on" {
@@ -119,18 +126,21 @@ class McpDialogStateTest :
             listOf("editor text", "runs", "selection", "visibility", "cannot save").forEach { hint shouldContain it }
         }
 
-        "the permission switch is locked while the server is off but a saved permission can be taken back" {
+        "the permission switches are locked while the server is off, stopping or not started" {
             val off = mcpDialogState(McpServerStatus.Off, McpSettings(), false, false)
             off.actionsEnabled shouldBe false
             off.actionsChecked shouldBe false
             off.actionsReason shouldBe McpDialogText.ACTIONS_LOCKED
-            val offButOn = mcpDialogState(McpServerStatus.Off, McpSettings(allowActions = true), false, false)
-            offButOn.actionsChecked shouldBe true
-            offButOn.actionsEnabled shouldBe true
-            offButOn.actionsReason shouldBe null
-            val running = mcpDialogState(McpServerStatus.Running(7391, 7391), McpSettings(), true, false)
+            val here = McpServerStatus.Running(7391, 7391)
+            val running = mcpDialogState(here, McpSettings(), true, false, McpGrants(open = true))
             running.actionsEnabled shouldBe true
             running.actionsReason shouldBe null
+            running.configurationReason shouldBe null
+            val stopping = mcpDialogState(here, McpSettings(), true, false, McpGrants())
+            stopping.actionsEnabled shouldBe false
+            stopping.configurationEnabled shouldBe false
+            stopping.actionsReason shouldBe McpDialogText.STOPPING
+            stopping.configurationReason shouldBe McpDialogText.STOPPING
             listOf(McpServerStatus.NoFreePort(1, 2), McpServerStatus.TokenUnavailable).forEach {
                 mcpDialogState(it, McpSettings(), true, false).actionsEnabled shouldBe false
             }

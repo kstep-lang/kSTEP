@@ -75,9 +75,8 @@ internal fun McpServerDialog(
     val settings by manager.settingsState.collectAsState()
     val saveFailed by manager.lastSaveFailed.collectAsState()
     val hasToken by manager.hasToken.collectAsState()
-    val allowFiles by manager.allowFiles.collectAsState()
-    val allowConfiguration by manager.allowConfiguration.collectAsState()
-    val state = mcpDialogState(status, settings, hasToken, saveFailed, allowFiles, allowConfiguration)
+    val grants by manager.grants.collectAsState()
+    val state = mcpDialogState(status, settings, hasToken, saveFailed, grants)
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var copied by remember { mutableStateOf<String?>(null) }

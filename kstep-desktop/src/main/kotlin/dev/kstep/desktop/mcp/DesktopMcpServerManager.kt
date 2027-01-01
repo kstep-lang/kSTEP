@@ -7,6 +7,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
@@ -34,13 +37,22 @@ sealed interface McpServerStatus {
     data object TokenUnavailable : McpServerStatus
 }
 
-/** The outcome of [DesktopMcpServerManager.setAllowActions]. */
+/**
+ * The outcome of [DesktopMcpServerManager.setAllowActions]. `SERVER_NOT_RUNNING` also stands for "the server is
+ * stopping".
+ */
 enum class ActionsChange { CHANGED, SERVER_NOT_RUNNING }
 
-/** The outcome of [DesktopMcpServerManager.setAllowFiles] (ADR-0098). */
+/**
+ * The outcome of [DesktopMcpServerManager.setAllowFiles] (ADR-0098). `SERVER_NOT_RUNNING` also stands for "the server
+ * is stopping".
+ */
 enum class FilesChange { CHANGED, ACTIONS_OFF, SERVER_NOT_RUNNING }
 
-/** The outcome of [DesktopMcpServerManager.setAllowConfiguration] (ADR-0240). */
+/**
+ * The outcome of [DesktopMcpServerManager.setAllowConfiguration] (ADR-0240). `SERVER_NOT_RUNNING` also stands for "the
+ * server is stopping".
+ */
 enum class ConfigurationChange { CHANGED, SERVER_NOT_RUNNING }
 
 /** The outcome of [DesktopMcpServerManager.setPort]. */
@@ -60,30 +72,19 @@ class DesktopMcpServerManager(
     private val actions: McpActionHost = McpActionHost(McpUiBridge(Dispatchers.Default, { false })),
     private val serverFactory: (
         token: () -> McpToken?,
-        allowActions: () -> Boolean,
-        allowFiles: () -> Boolean,
-        allowConfiguration: () -> Boolean,
+        grants: StateFlow<McpGrants>,
     ) -> DesktopMcpServerHandle =
-        { token, allowActions, allowFiles, allowConfiguration ->
-            // the permissions are read at every call, never copied at start (ADR-0097 D1, ADR-0098 D1)
-            val context =
-                McpActionContext(
-                    actions,
-                    allowActions = allowActions,
-                    allowFiles = allowFiles,
-                    allowConfiguration = allowConfiguration,
-                )
-            DesktopMcpServerHandle.of(
-                DesktopMcpHttpServer(
-                    McpProtocol(McpToolRegistry(host, actions = context), host.appVersion),
-                    token,
-                    activity,
-                ),
-            )
-        },
+        { token, grants -> DesktopMcpServerHandle.of(desktopMcpServer(host, actions, activity, token, grants)) },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
+    // Lock order: lock -> tokenLock -> grantLock. saveLock is never held together with one of them (ADR-0242).
     private val lock = Any()
+    private val tokenLock = Any()
+    private val grantLock = Any()
+
+    /** Stops that were asked for and are not done yet; guarded by [grantLock]. Nothing can be allowed while > 0. */
+    private var pendingStops = 0
     private var running: DesktopMcpServerHandle? = null
 
     @Volatile private var tokenRef: McpToken? = null
@@ -95,24 +96,29 @@ class DesktopMcpServerManager(
     private val saveFailedFlow = MutableStateFlow(false)
     private val hasTokenFlow = MutableStateFlow(false)
 
+    private val grantsFlow = MutableStateFlow(McpGrants())
+
+    // Mirrors of grantsFlow for the window; only publish() writes them.
     private val allowActionsFlow = MutableStateFlow(false)
-
-    // Never saved and never restored: off after every start (ADR-0098 D1).
     private val allowFilesFlow = MutableStateFlow(false)
-
-    // Never saved and never restored: off after every start (ADR-0240). Independent of actions and files.
     private val allowConfigurationFlow = MutableStateFlow(false)
 
     val status: StateFlow<McpServerStatus> get() = statusFlow
-
-    /** Agents may change things (ADR-0097); off by default and saved with the settings. */
-    val allowActions: StateFlow<Boolean> get() = allowActionsFlow
     val settingsState: StateFlow<McpSettings> get() = settingsFlow
 
-    /** Agents may save, export and open files, each after the user agreed (ADR-0098); this session only. */
+    /**
+     * What agents may do now. Never saved; a stop of the server, a new token and the end of kSTEP take everything back
+     * (ADR-0242).
+     */
+    val grants: StateFlow<McpGrants> = grantsFlow.asStateFlow()
+
+    /** Agents may change things (ADR-0097); until the server is turned off, a new token is made or kSTEP quits. */
+    val allowActions: StateFlow<Boolean> get() = allowActionsFlow
+
+    /** Agents may save, export and open files, each after the user agreed (ADR-0098); ends like [allowActions]. */
     val allowFiles: StateFlow<Boolean> get() = allowFilesFlow
 
-    /** Agents may read the configuration data of the script, which can name people (ADR-0240); this session only. */
+    /** Agents may read the configuration data of the script, which can name people (ADR-0240); ends the same way. */
     val allowConfiguration: StateFlow<Boolean> get() = allowConfigurationFlow
 
     /** `KSTEP-D-052`: the last attempt to save the settings failed. */
@@ -125,10 +131,8 @@ class DesktopMcpServerManager(
      */
     fun startFromSettings() {
         val loaded = preferences.load()
-        settingsFlow.value = loaded.copy(allowActions = false)
-        allowActionsFlow.value = false
-        filesOff()
-        configurationOff()
+        settingsFlow.value = loaded
+        revoke()
         scope.launch {
             hasTokenFlow.value = tokens.current() != null
             if (loaded.enabled) doStart(loaded.port)
@@ -140,71 +144,107 @@ class DesktopMcpServerManager(
 
     private fun saveLatest(): Boolean = synchronized(saveLock) { preferences.save(settingsFlow.value) }
 
-    /** Takes the file permission back and ends an open confirmation with `FILES_DISABLED`. */
-    private fun filesOff() {
-        allowFilesFlow.value = false
+    /** Only under [grantLock]. The state first, then the mirrors. */
+    private fun publish(next: McpGrants) {
+        grantsFlow.value = next
+        allowActionsFlow.value = next.actions
+        allowFilesFlow.value = next.files
+        allowConfigurationFlow.value = next.configuration
+    }
+
+    /**
+     * Only under [grantLock]: takes every permission back and ends an open confirmation with `FILES_DISABLED`. The
+     * confirmation is cancelled inside the lock, so that it cannot be one that was asked for after a new permission.
+     */
+    private fun revokeLocked() {
+        publish(McpGrants(generation = grantsFlow.value.generation + 1))
         actions.confirmations.cancelAll(McpToolCodes.FILES_DISABLED)
     }
 
-    private fun configurationOff() = synchronized(saveLock) { allowConfigurationFlow.value = false }
+    /** Only under [grantLock]: permissions can be given again, if the server really runs and is to keep running. */
+    private fun reopenLocked() {
+        if (!closed && pendingStops == 0 && statusFlow.value is McpServerStatus.Running) {
+            publish(grantsFlow.value.copy(open = true))
+        }
+    }
+
+    private fun revoke() = synchronized(grantLock) { revokeLocked() }
+
+    private fun reopen() = synchronized(grantLock) { reopenLocked() }
 
     /**
      * Switches the permission to read configuration data (ADR-0240). Turning it on needs a running server; turning it
      * off always works. Never saved.
      */
     fun setAllowConfiguration(on: Boolean): ConfigurationChange =
-        synchronized(saveLock) {
-            if (on && statusFlow.value !is McpServerStatus.Running) {
+        synchronized(grantLock) {
+            val now = grantsFlow.value
+            if (on && !now.open) {
                 ConfigurationChange.SERVER_NOT_RUNNING
             } else {
-                allowConfigurationFlow.value = on
+                publish(now.copy(configuration = on))
                 ConfigurationChange.CHANGED
             }
         }
 
+    /** Turning the server off takes every permission back at once, not only after the queued stop (ADR-0242). */
     fun setEnabled(on: Boolean) {
-        // at once, not after the queued stop
-        if (!on) configurationOff()
-        val next = settingsFlow.value.copy(enabled = on)
-        settingsFlow.value = next
+        val next = settingsFlow.updateAndGet { it.copy(enabled = on) }
+        if (!on) {
+            synchronized(grantLock) {
+                pendingStops++
+                revokeLocked()
+            }
+        }
         scope.launch {
-            // Save the latest snapshot, not the captured one: a setting changed meanwhile must not be overwritten.
-            saveFailedFlow.value = !saveLatest()
-            if (on) doStart(next.port) else doStop()
+            try {
+                // Save the latest snapshot, not the captured one: a setting changed meanwhile must not be overwritten.
+                saveFailedFlow.value = !saveLatest()
+                if (on) doStart(next.port) else doStop()
+            } finally {
+                if (!on) synchronized(grantLock) { pendingStops-- }
+            }
         }
     }
 
     /**
      * Switches the permission for agents to make changes (ADR-0097). Turning it on needs a running server; turning it
-     * off always works, also while the server is off, so a saved permission can always be taken back.
+     * off always works and takes the file permission with it. Never saved (ADR-0186 D3): it lasts until the server is
+     * turned off, a new token is made or kSTEP quits (ADR-0242).
      */
-    fun setAllowActions(on: Boolean): ActionsChange {
-        if (on && statusFlow.value !is McpServerStatus.Running) return ActionsChange.SERVER_NOT_RUNNING
-        synchronized(saveLock) {
-            settingsFlow.value = settingsFlow.value.copy(allowActions = on)
-            allowActionsFlow.value = on
-            // without the permission for changes there is no permission for files (ADR-0098 D1)
-            if (!on) filesOff()
+    fun setAllowActions(on: Boolean): ActionsChange =
+        synchronized(grantLock) {
+            val now = grantsFlow.value
+            if (!on) {
+                // without the permission for changes there is no permission for files (ADR-0098 D1)
+                publish(now.copy(actions = false, files = false))
+                actions.confirmations.cancelAll(McpToolCodes.FILES_DISABLED)
+                ActionsChange.CHANGED
+            } else if (!now.open) {
+                ActionsChange.SERVER_NOT_RUNNING
+            } else {
+                publish(now.copy(actions = true))
+                ActionsChange.CHANGED
+            }
         }
-        // never saved (ADR-0186 D3): the permission lasts until kSTEP quits
-        return ActionsChange.CHANGED
-    }
 
     /**
      * Switches the permission for file actions (ADR-0098). Turning it on needs a running server and the permission to
      * make changes; turning it off always works and ends an open confirmation. Never saved.
      */
     fun setAllowFiles(on: Boolean): FilesChange =
-        synchronized(saveLock) {
+        synchronized(grantLock) {
+            val now = grantsFlow.value
             if (!on) {
-                filesOff()
+                publish(now.copy(files = false))
+                actions.confirmations.cancelAll(McpToolCodes.FILES_DISABLED)
                 FilesChange.CHANGED
-            } else if (!settingsFlow.value.allowActions) {
+            } else if (!now.actions) {
                 FilesChange.ACTIONS_OFF
-            } else if (statusFlow.value !is McpServerStatus.Running) {
+            } else if (!now.open) {
                 FilesChange.SERVER_NOT_RUNNING
             } else {
-                allowFilesFlow.value = true
+                publish(now.copy(files = true))
                 FilesChange.CHANGED
             }
         }
@@ -215,7 +255,7 @@ class DesktopMcpServerManager(
         if (port !in McpPreferencesStore.MIN_PORT..McpPreferencesStore.MAX_PORT) return PortChange.OUT_OF_RANGE
         val saved =
             synchronized(saveLock) {
-                settingsFlow.value = settingsFlow.value.copy(port = port)
+                settingsFlow.update { it.copy(port = port) }
                 saveLatest()
             }
         saveFailedFlow.value = !saved
@@ -227,21 +267,28 @@ class DesktopMcpServerManager(
         val current = statusFlow.value as? McpServerStatus.Running ?: return
         val saved =
             synchronized(saveLock) {
-                settingsFlow.value = settingsFlow.value.copy(port = current.port)
+                settingsFlow.update { it.copy(port = current.port) }
                 saveLatest()
             }
         saveFailedFlow.value = !saved
-        statusFlow.value = current.copy(preferred = current.port)
+        // not a plain write: a stop may have happened meanwhile, and Off must not become Running again
+        statusFlow.compareAndSet(current, current.copy(preferred = current.port))
     }
 
-    /** A new token; a running server checks it at once. `false` when it could not be stored (the old one stays). */
+    /**
+     * A new token; a running server checks it at once. It is a new trust decision: every permission ends (ADR-0242).
+     * `false` when it could not be stored (the old token and the permissions stay).
+     */
     fun regenerateToken(): Boolean =
         try {
-            val fresh = tokens.regenerate()
-            tokenRef = fresh
-            // a new token means a new trust decision: the file permission does not survive it (ADR-0098 D1)
-            filesOff()
-            configurationOff()
+            synchronized(tokenLock) {
+                // the token first, then the revocation: a request that still passed with the old one is then refused
+                tokenRef = tokens.regenerate()
+                synchronized(grantLock) {
+                    revokeLocked()
+                    reopenLocked()
+                }
+            }
             hasTokenFlow.value = true
             true
         } catch (_: McpTokenWriteException) {
@@ -258,7 +305,10 @@ class DesktopMcpServerManager(
 
     /** Stops the server now and for good. Idempotent; called from every quit path. */
     fun shutdown() {
-        closed = true
+        synchronized(grantLock) {
+            closed = true
+            revokeLocked()
+        }
         doStop()
         scope.cancel()
         actions.confirmations.shutdown()
@@ -270,46 +320,36 @@ class DesktopMcpServerManager(
     }
 
     private fun doStop() {
+        // before waiting for the lock and for the server to stop
+        revoke()
         synchronized(lock) {
             running?.stop()
             running = null
             activity.reset()
             statusFlow.value = McpServerStatus.Off
-            filesOff()
-            configurationOff()
+            revoke()
         }
     }
 
     private fun doStart(preferred: Int) {
         synchronized(lock) {
             if (closed || running != null) return
-            configurationOff()
-            val token =
-                try {
-                    tokens.getOrCreate()
-                } catch (_: McpTokenWriteException) {
-                    statusFlow.value = McpServerStatus.TokenUnavailable
-                    return
-                }
-            tokenRef = token
+            revoke()
+            try {
+                synchronized(tokenLock) { tokenRef = tokens.getOrCreate() }
+            } catch (_: McpTokenWriteException) {
+                statusFlow.value = McpServerStatus.TokenUnavailable
+                return
+            }
             hasTokenFlow.value = true
             val last = minOf(preferred + FALLBACK_PORTS, McpPreferencesStore.MAX_PORT)
             for (candidate in preferred..last) {
-                val server =
-                    serverFactory(
-                        { tokenRef },
-                        { settingsFlow.value.allowActions },
-                        {
-                            settingsFlow.value.allowActions &&
-                                allowFilesFlow.value &&
-                                statusFlow.value is McpServerStatus.Running
-                        },
-                        { allowConfigurationFlow.value && statusFlow.value is McpServerStatus.Running },
-                    )
+                val server = serverFactory({ tokenRef }, grantsFlow.asStateFlow())
                 try {
                     val actual = server.start(candidate)
                     running = server
                     statusFlow.value = McpServerStatus.Running(actual, preferred)
+                    reopen()
                     return
                 } catch (_: BindException) {
                     continue
@@ -327,6 +367,38 @@ class DesktopMcpServerManager(
         /** After the preferred port, this many more are tried. */
         const val FALLBACK_PORTS = 9
     }
+}
+
+/**
+ * The one production wiring of the server (ADR-0242), used by the manager and by tests. Every request draws a ticket
+ * of the current generation before its token is checked; a permission counts for it only while that generation lasts.
+ */
+internal fun desktopMcpServer(
+    host: McpHost,
+    actions: McpActionHost,
+    activity: McpActivityTracker,
+    token: () -> McpToken?,
+    grants: StateFlow<McpGrants>,
+): DesktopMcpHttpServer {
+    // the permissions are read at every call, never copied at start (ADR-0097 D1, ADR-0098 D1)
+    val context =
+        McpActionContext(
+            actions,
+            allowActions = { grants.value.actions },
+            allowFiles = { grants.value.files },
+            allowConfiguration = { grants.value.configuration },
+        )
+    val ticket = {
+        val generation = grants.value.generation
+        val stillValid = { grants.value.generation == generation }
+        stillValid
+    }
+    return DesktopMcpHttpServer(
+        McpProtocol(McpToolRegistry(host, actions = context), host.appVersion),
+        token,
+        activity,
+        ticket,
+    )
 }
 
 /** What the manager needs of a server (a seam for tests). */

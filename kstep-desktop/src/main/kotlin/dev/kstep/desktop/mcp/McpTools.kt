@@ -213,12 +213,14 @@ internal class McpToolRegistry(
 
     /**
      * The result object of `tools/call`. An unknown tool or arguments that are not an object throw
-     * [McpInvalidParams]; a tool failure is a normal result with `isError: true`.
+     * [McpInvalidParams]; a tool failure is a normal result with `isError: true`. [stillValid] is the ticket of the
+     * request (ADR-0242); it has no default on purpose.
      */
     fun call(
         name: String,
         args: JsonObject?,
         protocolVersion: String,
+        stillValid: () -> Boolean,
     ): JsonObject {
         val structured = protocolVersion == McpProtocol.STRUCTURED_VERSION
         // reserved, not listed: answers at once and touches nothing (ADR-0098 D9)
@@ -226,12 +228,14 @@ internal class McpToolRegistry(
             return errorResult(McpToolCodes.NOT_AVAILABLE, "viewer capture is not implemented", structured)
         }
         val tool = byName[name] ?: throw McpInvalidParams()
+        // every permission of this call is asked through the ticket of the request (ADR-0242)
+        val ctx = actions?.boundTo(stillValid)
         return try {
             if (tool.acting) {
-                callActing(tool, args, structured)
+                callActing(tool, args, structured, ctx)
             } else {
                 // before the arguments: without the permission nothing about the data can be told (ADR-0240)
-                if (tool.configuration && actions?.allowConfiguration?.invoke() != true) {
+                if (tool.configuration && ctx?.allowConfiguration?.invoke() != true) {
                     throw McpToolException(McpToolCodes.CONFIGURATION_DISABLED)
                 }
                 val parsed = tool.args.parse(args ?: JsonObject(emptyMap()))
@@ -250,8 +254,8 @@ internal class McpToolRegistry(
         tool: McpToolDef,
         args: JsonObject?,
         structured: Boolean,
+        ctx: McpActionContext?,
     ): JsonObject {
-        val ctx = actions
         if (ctx != null && !ctx.window.tryAcquire(ctx.clock())) throw McpToolException(McpToolCodes.RATE_LIMITED)
         if (ctx == null || !ctx.allowActions()) throw McpToolException(McpToolCodes.ACTIONS_DISABLED)
         if (tool.files && !ctx.allowFiles()) {

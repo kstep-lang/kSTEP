@@ -317,6 +317,44 @@ class McpServerDialogSceneTest :
             }
         }
 
+        "turning the server off switches the permissions off; a new token does too".config(timeout = 90.seconds) {
+            withDialog(running = true) { d ->
+                fun toggles() =
+                    d.clock.nodes().filter { it.config.getOrNull(SemanticsProperties.ToggleableState) != null }
+
+                fun allow() {
+                    d.manager.setAllowActions(true)
+                    d.manager.setAllowFiles(true)
+                    d.manager.setAllowConfiguration(true)
+                    d.clock.advance(500)
+                    toggles().drop(1).forEach {
+                        it.config.getOrNull(SemanticsProperties.ToggleableState) shouldBe ToggleableState.On
+                    }
+                }
+
+                fun off(node: SemanticsNode) =
+                    node.config.getOrNull(SemanticsProperties.ToggleableState) shouldBe ToggleableState.Off
+
+                allow()
+                d.manager.regenerateToken() shouldBe true
+                d.clock.advance(500)
+                toggles().drop(1).forEach(::off)
+                toggles()[2].config.getOrNull(SemanticsProperties.Disabled) shouldBe null
+                allow()
+                d.manager.setEnabled(false)
+                d.manager.awaitIdle()
+                d.clock.advance(500)
+                toggles().drop(1).forEach {
+                    off(it)
+                    it.config.getOrNull(SemanticsProperties.Disabled) shouldNotBe null
+                }
+                val changes = toggles()[2]
+                changes.config[SemanticsProperties.ContentDescription].joinToString() shouldContain
+                    McpDialogText.ACTIONS_LOCKED
+                changes.config[SemanticsProperties.StateDescription] shouldContain McpDialogText.ACTIONS_SUBTITLE
+            }
+        }
+
         "there are four switches with their own names; a locked one says why".config(timeout = 90.seconds) {
             for (running in listOf(false, true)) {
                 withDialog(running) { d ->

@@ -78,7 +78,7 @@ class McpFileActionsEndToEndHttpTest :
             val port = ServerSocket(0).use { it.localPort }
             val manager =
                 DesktopMcpServerManager(
-                    McpPreferencesStore(config).also { it.save(McpSettings(true, port, allowActions = true)) },
+                    McpPreferencesStore(config).also { it.save(McpSettings(true, port)) },
                     McpTokenStore(config),
                     FakeHost(snap()),
                     McpActivityTracker(),

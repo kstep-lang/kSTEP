@@ -5,6 +5,8 @@
 
 _Superseded in part by ADR-0186 D3: `allowActions` is no longer persisted; it lasts for one session._
 
+_Superseded in part by ADR-0242: the permission also ends when the server is turned off or a new token is made._
+
 Accepted (Welle MCP-3). Scope: `kstep-desktop` (package `mcp`; `ui/DesktopMcpActionPort.kt`, `ui/DesktopApp.kt`, `ui/DesktopMain.kt`,
 `ui/McpServerDialog.kt`, `ui/ScriptEditor.kt`; `edit/EditorSession.kt`; `pick/VisibilityMachine.kt`; `status`). No new
 dependency and no database, so there is no migration. `mcp.json` keeps `version: 1` and gets one optional field, `allowActions`;
@@ -29,6 +31,9 @@ server, so a switch-off acts on the next call without a restart. Every block tha
 thread, so a call that is already waiting for the UI thread is refused too (`ACTIONS_DISABLED`). The status line shows "MCP edit" as
 an essential segment while the server runs with the permission, otherwise "MCP". There is no confirmation dialog for these tools: the switch is the
 decision (for file actions this is replaced by ADR-0098).
+
+_Note (ADR-0242): the permission is no longer stored and there is no saved permission to take back; it can be turned on and
+shows as on only while the server runs._
 
 D2. Order of a call. (1) rate limit (`RATE_LIMITED`), (2) permission (`ACTIONS_DISABLED`), (3) arguments (`INVALID_ARGUMENTS`),
 (4) the tool. Under the lock a call never reaches the port; even invalid arguments give `ACTIONS_DISABLED`.

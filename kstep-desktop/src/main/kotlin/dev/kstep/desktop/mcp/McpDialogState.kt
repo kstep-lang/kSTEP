@@ -13,13 +13,14 @@ object McpDialogText {
     const val ACTIONS_SUBTITLE =
         "Agents may change the editor text (not saved; Undo reverts), start runs, and change selection and " +
             "visibility. A run executes the agent's script as you: in the sandbox it can still read your files. " +
-            "Without a sandbox (Windows, Linux without bubblewrap) agent runs are refused. Off after a restart; " +
-            "stays on when you turn the server off or make a new token."
+            "Without a sandbox (Windows, Linux without bubblewrap) agent runs are refused. Off when the server is " +
+            "turned off, on a new token and after a restart."
     const val ACTIONS_LOCKED = "Turn the server on to change this"
+    const val STOPPING = "The server is stopping. Wait a moment."
     const val FILES_SWITCH = "Allow agents to save and export files"
     const val FILES_HINT =
         "Agents can save the open file, export to your last export folder and open recent files. Every file " +
-            "action asks you first. Off after every restart."
+            "action asks you first. Off when changes or the server are turned off, on a new token and after a restart."
     const val FILES_SUBTITLE = FILES_HINT
     const val FILES_LOCKED = "Allow agents to make changes first"
 
@@ -64,7 +65,9 @@ object McpDialogText {
     }
 
     const val REGEN_TITLE = "Regenerate token?"
-    const val REGEN_TEXT = "Agents using the current token lose access until you add the new command again."
+    const val REGEN_TEXT =
+        "Agents using the current token lose access until you add the new command again. Changes, file actions " +
+            "and reading configuration data are turned off; turn on again what you need."
     const val TOKEN_MASK = "••••••••••••"
     const val TOKEN_FAILED = "Could not store the token (${DesktopErrorCodes.MCP_TOKEN_WRITE_FAILED})"
     const val SETTINGS_FAILED = "Settings could not be saved (${DesktopErrorCodes.MCP_SETTINGS_WRITE_FAILED})"
@@ -115,8 +118,7 @@ fun mcpDialogState(
     settings: McpSettings,
     hasToken: Boolean,
     saveFailed: Boolean,
-    allowFiles: Boolean = false,
-    allowConfiguration: Boolean = false,
+    grants: McpGrants = McpGrants(),
 ): McpDialogState {
     val running = status as? McpServerStatus.Running
     val statusText =
@@ -132,6 +134,13 @@ fun mcpDialogState(
                 "No free port between ${status.from} and ${status.to} (${DesktopErrorCodes.MCP_NO_FREE_PORT})"
             McpServerStatus.TokenUnavailable -> McpDialogText.TOKEN_FAILED
         }
+    val lockedReason =
+        when {
+            grants.open -> null
+            running != null -> McpDialogText.STOPPING
+            else -> McpDialogText.ACTIONS_LOCKED
+        }
+    val filesEnabled = grants.open && grants.actions
     return McpDialogState(
         statusText = statusText,
         warningText = if (saveFailed) McpDialogText.SETTINGS_FAILED else null,
@@ -141,27 +150,18 @@ fun mcpDialogState(
         copyEnabled = hasToken,
         copyReason = if (hasToken) null else McpDialogText.NO_TOKEN,
         commandPreview = McpCommand.preview(running?.port ?: settings.port),
-        actionsChecked = settings.allowActions,
-        // turning it off always works, so a saved permission can be taken back while the server is off
-        actionsEnabled = running != null || settings.allowActions,
-        actionsReason = if (running != null || settings.allowActions) null else McpDialogText.ACTIONS_LOCKED,
-        filesChecked = allowFiles,
-        // turning it off always works; turning it on needs a running server and the permission for changes
-        filesEnabled = (running != null && settings.allowActions) || allowFiles,
-        filesReason =
-            if ((running != null && settings.allowActions) ||
-                allowFiles
-            ) {
-                null
-            } else {
-                McpDialogText.FILES_LOCKED
-            },
-        hintText = McpDialogText.hint(settings.allowActions, allowFiles, allowConfiguration),
-        configurationChecked = allowConfiguration,
-        // turning it off always works; turning it on needs a running server, nothing else
-        configurationEnabled = running != null || allowConfiguration,
-        configurationReason =
-            if (running != null || allowConfiguration) null else McpDialogText.ACTIONS_LOCKED,
+        actionsChecked = grants.actions,
+        actionsEnabled = grants.open,
+        actionsReason = lockedReason,
+        filesChecked = grants.files,
+        // needs a running server and the permission for changes
+        filesEnabled = filesEnabled,
+        filesReason = if (filesEnabled) null else McpDialogText.FILES_LOCKED,
+        hintText = McpDialogText.hint(grants.actions, grants.files, grants.configuration),
+        configurationChecked = grants.configuration,
+        // needs a running server, nothing else
+        configurationEnabled = grants.open,
+        configurationReason = lockedReason,
     )
 }
 

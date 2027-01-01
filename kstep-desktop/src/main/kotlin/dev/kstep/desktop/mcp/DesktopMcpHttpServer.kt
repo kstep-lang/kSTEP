@@ -60,6 +60,8 @@ class DesktopMcpHttpServer internal constructor(
     private val protocol: McpProtocol,
     private val token: () -> McpToken?,
     private val activity: McpActivityTracker,
+    /** Draws the ticket of one request; the ticket says whether its permissions are still the same (ADR-0242). */
+    private val ticket: () -> () -> Boolean,
     private val maxBodyBytes: Int = MAX_BODY_BYTES,
     private val workerThreads: Int = WORKER_THREADS,
     private val queueSize: Int = QUEUE_SIZE,
@@ -198,6 +200,8 @@ class DesktopMcpHttpServer internal constructor(
         if (origins != null && (origins.size != 1 || origins[0].lowercase() !in allowedOrigins(port))) {
             return Reply(FORBIDDEN)
         }
+        // drawn before the token is checked: a token that is replaced later also ends this ticket (ADR-0242)
+        val stillValid = ticket()
         // 5. token, before anything of the body is touched
         if (!authorised(headers["Authorization"])) {
             return Reply(UNAUTHORIZED, headers = listOf("WWW-Authenticate" to "Bearer"))
@@ -255,7 +259,7 @@ class DesktopMcpHttpServer internal constructor(
             }
         val response =
             try {
-                protocol.handle(element, versions?.singleOrNull())
+                protocol.handle(element, versions?.singleOrNull(), stillValid)
             } catch (e: Exception) {
                 callId?.let { activity.end(it, McpCallOutcome.Failed) }
                 throw e

@@ -43,21 +43,23 @@ class McpTooltipTextTest :
                 "save, export"
         }
 
-        "the permission is labelled as lasting for the session, in the tooltip and for screen readers" {
-            McpTooltipText.permissions(true, false) shouldContain "Allowed until kSTEP quits"
-            McpTooltipText.permissions(true, true) shouldContain "Allowed until kSTEP quits"
+        "the permission is labelled with what ends it, in the tooltip and for screen readers" {
+            McpTooltipText.permissions(true, false) shouldContain
+                "Allowed until the server is turned off, a new token is made or kSTEP quits"
+            McpTooltipText.permissions(true, true) shouldContain
+                "Allowed until the server is turned off, a new token is made or kSTEP quits"
             McpTooltipText.permissions(false, false) shouldBe null
             McpTooltipText.description(editable = true, files = false, phase = McpPhase.Ready) shouldContain
-                "Allowed until kSTEP quits"
+                "Allowed until the server is turned off, a new token is made or kSTEP quits"
         }
 
         "the permission for configuration data is its own sentence; without it nothing changes" {
             McpTooltipText.permissions(false, false, true) shouldBe
-                "Agents may read configuration data. Allowed until kSTEP quits"
+                "Agents may read configuration data. Allowed until the server is turned off, a new token is made or kSTEP quits"
             McpTooltipText.permissions(true, false, true) shouldBe
-                "Agents may make changes. Agents may read configuration data. Allowed until kSTEP quits"
+                "Agents may make changes. Agents may read configuration data. Allowed until the server is turned off, a new token is made or kSTEP quits"
             McpTooltipText.permissions(true, false, false) shouldBe
-                "Agents may make changes. Allowed until kSTEP quits"
+                "Agents may make changes. Allowed until the server is turned off, a new token is made or kSTEP quits"
             McpTooltipText.description(false, false, McpPhase.Ready, true) shouldContain "configuration data"
         }
     })

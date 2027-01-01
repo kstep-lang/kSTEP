@@ -33,7 +33,12 @@ internal object McpTooltipText {
                 },
                 "Agents may read configuration data.".takeIf { configuration },
             )
-        return if (allowed.isEmpty()) null else allowed.joinToString(" ") + " Allowed until kSTEP quits"
+        return if (allowed.isEmpty()) {
+            null
+        } else {
+            allowed.joinToString(" ") +
+                " Allowed until the server is turned off, a new token is made or kSTEP quits"
+        }
     }
 
     fun of(

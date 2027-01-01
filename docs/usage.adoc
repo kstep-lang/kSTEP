@@ -2793,7 +2793,7 @@ claude mcp add --transport http kstep-desktop http://127.0.0.1:7391/mcp --header
 In a small window the dialog scrolls; Page Up and Page Down (on a Mac: Fn and arrow up or down) move it.
 
 If the port is busy the server takes the next free one (up to nine further) and the dialog says so; "Use ... from now on" stores
-that port. "Regenerate Token..." replaces the token at once; agents that use the old one lose access. While the server runs, the
+that port. "Regenerate Token..." replaces the token at once; agents that use the old one lose access, and every permission (changes, files, configuration data) is turned off. While the server runs, the
 status bar at the bottom right shows an "MCP" indicator: a dot that pulses while an agent call runs, flashes when one ends and turns red when the last call failed (a denied or unanswered confirmation is not a failure); its tooltip lists the last five calls, a click opens this dialog. There are twenty-four tools: nine only read (the next list), ten change the app and five work with files (both described below):
 
 * `kstep_desktop_get_status`: file, unsaved changes, state of the preview, size of the model.
@@ -2828,8 +2828,8 @@ script, not a verified approval.
 ==== Letting an agent make changes
 
 Under the server switch, "Allow changes (this session only)" is off by default. You can turn it on only while the server runs, and you can
-always turn it off. It ends when kSTEP is restarted, but it stays on when you turn the server off or make a new token; turn it
-off yourself if you do not want that. It is checked at every call, so switching it off acts at once and also stops a call that is already waiting. While it is on,
+always turn it off. It ends when you turn the server off, make a new token or restart kSTEP. Allow it again when you need it.
+It is checked at every call, so switching it off acts at once and also stops a call that is already waiting. While it is on,
 the indicator reads "MCP: changes allowed". The ten tools below do nothing without it (`ACTIONS_DISABLED`). None of them can save or export a file,
 open a file or use the clipboard, and only `kstep_desktop_set_camera` moves the camera.
 
@@ -2887,7 +2887,8 @@ edit it also schedules a crash draft. Agent text may not contain control or bidi
 
 Under "Allow changes" there is a further switch, "Allow agents to save and export files". It can be turned on only while the
 server runs and changes are allowed; it is **off after every restart** (it is never stored) and it goes off when changes are turned off, the
-server stops or the token is regenerated. While it is on, the indicator reads "MCP: changes + files allowed" in a warning colour. Every file action then
+server is turned off or the token is regenerated. After turning the server off or making a new token you have to allow changes again
+too. While it is on, the indicator reads "MCP: changes + files allowed" in a warning colour. Every file action then
 asks you first: a dialog names the file, the folder and what will happen, and Deny has the focus. Allow can be clicked only after one
 second; Enter, Escape and a click outside deny; after 60 seconds the request denies itself ("Denies automatically in N s"). One question
 is open at a time, and after a denial the agent has to wait ten seconds.

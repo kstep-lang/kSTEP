@@ -30,6 +30,7 @@ stopped, the token is regenerated, or the app starts. The value is read at every
 inside every block that acts. A wrong type of the key (`"true"`, `1`, `null`, an object) gives the defaults of the whole file, the
 same strictness as for `enabled`, `port` and `allowActions`. All settings changes run under one lock (`saveLock`): reading and writing
 `allowActions`, `allowFiles` and the port are one step, and `setPort` and `adoptActualPort` now save the latest settings too.
+Since ADR-0242 the permissions are no settings and have a lock of their own (`grantLock`).
 The status line shows "MCP files" (essential, in the warning colour) in the place of "MCP edit" while the switch is on.
 
 D2. Order of a call. (1) rate limit, (2) `allowActions` (`ACTIONS_DISABLED`), (3) for a file tool `allowFiles` (`FILES_DISABLED`),

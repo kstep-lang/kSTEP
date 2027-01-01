@@ -34,6 +34,9 @@ sandbox; the CLI says so on stderr when `--allow-scripts` or `--allow-drawing` i
 The desktop MCP setting `allowActions` is never persisted: `McpPreferencesStore.save` writes `false`, `parse` ignores the stored
 value, and server start resets it to `false`. The dialog and the status bar say "this session only".
 
+Amended by <<ADR-0242-mcp-permissions-end-with-server-and-token.adoc#,ADR-0242>>: the permission also ends when the server
+is turned off or a new token is made.
+
 === D4 Explicit consent for a run without isolation
 
 When no sandbox is available, a script runs only after the user agreed for that exact file (`UnsandboxedRunConsent`, in memory,

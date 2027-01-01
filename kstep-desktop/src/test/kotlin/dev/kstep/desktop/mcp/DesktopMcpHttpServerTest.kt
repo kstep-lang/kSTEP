@@ -36,7 +36,13 @@ private class Fx(
 
     @Volatile var current: McpToken? = token
     val activity = McpActivityTracker()
-    val server = DesktopMcpHttpServer(McpProtocol(McpToolRegistry(host), host.appVersion), { current }, activity)
+    val server =
+        DesktopMcpHttpServer(
+            McpProtocol(McpToolRegistry(host), host.appVersion),
+            { current },
+            activity,
+            { { true } },
+        )
     val port = server.start(0)
     val t: String get() = token.value
 

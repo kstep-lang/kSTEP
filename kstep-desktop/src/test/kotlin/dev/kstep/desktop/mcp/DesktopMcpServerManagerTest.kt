@@ -46,6 +46,8 @@ private fun reachable(port: Int): Boolean =
         false
     }
 
+private fun saved(dir: Path): String = Files.readString(dir.resolve(McpPreferencesStore.FILE_NAME))
+
 private class Rig(
     dir: Path,
     initial: McpSettings? = null,
@@ -143,7 +145,8 @@ class DesktopMcpServerManagerTest :
                     rig.manager.setEnabled(false)
                     rig.manager.setAllowActions(false)
                     rig.settle()
-                    rig.prefs.load() shouldBe McpSettings(false, base, allowActions = false)
+                    rig.prefs.load() shouldBe McpSettings(false, base)
+                    saved(dir) shouldContain "\"allowActions\":false"
                 } finally {
                     rig.manager.shutdown()
                 }
@@ -192,13 +195,17 @@ class DesktopMcpServerManagerTest :
                     rig.manager.setAllowActions(true)
                     on()
                     rig.manager.regenerateToken() shouldBe true
+                    rig.manager.allowActions.value shouldBe false
                     rig.manager.allowFiles.value shouldBe false
+                    rig.manager.setAllowActions(true)
                     on()
                     rig.manager.setEnabled(false)
                     rig.settle()
+                    rig.manager.allowActions.value shouldBe false
                     rig.manager.allowFiles.value shouldBe false
                     rig.manager.setEnabled(true)
                     rig.settle()
+                    rig.manager.setAllowActions(true)
                     on()
                 } finally {
                     rig.manager.shutdown()
@@ -227,7 +234,7 @@ class DesktopMcpServerManagerTest :
                     McpActionHost(McpUiBridge(kotlinx.coroutines.Dispatchers.Default, { false }), gate)
                 val manager =
                     DesktopMcpServerManager(
-                        McpPreferencesStore(dir).also { it.save(McpSettings(true, base, allowActions = true)) },
+                        McpPreferencesStore(dir).also { it.save(McpSettings(true, base)) },
                         McpTokenStore(dir),
                         FakeHost(snap()),
                         McpActivityTracker(),
@@ -240,7 +247,7 @@ class DesktopMcpServerManagerTest :
                     manager.setAllowFiles(true) shouldBe FilesChange.CHANGED
                     val answer =
                         java.util.concurrent.CompletableFuture.supplyAsync {
-                            gate.request { McpConfirmRequest(it, McpFileAction.SAVE, "a", "b", "c", 0) }
+                            gate.request({ true }) { McpConfirmRequest(it, McpFileAction.SAVE, "a", "b", "c", 0) }
                         }
                     while (gate.pending.value == null) Thread.sleep(2)
                     manager.setAllowFiles(false)
@@ -267,9 +274,9 @@ class DesktopMcpServerManagerTest :
                     t2.join()
                     rig.manager.setAllowActions(true)
                     rig.manager.setAllowActions(false)
-                    rig.prefs.load().allowActions shouldBe false
+                    saved(dir) shouldContain "\"allowActions\":false"
                     rig.manager.allowFiles.value shouldBe false
-                    rig.manager.settingsState.value.allowActions shouldBe false
+                    rig.manager.allowActions.value shouldBe false
                 } finally {
                     rig.manager.shutdown()
                 }
@@ -421,26 +428,43 @@ class DesktopMcpServerManagerTest :
                     rig.manager.setAllowActions(true) shouldBe ActionsChange.CHANGED
                     rig.manager.allowActions.value shouldBe true
                     // never saved (ADR-0186 D3)
-                    rig.prefs.load().allowActions shouldBe false
+                    saved(dir) shouldContain "\"allowActions\":false"
                 } finally {
                     rig.manager.shutdown()
                 }
             }
         }
 
-        "the permission to make changes survives a server stop and a new token, as its subtitle says" {
+        "a new token and a server stop end every permission, and it can be given again" {
             withDir { dir ->
                 val base = freeBase()
                 val rig = Rig(dir, McpSettings(true, base))
                 try {
                     rig.manager.startFromSettings()
                     rig.settle()
-                    rig.manager.setAllowActions(true) shouldBe ActionsChange.CHANGED
+
+                    fun all() {
+                        rig.manager.setAllowActions(true) shouldBe ActionsChange.CHANGED
+                        rig.manager.setAllowFiles(true) shouldBe FilesChange.CHANGED
+                        rig.manager.setAllowConfiguration(true) shouldBe ConfigurationChange.CHANGED
+                    }
+
+                    fun nothing() {
+                        rig.manager.allowActions.value shouldBe false
+                        rig.manager.allowFiles.value shouldBe false
+                        rig.manager.allowConfiguration.value shouldBe false
+                    }
+                    all()
                     rig.manager.regenerateToken() shouldBe true
-                    rig.manager.allowActions.value shouldBe true
+                    nothing()
+                    all()
                     rig.manager.setEnabled(false)
                     rig.settle()
-                    rig.manager.allowActions.value shouldBe true
+                    nothing()
+                    rig.manager.setEnabled(true)
+                    rig.settle()
+                    nothing()
+                    all()
                 } finally {
                     rig.manager.shutdown()
                 }
@@ -459,7 +483,6 @@ class DesktopMcpServerManagerTest :
                     rig.manager.startFromSettings()
                     rig.settle()
                     rig.manager.allowActions.value shouldBe false
-                    rig.manager.settingsState.value.allowActions shouldBe false
                     rig.manager.setAllowActions(true) shouldBe ActionsChange.CHANGED
                     rig.manager.allowActions.value shouldBe true
                     Files.readString(dir.resolve(McpPreferencesStore.FILE_NAME)) shouldContain "\"allowActions\":true"

@@ -35,8 +35,10 @@ minor versions may contain breaking changes.
 
 * kSTEP Desktop, *MCP Server* dialog: a scroll bar when the content does not fit, Page Up and Page Down scroll it, and
   new texts under "Allow reading configuration data" and "Allow changes" say what an agent can read, what a run can do
-  and when each permission ends. The permissions themselves are unchanged: "Allow changes" ends with a restart of kSTEP,
-  but not when the server is turned off or a new token is made.
+  and when each permission ends. When each permission ends changed with ADR-0242, see below.
+* kSTEP Desktop: turning the MCP server off or making a new token now ends every agent permission, including "Allow
+  changes". A request authenticated before that is refused, also after you allow it again. The dialog and the MCP
+  indicator say so (ADR-0242).
 
 === Added (ADR-0239, experimental)
 

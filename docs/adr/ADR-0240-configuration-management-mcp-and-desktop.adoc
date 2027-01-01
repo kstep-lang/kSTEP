@@ -113,7 +113,7 @@ script text (`kstep_desktop_get_script`); what becomes newly visible are the rea
 * The focus tint of buttons in the whole app.
 * Buttons that jump to a section (not built).
 * The permission to make changes in the MCP server survives a server stop and a new token; only the configuration and file
-  permissions end there.
+  permissions end there. Solved by <<ADR-0242-mcp-permissions-end-with-server-and-token.adoc#,ADR-0242>>.
 
 == Verification
 

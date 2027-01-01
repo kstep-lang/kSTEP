@@ -268,12 +268,12 @@ class McpPreferencesStoreTest :
 
         "allowActions is never restored: an old file with true loads as false, the writer writes false (ADR-0186 D3)" {
             withDir { dir ->
-                loadOf(dir, """{"version":1,"enabled":true,"port":8000}""").allowActions shouldBe false
+                loadOf(dir, """{"version":1,"enabled":true,"port":8000}""") shouldBe McpSettings(true, 8000)
                 loadOf(dir, """{"version":1,"enabled":true,"allowActions":true}""") shouldBe
-                    McpSettings(true, 7391, false)
+                    McpSettings(true, 7391)
                 val store = McpPreferencesStore(dir)
-                store.save(McpSettings(true, 7400, true)) shouldBe true
-                store.load() shouldBe McpSettings(true, 7400, false)
+                store.save(McpSettings(true, 7400)) shouldBe true
+                store.load() shouldBe McpSettings(true, 7400)
                 Files.readString(dir.resolve(McpPreferencesStore.FILE_NAME)) shouldContain "\"allowActions\":false"
             }
         }
@@ -292,13 +292,13 @@ class McpPreferencesStoreTest :
 
         "allowFiles is never restored: true, false or missing all load as the saved settings, the writer writes false" {
             withDir { dir ->
-                val expected = McpSettings(true, 8000, false)
+                val expected = McpSettings(true, 8000)
                 for (value in listOf("true", "false", null)) {
                     val field = if (value == null) "" else ""","allowFiles":$value"""
                     loadOf(dir, """{"version":1,"enabled":true,"port":8000,"allowActions":true$field}""") shouldBe
                         expected
                 }
-                McpPreferencesStore(dir).save(McpSettings(true, 8000, true))
+                McpPreferencesStore(dir).save(McpSettings(true, 8000))
                 Files.readString(dir.resolve(McpPreferencesStore.FILE_NAME)) shouldContain "\"allowFiles\":false"
                 // an old file without the key still loads
                 loadOf(dir, """{"version":1,"enabled":false}""") shouldBe McpSettings(false, 7391)
@@ -319,9 +319,9 @@ class McpPreferencesStoreTest :
 
         "a file with the new field stays within the 1 KiB limit" {
             withDir { dir ->
-                McpPreferencesStore(dir).save(McpSettings(true, 65535, true)) shouldBe true
+                McpPreferencesStore(dir).save(McpSettings(true, 65535)) shouldBe true
                 (Files.size(dir.resolve(McpPreferencesStore.FILE_NAME)) < McpPreferencesStore.MAX_BYTES) shouldBe true
-                McpPreferencesStore(dir).load() shouldBe McpSettings(true, 65535, false)
+                McpPreferencesStore(dir).load() shouldBe McpSettings(true, 65535)
             }
         }
 

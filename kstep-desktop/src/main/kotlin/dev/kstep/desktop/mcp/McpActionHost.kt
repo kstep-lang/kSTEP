@@ -24,8 +24,24 @@ internal class McpActionContext(
     val allowFiles: () -> Boolean = { false },
     /** Reading configuration data (ADR-0240): read live at every call. */
     val allowConfiguration: () -> Boolean = { false },
+    val window: SlidingWindow = SlidingWindow(),
+    val runSpacing: RunSpacing = RunSpacing(),
+    val waiter: SingleWaiter = SingleWaiter(),
 ) {
-    val window = SlidingWindow()
-    val runSpacing = RunSpacing()
-    val waiter = SingleWaiter()
+    /**
+     * This context for one request (ADR-0242): every permission also needs [stillValid]. The limits are shared. The
+     * permission is read first and the ticket second, so that a revocation followed by a new permission between the
+     * two cannot pass.
+     */
+    fun boundTo(stillValid: () -> Boolean): McpActionContext =
+        McpActionContext(
+            host,
+            allowActions = { allowActions() && stillValid() },
+            clock = clock,
+            allowFiles = { allowFiles() && stillValid() },
+            allowConfiguration = { allowConfiguration() && stillValid() },
+            window = window,
+            runSpacing = runSpacing,
+            waiter = waiter,
+        )
 }

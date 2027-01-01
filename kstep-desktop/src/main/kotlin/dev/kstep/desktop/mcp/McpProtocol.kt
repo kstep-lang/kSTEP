@@ -59,10 +59,14 @@ internal class McpProtocol(
     val knownTools: Set<String> = tools.all.map { it.name }.toSet()
     val knownMethods: Set<String> get() = KNOWN_METHODS
 
-    /** [headerVersion] is the already validated `MCP-Protocol-Version` header, or `null` when it was not sent. */
+    /**
+     * [headerVersion] is the already validated `MCP-Protocol-Version` header, or `null` when it was not sent.
+     * [stillValid] is the ticket of this request (ADR-0242): once `false`, no permission counts for it.
+     */
     fun handle(
         request: JsonObject,
         headerVersion: String?,
+        stillValid: () -> Boolean,
     ): JsonObject? {
         if ((request["jsonrpc"] as? JsonPrimitive)?.takeIf { it.isString }?.content != "2.0") {
             return JsonRpc.error(null, JsonRpc.INVALID_REQUEST, "Invalid request")
@@ -85,7 +89,7 @@ internal class McpProtocol(
         val params = request["params"]
         if (params != null && params !is JsonObject) return JsonRpc.error(id, JsonRpc.INVALID_PARAMS, "Invalid params")
         return try {
-            JsonRpc.result(id, dispatch(method, params as JsonObject?, headerVersion))
+            JsonRpc.result(id, dispatch(method, params as JsonObject?, headerVersion, stillValid))
         } catch (_: McpInvalidParams) {
             JsonRpc.error(id, JsonRpc.INVALID_PARAMS, "Invalid params")
         } catch (_: MethodNotFound) {
@@ -101,6 +105,7 @@ internal class McpProtocol(
         method: String,
         params: JsonObject?,
         headerVersion: String?,
+        stillValid: () -> Boolean,
     ): JsonObject =
         when (method) {
             "initialize" -> initialize(params)
@@ -110,7 +115,7 @@ internal class McpProtocol(
                 val name = (params?.get("name") as? JsonPrimitive)?.takeIf { it.isString }?.content
                 val args = params?.get("arguments")
                 if (name == null || (args != null && args !is JsonObject)) throw McpInvalidParams()
-                tools.call(name, args as JsonObject?, headerVersion ?: DEFAULT_VERSION)
+                tools.call(name, args as JsonObject?, headerVersion ?: DEFAULT_VERSION, stillValid)
             }
             else -> throw MethodNotFound()
         }

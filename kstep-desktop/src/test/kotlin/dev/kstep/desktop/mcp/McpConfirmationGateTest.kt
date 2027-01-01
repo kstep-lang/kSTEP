@@ -20,7 +20,7 @@ private class GateRig(
     val gate = McpConfirmationGate(scheduler, { now }, 60_000, cooldown)
 
     fun ask(): CompletableFuture<McpConfirmOutcome> =
-        CompletableFuture.supplyAsync { gate.request { id -> req(id, now) } }
+        CompletableFuture.supplyAsync { gate.request({ true }) { id -> req(id, now) } }
 
     fun waitPending(): McpConfirmRequest {
         val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
@@ -59,7 +59,7 @@ class McpConfirmationGateTest :
             val rig = GateRig()
             val first = rig.ask()
             val open = rig.waitPending()
-            rig.gate.request { id -> req(id) } shouldBe McpConfirmOutcome.Busy
+            rig.gate.request({ true }) { id -> req(id) } shouldBe McpConfirmOutcome.Busy
             rig.gate.pending.value!!
                 .id shouldBe open.id
             rig.gate.resolve(open.id, McpConfirmDecision.ALLOW)
@@ -95,7 +95,7 @@ class McpConfirmationGateTest :
             rig.gate.resolve(rig.waitPending().id, McpConfirmDecision.DENY)
             a.get(30, TimeUnit.SECONDS) shouldBe McpConfirmOutcome.Denied
             rig.now = 4_000
-            val cool = rig.gate.request { id -> req(id) }
+            val cool = rig.gate.request({ true }) { id -> req(id) }
             cool.shouldBeInstanceOf<McpConfirmOutcome.CoolingDown>().retryAfterMs shouldBe 6_000L
             rig.now = 10_000
             val b = rig.ask()

@@ -11,7 +11,6 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 
 /** What an agent asks the user to allow (ADR-0098). */
 enum class McpFileAction { SAVE, OPEN_RECENT, EXPORT, EXPORT_SECTION_VIEW }
@@ -103,7 +102,10 @@ class McpConfirmationGate(
         val future: CompletableFuture<McpConfirmOutcome>,
     )
 
-    private val slot = AtomicReference<Slot?>(null)
+    // One lock for the slot and what the window shows: with two separate atomic steps a cancelled request could
+    // overwrite the question of the next one (ADR-0242). No foreign code runs under it.
+    private val stateLock = Any()
+    private var slot: Slot? = null
     private val ids = AtomicLong(0)
     private val pendingFlow = MutableStateFlow<McpConfirmRequest?>(null)
 
@@ -112,15 +114,26 @@ class McpConfirmationGate(
     /** The open request the window shows; `null` when there is none. */
     val pending: StateFlow<McpConfirmRequest?> = pendingFlow.asStateFlow()
 
-    fun request(build: (id: Long) -> McpConfirmRequest): McpConfirmOutcome {
+    /**
+     * [stillValid] says whether the asker may still ask. It is checked after the slot is taken, so that a revocation
+     * either sees the open request or is seen by this check.
+     */
+    fun request(
+        stillValid: () -> Boolean,
+        build: (id: Long) -> McpConfirmRequest,
+    ): McpConfirmOutcome {
         val now = clock()
         if (now < coolUntil) return McpConfirmOutcome.CoolingDown(coolUntil - now)
         val request = build(ids.incrementAndGet())
         val mine = Slot(request, CompletableFuture())
-        if (!slot.compareAndSet(null, mine)) return McpConfirmOutcome.Busy
-        pendingFlow.value = request
+        synchronized(stateLock) {
+            if (slot != null) return McpConfirmOutcome.Busy
+            slot = mine
+            pendingFlow.value = request
+        }
         val timer = scheduler.schedule(timeoutMs) { complete(request.id, McpConfirmOutcome.TimedOut) }
         try {
+            if (!stillValid()) complete(request.id, McpConfirmOutcome.Cancelled(McpToolCodes.FILES_DISABLED))
             return mine.future.get(timeoutMs + BACKSTOP_MS, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
             complete(request.id, McpConfirmOutcome.TimedOut)
@@ -154,19 +167,23 @@ class McpConfirmationGate(
 
     /** Ends the open request (if any) with [code]; the caller answers with that code. */
     fun cancelAll(code: String) {
-        val current = slot.get() ?: return
-        complete(current.request.id, McpConfirmOutcome.Cancelled(code))
+        val id = synchronized(stateLock) { slot?.request?.id } ?: return
+        complete(id, McpConfirmOutcome.Cancelled(code))
     }
 
     private fun complete(
         id: Long,
         outcome: McpConfirmOutcome,
     ) {
-        val current = slot.get() ?: return
-        if (current.request.id != id) return
-        if (!slot.compareAndSet(current, null)) return
-        if (outcome is McpConfirmOutcome.Denied) coolUntil = clock() + denyCooldownMs
-        pendingFlow.value = null
+        val cooling = if (outcome is McpConfirmOutcome.Denied) clock() + denyCooldownMs else null
+        val current =
+            synchronized(stateLock) {
+                val open = slot?.takeIf { it.request.id == id } ?: return
+                slot = null
+                if (cooling != null) coolUntil = cooling
+                pendingFlow.value = null
+                open
+            }
         current.future.complete(outcome)
     }
 

@@ -1,0 +1,76 @@
+= ADR-0242: Stopping the server or making a new token ends every agent permission
+:toc:
+
+== Status
+
+Accepted (unreleased). Supersedes the parts of ADR-0097 D1 and ADR-0186 D3 that let "Allow changes" last longer.
+
+== Context
+
+"Allow changes" of the desktop MCP server lasted until kSTEP quit: turning the server off or making a new token left it on.
+The file permission (ADR-0098) and the configuration permission (ADR-0240) already ended there. All three had a second gap:
+a request that had passed the token check before a new token was made could still use a permission that was given again
+afterwards.
+
+== Decisions
+
+D1. One state. `McpGrants` (memory only) holds `generation`, `open` (permissions can be given) and the three permissions.
+`DesktopMcpServerManager.grants` is the source; `allowActions`, `allowFiles` and `allowConfiguration` are mirrors that only
+`publish` writes. `McpSettings.allowActions` is removed, so no copy of the settings can bring a permission back.
+`mcp.json` does not change: the key is type checked, ignored and always written as `false`. There is no migration.
+
+D2. Generation and ticket. A stop, a start, a new token and quitting make a new value with the next generation and no
+permission. Each request draws a ticket of the generation; a permission counts for it only while the generation is the same.
+
+D3. Order rules.
+
+* A permission is checked as `permission() && stillValid()`, never the other way round.
+* The ticket is drawn before the token is checked.
+* A new token is set first, then the permissions are revoked.
+* A confirmation checks its validity after it took the slot.
+* `doStart` and `regenerateToken` write the token only under `tokenLock`.
+
+D4. Locks. `lock`, then `tokenLock`, then `grantLock`; `saveLock` is never held with one of them. Revoking never takes
+`lock`, so the window does not wait for a server that is stopping. An open confirmation is cancelled inside `grantLock`.
+The confirmation gate keeps slot and shown request under one lock of its own.
+
+D5. One wiring. `desktopMcpServer(...)` is the only place that builds context, ticket and server; the manager and the tests
+use it. The ticket and `stillValid` have no default value, so a forgotten hand-over does not compile.
+
+D6. Every way of stopping and starting.
+
+* The server switch: off revokes at once, not after the queued stop; nothing can be allowed while a stop is pending.
+* Closing the window and quitting: `shutdown` revokes and nothing opens again.
+* The port can be changed only while the server is off.
+* "Use port N from now on" (`adoptActualPort`) does not restart the server; it no longer turns a stopped server back into
+  "running" in the status.
+* A failed start (no free port, no token) allows nothing.
+* App start: nothing is allowed.
+* Closing the dialog leaves the server and the permissions as they are.
+
+D7. A new token that cannot be stored keeps the old token and the permissions; the dialog shows the failure.
+
+D8. The other permissions. Files and configuration already ended with a stop and a new token. The file permission now ends
+at once instead of only after the stop. The gap for requests on their way concerned all three and is closed for all.
+
+== Alternatives rejected
+
+* Clearing `allowActions` next to the two others without a generation: requests on their way would stay allowed.
+* A message of its own after a revocation: switches, reasons, subtitles and the indicator already show the state, and an
+  inserted line would move the switches under the pointer.
+
+== Limits
+
+* Runs, exports, saves and automatic previews that already started are finished.
+* An answer of a read call that passed its check is still delivered, configuration data included; so is the answer of
+  `list_recent`.
+* Turning one permission off and on by hand does not raise the generation, so a request on its way in that short time can
+  still act.
+* A server that dies by itself is not noticed.
+* VoiceOver is not checked.
+
+== Verification
+
+`McpPermissionExpiryTest` (manager, real HTTP with the production wiring, bound context, confirmation gate),
+`DesktopMcpServerManagerTest`, `McpMiscTest`, `McpServerDialogSceneTest`, `McpTooltipTextTest`. With the ticket replaced by
+one that is always valid, the two tests of requests on their way fail. Tested locally on macOS arm64; CI not run.

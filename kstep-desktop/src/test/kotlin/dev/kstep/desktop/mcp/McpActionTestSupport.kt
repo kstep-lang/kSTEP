@@ -243,3 +243,10 @@ fun jsonStr(s: String): String =
             .serializer(),
         kotlinx.serialization.json.JsonPrimitive(s),
     )
+
+/** For the tests that call the registry directly: a request whose ticket stays valid (ADR-0242). */
+internal fun McpToolRegistry.call(
+    name: String,
+    args: JsonObject?,
+    version: String,
+): JsonObject = call(name, args, version) { true }
