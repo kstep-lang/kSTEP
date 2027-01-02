@@ -444,9 +444,13 @@ class DesktopMcpHttpServerTest :
                     fx.call(rpc("tools/call", params = """{"name":"kstep_desktop_get_script"}""")).status shouldBe 200
                     Raw.mcp(fx.port, ping, "B".repeat(43)).status shouldBe 401
                     fx.call("{broken").status shouldBe 400
+                    // the server writes its line after the answer was sent, so wait for all three of them
+                    val lines = listOf("-> 200", "-> 401", "-> 400")
+                    val deadline = System.nanoTime() + 30_000_000_000L
+                    while (lines.any { it !in captured.toString() } && System.nanoTime() < deadline) Thread.sleep(20)
                     val log = captured.toString()
-                    // the check is only meaningful if the debug line of the server really was written
-                    log shouldContain "-> 401"
+                    // the check is only meaningful if the debug lines of the server really were written
+                    lines.forEach { log shouldContain it }
                     log shouldNotContain fx.t
                     log shouldNotContain marker
                     log shouldNotContain "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
