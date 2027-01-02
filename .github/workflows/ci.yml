@@ -476,8 +476,8 @@ jobs:
   build-native-windows:
     name: check (windows-latest x64, OCCT + PlaneGCS required)
     runs-on: windows-latest
-    # Job timeout > sum of the step timeouts (fetch 10 + install 10 + test 170), ADR-0184.
-    timeout-minutes: 210
+    # Job timeout > sum of the step timeouts (fetch 10 + install 10 + test 170 + bundle 5 + smoke 10), ADR-0184.
+    timeout-minutes: 225
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -510,6 +510,9 @@ jobs:
       - name: Install OCCT, Eigen and the Boost headers from the checked archives
         timeout-minutes: 10
         shell: pwsh
+        env:
+          # The extracted packages at a fixed place: the native bundle is built from them (ADR-0245).
+          CONDA_PKGS_DIRS: C:\occt-conda-pkgs
         run: |
           # --override-channels keeps the Anaconda default channels (and their terms of use) out.
           & "$env:CONDA\Scripts\conda.exe" create -y -p C:\occt-env --offline --override-channels -c conda-forge --file occt-windows\explicit.txt
@@ -519,6 +522,7 @@ jobs:
               'include\boost\graph\adjacency_list.hpp') {
             if (-not (Test-Path "C:\occt-env\Library\$f")) { throw "missing C:\occt-env\Library\$f" }
           }
+          if (-not (Test-Path "C:\occt-conda-pkgs\occt-*\info\index.json")) { throw "the extracted occt package is missing" }
 
       # cmd on purpose: in Git Bash /usr/bin/link shadows the MSVC linker and /I arguments get rewritten.
       # The conda directories go to the END of PATH so that they shadow nothing.
@@ -530,11 +534,36 @@ jobs:
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
           call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           set "PATH=%PATH%;C:\occt-env\Library\bin;C:\occt-env"
-          python scripts/ci/run-with-watchdog.py --progress "%GITHUB_WORKSPACE%\occt-windows\progress.log" --dumps occt-windows\dumps --limit-minutes 160 --stall-minutes 10 -- cmd /c gradlew.bat clean test --continue --no-build-cache -I scripts/ci/test-progress.init.gradle.kts "-Pkstep.test.progressLog=%GITHUB_WORKSPACE%\occt-windows\progress.log" -Pkstep.occt.require=true -Pkstep.planegcs.require=true -Pkstep.occt.includeDir=C:/occt-env/Library/include/opencascade -Pkstep.occt.libDir=C:/occt-env/Library/lib -Pkstep.eigen.includeDir=C:/occt-env/Library/include/eigen3 -Pkstep.boost.includeDir=C:/occt-env/Library/include --stacktrace
+          python scripts/ci/run-with-watchdog.py --progress "%GITHUB_WORKSPACE%\occt-windows\progress.log" --dumps occt-windows\dumps --limit-minutes 160 --stall-minutes 10 -- cmd /c gradlew.bat clean test :kstep-desktop:desktopSmokeLib --continue --no-build-cache -I scripts/ci/test-progress.init.gradle.kts "-Pkstep.test.progressLog=%GITHUB_WORKSPACE%\occt-windows\progress.log" -Pkstep.occt.require=true -Pkstep.planegcs.require=true -Pkstep.occt.includeDir=C:/occt-env/Library/include/opencascade -Pkstep.occt.libDir=C:/occt-env/Library/lib -Pkstep.eigen.includeDir=C:/occt-env/Library/include/eigen3 -Pkstep.boost.includeDir=C:/occt-env/Library/include --stacktrace
 
       - name: Verify the native-gated test suites actually ran (not skipped)
         if: ${{ !cancelled() }}
         run: python scripts/ci/verify-native-gated-tests.py --kind occt --kind planegcs --platform windows --allowlist scripts/ci/native-gated-allowlist.txt
+
+      # ADR-0245. The folder stays in RUNNER_TEMP: no step uploads it.
+      - name: Build the native bundle (never published)
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path build.gradle.kts -Pattern '^\s*version = "([^"]+)"').Matches[0].Groups[1].Value
+          python scripts/release/bundle-windows-natives.py `
+            --occt-bridge kstep-geometry\build\native\windows-x86-64\kstep_occt_bridge.dll `
+            --planegcs-bridge kstep-constraints\build\native\windows-x86-64\kstep_planegcs_bridge.dll `
+            --packages C:\occt-conda-pkgs --lock scripts/ci/occt-windows-x64.lock `
+            --licences kstep-desktop/packaging/windows/native-licenses.tsv `
+            --licence-dir kstep-desktop/packaging/macos/licenses `
+            --offer scripts/release/windows-source-offer.txt `
+            --version $version --out "$env:RUNNER_TEMP\kstep-natives"
+          if ($LASTEXITCODE -ne 0) { throw "building the native bundle failed with exit code $LASTEXITCODE" }
+
+      - name: Smoke test without conda on PATH
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          python scripts/ci/smoke-windows-natives.py --bundle "$env:RUNNER_TEMP\kstep-natives" `
+            --java "$env:JAVA_HOME\bin\java.exe" --lib kstep-desktop\build\packaging\smoke-lib `
+            --work "$env:RUNNER_TEMP\kstep-smoke"
+          if ($LASTEXITCODE -ne 0) { throw "the smoke test failed with exit code $LASTEXITCODE" }
 
       - name: Summarize the test results
         if: always()

@@ -586,6 +586,17 @@ val desktopAppInput =
         into(packagingDir.map { it.dir("input") })
     }
 
+// The class path of the desktop as flat jars, for `scripts/ci/smoke-windows-natives.py` (ADR-0245). Unlike
+// desktopAppInput it needs no Skiko library and therefore works on every operating system.
+val desktopSmokeLib =
+    tasks.register<Sync>("desktopSmokeLib") {
+        group = "packaging"
+        duplicatesStrategy = DuplicatesStrategy.FAIL
+        from(tasks.named("jar"))
+        from(configurations.named("runtimeClasspath"))
+        into(packagingDir.map { it.dir("smoke-lib") })
+    }
+
 val desktopRuntimeImage =
     tasks.register<JlinkRuntimeTask>("desktopRuntimeImage") {
         group = "packaging"

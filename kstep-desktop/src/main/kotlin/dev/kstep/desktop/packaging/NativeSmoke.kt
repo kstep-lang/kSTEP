@@ -16,6 +16,9 @@ import dev.kstep.desktop.run.WorkerSandbox
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.geometry.XcafNodeKind
+import java.awt.Color
+import java.awt.Font
+import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.PI
@@ -26,29 +29,36 @@ private const val BOX_VOLUME = 6000.0
 private const val RADIUS = 3.0
 private const val HEIGHT = 30.0
 private const val DISTANCE = 25.0
+private const val TEXT_WIDTH = 64
+private const val TEXT_HEIGHT = 24
+private const val TEXT_SIZE = 16
 private const val REQUIRE_SANDBOX_OPTION = "--require-sandbox"
+private const val AWT_FONTS_FIRST_OPTION = "--awt-fonts-first"
 
 /** The install directory of the Debian package (ADR-0243). */
 internal const val DEB_LIB_ROOT: String = "/usr/lib/kstep-desktop/"
 
-/** The command line of [NativeSmoke]: `<dir> [<script>] [--require-sandbox]`. */
+/** The command line of [NativeSmoke]: `<dir> [<script>] [--require-sandbox] [--awt-fonts-first]`. */
 internal data class SmokeOptions(
     val dir: Path,
     val script: Path?,
     val requireSandbox: Boolean,
+    val awtFontsFirst: Boolean = false,
 )
 
 /** Throws [IllegalArgumentException] for anything but the documented command line. */
 internal fun parseSmokeArgs(args: Array<String>): SmokeOptions {
     val (options, positional) = args.partition { it.startsWith("--") }
-    val unknown = options.filter { it != REQUIRE_SANDBOX_OPTION }
+    val unknown = options.filter { it != REQUIRE_SANDBOX_OPTION && it != AWT_FONTS_FIRST_OPTION }
     require(unknown.isEmpty()) { "unknown option $unknown" }
-    require(positional.size in 1..2) { "usage: <dir> [<script>] [$REQUIRE_SANDBOX_OPTION]" }
+    require(positional.size in 1..2) {
+        "usage: <dir> [<script>] [$REQUIRE_SANDBOX_OPTION] [$AWT_FONTS_FIRST_OPTION]"
+    }
     val script = positional.getOrNull(1)?.let(Path::of)
-    val requireSandbox = options.isNotEmpty()
+    val requireSandbox = REQUIRE_SANDBOX_OPTION in options
     // Without a script there is no worker run, so the option would pass without checking anything.
     require(!requireSandbox || script != null) { "$REQUIRE_SANDBOX_OPTION needs a <script>" }
-    return SmokeOptions(Path.of(positional[0]), script, requireSandbox)
+    return SmokeOptions(Path.of(positional[0]), script, requireSandbox, AWT_FONTS_FIRST_OPTION in options)
 }
 
 /**
@@ -92,7 +102,8 @@ internal fun decideSandbox(
 
 /**
  * Headless check of the geometry of a packaged desktop, started with the jars of the package and no window: by
- * `smoke-desktop-natives.sh` for kSTEP.app (ADR-0154) and by `verify-desktop-deb.sh` for the Debian package (ADR-0243).
+ * `smoke-desktop-natives.sh` for kSTEP.app (ADR-0154), by `verify-desktop-deb.sh` for the Debian package (ADR-0243)
+ * and by `smoke-windows-natives.py` for the Windows native folder (ADR-0245).
  * Skiko is loaded only for the Debian package. With a `<script>` one render run goes through the packaged worker.
  * Prints one line per check, then `READY <pid>` and waits until stdin is closed, so that the caller can inspect the
  * mapped libraries. Exit 0 ok, 1 a check failed, 2 wrong command line.
@@ -131,6 +142,9 @@ object NativeSmoke {
             println("${if (ok) "OK" else "FAIL"} $name: $detail")
             if (!ok) failures++
         }
+
+        // On Windows the JDK brings its own freetype.dll: this order checks that the bridges still load after it.
+        if (options.awtFontsFirst) check("awt fonts", drawText(), "rasterised before the first bridge")
 
         val dir = options.dir
         val packageKind = System.getProperty(PACKAGE_KIND_PROPERTY)
@@ -179,6 +193,20 @@ object NativeSmoke {
         if (packageKind == DEB_PACKAGE_KIND) failures += skikoCheck()
         options.script?.let { failures += workerCheck(options, it) }
         return failures
+    }
+
+    /** Rasterises one word with AWT, which loads the font libraries of the JDK; true if a pixel was drawn. */
+    private fun drawText(): Boolean {
+        val image = BufferedImage(TEXT_WIDTH, TEXT_HEIGHT, BufferedImage.TYPE_INT_ARGB)
+        val graphics = image.createGraphics()
+        try {
+            graphics.color = Color.BLACK
+            graphics.font = Font(Font.SANS_SERIF, Font.PLAIN, TEXT_SIZE)
+            graphics.drawString("kSTEP", 0, TEXT_SIZE)
+        } finally {
+            graphics.dispose()
+        }
+        return (0 until TEXT_WIDTH).any { x -> (0 until TEXT_HEIGHT).any { y -> image.getRGB(x, y) != 0 } }
     }
 
     /** Loads libskiko by drawing nothing on a raster surface; an UnsatisfiedLinkError is a failure here. */

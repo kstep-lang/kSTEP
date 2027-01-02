@@ -4,7 +4,8 @@
 Checks: (a) every `uses:` is pinned to a 40-hex SHA with a `# v...` comment, (b) dependabot covers actions, gradle and npm,
 (c) the verification metadata exists, is switched on and knows the Skiko runtime of all three CI platforms, (d) no workflow
 weakens or rewrites the verification, (e) release.yml: job `attest` holds id-token/attestations, `publish` needs it and holds neither, (f) the conda lock file of the
-Windows job is well formed and every workflow installs with conda offline only (ADR-0244).
+Windows job is well formed and every workflow installs with conda offline only (ADR-0244), (g) the Windows job uploads
+reports and logs only, never the native bundle or a DLL (ADR-0245).
 Exit 0 = clean, 1 = findings.
 """
 
@@ -137,9 +138,61 @@ def check_conda(root: Path) -> list[str]:
     return out
 
 
+WINDOWS_JOB = "build-native-windows"
+WINDOWS_UPLOAD_PATHS = frozenset({"occt-windows/", "**/build/reports/tests/**", "**/build/test-results/**"})
+UPLOAD = re.compile(r"^\s*(?:-\s*)?uses:\s*actions/upload-artifact@")
+
+
+def _upload_paths(lines: list[str], start: int) -> list[str]:
+    """The `path:` values of the step whose `uses:` line is lines[start]; [] if there is none."""
+    step_indent = None
+    for i in range(start, -1, -1):
+        stripped = lines[i].lstrip()
+        if stripped.startswith("- "):
+            step_indent = len(lines[i]) - len(stripped)
+            break
+    if step_indent is None:
+        return []
+    for i in range(start + 1, len(lines)):
+        stripped = lines[i].lstrip()
+        indent = len(lines[i]) - len(stripped)
+        if stripped and indent <= step_indent:
+            break
+        match = re.match(r"path:\s*(.*)$", stripped)
+        if not match:
+            continue
+        value = match.group(1).strip()
+        if value not in ("|", "|-", ">", ">-"):
+            return [value] if value else []
+        block = []
+        for line in lines[i + 1:]:
+            if line.strip() and len(line) - len(line.lstrip()) <= indent:
+                break
+            if line.strip():
+                block.append(line.strip())
+        return block
+    return []
+
+
+def check_windows_uploads(root: Path) -> list[str]:
+    """The Windows job holds the native bundle and the conda DLLs: only reports and logs may leave it."""
+    f = root / ".github" / "workflows" / "ci.yml"
+    job = job_block(f.read_text(encoding="utf-8"), WINDOWS_JOB) if f.is_file() else None
+    if job is None:
+        return []
+    lines = [line for line in job.splitlines() if not line.lstrip().startswith("#")]
+    uploads = [i for i, line in enumerate(lines) if UPLOAD.match(line)]
+    if len(uploads) != 1:
+        return [f"ci.yml: job '{WINDOWS_JOB}' must have exactly one upload-artifact step, found {len(uploads)}"]
+    paths = _upload_paths(lines, uploads[0])
+    if not paths:
+        return [f"ci.yml: job '{WINDOWS_JOB}': the upload step has no path"]
+    return [f"ci.yml: job '{WINDOWS_JOB}' must not upload {p}" for p in paths if p not in WINDOWS_UPLOAD_PATHS]
+
+
 def run(root: Path) -> list[str]:
     return (check_pinning(root) + check_dependabot(root) + check_metadata(root)
-            + check_no_weakening(root) + check_release(root) + check_conda(root))
+            + check_no_weakening(root) + check_release(root) + check_conda(root) + check_windows_uploads(root))
 
 
 if __name__ == "__main__":

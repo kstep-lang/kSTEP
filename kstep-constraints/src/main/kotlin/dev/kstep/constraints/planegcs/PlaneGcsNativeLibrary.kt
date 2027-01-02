@@ -23,7 +23,8 @@ private val logger = KotlinLogging.logger {}
  * or a same-named library earlier on that path shadowing the intended one). Only [System.load]
  * with a fully resolved, canonicalized, absolute path is used, via exactly one of three resolution
  * strategies, in this order: [OVERRIDE_PROPERTY], then [BUNDLE_DIR_PROPERTY] (the packaged macOS app, ADR-0154,
- * see [resolveBundledLibrary]), then the classpath resource -- no further fallback chain:
+ * see [resolveBundledLibrary]; on Windows the native folder of ADR-0245, see [resolveLoadPlan]), then the classpath
+ * resource -- no further fallback chain:
  *
  * 1. [OVERRIDE_PROPERTY] system property, if set: must already be an absolute path; resolved with
  *    [Path.toRealPath] (which both canonicalizes symlinks and throws if the target does not exist)
@@ -36,9 +37,10 @@ private val logger = KotlinLogging.logger {}
  *    both the file and its containing directory are marked [java.io.File.deleteOnExit].
  *
  * **Windows (x86-64) is built by CI only, not supported and not shipped** (ADR-0244). Unlike the OCCT
- * bridge there are no third-party DLLs to find through `PATH` (Eigen and Boost are header-only); only the MSVC runtime
- * is needed. Windows cannot delete a loaded DLL, so `deleteOnExit` fails there and one `kstep-planegcs-*` temp
- * directory per JVM stays behind.
+ * bridge there are no third-party DLLs (Eigen and Boost are header-only); only the MSVC runtime is needed. With
+ * [BUNDLE_DIR_PROPERTY] the bridge is checked against the manifest of the native folder and loaded after the runtime
+ * libraries of the JDK (ADR-0245). Windows cannot delete a loaded DLL, so `deleteOnExit` fails there and one
+ * `kstep-planegcs-*` temp directory per JVM stays behind.
  *
  * `internal`: nothing outside this module needs to resolve or load the library directly --
  * [dev.kstep.constraints.PlaneGcsSolver] is the only intended caller (indirectly, via
@@ -57,10 +59,11 @@ internal object PlaneGcsNativeLibrary {
     const val OVERRIDE_PROPERTY: String = "kstep.planegcs.bridge.library"
 
     /**
-     * System property naming the `Contents/Frameworks` directory of the packaged macOS app, which holds the bridge and
-     * its dependencies (ADR-0154). Set only by the launcher of the app (`$APPDIR/../Frameworks` in `kSTEP.cfg`) and
-     * forwarded to the worker subprocesses. Same name in both native modules. [OVERRIDE_PROPERTY] wins over it, and an
-     * unusable bundle directory is an error: there is no fallback to the classpath resource.
+     * System property naming the directory that holds the bridge and its dependencies: `Contents/Frameworks` of the
+     * packaged macOS app (ADR-0154, set by its launcher, `$APPDIR/../Frameworks` in `kSTEP.cfg`), or on Windows the
+     * native folder with its manifest (ADR-0245; nothing sets it there yet). Forwarded to the worker subprocesses. Same
+     * name in both native modules. [OVERRIDE_PROPERTY] wins over it, and an unusable directory is an error: there is no
+     * fallback to the classpath resource.
      */
     const val BUNDLE_DIR_PROPERTY: String = "kstep.native.bundle.dir"
 
@@ -114,7 +117,7 @@ internal object PlaneGcsNativeLibrary {
 
     private fun windowsNote(platform: String): String =
         if (platform == PLATFORM_WINDOWS_X86_64) {
-            ". Windows is not supported; only an experimental source build exists (ADR-0217)"
+            ". Windows is not supported; only an experimental source build exists (ADR-0244, ADR-0245)"
         } else {
             ""
         }
@@ -124,9 +127,18 @@ internal object PlaneGcsNativeLibrary {
 
     private fun load(): PlaneGcsAvailability =
         try {
-            val path = resolveLibraryPath()
+            val plan = resolveLoadPlan()
             val librarySourceKind = librarySourceKind()
-            System.load(path.toString())
+            // System.load stays in this object: it binds the library to the class loader of its caller.
+            for (library in plan) {
+                try {
+                    System.load(library.toString())
+                } catch (e: UnsatisfiedLinkError) {
+                    throw UnsatisfiedLinkError("${library.fileName}: ${e.message}").initCause(e)
+                }
+            }
+            // The bridge is the last entry of every plan.
+            val path = plan.last()
             val commit = PlaneGcsBridge.nativePlaneGcsSourceCommit()
             val source =
                 when (librarySourceKind) {
@@ -146,6 +158,28 @@ internal object PlaneGcsNativeLibrary {
             logger.info { reason }
             PlaneGcsAvailability.Unavailable(reason = reason, cause = e)
         }
+
+    /**
+     * The files to load, in order, the bridge last. On Windows with [BUNDLE_DIR_PROPERTY] (and no override) that is the
+     * checked native folder of ADR-0245; everywhere else the one file of [resolveLibraryPath].
+     */
+    internal fun resolveLoadPlan(
+        property: (String) -> String? = System::getProperty,
+        isTrustedOwner: (Path) -> Boolean = ::defaultTrustedOwner,
+    ): List<Path> {
+        val bundleDir = property(BUNDLE_DIR_PROPERTY)
+        if (property(OVERRIDE_PROPERTY) == null &&
+            bundleDir != null &&
+            detectPlatform(property("os.name"), property("os.arch")) == PLATFORM_WINDOWS_X86_64
+        ) {
+            return WindowsNativeBundle.loadPlan(
+                bundleDir,
+                libraryFileName(PLATFORM_WINDOWS_X86_64),
+                property("java.home"),
+            )
+        }
+        return listOf(resolveLibraryPath(property, isTrustedOwner))
+    }
 
     // internal (not private): the only way this module's own test sourceset (which shares internal
     // visibility with `main` via the Kotlin Gradle plugin's default main/test associated
@@ -172,7 +206,9 @@ internal object PlaneGcsNativeLibrary {
             val osName = property("os.name")
             val osArch = property("os.arch")
             if (detectPlatform(osName, osArch) != PLATFORM_MACOS_AARCH64) {
-                throw IOException("$BUNDLE_DIR_PROPERTY: bundle only on macos-aarch64 (os=$osName arch=$osArch)")
+                throw IOException(
+                    "$BUNDLE_DIR_PROPERTY: bundle only on macos-aarch64 and windows-x86-64 (os=$osName arch=$osArch)",
+                )
             }
             return resolveBundledLibrary(bundleDir, libraryFileName(PLATFORM_MACOS_AARCH64), isTrustedOwner)
         }

@@ -7,17 +7,25 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (ADR-0245, experimental)
+
+* A native folder for Windows x64: a script collects both bridges and every DLL they need from the pinned packages, with
+  manifest, licence texts, notices, source offer and build recipes, and fails on a missing or disallowed licence.
+* `kstep.native.bundle.dir` works on Windows: every DLL is checked against the manifest and loaded by absolute path.
+* The Windows CI job builds the folder and loads it without conda on `PATH`. Built and unit-tested on macOS only so far.
+  Nothing is distributed and Windows stays unsupported.
+
 === Added (ADR-0244, experimental)
 
 * A required CI job builds the OCCT and PlaneGCS bridges on Windows x64 with MSVC and runs the tests, with pinned
-  conda-forge packages. It replaces the manual probe. Nothing is shipped and Windows stays unsupported. The job has not
-  run yet.
+  conda-forge packages. It replaces the manual probe. Nothing is shipped and Windows stays unsupported. The job passed
+  in CI.
 
 === Fixed (ADR-0244)
 
 * STEP files whose path contains a character outside the Basic Multilingual Plane were written under a different name.
-* On Windows, command line arguments outside the ANSI code page arrived as `?`, also in the worker processes. Tested on
-  macOS only so far.
+* On Windows, command line arguments outside the ANSI code page arrived as `?`, also in the worker processes. Passed in the
+  Windows CI job.
 * A character the console cannot print is shown as `\uXXXX` instead of `?`.
 
 === Added (ADR-0243, experimental)

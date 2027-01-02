@@ -1,0 +1,148 @@
+= ADR-0245: The native folder for Windows x64: layout, loading by absolute path, and a licence gate
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. Built and unit-tested on macOS only: the builder ran on macOS with the real
+pinned packages and stand-in bridge DLLs, the loader tests use fake files, and no DLL was loaded. Whether the folder loads
+on Windows is shown only by the CI run, which is pending. Windows stays unsupported and nothing is distributed.
+
+Extends <<ADR-0244-windows-native-ci-gate.adoc#,ADR-0244>>.
+
+== Context
+
+In ADR-0244 only the bridge is loaded by absolute path; the OCCT DLLs are found through `PATH`. That is not acceptable
+for anything shipped, and there is no account of the licences of what Windows needs.
+
+Evaluating the PE imports of the pinned conda-forge packages (the 43 archives of `scripts/ci/occt-windows-x64.lock`)
+shows that the 22 OCCT toolkits of the bridge need 51 third-party DLLs, 54 449 000 bytes, without delay imports. The
+chain `TKDESTEP` -> `TKXCAF` -> `TKVCAF`/`TKV3d` -> `TKService` -> `FreeImage` and `freetype` brings in the whole set
+of image libraries. With the two bridges the folder holds 53 DLLs.
+
+== Decisions
+
+=== D1. Layout
+
+The folder is built outside every upload path by `scripts/release/bundle-windows-natives.py`:
+
+----
+<out>/native/      the DLLs and kstep-natives.tsv        (-Dkstep.native.bundle.dir)
+<out>/licenses/    native-licenses.tsv, THIRD-PARTY-NOTICES.txt, SOURCE-OFFER.txt,
+                   <package>/<texts>, recipes/<package>/
+----
+
+The builder starts at the PE imports of the two bridges, takes only `Library/bin/*.dll` files listed in
+`info/paths.json`, checks their SHA-256 before and after copying, and fails on an import that is neither Windows, nor the
+Java runtime, nor in a package, on the same DLL name in two packages, and on an import cycle. Two runs write identical
+files.
+
+The manifest is ASCII with LF line ends and no time stamps:
+
+----
+# kstep-natives 1 windows-x86-64
+runtime	<name.dll>
+library	<name.dll>	<size>	<sha256>	<package>	<needs, ';'-separated, or ->
+----
+
+The line order is the load order, and `needs` names only libraries listed above.
+
+=== D2. Loading: preload every DLL by absolute path
+
+`System.load` with the absolute path of each file in manifest order, the bridge last. Windows binds a static import to an
+already loaded module with the same base name, so no directory is searched.
+
+Rejected: `SetDefaultDllDirectories` and `AddDllDirectory` (process-wide effect, needs foreign function calls), `PATH`,
+`java.library.path`.
+
+=== D3. The MSVC runtime comes from the JDK
+
+`vcruntime140.dll`, `vcruntime140_1.dll` and `msvcp140.dll` are not bundled. The JVM process normally has them loaded
+already, and a second copy under another path would put two runtimes into one process. The loader requires them as
+regular files in `<java.home>\bin`, loads them first, and fails instead of searching. `vcomp140.dll` (needed by
+`raw.dll`) is not part of the JDK; it is bundled and marked `unresolved`. The Universal CRT is part of Windows 10 and 11.
+
+=== D4. The manifest detects damage, not attacks
+
+Before loading, the folder may hold nothing but the listed files and the manifest, all regular files, and size and
+SHA-256 of the files of this bridge must match (`kstep-planegcs-bridge` does not hash OCCT). UNC and device paths are
+refused before any file access, as are relative paths.
+
+This is integrity, **not authenticity**: whoever can write the folder can rewrite the manifest. Protecting the folder
+with an access control list belongs to the next step. The hashes are deliberately not compiled into the jar, so that the
+LGPL libraries stay replaceable.
+
+=== D5. Licence gate
+
+`kstep-desktop/packaging/windows/native-licenses.tsv` has one row per package with DLLs or statically linked code, and
+one per bridge. The build fails, with all findings, if a row is missing, the conda licence expression differs, a licence
+text is missing, the chosen licence is not allowed (the rule of `scripts/release/licence-policy.sh`), or the SHA-256 of a
+copyleft source is not in the build recipe of the package. `--require-distributable` also fails on a row marked
+`unresolved`; a step that distributes anything has to use it.
+
+Chosen alternatives: FreeImage under the FreeImage Public License (offered: GPL 2 or later, GPL 3 or later, or FIPL),
+FreeType under the FreeType License (offered: FTL or GPL 2).
+
+=== D6. Nothing is uploaded
+
+The CI job builds and loads the folder and throws it away. `check-supply-chain.py` fails if the Windows job uploads
+anything but reports and logs. Windows stays "not supported".
+
+== LGPL obligations
+
+The libraries concerned are OCCT (LGPL 2.1 with the OCCT exception), LibRaw (LGPL 2.1) and PlaneGCS (LGPL 2.0 or
+later, compiled into its bridge). This is a description, not a legal opinion.
+
+[cols="1,2"]
+|===
+|Obligation |How the folder meets it
+
+|Say that the library is used, and under which licence
+|`THIRD-PARTY-NOTICES.txt` and the licence texts per package
+
+|Give the corresponding source
+|`SOURCE-OFFER.txt` with upstream URL and SHA-256 and a written offer; the conda-forge recipes with their patches in
+`licenses/recipes/`; PlaneGCS is part of the kSTEP source
+
+|Let the user replace the library
+|Separate, dynamically linked DLLs; no hash in the jar; "Replacing a bundled DLL" in `docs/building.adoc`. PlaneGCS is
+replaced by rebuilding its bridge from the published source
+|===
+
+== CI
+
+After the tests, the Windows job builds the folder from the packages conda extracted (`CONDA_PKGS_DIRS`) and runs
+`scripts/ci/smoke-windows-natives.py`: `NativeSmoke` with a `PATH` of the Windows folders and one folder of decoy DLLs,
+the decoys also in the working directory. It checks the modules of that process (every listed DLL from the folder, the
+three runtime DLLs once from the JDK, nothing from elsewhere), repeats the run after AWT has loaded the font libraries of
+the JDK, expects a refusal for an altered, a missing and an extra file, and expects success for an exchanged
+`TKernel.dll` with an adjusted manifest line.
+
+== Known gaps
+
+. No right to redistribute `vcomp140.dll` is documented: the licence text in the package forbids it.
+. The text of the OCCT exception is not in the conda package; it comes from the Homebrew package 7.9.3_1 (same upstream
+tag `V7_9_3`).
+. The BSD and Apache notices of Eigen are missing in the conda package; they come from the Homebrew package 5.0.1.
+. Statically linked code cannot be seen in the imports. Only jxrlib (in FreeImage) is known from the package
+dependencies.
+. The LibRaw package ships only the licence text, no further copyright notices.
+. No check of access control lists or of the owner of the folder. A mapped network drive is not recognised as a network
+path. The files could change between the check and the load.
+. The version of the MSVC runtime in the JDK is not checked; the conda packages ask for 14.44.35208 or newer.
+. Layout and manifest are reproducible; the bridge DLLs built by MSVC have not been shown to be.
+. A `LoadLibrary` call inside one of the DLLs is covered only by the module list of the smoke test.
+. The JDK is assumed to ship a `freetype.dll` of its own (not checked at the file). The module list cannot show which of
+two modules of one name an import was bound to.
+. FreeImage is only there because of the import chain; kSTEP loads no images. Its security state is not assessed.
+. Every worker start hashes about 54 MB. The cost is not measured.
+. Nothing sets `kstep.native.bundle.dir` on Windows yet; an installation package does that later.
+
+== Verification
+
+Done on macOS arm64 only: the builder tests with fake packages and fake PE files; one run of the builder with the 43
+real archives (hashes compared with the lock file) and two stand-in bridges, which gave 53 files, `vcomp14` as the only
+unresolved package and identical output twice; the loader tests; the Kotlin loader reading the manifest of that run; the
+control flow of the smoke script with a stand-in for `java` and for the module list.
+
+Only the CI run can show: that the real bridges import nothing else; that the DLLs load in this order with the runtime of
+the JDK; the module list of the process; that OCCT works without its resource files; how long the steps take.

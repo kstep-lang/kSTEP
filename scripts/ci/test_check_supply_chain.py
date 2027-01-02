@@ -132,5 +132,55 @@ class SupplyChainGuard(unittest.TestCase):
         self.assertEqual(guard.run(root), [])
 
 
+WINDOWS_JOB = """jobs:
+  build-native-windows:
+    steps:
+      - name: Upload reports and logs (never a DLL)
+        if: failure()
+        uses: actions/upload-artifact@{sha} # v7.0.2
+        with:
+          name: reports-windows-native
+          path: |
+{paths}
+          retention-days: 7
+"""
+REPORT_PATHS = ("occt-windows/", "**/build/reports/tests/**", "**/build/test-results/**")
+
+
+def windows_job(*paths: str) -> str:
+    return WINDOWS_JOB.format(sha=SHA, paths="\n".join("            " + p for p in paths))
+
+
+class WindowsUploads(unittest.TestCase):
+    def findings(self, ci: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as d:
+            make(Path(d), ci=ci)
+            return guard.check_windows_uploads(Path(d))
+
+    def test_reports_only(self) -> None:
+        self.assertEqual(self.findings(windows_job(*REPORT_PATHS)), [])
+
+    def test_no_such_job(self) -> None:
+        self.assertEqual(self.findings(""), [])
+
+    def test_another_path(self) -> None:
+        for bad in ("C:\\occt-conda-pkgs", "${{ runner.temp }}/kstep-natives", "**/*.dll", "**/build/**"):
+            self.assertTrue(any("must not upload" in f for f in self.findings(windows_job(*REPORT_PATHS, bad))), bad)
+
+    def test_single_line_path(self) -> None:
+        ci = f"jobs:\n  build-native-windows:\n    steps:\n      - uses: actions/upload-artifact@{SHA} # v7\n        with:\n          path: C:/occt-env\n"
+        self.assertTrue(any("must not upload C:/occt-env" in f for f in self.findings(ci)))
+
+    def test_second_upload_step(self) -> None:
+        second = f"      - uses: actions/upload-artifact@{SHA} # v7\n        with:\n          path: occt-windows/\n"
+        self.assertTrue(any("exactly one" in f for f in self.findings(windows_job(*REPORT_PATHS) + second)))
+
+    def test_the_repository_itself(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        text = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIsNotNone(guard.job_block(text, "build-native-windows"))
+        self.assertEqual(guard.check_windows_uploads(root), [])
+
+
 if __name__ == "__main__":
     unittest.main()

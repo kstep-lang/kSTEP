@@ -18,6 +18,14 @@ class NativeSmokeTest :
             parseSmokeArgs(arrayOf("work", "a.kstep.kts", "--require-sandbox")) shouldBe
                 SmokeOptions(Path.of("work"), Path.of("a.kstep.kts"), true)
         }
+        "the font option stands alone or beside the sandbox requirement and does not imply it" {
+            parseSmokeArgs(arrayOf("work", "--awt-fonts-first")) shouldBe
+                SmokeOptions(Path.of("work"), null, requireSandbox = false, awtFontsFirst = true)
+            parseSmokeArgs(arrayOf("work", "a.kstep.kts", "--awt-fonts-first")) shouldBe
+                SmokeOptions(Path.of("work"), Path.of("a.kstep.kts"), requireSandbox = false, awtFontsFirst = true)
+            parseSmokeArgs(arrayOf("work", "a.kstep.kts", "--require-sandbox", "--awt-fonts-first")) shouldBe
+                SmokeOptions(Path.of("work"), Path.of("a.kstep.kts"), requireSandbox = true, awtFontsFirst = true)
+        }
         "no argument, too many, an unknown option or the requirement without a script are refused" {
             listOf(
                 emptyArray(),

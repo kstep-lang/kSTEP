@@ -1340,8 +1340,13 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
 
 * Windows native CI job (ADR-0244, unreleased, experimental): the probe of ADR-0217 is replaced by the required job
   `build-native-windows` with pinned conda-forge archives. STEP paths are written as real UTF-8, `kstep` reads the real
-  Windows command line and passes non ASCII arguments to its workers encoded. Tested on macOS arm64 only; the Windows job
-  has not run yet. Windows stays unsupported.
+  Windows command line and passes non ASCII arguments to its workers encoded. The Windows job passed in CI on commit
+  `3cbcabd9`. Windows stays unsupported.
+
+* Windows native folder (ADR-0245, unreleased, experimental): the two bridges and their 51 third-party DLLs are
+  collected from the pinned packages with a licence gate and loaded by absolute path against a manifest; the CI job loads
+  the folder without conda on `PATH`. Built and unit-tested on macOS only; the CI run is pending. Not distributed: the
+  right to redistribute `vcomp140.dll` is not documented.
 
 [#open-decisions]
 == Open decisions

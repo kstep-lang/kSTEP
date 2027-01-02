@@ -1,0 +1,30 @@
+# Licence manifest of the Windows native folder (ADR-0245), keyed by conda package. bundle-windows-natives.py stops if a
+# bundled package has no row here, if the conda licence differs, if a text is missing or if the licence is not allowed.
+# Tab-separated: package, component, conda_licence, spdx, texts, static, redistribution (ok|unresolved), sources, note.
+# texts: pkg:<path below info/licenses> or repo:<file in ../macos/licenses>. sources: url|sha256, separated by ';'.
+occt	Open CASCADE Technology (OCCT)	LGPL-2.1-only	LGPL-2.1-only WITH OCCT-exception-1.0	pkg:LICENSE_LGPL_21.txt;repo:OCCT_LGPL_EXCEPTION.txt	-	ok	https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/V7_9_3.tar.gz|5ecf094ec6b12d5413dfb851d8c3590c354058aee556e32e408bdfbf8c357d57	the exception text is not in the conda package; it comes from the same upstream tag V7_9_3
+freeimage	FreeImage	GPL-2.0-or-later OR GPL-3.0-or-later OR FreeImage	FreeImage	pkg:license-fi.txt	jxrlib	ok	http://downloads.sourceforge.net/freeimage/FreeImage3180.zip|f41379682f9ada94ea7b34fe86bf9ee00935a3147be41b6569c9605a53e438fd	chosen from GPL 2+, GPL 3+ or the FreeImage Public License. This software uses the FreeImage open source image library. See http://freeimage.sourceforge.net for details.
+libraw	LibRaw	LGPL-2.1-only	LGPL-2.1-only	pkg:libraw/LICENSE.LGPL	-	ok	https://github.com/LibRaw/LibRaw/archive/0.22.3.tar.gz|7edf96c5b70cff88980a02ab0fc8af125cb6a4a377985573c654439d9d02355c;https://github.com/LibRaw/LibRaw-cmake/archive/eb98e4325aef2ce85d2eb031c2ff18640ca616d3.tar.gz|3cd218bf6d1254de86e27269541277fbfc5bae57a9002ce0b46fbe2a97088b43	-
+libfreetype6	FreeType	GPL-2.0-only OR FTL	FTL	pkg:docs/FTL.TXT	-	ok	-	chosen from FTL OR GPL-2.0-only. Portions of this software are copyright (c) The FreeType Project (www.freetype.org). All rights reserved.
+libjpeg-turbo	libjpeg-turbo	IJG AND BSD-3-Clause AND Zlib	IJG AND BSD-3-Clause AND Zlib	pkg:LICENSE.md;pkg:README.ijg	-	ok	-	This software is based in part on the work of the Independent JPEG Group.
+libpng	libpng	zlib-acknowledgement	zlib-acknowledgement	pkg:LICENSE	-	ok	-	-
+libtiff	LibTIFF	HPND	HPND	pkg:LICENSE.md	-	ok	-	-
+liblzma	liblzma (XZ Utils)	0BSD	0BSD	pkg:COPYING;pkg:COPYING.0BSD	-	ok	-	-
+imath	Imath	BSD-3-Clause	BSD-3-Clause	pkg:LICENSE.md	-	ok	-	-
+openexr	OpenEXR	BSD-3-Clause	BSD-3-Clause	pkg:LICENSE.md	-	ok	-	-
+lcms2	Little CMS	MIT	MIT	pkg:LICENSE	-	ok	-	-
+libbrotlicommon	Brotli (common)	MIT	MIT	pkg:LICENSE	-	ok	-	-
+libbrotlidec	Brotli (decoder)	MIT	MIT	pkg:LICENSE	-	ok	-	-
+libdeflate	libdeflate	MIT	MIT	pkg:COPYING	-	ok	-	-
+lerc	LERC	Apache-2.0	Apache-2.0	pkg:LICENSE	-	ok	-	-
+libwebp-base	libwebp	BSD-3-Clause	BSD-3-Clause	pkg:COPYING	-	ok	-	-
+libzlib	zlib	Zlib	Zlib	pkg:LICENSE	-	ok	-	-
+openjpeg	OpenJPEG	BSD-2-Clause	BSD-2-Clause	pkg:LICENSE	-	ok	-	-
+openjph	OpenJPH	BSD-2-Clause	BSD-2-Clause	pkg:LICENSE	-	ok	-	-
+zstd	Zstandard	BSD-3-Clause	BSD-3-Clause	pkg:LICENSE	-	ok	-	-
+vcomp14	Microsoft Visual C++ OpenMP runtime	LicenseRef-MicrosoftVisualCpp2015-2022Runtime	LicenseRef-MicrosoftVisualCpp2015-2022Runtime	pkg:LICENSE.TXT	-	unresolved	-	the licence text of the package forbids redistribution; no other grant is documented
+jxrlib	jxrlib	BSD-2-Clause	BSD-2-Clause	pkg:LICENSE	-	ok	-	has no DLL; linked statically into FreeImage
+eigen	Eigen	MPL-2.0	MPL-2.0	pkg:COPYING.MPL2;repo:eigen-BSD.txt	-	ok	https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz|e9c326dc8c05cd1e044c71f30f1b2e34a6161a3b6ecf445d56b53ff1669e3dec	headers compiled into the PlaneGCS bridge; a few parts are Apache-2.0 or BSD
+libboost-headers	Boost (headers)	BSL-1.0	BSL-1.0	pkg:LICENSE_1_0.txt	-	ok	-	headers compiled into the PlaneGCS bridge
+kstep-occt-bridge	kSTEP OCCT bridge	-	Apache-2.0	repo:Apache-2.0.txt	-	ok	-	part of kSTEP
+kstep-planegcs-bridge	kSTEP PlaneGCS bridge (with PlaneGCS)	-	Apache-2.0 AND LGPL-2.0-or-later	repo:Apache-2.0.txt;repo:LGPL-2.1.txt	eigen;libboost-headers	ok	-	part of kSTEP; PlaneGCS is LGPL-2.0-or-later (the LGPL 2.1 text applies under 'or later')

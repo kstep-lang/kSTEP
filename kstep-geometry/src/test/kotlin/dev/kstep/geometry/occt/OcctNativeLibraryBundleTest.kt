@@ -156,14 +156,41 @@ class OcctNativeLibraryBundleTest :
 
         posixOnly("another platform than macos-aarch64 is rejected") {
             withBundle { _, frameworks ->
-                for ((os, arch) in listOf("Linux" to "amd64", "Mac OS X" to "x86_64", "Windows 11" to "amd64")) {
+                for ((os, arch) in listOf("Linux" to "amd64", "Mac OS X" to "x86_64")) {
                     shouldThrow<IOException> {
                         OcctNativeLibrary.resolveLibraryPath(
                             properties(frameworks.toString(), os = os, arch = arch),
                             trusted,
                         )
-                    }.message.orEmpty() shouldContain "bundle only on macos-aarch64"
+                    }.message.orEmpty() shouldContain "bundle only on macos-aarch64 and windows-x86-64"
                 }
+            }
+        }
+
+        "on Windows the override beats the bundle directory" {
+            val root = Files.createTempDirectory("kstep-bundle-test-").toRealPath()
+            try {
+                val other = Files.writeString(root.resolve("other.dll"), "x")
+                OcctNativeLibrary.resolveLoadPlan(
+                    properties(root.toString(), override = other.toString(), os = "Windows 11", arch = "amd64"),
+                    trusted,
+                ) shouldBe listOf(other)
+            } finally {
+                root.toFile().deleteRecursively()
+            }
+        }
+
+        "on Windows a bundle directory without a manifest is an error, without a fallback" {
+            val root = Files.createTempDirectory("kstep-bundle-test-").toRealPath()
+            try {
+                shouldThrow<IOException> {
+                    OcctNativeLibrary.resolveLoadPlan(
+                        properties(root.toString(), os = "Windows 11", arch = "amd64"),
+                        trusted,
+                    )
+                }.message.orEmpty() shouldContain "missing kstep-natives.tsv"
+            } finally {
+                root.toFile().deleteRecursively()
             }
         }
     })

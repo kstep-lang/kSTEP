@@ -82,8 +82,9 @@ pull request, and on demand (`workflow_dispatch`):
 | `build-native-windows`
 | `windows-latest` (x64)
 | OCCT + Eigen + Boost (pinned conda-forge archives, ADR-0244)
-| `gradlew.bat clean test` with both bridges required
-| The native coverage on Windows with MSVC. Nothing is shipped; Windows stays unsupported.
+| `gradlew.bat clean test` with both bridges required, then the native folder and its smoke test
+| The native coverage on Windows with MSVC, and that the native folder loads without conda (ADR-0245). Nothing is
+  shipped; Windows stays unsupported.
 
 | `desktop-deb`
 | `ubuntu-26.04`
@@ -168,8 +169,44 @@ Geometry on Windows is not supported and nothing is shipped. The CI job `build-n
 MSVC and runs the tests against pinned conda-forge packages (ADR-0244; `scripts/ci/occt-windows-x64.lock`, fetched by
 `scripts/ci/fetch-conda-packages.py`). On Windows a bridge is compiled only if both of its properties are given
 (`-Pkstep.occt.includeDir` and `-Pkstep.occt.libDir`, `-Pkstep.eigen.includeDir` and `-Pkstep.boost.includeDir`) and the
-MSVC environment (`vcvars64.bat`) is active; at run time the OCCT `bin` folder has to be on `PATH`. Without the
-properties a Windows build skips the bridges.
+MSVC environment (`vcvars64.bat`) is active; at run time the OCCT `bin` folder has to be on `PATH`, unless the native
+folder below is used. Without the properties a Windows build skips the bridges.
+
+=== Windows: the native folder (built and checked in CI, not distributed)
+
+`scripts/release/bundle-windows-natives.py` collects the two bridges and every DLL they import from the extracted
+conda-forge packages into `native/`, with the manifest `kstep-natives.tsv`, and writes the licence texts, notices,
+source offer and build recipes to `licenses/` (ADR-0245). Needed are the built bridges and one extracted directory per
+archive of the lock file:
+
+[source,powershell]
+----
+python scripts/release/bundle-windows-natives.py `
+  --occt-bridge kstep-geometry\build\native\windows-x86-64\kstep_occt_bridge.dll `
+  --planegcs-bridge kstep-constraints\build\native\windows-x86-64\kstep_planegcs_bridge.dll `
+  --packages C:\occt-conda-pkgs --lock scripts/ci/occt-windows-x64.lock `
+  --licences kstep-desktop/packaging/windows/native-licenses.tsv `
+  --licence-dir kstep-desktop/packaging/macos/licenses `
+  --offer scripts/release/windows-source-offer.txt --version 0.0.0 --out C:\kstep-natives
+----
+
+A JVM started with `-Dkstep.native.bundle.dir=C:\kstep-natives\native` loads every DLL from there by absolute path; the
+MSVC runtime comes from the JDK. Nothing sets this property on its own. `scripts/ci/smoke-windows-natives.py` checks the
+folder with the jars of `./gradlew :kstep-desktop:desktopSmokeLib`.
+
+==== Replacing a bundled DLL
+
+Copy your compatible build (for OCCT: ABI-compatible 7.9.x, x64) over the file in `native/`, then put its size and
+SHA-256 into its line of `kstep-natives.tsv` (third and fourth tab-separated cell, hash in lower case, keep the tabs and
+save as ASCII):
+
+[source,powershell]
+----
+(Get-Item native\TKernel.dll).Length
+(Get-FileHash native\TKernel.dll -Algorithm SHA256).Hash.ToLower()
+----
+
+A DLL that imports further libraries needs a line for each of them above its own, and its `needs` cell has to name them.
 
 == Building (macOS arm64, Homebrew)
 

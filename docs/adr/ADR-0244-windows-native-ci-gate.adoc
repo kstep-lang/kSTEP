@@ -3,8 +3,8 @@
 
 == Status
 
-Implemented (unreleased), experimental. The changes were built and tested on macOS arm64 only; the Windows job has not
-run yet. Windows stays unsupported: nothing is shipped.
+Implemented (unreleased), experimental, verified by CI: on commit `3cbcabd9` all six jobs passed (second run, the
+Windows job took about 52 minutes). Windows stays unsupported: nothing is shipped.
 
 Supersedes <<ADR-0217-windows-occt-probe.adoc#,ADR-0217>>.
 
@@ -74,7 +74,9 @@ packages.
 * Arguments passed to external programs (slicer, ffmpeg) and the arguments of the desktop application are unchanged.
 * Wildcards cannot be combined with non ANSI characters on the command line of `kstep`.
 * A Windows with the UTF-8 system code page is not tested.
-* The OCCT DLLs are found through `PATH`: acceptable on a throw-away runner, not for a distribution (ADR-0217).
+* The OCCT DLLs are found through `PATH`: acceptable on a throw-away runner, not for a distribution (ADR-0217). The
+  native folder of <<ADR-0245-windows-native-bundle.adoc#,ADR-0245>> loads them by absolute path; the tests of the job
+  still run through `PATH`.
 * OCCT is 7.9.3 on Windows and Linux, 8.0.2 on the development Mac.
 
 == Verification

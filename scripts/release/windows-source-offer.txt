@@ -1,0 +1,37 @@
+kSTEP @VERSION@ native libraries for Windows x64: source offer and licence notice
+===================================================================================
+
+DRAFT, NOT PUBLISHED. kSTEP does not distribute any Windows package; Windows is not supported (ADR-0245). This text
+describes what a distribution of the folder would have to say.
+
+The folder native/ holds the two kSTEP bridge libraries and the third-party libraries they need, as separate,
+dynamically linked DLLs. The third-party DLLs are the unmodified binaries of the conda-forge packages that
+THIRD-PARTY-NOTICES.txt lists; nothing was patched, renamed or re-signed by kSTEP. The build recipes of conda-forge,
+including the patches they apply to the upstream sources, are in licenses/recipes/. The licence texts are in licenses/.
+
+Libraries under copyleft licences
+---------------------------------
+@SOURCES@
+
+  PlaneGCS (vendored source, compiled into kstep_planegcs_bridge.dll)
+    Licence: GNU LGPL version 2 or later
+    Source:  part of the kSTEP source code at the git tag v@VERSION@, https://github.com/kstep-lang/kSTEP
+             (kstep-constraints/src/main/cpp/third_party/planegcs)
+
+The kSTEP code itself (Apache License 2.0), including the two bridge libraries, is at
+https://github.com/kstep-lang/kSTEP.
+
+Written offer
+-------------
+For at least three years from the date you received this copy of kSTEP, we will provide anyone who asks with a
+complete machine-readable copy of the corresponding source code of the LGPL-licensed libraries listed above, for no
+more than the cost of physically performing the distribution. Ask by opening an issue at
+https://github.com/kstep-lang/kSTEP/issues.
+
+Replacing a bundled library
+---------------------------
+You may replace any DLL in native/ with your own compatible (for OCCT: ABI-compatible 7.9.x) x64 build. Afterwards put
+the size in bytes and the SHA-256 of the new file into its line of native/kstep-natives.tsv. See "Replacing a bundled
+DLL" in docs/building.adoc of the kSTEP source.
+
+This is a description, not a legal opinion.
