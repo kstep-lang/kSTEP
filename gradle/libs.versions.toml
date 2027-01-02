@@ -10,9 +10,9 @@ slf4j-simple = "2.0.18"
 kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.11.0"
 # kstep-viewer (Viewer-Welle 1) -- see docs/adr/ADR-0010-occt-triangulation-and-viewer.adoc.
-compose-multiplatform = "1.11.1"
+compose-multiplatform = "1.13.0"
 # material3 has followed its own version cadence since CMP 1.10, hence the separate ref.
-compose-material3 = "1.9.0"
+compose-material3 = "1.13.0"
 # Maven Central publishing (ADR-0043); same plugin and version as kUML.
 vanniktech-publish = "0.37.0"
 
@@ -42,7 +42,7 @@ compose-ui-test-junit4 = { module = "org.jetbrains.compose.ui:ui-test-junit4", v
 
 # Test only: the desktop's scene tests feed Escape to dialogs through the dispatcher that the window owns in the app.
 # Same version as compose-multiplatform already puts on the runtime class path.
-androidx-navigationevent = { module = "androidx.navigationevent:navigationevent", version = "1.0.1" }
+androidx-navigationevent = { module = "androidx.navigationevent:navigationevent", version = "1.2.0" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
