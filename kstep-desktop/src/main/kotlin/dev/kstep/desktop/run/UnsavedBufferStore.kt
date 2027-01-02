@@ -1,8 +1,9 @@
 package dev.kstep.desktop.run
 
 import dev.kstep.cli.WorkerTempDir
+import dev.kstep.core.io.OwnerOnlyAcl
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.desktop.draft.DraftPolicy
-import dev.kstep.desktop.fs.OwnerOnlyAcl
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -161,15 +162,13 @@ open class UnsavedBufferStore(
 
     private fun create(): Known {
         val posix = "posix" in base.fileSystem.supportedFileAttributeViews()
+        // owner-only from creation, verified, never a plain folder (ADR-0246)
         val dir =
-            if (posix) {
-                Files.createTempDirectory(
-                    base,
-                    FOLDER_PREFIX,
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
-                )
-            } else {
-                Files.createTempDirectory(base, FOLDER_PREFIX)
+            try {
+                PrivateFiles.createTempDirectory(FOLDER_PREFIX, base)
+            } catch (e: IOException) {
+                logger.warn { "no private folder for unsaved buffers (${e::class.simpleName})" }
+                throw e
             }
         try {
             val owner: UserPrincipal
@@ -178,9 +177,7 @@ open class UnsavedBufferStore(
                 owner = currentOwner?.invoke() ?: OwnerOnlyAcl.probeOwner(dir) ?: throw IOException("owner unknown")
                 protection = Protection.POSIX
             } else {
-                if (!OwnerOnlyAcl.supported(dir)) throw IOException("no permission model")
                 val actual = Files.getOwner(dir, LinkOption.NOFOLLOW_LINKS)
-                OwnerOnlyAcl.restrict(dir, actual)
                 if (!OwnerOnlyAcl.isOwnerOnly(dir, actual)) throw IOException("the ACL was not applied")
                 owner = currentOwner?.invoke() ?: actual
                 protection = Protection.ACL

@@ -1,5 +1,6 @@
 package dev.kstep.cli
 
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.mcp.VerifyFailureKind
 import dev.kstep.mcp.VerifyRunRequest
 import dev.kstep.mcp.VerifyRunResponse
@@ -14,7 +15,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
 
 private const val REPORT_FILE = "report.json"
@@ -34,7 +34,7 @@ class McpVerifyRunner(
             // Not inside the supervisor's temp folder: that one is removed before the outcome is returned.
             val folder =
                 try {
-                    Files.createTempDirectory("kstep-mcp-verify").toRealPath()
+                    PrivateFiles.createTempDirectory("kstep-mcp-verify").toRealPath()
                 } catch (_: IOException) {
                     return@withContext VerifyRunResponse.Failed(
                         VerifyFailureKind.WORKER_FAILED,

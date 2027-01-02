@@ -1,5 +1,6 @@
 package dev.kstep.cli
 
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.shape.importer.StepImportErrorKind
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.json.Json
@@ -13,7 +14,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -79,7 +79,7 @@ internal sealed interface WorkerVerdict {
 /**
  * Starts the worker, collects its stdout and stderr up to a bound, and kills it (and its descendants) after the
  * wall-clock timeout (ADR-0038). [start] is injectable so the supervision logic can be tested with a stand-in process;
- * production always uses [ProcessBuilder].
+ * production uses [WorkerProcessEnvironment.start], which removes secret-like environment variables (ADR-0246).
  *
  * [onStarted] is called with the started process before the supervisor waits for it (kstep-desktop uses it to be able
  * to cancel a run from another thread). If it throws, the process is killed and the exception is passed on.
@@ -94,7 +94,7 @@ class ImportWorkerSupervisor(
     private val tempBase: Path = Path.of(System.getProperty("java.io.tmpdir")),
     // Before `start` on purpose: the trailing-lambda call sites of `start` (the tests) must keep binding to it.
     private val onStarted: (Process) -> Unit = {},
-    private val start: (List<String>) -> Process = { ProcessBuilder(it).start() },
+    private val start: (List<String>) -> Process = { WorkerProcessEnvironment.start(it) },
 ) {
     init {
         require(timeoutMillis > 0) { "timeoutMillis must be positive" }
@@ -264,14 +264,9 @@ class ImportWorkerSupervisor(
         private const val CHUNK_BYTES = 64 * 1024
         private const val KILL_WAIT_SECONDS = 10L
 
-        /** Kills the worker and its descendants and waits (bounded) until the worker is gone. */
+        /** Kills the worker and its descendants ([ProcessTree]) and waits (bounded) until the worker is gone. */
         fun kill(process: Process) {
-            try {
-                process.descendants().forEach { it.destroyForcibly() }
-            } catch (_: UnsupportedOperationException) {
-                // no process tree support: only the worker itself is killed
-            }
-            process.destroyForcibly()
+            ProcessTree.destroy(process)
             try {
                 process.waitFor(KILL_WAIT_SECONDS, TimeUnit.SECONDS)
             } catch (_: InterruptedException) {
@@ -426,17 +421,12 @@ private val logger = KotlinLogging.logger {}
 object WorkerTempDir {
     private const val PREFIX = "kstep-import-"
 
-    /** Creates a fresh, randomly named directory below [base], readable only by the current user where possible. */
-    fun create(base: Path): Path =
-        if ("posix" in base.fileSystem.supportedFileAttributeViews()) {
-            Files.createTempDirectory(
-                base,
-                PREFIX,
-                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
-            )
-        } else {
-            Files.createTempDirectory(base, PREFIX)
-        }
+    /**
+     * Creates a fresh, randomly named directory below [base] that only the current user may access (ADR-0246).
+     *
+     * @throws IOException when it cannot be created or protected.
+     */
+    fun create(base: Path): Path = PrivateFiles.createTempDirectory(PREFIX, base)
 
     /** Deletes [dir] with everything in it, never following a symbolic link; `false` if something could not be removed. */
     fun deleteRecursively(dir: Path): Boolean {

@@ -12,8 +12,6 @@ import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermissions
 
 private val logger = KotlinLogging.logger {}
 
@@ -88,48 +86,16 @@ class LayoutPreferencesStore(
 
     /** Never throws. */
     fun save(preferences: LayoutPreferences) {
-        var tmp: Path? = null
-        try {
-            if (!Files.isDirectory(dir)) {
-                try {
-                    Files.createDirectories(
-                        dir,
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
-                    )
-                } catch (_: UnsupportedOperationException) {
-                    Files.createDirectories(dir)
-                }
+        val value = (Math.round(preferences.editorFraction.coerceIn(MIN, MAX) * 1000.0) / 1000.0)
+        val body =
+            buildJsonObject {
+                put("version", 1)
+                put("editorFraction", value)
+                put("softWrap", preferences.softWrap)
+                put("previewUnsaved", preferences.previewUnsaved)
             }
-            val posix = Files.getFileStore(dir).supportsFileAttributeView("posix")
-            tmp =
-                if (posix) {
-                    Files.createTempFile(
-                        dir,
-                        "layout",
-                        ".tmp",
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
-                    )
-                } else {
-                    Files.createTempFile(dir, "layout", ".tmp")
-                }
-            val value = (Math.round(preferences.editorFraction.coerceIn(MIN, MAX) * 1000.0) / 1000.0)
-            val body =
-                buildJsonObject {
-                    put("version", 1)
-                    put("editorFraction", value)
-                    put("softWrap", preferences.softWrap)
-                    put("previewUnsaved", preferences.previewUnsaved)
-                }
-            Files.writeString(tmp, body.toString())
-            Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: Exception) {
-            logger.debug { "layout save failed (${e::class.simpleName})" }
-        } finally {
-            try {
-                tmp?.let { Files.deleteIfExists(it) }
-            } catch (_: Exception) {
-                // nothing to do
-            }
+        if (!PrivateConfigFile.writeAtomic(dir, FILE_NAME, "layout", body.toString())) {
+            logger.debug { "layout save failed" }
         }
     }
 

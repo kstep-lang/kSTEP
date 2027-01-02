@@ -1,6 +1,6 @@
 package dev.kstep.desktop.run
 
-import dev.kstep.desktop.fs.OwnerOnlyAcl
+import dev.kstep.core.io.OwnerOnlyAcl
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path

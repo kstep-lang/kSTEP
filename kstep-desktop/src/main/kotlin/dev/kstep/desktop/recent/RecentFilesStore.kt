@@ -1,6 +1,7 @@
 package dev.kstep.desktop.recent
 
 import dev.kstep.desktop.ai.settings.defaultConfigDir
+import dev.kstep.desktop.settings.PrivateConfigFile
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -13,8 +14,6 @@ import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermissions
 import java.util.Locale
 
 private val logger = KotlinLogging.logger {}
@@ -52,30 +51,7 @@ class RecentFilesStore(
 
     /** Never throws. */
     fun save(list: RecentList) {
-        var tmp: Path? = null
         try {
-            if (!Files.isDirectory(dir)) {
-                try {
-                    Files.createDirectories(
-                        dir,
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
-                    )
-                } catch (_: UnsupportedOperationException) {
-                    Files.createDirectories(dir)
-                }
-            }
-            val posix = Files.getFileStore(dir).supportsFileAttributeView("posix")
-            tmp =
-                if (posix) {
-                    Files.createTempFile(
-                        dir,
-                        "recent",
-                        ".tmp",
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
-                    )
-                } else {
-                    Files.createTempFile(dir, "recent", ".tmp")
-                }
             val body =
                 buildJsonObject {
                     put("version", 1)
@@ -103,16 +79,11 @@ class RecentFilesStore(
                         },
                     )
                 }
-            Files.writeString(tmp, body.toString())
-            Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            if (!PrivateConfigFile.writeAtomic(dir, FILE_NAME, "recent", body.toString())) {
+                logger.debug { "the recent list could not be saved" } // no path in the log
+            }
         } catch (_: Exception) {
             logger.debug { "the recent list could not be saved" } // no path in the log
-        } finally {
-            try {
-                tmp?.let { Files.deleteIfExists(it) }
-            } catch (_: Exception) {
-                // nothing to do
-            }
         }
     }
 

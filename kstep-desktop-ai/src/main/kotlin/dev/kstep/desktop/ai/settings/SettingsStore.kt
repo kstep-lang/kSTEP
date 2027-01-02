@@ -1,5 +1,6 @@
 package dev.kstep.desktop.ai.settings
 
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.desktop.ai.keys.KeySource
 import dev.kstep.desktop.ai.provider.AiProvider
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -7,8 +8,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermissions
 import java.time.Instant
 
 private val logger = KotlinLogging.logger {}
@@ -50,39 +49,9 @@ class SettingsStore(
         }
     }
 
+    /** Owner-only, atomic (ADR-0246). @throws java.io.IOException when it cannot be written that way. */
     fun save(s: AiSettings) {
-        val posix = Files.getFileStore(dirOrCreate()).supportsFileAttributeView("posix")
-        val tmp =
-            if (posix) {
-                Files.createTempFile(
-                    dir,
-                    "desktop-ai",
-                    ".tmp",
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
-                )
-            } else {
-                Files.createTempFile(dir, "desktop-ai", ".tmp")
-            }
-        try {
-            Files.writeString(tmp, json.encodeToString(AiSettings.serializer(), s))
-            Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } finally {
-            Files.deleteIfExists(tmp)
-        }
-    }
-
-    private fun dirOrCreate(): Path {
-        if (!Files.isDirectory(dir)) {
-            try {
-                Files.createDirectories(
-                    dir,
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
-                )
-            } catch (_: UnsupportedOperationException) {
-                Files.createDirectories(dir)
-            }
-        }
-        return dir
+        PrivateFiles.writeAtomic(dir, FILE_NAME, "desktop-ai", json.encodeToString(AiSettings.serializer(), s))
     }
 
     /** A consent holds only for the host it was given for: a changed host asks again. */

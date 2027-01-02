@@ -1,5 +1,6 @@
 package dev.kstep.cli
 
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.shape.kinematics.JointPosition
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -7,7 +8,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
 
 // `kstep interference <script.kstep.kts>` (ADR-0216, experimental): interference and clearance check of an assembly.
@@ -122,7 +122,7 @@ internal class InterferenceRunner(
         // Not inside the supervisor's temp folder: that one is removed before the outcome is returned.
         val folder =
             try {
-                Files.createTempDirectory("kstep-interference").toRealPath()
+                PrivateFiles.createTempDirectory("kstep-interference").toRealPath()
             } catch (_: IOException) {
                 return interferenceNoReport(
                     NoReportProblem.WORKER,

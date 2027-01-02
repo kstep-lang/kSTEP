@@ -1,5 +1,6 @@
 package dev.kstep.shape
 
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.generated.ap242v1.ProductDefinition
 import dev.kstep.generated.ap242v1.ProductDefinitionFormation
 import dev.kstep.shape.importer.ChangeRead
@@ -1316,7 +1317,7 @@ object Ap242ShapeExporter {
         val faceNumbers: Map<Int, Int>,
     )
 
-    // Owner-only-permissions, unpredictable-named temp directory (Files.createTempDirectory),
+    // Owner-only, unpredictable-named temp directory (PrivateFiles, ADR-0246),
     // never a fixed shared-/tmp path — a fixed name would be a symlink/TOCTOU target for the
     // path OcctShape.writeStepFile is about to (over)write. Always removed in `finally`, whether
     // the native write succeeds or throws.
@@ -1324,7 +1325,7 @@ object Ap242ShapeExporter {
         assignment: ShapeAssignment,
         pmiFaces: List<Int>,
     ): WrittenStep {
-        val tempDir = Files.createTempDirectory("kstep-shape-")
+        val tempDir = PrivateFiles.createTempDirectory("kstep-shape-")
         try {
             val stepFile = tempDir.resolve("occt.step")
             val numbers =

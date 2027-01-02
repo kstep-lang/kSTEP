@@ -1,5 +1,6 @@
 package dev.kstep.cli
 
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.geometry.OcctAvailability
 import dev.kstep.geometry.OcctKernel
 import dev.kstep.preview.PreviewSource
@@ -117,7 +118,7 @@ object DesktopWarmRenderWorker {
         val savedErr = System.err
         val dir =
             try {
-                Files.createTempDirectory("kstep-warm-")
+                PrivateFiles.createTempDirectory("kstep-warm-")
             } catch (_: Exception) {
                 null
             }

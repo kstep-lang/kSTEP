@@ -20,6 +20,8 @@ application {
 }
 
 dependencies {
+    // PrivateFiles and OwnerOnlyAcl (ADR-0246).
+    implementation(project(":kstep-core"))
     implementation(project(":kstep-viewer"))
     // ImportWorkerSupervisor/ImportWorkerLaunch/DesktopRenderWorker (ADR-0051). Not published, so public-for-desktop is
     // fine; it also puts the script compiler on the desktop's classpath, which no desktop source may use (see

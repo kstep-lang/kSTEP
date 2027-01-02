@@ -4,7 +4,8 @@
 == Status
 
 Implemented (unreleased), experimental, verified by CI: on commit `3cbcabd9` all six jobs passed (second run, the
-Windows job took about 52 minutes). Windows stays unsupported: nothing is shipped.
+Windows job took about 52 minutes). With wave 2 all six jobs passed again on commit `264b4ca4` (run 53274028716). Windows
+stays unsupported: nothing is shipped.
 
 Supersedes <<ADR-0217-windows-occt-probe.adoc#,ADR-0217>>.
 
@@ -85,7 +86,7 @@ Done on macOS arm64 only: the new tests for the bridge paths, the command line s
 console escaping; the end-to-end export, import and drawing with Chinese file names; the self-tests of the CI scripts; the
 supply-chain guard.
 
-Only the CI run can show: that MSVC compiles the new C++; that conda installs offline from the explicit file; how
+At the time of writing, only the CI run could show (it has since passed): that MSVC compiles the new C++; that conda installs offline from the explicit file; how
 `GetCommandLineW` and the JDK behave; that OCCT 7.9.3 writes and reads such paths; whether the runner can create symbolic
 links; that the desktop and AsciiDoc modules pass with the bridges; and the run time (expected about 95 to 110 minutes,
 not measured).

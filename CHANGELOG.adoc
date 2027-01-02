@@ -7,12 +7,28 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Security (ADR-0246, experimental)
+
+* On Windows, temporary folders of the command line, the MCP server and the STEP export, the preference files of kSTEP
+  Desktop and the folder bundled native libraries are extracted into get an ACL with one entry for the owner at
+  creation, and it is checked. There is no unprotected fallback.
+* Workers are still not sandboxed on Windows. Tested on macOS arm64 only so far; Windows stays unsupported.
+
+=== Changed (ADR-0246)
+
+* Workers of the command line and the external programs they run (slicer, ffmpeg) no longer receive environment
+  variables whose name looks like a key, token, secret or password, on every system. A script can no longer read, for
+  example, `MY_TOKEN`.
+* Preferences, drafts, session and temporary folders are refused on file systems without POSIX permissions or access
+  control lists (FAT, exFAT); before, some were written unprotected.
+
 === Added (ADR-0245, experimental)
 
 * A native folder for Windows x64: a script collects both bridges and every DLL they need from the pinned packages, with
   manifest, licence texts, notices, source offer and build recipes, and fails on a missing or disallowed licence.
 * `kstep.native.bundle.dir` works on Windows: every DLL is checked against the manifest and loaded by absolute path.
-* The Windows CI job builds the folder and loads it without conda on `PATH`. Built and unit-tested on macOS only so far.
+* The Windows CI job builds the folder and loads it without conda on `PATH`. Passed in the
+  Windows CI job.
   Nothing is distributed and Windows stays unsupported.
 
 === Added (ADR-0244, experimental)

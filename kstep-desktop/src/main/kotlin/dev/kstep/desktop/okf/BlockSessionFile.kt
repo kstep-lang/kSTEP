@@ -1,12 +1,13 @@
 package dev.kstep.desktop.okf
 
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.desktop.run.LiveRunController
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.PosixFilePermissions
 
 /**
  * The temporary script a block is run from (ADR-0058, D8). Written by THIS code into the private session directory
@@ -25,20 +26,12 @@ object BlockSessionFile {
         use: (Path) -> T,
     ): T {
         val file = dir.resolve(fileName(generation))
-        val options = setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
         var created = false
         try {
-            val channel =
-                if ("posix" in dir.fileSystem.supportedFileAttributeViews()) {
-                    FileChannel.open(
-                        file,
-                        options,
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
-                    )
-                } else {
-                    FileChannel.open(file, options)
-                }
+            // CREATE_NEW semantics and owner-only from creation (ADR-0246)
+            PrivateFiles.createFile(file)
             created = true
+            val channel = FileChannel.open(file, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
             channel.use {
                 val buffer = ByteBuffer.wrap(content.toByteArray(Charsets.UTF_8))
                 while (buffer.hasRemaining()) it.write(buffer)

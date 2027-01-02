@@ -1,5 +1,6 @@
 package dev.kstep.desktop.fs
 
+import dev.kstep.core.io.OwnerOnlyAcl
 import dev.kstep.desktop.TestPlatform
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe

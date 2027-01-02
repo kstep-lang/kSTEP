@@ -3,9 +3,9 @@
 
 == Status
 
-Implemented (unreleased), experimental. Built and unit-tested on macOS only: the builder ran on macOS with the real
-pinned packages and stand-in bridge DLLs, the loader tests use fake files, and no DLL was loaded. Whether the folder loads
-on Windows is shown only by the CI run, which is pending. Windows stays unsupported and nothing is distributed.
+Implemented (unreleased), experimental, verified by CI: run 53274028716 on commit `264b4ca4`, all six jobs passed (the
+Windows job on the second attempt, after the hosted runner had lost communication once). Before that it was built and
+unit-tested on macOS only. Windows stays unsupported and nothing is distributed.
 
 Extends <<ADR-0244-windows-native-ci-gate.adoc#,ADR-0244>>.
 
@@ -127,7 +127,8 @@ tag `V7_9_3`).
 dependencies.
 . The LibRaw package ships only the licence text, no further copyright notices.
 . No check of access control lists or of the owner of the folder. A mapped network drive is not recognised as a network
-path. The files could change between the check and the load.
+path. The files could change between the check and the load. Moved to the installation package wave, see
+<<ADR-0246-windows-private-files-and-workers.adoc#,ADR-0246>>.
 . The version of the MSVC runtime in the JDK is not checked; the conda packages ask for 14.44.35208 or newer.
 . Layout and manifest are reproducible; the bridge DLLs built by MSVC have not been shown to be.
 . A `LoadLibrary` call inside one of the DLLs is covered only by the module list of the smoke test.
@@ -144,5 +145,5 @@ real archives (hashes compared with the lock file) and two stand-in bridges, whi
 unresolved package and identical output twice; the loader tests; the Kotlin loader reading the manifest of that run; the
 control flow of the smoke script with a stand-in for `java` and for the module list.
 
-Only the CI run can show: that the real bridges import nothing else; that the DLLs load in this order with the runtime of
+Left to the CI run, which has since passed with the checks of the smoke script: that the real bridges import nothing else; that the DLLs load in this order with the runtime of
 the JDK; the module list of the process; that OCCT works without its resource files; how long the steps take.

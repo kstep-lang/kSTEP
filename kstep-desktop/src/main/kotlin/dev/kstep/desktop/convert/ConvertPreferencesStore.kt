@@ -2,6 +2,7 @@ package dev.kstep.desktop.convert
 
 import dev.kstep.cli.ConvertTarget
 import dev.kstep.desktop.ai.settings.defaultConfigDir
+import dev.kstep.desktop.settings.PrivateConfigFile
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -11,8 +12,6 @@ import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermissions
 
 /** What the convert dialog remembers between sessions (ADR-0077). */
 data class ConvertPreferences(
@@ -67,46 +66,16 @@ class ConvertPreferencesStore(
 
     /** Never throws. */
     fun save(preferences: ConvertPreferences) {
-        var tmp: Path? = null
         try {
-            if (!Files.isDirectory(dir)) {
-                try {
-                    Files.createDirectories(
-                        dir,
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
-                    )
-                } catch (_: UnsupportedOperationException) {
-                    Files.createDirectories(dir)
-                }
-            }
-            val posix = Files.getFileStore(dir).supportsFileAttributeView("posix")
-            tmp =
-                if (posix) {
-                    Files.createTempFile(
-                        dir,
-                        "convert",
-                        ".tmp",
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
-                    )
-                } else {
-                    Files.createTempFile(dir, "convert", ".tmp")
-                }
             val body =
                 buildJsonObject {
                     put("version", VERSION)
                     preferences.lastOutDir?.let { put("lastOutDir", it.toString()) }
                     preferences.lastTarget?.let { put("lastTarget", idOf(it)) }
                 }
-            Files.writeString(tmp, body.toString())
-            Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            PrivateConfigFile.writeAtomic(dir, FILE_NAME, "convert", body.toString())
         } catch (_: Exception) {
             // best effort
-        } finally {
-            try {
-                tmp?.let { Files.deleteIfExists(it) }
-            } catch (_: Exception) {
-                // nothing to do
-            }
         }
     }
 

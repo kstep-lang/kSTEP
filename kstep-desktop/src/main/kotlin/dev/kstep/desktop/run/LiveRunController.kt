@@ -2,7 +2,8 @@ package dev.kstep.desktop.run
 
 import dev.kstep.cli.ImportWorkerSupervisor
 import dev.kstep.cli.WorkerTempDir
-import dev.kstep.desktop.fs.OwnerOnlyAcl
+import dev.kstep.core.io.OwnerOnlyAcl
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.desktop.watch.DependencyWatch
 import dev.kstep.desktop.watch.DependencyWatcher
 import dev.kstep.desktop.watch.FileChangeWatcher
@@ -12,9 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.attribute.UserPrincipal
 import java.time.Instant
 import java.util.concurrent.ExecutorService
@@ -363,10 +362,10 @@ class LiveRunController(
         private const val SESSION_PREFIX = "kstep-desktop-"
 
         /**
-         * A fresh, randomly named session directory, not a predictable `kstep-desktop-<pid>` (F2): mode 0700 with POSIX
-         * permissions, an ACL with one entry for the owner on Windows (inherited by everything created inside). Where
-         * the file system has ACLs but the ACL cannot be applied, this throws instead of using an open folder. A file
-         * system with neither model gets a plain folder.
+         * A fresh, randomly named session directory, not a predictable `kstep-desktop-<pid>` (F2), through
+         * [PrivateFiles] (ADR-0246): mode 0700 with POSIX permissions, an ACL with one entry for the owner on Windows
+         * (inherited by everything created inside). Where that cannot be applied, or the file system has neither
+         * model, this throws instead of using an open folder.
          *
          * A future Windows sandbox (AppContainer) has its own SID and would need an entry of its own here.
          *
@@ -380,37 +379,12 @@ class LiveRunController(
             base: Path,
             verify: (Path, UserPrincipal) -> Boolean,
         ): Path =
-            if ("posix" in base.fileSystem.supportedFileAttributeViews()) {
-                Files.createTempDirectory(
-                    base,
-                    SESSION_PREFIX,
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
-                )
-            } else if (OwnerOnlyAcl.supported(base)) {
-                createAclSessionDir(base, verify)
-            } else {
-                logger.warn { "the session folder has no owner-only protection: no permission model" }
-                Files.createTempDirectory(base, SESSION_PREFIX)
-            }
-
-        private fun createAclSessionDir(
-            base: Path,
-            verify: (Path, UserPrincipal) -> Boolean,
-        ): Path {
-            val owner = OwnerOnlyAcl.probeOwner(base) ?: throw IOException("owner unknown")
-            val dir = Files.createTempDirectory(base, SESSION_PREFIX, OwnerOnlyAcl.dirAttribute(owner))
             try {
-                if (OwnerOnlyAcl.ownerOf(dir) != owner || !verify(dir, owner)) {
-                    throw IOException("the ACL was not applied")
-                }
-                return dir
-            } catch (e: Exception) {
-                // the folder was just made by this call and is still empty: it must not stay behind
-                runCatching { Files.deleteIfExists(dir) }
+                PrivateFiles.createTempDirectory(SESSION_PREFIX, base, verify)
+            } catch (e: IOException) {
                 logger.warn { "no private session folder (${e::class.simpleName})" }
-                throw e as? IOException ?: IOException("the folder could not be protected", e)
+                throw e
             }
-        }
 
         /**
          * The production wiring: a real [WorkerRunner] and a polling [FileChangeWatcher]. [route] may hand a file to

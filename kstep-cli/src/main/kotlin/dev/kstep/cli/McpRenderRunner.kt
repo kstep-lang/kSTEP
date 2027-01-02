@@ -1,5 +1,6 @@
 package dev.kstep.cli
 
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.mcp.RenderImageFormat
 import dev.kstep.mcp.RenderRunRequest
 import dev.kstep.mcp.RenderRunResponse
@@ -52,7 +53,7 @@ class McpRenderRunner(
     private fun renderBlocking(request: RenderRunRequest): RenderRunResponse {
         val dir =
             try {
-                Files.createTempDirectory("kstep-mcp-render")
+                PrivateFiles.createTempDirectory("kstep-mcp-render")
             } catch (_: IOException) {
                 return error("io_error", "cannot create a temporary folder")
             }

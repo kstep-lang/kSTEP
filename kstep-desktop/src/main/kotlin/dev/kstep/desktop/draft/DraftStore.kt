@@ -1,7 +1,8 @@
 package dev.kstep.desktop.draft
 
+import dev.kstep.core.io.OwnerOnlyAcl
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.desktop.ai.settings.defaultConfigDir
-import dev.kstep.desktop.fs.OwnerOnlyAcl
 import dev.kstep.desktop.run.DesktopErrorCodes
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.ByteBuffer
@@ -27,7 +28,7 @@ private val logger = KotlinLogging.logger {}
  * folder is untrusted on load (it may have been planted): links are never followed, the owner and the permissions are
  * checked, sizes are limited before reading, and a draft is bound to its name twice (hash and header path).
  * "Permissions" are modes 0700/0600 with POSIX permissions and an ACL with one entry for the owner on Windows
- * ([OwnerOnlyAcl]); on a file system with neither, only links, type and size are checked. Nothing
+ * ([OwnerOnlyAcl]); on a file system with neither, the store is unavailable (ADR-0246). Nothing
  * here throws; a failure is a result. Logs carry codes and reasons, never a path, a name or content.
  *
  * [currentOwner] is injectable so that "a folder of somebody else" can be tested without `chown`.
@@ -61,12 +62,11 @@ open class DraftStore(
         data object Unavailable : Write
     }
 
-    private enum class Protection { POSIX, ACL, NONE }
+    private enum class Protection { POSIX, ACL }
 
     private class Prepared(
         val protection: Protection,
-        /** Set for [Protection.POSIX] and [Protection.ACL]. */
-        val owner: UserPrincipal?,
+        val owner: UserPrincipal,
     ) {
         val posix: Boolean get() = protection == Protection.POSIX
     }
@@ -112,7 +112,8 @@ open class DraftStore(
         var tmp: Path? = null
         return try {
             val bytes = DraftFormat.serialize(draft)
-            tmp = createTemp(ready)
+            // owner-only from creation (ADR-0246)
+            tmp = PrivateFiles.createTempFile(dir, ".draft-", ".tmp")
             // checked before the text goes in
             if (ready.protection == Protection.ACL && !ownedAndClosed(tmp, ready.owner)) {
                 logger.warn { "${DesktopErrorCodes.DRAFT_WRITE_FAILED}: the draft could not be protected" }
@@ -148,24 +149,10 @@ open class DraftStore(
         }
     }
 
-    private fun createTemp(ready: Prepared): Path =
-        when (ready.protection) {
-            Protection.POSIX ->
-                Files.createTempFile(
-                    dir,
-                    ".draft-",
-                    ".tmp",
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
-                )
-            Protection.ACL ->
-                Files.createTempFile(dir, ".draft-", ".tmp", OwnerOnlyAcl.fileAttribute(checkNotNull(ready.owner)))
-            Protection.NONE -> Files.createTempFile(dir, ".draft-", ".tmp")
-        }
-
     private fun ownedAndClosed(
         path: Path,
-        owner: UserPrincipal?,
-    ): Boolean = owner != null && OwnerOnlyAcl.ownerOf(path) == owner && OwnerOnlyAcl.isOwnerOnly(path, owner)
+        owner: UserPrincipal,
+    ): Boolean = OwnerOnlyAcl.ownerOf(path) == owner && OwnerOnlyAcl.isOwnerOnly(path, owner)
 
     /** Deletes the draft of [normalized]; a link is removed, never its target. */
     open fun delete(normalized: Path) {
@@ -297,7 +284,7 @@ open class DraftStore(
             return Verdict.Reject(RejectReason.NOT_REGULAR)
         }
         if (attrs is PosixFileAttributes) {
-            if (ready.owner != null && attrs.owner() != ready.owner) return rejectVerdict(file, RejectReason.OWNER)
+            if (attrs.owner() != ready.owner) return rejectVerdict(file, RejectReason.OWNER)
             val loose =
                 attrs.permissions().any {
                     it == PosixFilePermission.GROUP_READ ||
@@ -310,7 +297,7 @@ open class DraftStore(
             if (loose) return rejectVerdict(file, RejectReason.PERMISSIONS)
         }
         if (ready.protection == Protection.ACL) {
-            val owner = checkNotNull(ready.owner)
+            val owner = ready.owner
             if (OwnerOnlyAcl.ownerOf(file) != owner) return rejectVerdict(file, RejectReason.OWNER)
             if (!OwnerOnlyAcl.isOwnerOnly(file, owner)) return rejectVerdict(file, RejectReason.PERMISSIONS)
         }
@@ -368,15 +355,11 @@ open class DraftStore(
                 when {
                     Files.getFileStore(anchor).supportsFileAttributeView("posix") -> Protection.POSIX
                     OwnerOnlyAcl.supported(anchor) -> Protection.ACL
-                    else -> Protection.NONE
+                    else -> null
                 }
-            val owner =
-                if (protection == Protection.NONE) {
-                    null
-                } else {
-                    currentOwner?.invoke() ?: OwnerOnlyAcl.probeOwner(anchor)
-                }
-            if (protection != Protection.NONE && owner == null) {
+            // without any permission model there is no draft folder
+            val owner = protection?.let { currentOwner?.invoke() ?: OwnerOnlyAcl.probeOwner(anchor) }
+            if (protection == null || owner == null) {
                 unavailable()
             } else {
                 prepareDir(Prepared(protection, owner))
@@ -394,8 +377,7 @@ open class DraftStore(
                         dir,
                         PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
                     )
-                Protection.ACL -> Files.createDirectory(dir, OwnerOnlyAcl.dirAttribute(checkNotNull(ready.owner)))
-                Protection.NONE -> Files.createDirectory(dir)
+                Protection.ACL -> Files.createDirectory(dir, OwnerOnlyAcl.dirAttribute(ready.owner))
             }
             attrs = readAttributes(dir, ready.posix)
         }
@@ -411,7 +393,7 @@ open class DraftStore(
                 ) {
                     Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
                 }
-                if (ready.protection == Protection.ACL && !repairAcl(checkNotNull(ready.owner))) {
+                if (ready.protection == Protection.ACL && !repairAcl(ready.owner)) {
                     unavailable()
                 } else {
                     ready

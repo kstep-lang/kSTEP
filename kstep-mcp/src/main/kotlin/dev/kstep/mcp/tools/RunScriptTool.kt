@@ -1,5 +1,6 @@
 package dev.kstep.mcp.tools
 
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.geometry.StepContainer
 import dev.kstep.mcp.PmiReadRequest
 import dev.kstep.mcp.PmiReader
@@ -88,6 +89,15 @@ fun registerRunScriptTool(
     runner: ScriptRunner,
     workDir: Path = Path.of("").toRealPath(),
     pmiReader: PmiReader? = null,
+) = registerRunScriptTool(server, runner, workDir, pmiReader, ::createRunDirectory)
+
+/** [newRunDir] is injectable so that "no private folder" can be tested. */
+internal fun registerRunScriptTool(
+    server: Server,
+    runner: ScriptRunner,
+    workDir: Path,
+    pmiReader: PmiReader?,
+    newRunDir: () -> Path,
 ) {
     val root = workDir.toRealPath()
     server.addTool(
@@ -131,7 +141,12 @@ fun registerRunScriptTool(
             val format = keptOut?.let { formatOf(it) } ?: "step"
             if (validate && format != "step") throw ToolInputException("validate_model applies to STEP output only")
             if (includePmi && format != "step") throw ToolInputException("include_pmi applies to STEP output only")
-            val dryRunDir = if (keptOut == null) Files.createTempDirectory("kstep-mcp-run") else null
+            val dryRunDir =
+                try {
+                    if (keptOut == null) newRunDir() else null
+                } catch (_: IOException) {
+                    return@mcpToolCall noRunDirectory(TOOL_NAME)
+                }
             try {
                 val out = keptOut ?: dryRunDir!!.resolve("out.step")
                 logger.info { "run_script started: validate=$validate keepOutput=${keptOut != null}" }
@@ -146,6 +161,12 @@ fun registerRunScriptTool(
         }
     }
 }
+
+internal fun createRunDirectory(): Path = PrivateFiles.createTempDirectory("kstep-mcp-run")
+
+/** The answer when [createRunDirectory] failed; the cause is not passed on (it may carry a path). */
+internal fun noRunDirectory(toolName: String): CallToolResult =
+    runScriptFailedError("io_error", "cannot create a private temporary folder", toolName = toolName)
 
 /**
  * The script file: inside [root], named `*.kstep.kts`, a regular file, and no link anywhere on its way (the real path

@@ -20,7 +20,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import java.nio.file.Files
+import java.io.IOException
 import java.nio.file.Path
 
 private val logger = KotlinLogging.logger {}
@@ -82,6 +82,14 @@ fun registerParameterTools(
     server: Server,
     runner: ScriptRunner,
     workDir: Path = Path.of("").toRealPath(),
+) = registerParameterTools(server, runner, workDir, ::createRunDirectory)
+
+/** [newRunDir] is injectable so that "no private folder" can be tested. */
+internal fun registerParameterTools(
+    server: Server,
+    runner: ScriptRunner,
+    workDir: Path,
+    newRunDir: () -> Path,
 ) {
     val root = workDir.toRealPath()
     server.addTool(
@@ -96,7 +104,9 @@ fun registerParameterTools(
             val args = request.arguments ?: JsonObject(emptyMap())
             val script = scriptArgument(root, args, setOf("script"))
             logger.info { "$LIST_TOOL started" }
-            val response = execute(runner, script, emptyMap(), measure = false)
+            val response =
+                execute(runner, newRunDir, script, emptyMap(), measure = false)
+                    ?: return@mcpToolCall noRunDirectory(LIST_TOOL)
             failure(response, LIST_TOOL) ?: listResult(response.json!!)
         }
     }
@@ -114,7 +124,9 @@ fun registerParameterTools(
             try {
                 val values = parseParameterValues(args["values"])
                 logger.info { "$SET_TOOL started: overrides=${values.size}" }
-                val response = execute(runner, script, values, measure = true)
+                val response =
+                    execute(runner, newRunDir, script, values, measure = true)
+                        ?: return@mcpToolCall noRunDirectory(SET_TOOL)
                 failure(response, SET_TOOL) ?: setResult(response.json!!, values.keys)
             } catch (e: ParameterInputException) {
                 parameterToolError(SET_TOOL, e.code, e.message.orEmpty(), e.parameter)
@@ -134,13 +146,20 @@ private fun scriptArgument(
     return resolveExistingFile(root, script, "script", listOf(".kstep.kts"), ignoreCase = false)
 }
 
+// `null`: no private folder for the run, nothing was started.
 private suspend fun execute(
     runner: ScriptRunner,
+    newRunDir: () -> Path,
     script: Path,
     values: Map<String, Double>,
     measure: Boolean,
-): ScriptRunResponse {
-    val dir = Files.createTempDirectory("kstep-mcp-run")
+): ScriptRunResponse? {
+    val dir =
+        try {
+            newRunDir()
+        } catch (_: IOException) {
+            return null
+        }
     try {
         return runner.run(
             ScriptRunRequest(

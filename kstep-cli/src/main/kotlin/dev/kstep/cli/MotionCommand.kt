@@ -1,10 +1,10 @@
 package dev.kstep.cli
 
+import dev.kstep.core.io.PrivateFiles
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
 
 // `kstep motion <script.kstep.kts>` (ADR-0219, experimental): the travel check of a mechanism. Like `interference`
@@ -80,7 +80,7 @@ internal class MotionRunner(
     fun outcome(command: CliCommand.Motion): InterferenceOutcome {
         val folder =
             try {
-                Files.createTempDirectory("kstep-motion").toRealPath()
+                PrivateFiles.createTempDirectory("kstep-motion").toRealPath()
             } catch (_: IOException) {
                 return interferenceNoReport(
                     NoReportProblem.WORKER,

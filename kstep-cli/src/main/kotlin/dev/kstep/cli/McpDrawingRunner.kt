@@ -1,5 +1,6 @@
 package dev.kstep.cli
 
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.mcp.DrawingDocumentFormat
 import dev.kstep.mcp.DrawingRunRequest
 import dev.kstep.mcp.DrawingRunResponse
@@ -117,7 +118,7 @@ class McpDrawingRunner(
     private fun drawScript(request: DrawingRunRequest): DrawingRunResponse {
         val dir =
             try {
-                Files.createTempDirectory("kstep-mcp-drawing")
+                PrivateFiles.createTempDirectory("kstep-mcp-drawing")
             } catch (_: IOException) {
                 return error("io_error", "cannot create a temporary folder")
             }

@@ -1,9 +1,9 @@
 package dev.kstep.desktop.run
 
+import dev.kstep.core.io.OwnerOnlyAcl
 import dev.kstep.desktop.TestPlatform
 import dev.kstep.desktop.TestSupport
 import dev.kstep.desktop.fs.AclTestSupport
-import dev.kstep.desktop.fs.OwnerOnlyAcl
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe

@@ -1,6 +1,7 @@
 package dev.kstep.desktop.run
 
 import dev.kstep.cli.ImportWorkerSupervisor
+import dev.kstep.cli.ProcessTree
 import dev.kstep.cli.WarmRenderProtocol
 import dev.kstep.cli.WorkerTempDir
 import java.io.BufferedInputStream
@@ -99,12 +100,7 @@ internal class WarmWorkerProcess(
 
     /** Non-blocking: asks the OS to end the process and its descendants. The reader then reports the end. */
     fun killNow() {
-        try {
-            process.descendants().forEach { it.destroyForcibly() }
-        } catch (_: UnsupportedOperationException) {
-            // only the process itself
-        }
-        process.destroyForcibly()
+        ProcessTree.destroy(process)
     }
 
     /** Ends the process tree, waits (bounded) and removes the temp folder; safe to call repeatedly. */

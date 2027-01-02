@@ -1,5 +1,6 @@
 package dev.kstep.cli
 
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.mcp.BomFailureKind
 import dev.kstep.mcp.BomRunRequest
 import dev.kstep.mcp.BomRunResponse
@@ -12,7 +13,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
 
 private const val BOM_FILE = "bom.json"
@@ -45,7 +45,7 @@ class McpBomRunner(
             // Not inside the supervisor's temp folder: that one is removed before the outcome is returned.
             val folder =
                 try {
-                    Files.createTempDirectory("kstep-mcp-bom").toRealPath()
+                    PrivateFiles.createTempDirectory("kstep-mcp-bom").toRealPath()
                 } catch (_: IOException) {
                     return@withContext failed(
                         BomFailureKind.WORKER_FAILED,

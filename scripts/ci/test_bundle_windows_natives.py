@@ -382,10 +382,12 @@ class CopiesTest(unittest.TestCase):
             lines = (REPO / path).read_text(encoding="utf-8").splitlines()
             return [line for line in lines if not line.startswith("package ")]
 
-        self.assertEqual(
-            body("kstep-geometry/src/main/kotlin/dev/kstep/geometry/occt/WindowsNativeBundle.kt"),
-            body("kstep-constraints/src/main/kotlin/dev/kstep/constraints/planegcs/WindowsNativeBundle.kt"),
-        )
+        for name in ("WindowsNativeBundle.kt", "NativeExtractionDir.kt"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    body(f"kstep-geometry/src/main/kotlin/dev/kstep/geometry/occt/{name}"),
+                    body(f"kstep-constraints/src/main/kotlin/dev/kstep/constraints/planegcs/{name}"),
+                )
 
 
 EXPRESSIONS = (

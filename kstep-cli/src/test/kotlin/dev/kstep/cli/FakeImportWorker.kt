@@ -61,6 +61,23 @@ object FakeImportWorker {
                 writeAtomic(args[1], child.pid().toString())
                 sleepBounded()
             }
+            "spawn-tree" -> {
+                // worker -> child -> grandchild; each writes the pid of the process it started
+                val child = spawn(inherit = false, "spawn-and-sleep", args[2])
+                writeAtomic(args[1], child.pid().toString())
+                sleepBounded()
+            }
+            // NAMES only, never a value
+            "env-names" -> {
+                System.getenv().keys.forEach { println(it) }
+                System.out.flush()
+                exitProcess(0)
+            }
+            "write-in-tmp" -> {
+                val file = Files.writeString(Path.of(System.getProperty("java.io.tmpdir"), "made-by-worker"), "x")
+                writeAtomic(args[1], file.toString())
+                sleepBounded()
+            }
             "leak-pipe-and-exit" -> {
                 val child = spawnSleeper(inherit = true)
                 writeAtomic(args[1], child.pid().toString())
@@ -96,7 +113,12 @@ object FakeImportWorker {
         }
     }
 
-    private fun spawnSleeper(inherit: Boolean): Process {
+    private fun spawnSleeper(inherit: Boolean): Process = spawn(inherit, "sleep")
+
+    private fun spawn(
+        inherit: Boolean,
+        vararg mode: String,
+    ): Process {
         val builder =
             ProcessBuilder(
                 ImportWorkerLaunch.javaExecutable(),
@@ -104,7 +126,7 @@ object FakeImportWorker {
                 "-cp",
                 System.getProperty("java.class.path"),
                 FakeImportWorker::class.java.name,
-                "sleep",
+                *mode,
             )
         if (inherit) {
             builder.redirectOutput(ProcessBuilder.Redirect.INHERIT)

@@ -1,6 +1,7 @@
 package dev.kstep.cli
 
 import dev.kstep.cli.okf.DisplayName
+import dev.kstep.core.io.PrivateFiles
 import java.io.File
 import java.io.IOException
 import java.io.PrintStream
@@ -229,7 +230,8 @@ internal object DesktopLauncher {
         var errFile: File? = null
         var process: Process? = null
         return try {
-            errFile = File.createTempFile("kstep-open", ".err")
+            val tmp = Path.of(System.getProperty("java.io.tmpdir"))
+            errFile = PrivateFiles.createTempFile(tmp, "kstep-open", ".err").toFile()
             process =
                 ProcessBuilder(argv)
                     .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))

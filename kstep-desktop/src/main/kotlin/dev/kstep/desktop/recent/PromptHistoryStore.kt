@@ -1,6 +1,7 @@
 package dev.kstep.desktop.recent
 
 import dev.kstep.desktop.ai.settings.defaultConfigDir
+import dev.kstep.desktop.settings.PrivateConfigFile
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -12,8 +13,6 @@ import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermissions
 
 private val logger = KotlinLogging.logger {}
 
@@ -56,46 +55,18 @@ class PromptHistoryStore(
 
     /** Never throws. The oldest entries are dropped until the file fits [MAX_BYTES], so the next load accepts it. */
     fun save(history: PromptHistory) {
-        var tmp: Path? = null
         try {
-            if (!Files.isDirectory(dir)) {
-                try {
-                    Files.createDirectories(
-                        dir,
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
-                    )
-                } catch (_: UnsupportedOperationException) {
-                    Files.createDirectories(dir)
-                }
-            }
-            val posix = Files.getFileStore(dir).supportsFileAttributeView("posix")
-            tmp =
-                if (posix) {
-                    Files.createTempFile(
-                        dir,
-                        "prompts",
-                        ".tmp",
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
-                    )
-                } else {
-                    Files.createTempFile(dir, "prompts", ".tmp")
-                }
             var entries = history.entries
             var body = serialize(entries)
             while (body.toByteArray(Charsets.UTF_8).size > MAX_BYTES && entries.isNotEmpty()) {
                 entries = entries.dropLast(1)
                 body = serialize(entries)
             }
-            Files.writeString(tmp, body)
-            Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            if (!PrivateConfigFile.writeAtomic(dir, FILE_NAME, "prompts", body)) {
+                logger.debug { "the prompt history could not be saved" } // never the content
+            }
         } catch (_: Exception) {
             logger.debug { "the prompt history could not be saved" } // never the content
-        } finally {
-            try {
-                tmp?.let { Files.deleteIfExists(it) }
-            } catch (_: Exception) {
-                // nothing to do
-            }
         }
     }
 

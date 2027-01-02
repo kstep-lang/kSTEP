@@ -1,5 +1,6 @@
 package dev.kstep.desktop.run
 
+import dev.kstep.core.io.PrivateFiles
 import dev.kstep.desktop.ai.AiErrorCodes
 import dev.kstep.desktop.ai.extract.Diagnostic
 import dev.kstep.desktop.ai.repair.CandidateCompiler
@@ -7,9 +8,9 @@ import dev.kstep.desktop.ai.repair.CompileOutcome
 import dev.kstep.desktop.ai.repair.NotVerifiedReason
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
@@ -40,27 +41,13 @@ class AiCandidateCompiler(
         if (!guard.intact(dir)) {
             return CompileOutcome.Refused(AiErrorCodes.AI_SANDBOX_START_FAILED, SessionDirGuard.MESSAGE)
         }
-        val posix = "posix" in dir.fileSystem.supportedFileAttributeViews()
         val n = counter.incrementAndGet()
         // The name is not predictable: a candidate cannot plant a file of that name beforehand (ADR-0059).
         val file = dir.resolve("candidate-$n-${UUID.randomUUID()}${FileArgument.SUFFIX}")
         try {
-            if (!Files.exists(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                if (posix) {
-                    Files.createDirectories(
-                        dir,
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
-                    )
-                } else {
-                    Files.createDirectories(dir)
-                }
-            }
-            if (posix) {
-                Files.createFile(
-                    file,
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
-                )
-            }
+            // both owner-only from creation (ADR-0246); an existing file of that name fails and is left alone
+            if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) PrivateFiles.createDirectories(dir)
+            PrivateFiles.createFile(file)
         } catch (_: IOException) {
             return CompileOutcome.Refused(AiErrorCodes.AI_SANDBOX_START_FAILED, SessionDirGuard.MESSAGE)
         }
@@ -69,8 +56,9 @@ class AiCandidateCompiler(
                 file,
                 script,
                 Charsets.UTF_8,
-                if (posix) StandardOpenOption.WRITE else StandardOpenOption.CREATE_NEW,
-                *(if (posix) arrayOf(StandardOpenOption.TRUNCATE_EXISTING) else emptyArray()),
+                StandardOpenOption.WRITE,
+                StandardOpenOption.TRUNCATE_EXISTING,
+                LinkOption.NOFOLLOW_LINKS,
             )
             return when (val r = run(file, n, onStarted)) {
                 is RunResult.Success -> CompileOutcome.Ok

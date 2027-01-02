@@ -18,6 +18,15 @@ dependencies {
     implementation(libs.kotlin.logging.jvm)
     // No SLF4J backend here: this library is published to Maven Central and must not force one on its users.
     // The application (kstep-cli) brings slf4j-simple.
+    testImplementation(libs.kotest.runner.junit5)
+    testImplementation(libs.kotest.assertions.core)
+    testImplementation(libs.mcp.kotlin.sdk.testing)
+    testImplementation(libs.mcp.kotlin.sdk.client)
+    testImplementation(libs.slf4j.simple)
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
 }
 
 // The MCP server reports its version to clients; it reads it from the jar manifest so it can never drift

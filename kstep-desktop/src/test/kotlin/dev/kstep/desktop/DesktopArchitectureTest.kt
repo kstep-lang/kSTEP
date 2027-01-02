@@ -68,6 +68,7 @@ class DesktopArchitectureTest :
                     "Files.delete",
                     "FileOutputStream",
                     "PrivateConfigFile.writeAtomic",
+                    "PrivateFiles.",
                 )
             mcpSources()
                 .filter { (path, _) -> path.fileName.toString() !in setOf("McpTokenStore.kt", "McpPreferences.kt") }

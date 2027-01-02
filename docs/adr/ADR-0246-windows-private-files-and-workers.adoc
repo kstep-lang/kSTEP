@@ -1,0 +1,125 @@
+= ADR-0246: Windows: private files and what is and is not isolated in worker processes
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental, tested on macOS arm64 only; the Windows CI run is pending. The cases that need
+NTFS access control lists are registered on Windows only and have not run yet. Windows stays unsupported.
+
+Extends <<ADR-0245-windows-native-bundle.adoc#,ADR-0245>>; updates the Windows limit of
+<<ADR-0086-desktop-unsaved-preview-banner-keys.adoc#,ADR-0086>>.
+
+== Context
+
+POSIX modes do not exist on NTFS. Parts of kSTEP Desktop already set an access control list (ACL) on Windows (session
+folder, unsaved buffers, drafts, MCP token). Temporary folders of the command line, the MCP server and the STEP export,
+the preference files and the extracted native libraries kept whatever they inherited, and several places fell back to an
+unprotected file or folder. Only kSTEP Desktop removed secrets from the environment of its workers.
+
+== Decisions
+
+=== D1. One helper in `kstep-core`
+
+`dev.kstep.core.io.PrivateFiles` creates private temporary folders and files, single files, missing configuration
+folders, and writes a file atomically. It lies in `kstep-core` because `kstep-mcp`, `kstep-shape`, `kstep-cli` and the
+desktop modules can all reach it and no new published module is needed. `OwnerOnlyAcl` moved there from
+`kstep-desktop`. Both are public only because the modules share them.
+
+=== D2. A copied pair for the native loaders
+
+`kstep-geometry` and `kstep-constraints` have no project dependencies, and that stays so. Each holds a copy of
+`NativeExtractionDir`, identical except for the package line; a CI script test compares them, as for the loader of the
+native folder.
+
+=== D3. Rules: fail closed
+
+. POSIX: `rwx------` / `rw-------` as an attribute at creation, as before.
+. Otherwise the file system must have ACLs and the owner of a new file must be found by creating one. The object is
+  created with an ACL of one entry for that owner, then owner and ACL are read back.
+. A failed check deletes what this call created, and only that, and fails with `PrivateFileException` (an
+  `IOException`, so existing error handling reports it). An atomic write checks the temporary file before the text goes
+  in and the target after the move.
+. There is no unprotected fallback. A file system with neither model (FAT, exFAT) is refused.
+. The owner is never taken from the user name. No `icacls`, no shell. Messages carry no path.
+
+=== D4. Protected places
+
+* Worker temporary folders (`kstep import` and every other supervised worker, warm worker included).
+* Private report folders of `motion`, `interference` and the MCP tools for verification, parts list, rendering,
+  drawing, `run_script`, `list_parameters` and `set_parameters`; the warm-up folder; the error file of `kstep open`.
+* The temporary folder of the STEP export of `kstep-shape`.
+* Desktop: session folder, unsaved buffers, crash drafts, block scripts, AI candidates, the MCP token and the
+  preference files (layout, recent files, prompt history, export, convert, MCP, AI settings). The compressed export
+  container is created inside the session folder and inherits its entry.
+* The folder a bundled native library is extracted into.
+
+=== D5. Deliberate exception: staging folders next to a user target
+
+Video and print job output, atomic writers of exports and conversions and the probe of an export target create staging
+folders or files next to the file the user named. A staging folder (or its `pictures` child) becomes the output by a
+move. NTFS keeps the ACL on a move, so an owner-only ACL would stay on the output and block a shared folder. They keep
+the rights they inherit from the target folder.
+
+=== D6. Environment of workers
+
+Every worker start of the command line, of the external programs it runs (slicer, ffmpeg) and of kSTEP Desktop removes
+variables whose name looks like a key, token, secret or password (`WorkerProcessEnvironment`, the former rule of the
+desktop). This applies on all systems: a script run by a worker can no longer read, for example, `MY_TOKEN`. The other
+variables stay, `JAVA_TOOL_OPTIONS`, `PATH`, `SystemRoot` and `TEMP` among them. It is a filter on names, not a
+boundary.
+
+=== D7. Process tree
+
+`ProcessTree.destroy` is the one implementation: snapshot of the descendants, end the root, then up to three rounds that
+add the descendants of every known process and end them all. Best effort.
+
+The limits that existed before are unchanged: a worker heap of `-Xmx2g`, a wall clock limit, bounds on the collected
+standard output and error, and the watchdog of a worker whose parent is gone.
+
+== What is not isolated on Windows
+
+A worker runs with all rights of the user. `WorkerSandbox` stays unavailable on Windows.
+
+[cols="2,5"]
+|===
+| Resource | State on Windows
+
+| File system, read | not restricted
+| File system, write | not restricted
+| Network | not restricted
+| Starting programs | not restricted
+| Registry | not restricted
+| User interface (windows, clipboard, input) | not restricted
+| Memory outside the Java heap | not limited
+| CPU | not limited
+| Number of processes | not limited
+| Other processes of the same user | not protected from the worker
+|===
+
+== Limits
+
+* Elevated process: the owner of new files can be the Administrators group. Such files cannot be used without
+  elevation, and files made without elevation are not owned by that group.
+* No ACL keeps out SYSTEM, backup privileges or an administrator who takes ownership.
+* File systems without a permission model are now refused: preferences, drafts, session folders and temporary folders
+  do not work there.
+* A loaded DLL cannot be deleted on Windows; its extraction folder stays in the temporary folder.
+* Settings files are not checked for wide rights when they are loaded (the same as with POSIX). An old file is replaced
+  by a protected one on the next save; nothing is rewritten at start. No migration.
+* A process whose parent ended before it was seen can escape the termination of the tree.
+
+== Open
+
+* Job Object (kill on close, limits on memory and number of processes). It needs FFM calls, cannot be tested on macOS,
+  and a round of the Windows job is long.
+* AppContainer, restricted token, network and file system isolation.
+* Owner and ACL check of the native folder (gap 6 of ADR-0245), moved to the installation package wave: the trusted
+  owners of an installation folder have localized names and the JDK exposes no SID, and the location of the
+  installation is decided there.
+
+== Verification
+
+Local on macOS arm64: the helper with a replaced ACL model (every refusal, nothing left behind), the real ACL code
+refusing a file system without ACLs, POSIX modes, the stores of the desktop, the extraction folder, the environment
+filter and a process tree of three levels. Only the CI run can show the Windows behaviour: that NTFS applies the entry
+at creation, that it survives the atomic move, and that the tree ends.

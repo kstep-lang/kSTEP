@@ -3,12 +3,10 @@ package dev.kstep.geometry.occt
 import dev.kstep.geometry.OcctAvailability
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.IOException
-import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
 
 private val logger = KotlinLogging.logger {}
 
@@ -293,24 +291,13 @@ internal object OcctNativeLibrary {
                         windowsNote(platform),
                 )
         resource.use { input ->
-            val supportsPosix = FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
-            val tempDir =
-                if (supportsPosix) {
-                    Files.createTempDirectory(
-                        TEMP_DIR_PREFIX,
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
-                    )
-                } else {
-                    // Files.createTempDirectory's POSIX-permissions overload throws
-                    // UnsupportedOperationException on a non-POSIX filesystem (e.g. Windows) --
-                    // reached only by the unsupported Windows build (ADR-0244), never on the supported
-                    // platforms (linux-x86-64, macos-aarch64).
-                    Files.createTempDirectory(TEMP_DIR_PREFIX)
-                }
+            // owner-only, no plain fallback (ADR-0246); a failure ends as "unavailable"
+            val tempDir = NativeExtractionDir.create(TEMP_DIR_PREFIX)
             tempDir.toFile().deleteOnExit()
             val target = tempDir.resolve(libraryFileName(platform))
             Files.copy(input, target)
             target.toFile().deleteOnExit()
+            NativeExtractionDir.requireProtected(target)
             return target.toRealPath()
         }
     }

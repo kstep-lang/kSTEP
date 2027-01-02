@@ -1058,7 +1058,7 @@ scan before either lands.
   run does not change the watched inputs; export and save never use it. *View > Banner Actions* (`Shift+Ctrl/Cmd+B`) puts the
   focus on the banner buttons (Tab/arrows, Enter/Space, Escape). New codes `KSTEP-D-046` to `-049`. The automatic
   preview while typing came with D2c-3b (ADR-0087). Gaps: notes preview only the saved
-  file; no ACL hardening on Windows (and no sandbox there); a `kill -9` leaves the buffer folder until the system cleans the temp
+  file; no ACL hardening on Windows (since added, ADR-0246) and no sandbox there; a `kill -9` leaves the buffer folder until the system cleans the temp
   folder; not checked by hand in a real window.
 * Welle D2c-2 (ADR-0085): editor comfort in `kstep-desktop`. *View > Soft Wrap* (check item, off by default, saved as the optional
   boolean `softWrap` in `layout.json`, version 1 unchanged; a value of another type makes the file untrusted, so defaults apply).
@@ -1078,7 +1078,7 @@ scan before either lands.
   on Don't Save, on Discard or on closing a clean buffer. A draft of a file that is not open is offered at start without a file
   (scripts only). New codes `KSTEP-D-042` (draft not written), `-043` (draft refused), `-044` (folder unusable), `-045` (text
   too large). Known gaps: no lock between several instances (the last writer wins); `kill -9` only loses the last 2 to 20 s; no
-  owner or mode check on Windows; not checked by hand in the window.
+  owner or mode check on Windows at that time (ACL checks since added); not checked by hand in the window.
 * Welle D2 (ADR-0052): `kstep-desktop` gets a script editor next to the preview. Plain `BasicTextField` with Kotlin highlighting (a
   1 MiB script tokenizes in about 16 ms, incremental since D2c-4a), gutter with error marks, error click jumps to the position, explicit save by temp file,
   `fsync` and atomic rename with a hash check against the last seen disk version, own undo history, Reload / Keep mine banner for
@@ -1345,8 +1345,14 @@ See xref:roadmap.adoc#roadmap[Roadmap] for what's planned next.
 
 * Windows native folder (ADR-0245, unreleased, experimental): the two bridges and their 51 third-party DLLs are
   collected from the pinned packages with a licence gate and loaded by absolute path against a manifest; the CI job loads
-  the folder without conda on `PATH`. Built and unit-tested on macOS only; the CI run is pending. Not distributed: the
+  the folder without conda on `PATH`. The CI run passed on commit `264b4ca4`. Not distributed: the
   right to redistribute `vcomp140.dll` is not documented.
+
+* Private files and worker processes on Windows (ADR-0246, unreleased, experimental): temporary folders, stores,
+  preference files and the extraction of bundled native libraries are owner-only from creation (ACL on Windows) with no
+  unprotected fallback; secret-like variables are removed for every worker and external program; one implementation ends
+  the process tree. Tested on macOS arm64 only; the Windows CI run is pending. Workers are not sandboxed and Windows
+  stays unsupported.
 
 [#open-decisions]
 == Open decisions

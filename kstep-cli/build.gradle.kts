@@ -23,6 +23,8 @@ application {
 
 dependencies {
     implementation(project(":kstep-mcp"))
+    // PrivateFiles (ADR-0246).
+    implementation(project(":kstep-core"))
     // SLF4J backend of the application (kstep-mcp, a published library, deliberately declares none).
     runtimeOnly(libs.slf4j.simple)
     // kstep-mcp declares this as `implementation`, not `api`, so it isn't exposed on kstep-cli's
@@ -112,6 +114,10 @@ tasks.withType<Test>().configureEach {
     systemProperty("kstep.expectedVersion", project.version.toString())
     // MotionVideoExportTest proves that this does not reach the ffmpeg child (ADR-0228).
     environment("FFREPORT", "file=kstep-test-ffreport.log")
+    // WorkerProcessesTest proves that the secret-like one does not reach a child process and the other one does
+    // (ADR-0246). Dummy values, no real secret.
+    environment("KSTEP_TEST_TOKEN", "dummy")
+    environment("KSTEP_TEST_HARMLESS", "dummy")
 }
 
 // Bakes the project version into the jar so `kstep --version` works from any launcher (IDE, tests,

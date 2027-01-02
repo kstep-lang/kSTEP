@@ -1,6 +1,7 @@
 package dev.kstep.desktop.export
 
 import dev.kstep.desktop.ai.settings.defaultConfigDir
+import dev.kstep.desktop.settings.PrivateConfigFile
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -11,8 +12,6 @@ import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.time.Instant
 
@@ -140,30 +139,7 @@ class ExportPreferencesStore(
 
     /** Never throws. */
     fun save(preferences: ExportPreferences) {
-        var tmp: Path? = null
         try {
-            if (!Files.isDirectory(dir)) {
-                try {
-                    Files.createDirectories(
-                        dir,
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
-                    )
-                } catch (_: UnsupportedOperationException) {
-                    Files.createDirectories(dir)
-                }
-            }
-            val posix = Files.getFileStore(dir).supportsFileAttributeView("posix")
-            tmp =
-                if (posix) {
-                    Files.createTempFile(
-                        dir,
-                        "export",
-                        ".tmp",
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
-                    )
-                } else {
-                    Files.createTempFile(dir, "export", ".tmp")
-                }
             val scripts = prune(preferences.scripts)
             val body =
                 buildJsonObject {
@@ -188,16 +164,9 @@ class ExportPreferencesStore(
                         },
                     )
                 }
-            Files.writeString(tmp, body.toString())
-            Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            PrivateConfigFile.writeAtomic(dir, FILE_NAME, "export", body.toString())
         } catch (_: Exception) {
             // best effort
-        } finally {
-            try {
-                tmp?.let { Files.deleteIfExists(it) }
-            } catch (_: Exception) {
-                // nothing to do
-            }
         }
     }
 

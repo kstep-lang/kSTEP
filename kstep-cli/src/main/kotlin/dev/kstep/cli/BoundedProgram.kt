@@ -52,8 +52,8 @@ internal class ProgramResult(
 
 /**
  * Runs a program in a work folder with [arguments], bounded in time, output and file size. [command] is a test seam for
- * a stand-in program, [removedEnvironment] names variables the child must not inherit, [fail] throws the caller's
- * exception.
+ * a stand-in program, [removedEnvironment] names variables the child must not inherit (secret-like ones are always
+ * removed, ADR-0246), [fail] throws the caller's exception.
  */
 @Suppress("LongParameterList")
 internal class BoundedProgramRunner(
@@ -100,6 +100,7 @@ internal class BoundedProgramRunner(
                 },
                 start = {
                     val builder = ProcessBuilder(it).directory(work.toFile())
+                    WorkerProcessEnvironment.scrub(builder.environment())
                     for (name in removedEnvironment) builder.environment().remove(name)
                     builder.start()
                 },

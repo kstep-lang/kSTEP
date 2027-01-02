@@ -1,5 +1,7 @@
 package dev.kstep.desktop.run
 
+import dev.kstep.cli.WorkerProcessEnvironment
+
 /**
  * The environment of the render worker (ADR-0056). A script is arbitrary Kotlin, and since the AI panel it can also be
  * AI-generated code that runs before anyone read it; it must not be able to read a key from the environment. Applies to
@@ -7,22 +9,11 @@ package dev.kstep.desktop.run
  * OS sandbox ([startSandboxed], ADR-0059); the user flows use [startSandboxed] when the system has a sandbox (ADR-0062), else [start] with a visible notice.
  */
 object WorkerEnvironment {
-    private val exactNames = setOf("ANTHROPIC_API_KEY", "OPENAI_API_KEY")
-    private val patterns = listOf("_API_KEY", "_TOKEN", "_SECRET", "PASSWORD")
-
-    fun isSecretLike(name: String): Boolean {
-        val n = name.uppercase()
-        return n.startsWith("KSTEP_AI_") ||
-            n in exactNames ||
-            n.endsWith("_API_KEY") ||
-            n.endsWith("_TOKEN") ||
-            patterns.any { n.contains(it) }
-    }
+    /** The rule of [WorkerProcessEnvironment], shared with the workers of the command line (ADR-0246). */
+    fun isSecretLike(name: String): Boolean = WorkerProcessEnvironment.isSecretLike(name)
 
     /** Removes every secret-like variable from [env] (the map of a [ProcessBuilder]). */
-    fun scrub(env: MutableMap<String, String>) {
-        env.keys.filter { isSecretLike(it) }.forEach { env.remove(it) }
-    }
+    fun scrub(env: MutableMap<String, String>) = WorkerProcessEnvironment.scrub(env)
 
     /** The worker start of the desktop: a plain [ProcessBuilder] with a scrubbed environment (no sandbox). */
     fun start(command: List<String>): Process = ProcessBuilder(command).also { scrub(it.environment()) }.start()

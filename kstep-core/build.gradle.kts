@@ -19,6 +19,12 @@ dependencies {
     // downstream consumer (kstep-step21, kstep-mcp, kstep-script) that only declares a
     // dependency on kstep-core itself, not transitively on kstep-express too.
     api(project(":kstep-express"))
+    testImplementation(libs.kotest.runner.junit5)
+    testImplementation(libs.kotest.assertions.core)
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
 }
 
 // Consumes kstep-express's `ap242GeneratedSources` consumable configuration (see that module's

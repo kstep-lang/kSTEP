@@ -1,7 +1,7 @@
 package dev.kstep.desktop.mcp
 
+import dev.kstep.core.io.OwnerOnlyAcl
 import dev.kstep.desktop.ai.settings.defaultConfigDir
-import dev.kstep.desktop.fs.OwnerOnlyAcl
 import dev.kstep.desktop.settings.PrivateConfigFile
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Files
@@ -78,7 +78,7 @@ class McpTokenStore(
         val bytes = ByteArray(TOKEN_BYTES).also { random.nextBytes(it) }
         val value = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
         val written =
-            PrivateConfigFile.writeAtomic(dir, FILE_NAME, "mcp-token", value + "\n", ownerOnly = true, verify = verify)
+            PrivateConfigFile.writeAtomic(dir, FILE_NAME, "mcp-token", value + "\n", verify)
         if (!written) throw McpTokenWriteException()
         return McpToken(value)
     }

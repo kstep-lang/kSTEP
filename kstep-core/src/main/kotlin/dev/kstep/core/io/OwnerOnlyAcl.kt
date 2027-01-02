@@ -1,4 +1,4 @@
-package dev.kstep.desktop.fs
+package dev.kstep.core.io
 
 import java.io.IOException
 import java.nio.file.Files
@@ -20,8 +20,10 @@ import java.nio.file.attribute.UserPrincipal
  *
  * "Owner" is always the actual owner of a new file ([probeOwner]), not the user name: an elevated process may create
  * files owned by the Administrators group. Privileged accounts (SYSTEM, backup) are not excluded by any ACL.
+ *
+ * Not API: public only because the kSTEP modules share it.
  */
-internal object OwnerOnlyAcl {
+object OwnerOnlyAcl {
     private const val ACL_ATTRIBUTE = "acl:acl"
 
     /** True when the file system of the existing [path] has ACLs. */
