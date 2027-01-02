@@ -1,0 +1,10 @@
+#!/bin/sh
+# kSTEP Desktop launcher of the Debian package (ADR-0243).
+set -eu
+APP=/usr/lib/kstep-desktop
+JH="${KSTEP_DESKTOP_JAVA_HOME:-/usr/lib/jvm/java-21-openjdk-amd64}"
+if [ ! -x "$JH/bin/java" ]; then
+  echo "kstep-desktop: Java 21 not found at $JH (install openjdk-21-jre or set KSTEP_DESKTOP_JAVA_HOME)" >&2
+  exit 1
+fi
+exec "$JH/bin/java" "@$APP/app.args" -cp "$APP/lib/app/*" dev.kstep.desktop.MainKt "$@"

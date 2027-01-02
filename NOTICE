@@ -169,6 +169,11 @@ kSTEP Desktop macOS app (ADR-0082): the app bundles a jlink runtime of OpenJDK 2
 Exception); its license texts stay in the bundle under `Contents/runtime/Contents/Home/legal`. The app is a release asset
 (`kSTEP-<version>.dmg`, macOS arm64) since v0.9.0 (ADR-0142).
 
+kSTEP Desktop Debian package (unreleased, experimental, ADR-0243; not distributed): OCCT and OpenJDK are dependencies on
+Ubuntu packages and not part of it. It contains the two kSTEP bridge libraries (the PlaneGCS one LGPL-2.0-or-later, as a
+separate file that can be replaced), libskiko with Skia linked in, and the jars of the app and of the script worker;
+`/usr/share/doc/kstep-desktop/copyright` lists them. That list is not complete for the code linked into libskiko.
+
 kSTEP macOS dmg (since v0.10.0, ADR-0154). Since v0.10.0 the dmg built by the release workflow redistributes native libraries as
 separate, dynamically linked files in `kSTEP.app/Contents/Frameworks`: the unmodified arm64 code of Homebrew bottles of
 Open CASCADE Technology (OCCT; the release job installs the Homebrew formula `opencascade` and stops unless it is 7.9.x, see

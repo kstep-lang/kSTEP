@@ -27,4 +27,18 @@ class NativeGeometryStatusTest :
         "JVM-only build" {
             nativeGeometryStatus({ null }, noOcct, noGcs) shouldBe "not included (JVM-only build)"
         }
+
+        val deb = mapOf(PACKAGE_KIND_PROPERTY to DEB_PACKAGE_KIND, "kstep.occt.bridge.library" to "/usr/lib/x.so")
+
+        "the Debian package names the system OCCT instead of the override" {
+            nativeGeometryStatus(deb::get, occt, gcs) shouldBe "system OCCT 7.9.3, PlaneGCS (Debian package)"
+        }
+        "the Debian package without a bridge names the cause" {
+            nativeGeometryStatus(deb::get, noOcct, gcs) shouldBe "unavailable (no bridge)"
+            nativeGeometryStatus(deb::get, occt, noGcs) shouldBe "unavailable (no solver)"
+        }
+        "another package kind behaves like none" {
+            val rpm = deb + (PACKAGE_KIND_PROPERTY to "rpm")
+            nativeGeometryStatus(rpm::get, occt, gcs) shouldBe "override (/usr/lib/x.so)"
+        }
     })

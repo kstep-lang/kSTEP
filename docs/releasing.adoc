@@ -308,6 +308,11 @@ docker run --rm -v "$PWD:/w" -w /w ubuntu:26.04 bash -c 'apt-get update && apt-g
 Because `v0.5.0` has no native archive, neither a dry run nor a push of that tag exercises `deb` or `apt-repo`; `v0.6.0` was the first
 tag that did.
 
+== Debian package of kSTEP Desktop: not connected (ADR-0243)
+
+The package `kstep-desktop` is built and checked by `ci.yml` only. Not connected yet, on purpose: `release.yml`, release
+assets, `apt-payload.sh` and the APT repository. Before that the licence notices (Skia first) have to be complete.
+
 == Native runtime archive (local build)
 
 Locally the archive is built as described in ADR-0050 and `docs/building.adoc`.

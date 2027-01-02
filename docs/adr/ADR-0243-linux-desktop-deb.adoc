@@ -1,0 +1,75 @@
+= ADR-0243: kSTEP Desktop as a Debian package for Ubuntu 26.04
+:toc:
+
+== Status
+
+Accepted (unreleased, experimental). The package is built and checked; it is *not distributed* (see Consequences).
+
+== Context
+
+kSTEP Desktop exists as a macOS dmg only. The mechanical engineering MVP needs a Linux package. The command line tool
+already has a Debian package (ADR-0102) that uses the OCCT and Java packages of Ubuntu 26.04.
+
+== Decisions
+
+D1. A separate package `kstep-desktop` (amd64, Ubuntu 26.04), built with `dpkg-deb`, without maintainer scripts. jpackage
+is not used.
+
+D2. Java and OpenCascade are dependencies (`openjdk-21-jre`, the `libocct-*-7.9` packages), not part of the package.
+`bubblewrap` is a hard dependency because of the worker sandbox, `libsecret-tools` is recommended for the key store.
+
+D3. Layout: everything under `/usr/lib/kstep-desktop` (jars of the app in `lib/app`, of the script worker in
+`lib/kstep-worker`, the OCCT and PlaneGCS bridges in `lib/native/linux-x86-64`, `libskiko` next to the app jars),
+`/usr/bin/kstep-desktop` is a symlink to the launcher, plus desktop entry and icons.
+
+D4. The launcher is a `/bin/sh` script that starts the system Java with the options in `app.args`. `JAVA_HOME` is ignored;
+`KSTEP_DESKTOP_JAVA_HOME` names another Java. The system property `kstep.desktop.packageKind=deb` only selects hint texts
+and the accepted source of the native libraries.
+
+D5. Two Gradle-free steps: `./gradlew :kstep-desktop:desktopDebInput` (on Linux x86-64) makes a zip,
+`scripts/release/build-desktop-deb.sh` turns it into the package. The script validates the whole archive (whitelist of
+entries, ELF headers, worker manifest, no bridge embedded in a jar, one licence row per jar) before it needs a Debian tool.
+
+D6. `scripts/release/verify-desktop-deb.sh` checks control data, modes, owners, layout and checksums. `--install` needs a
+clean machine (it stops when a dependency is already installed), then checks installation, that every needed library
+belongs to a package in `Depends`, a headless geometry smoke with one worker render as an unprivileged user, and removal.
+`--window-smoke` starts the window under Xvfb in a second container and compares title and `WM_CLASS`.
+
+D7. CI job `desktop-deb` builds the package twice (bytes must be equal), runs both container checks and the smoke on the
+runner with the sandbox required. It uploads nothing; `release.yml` and the APT repository do not know the package.
+
+== Consequences
+
+* *The package must not be distributed yet.* The licence notices are incomplete: `libskiko` statically links Skia and
+  third-party libraries whose notices are not included. Also not verified: third-party code shaded into
+  `kotlin-compiler-embeddable`; the upstream copyright lines of the texts used for the MCP Kotlin SDK (MIT) and of the
+  BSD-3-Clause jars (ANTLR, StringTemplate, abego TreeLayout; the abego POM names BSD-3-Clause but links another licence
+  text). The copyright lines in `jar-licenses.tsv` come from POM and manifest data.
+* The Java of the system is used with all its modules; on macOS the scripts see a reduced jlink runtime.
+* `JDK_JAVA_OPTIONS` and `JAVA_TOOL_OPTIONS` are still read by Java. This crosses no privilege boundary.
+* Security updates of OpenCascade and Java come from Ubuntu.
+* No SBOM for the package. The `libskiko` library is present twice in effect (next to the jars and inside the Skiko jar,
+  about 29 MB).
+
+== Verification
+
+Locally on macOS arm64: unit tests of the Kotlin changes; the self-test `test-release-scripts.sh` with the negative cases
+of the build script, the launcher with a stub Java, the clean-machine check with a stub `dpkg-query` and the rules of the
+CI job. In addition, once and by hand: the package was built with stub native libraries (the build scripts on macOS,
+`dpkg-deb` from an Ubuntu 26.04 arm64 container), and the static checks of the verify script and its mutations passed
+inside that container, without `lintian` and `desktop-file-validate`.
+
+`lintian` reports `embedded-library` (expat, freetype, libjpeg, zlib) as errors for `libskiko`, because Skia is linked
+into it statically. The package carries an override for exactly these four tags on exactly this file; the same tags for
+a bridge library still fail. Checked once by hand in an Ubuntu 26.04 arm64 container with a package built from the
+real `libskiko` 0.144.6, x86-64 bridge libraries taken from the published image `kstep-cli:0.6.0-occt` and jars staged on
+macOS (`strip` from `binutils-x86-64-linux-gnu`): the static checks of the verify script with `--require-lintian`
+(`lintian --fail-on error`, `desktop-file-validate`) passed, and with `libskiko` copied over a bridge `lintian` failed.
+
+== Not tested
+
+* The CI job has never run.
+* A package built from the current bridge sources and from the Linux input archive of `desktopDebInput`: only in the CI job.
+* Installation, dependency check, headless smoke, window start, removal: these run only in the CI job.
+* A real Linux desktop (menu entry, icons, file dialogs, HiDPI, Wayland, key store, GPU rendering).
+* The check of the sandbox in the containers (there is no user namespace there; the runner step covers it).

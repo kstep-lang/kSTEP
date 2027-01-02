@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=kSTEP Desktop
+GenericName=CAD Script Editor
+GenericName[de]=CAD-Skripteditor
+Comment=Write kSTEP scripts and preview the geometry
+Comment[de]=kSTEP-Skripte schreiben und die Geometrie ansehen
+Exec=kstep-desktop %f
+TryExec=kstep-desktop
+Icon=kstep-desktop
+Terminal=false
+Categories=Science;Engineering;
+Keywords=STEP;CAD;AP242;kSTEP;
+StartupNotify=true
+StartupWMClass=dev-kstep-desktop-MainKt

@@ -7,6 +7,12 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (ADR-0243, experimental)
+
+* kSTEP Desktop as a Debian package for Ubuntu 26.04 amd64 (`kstep-desktop`): input archive
+  (`:kstep-desktop:desktopDebInput`), build and verify scripts, and a CI job that installs and starts it. CI not run yet.
+  Not published: no release asset, no APT repository; the licence notices are not complete.
+
 === Added (ADR-0241, experimental)
 
 * Compressed STEP files (`.stpZ`): `kstep import`, `kstep drawing` and the MCP tools `read_pmi`, `measure`,

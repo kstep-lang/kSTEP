@@ -1,0 +1,29 @@
+# Debian Depends of the kstep-desktop package (ADR-0243), one dependency per line; '#' starts a comment.
+# Single source of truth: build-desktop-deb.sh writes it into DEBIAN/control, verify-desktop-deb.sh compares the
+# built package against it, and its drift check (ldd / NEEDED / dpkg -S) proves the direct library needs.
+# Only Java 21 is tested; the launcher starts /usr/lib/jvm/java-21-openjdk-amd64, so no java-runtime alternative.
+openjdk-21-jre
+# the worker sandbox of agent and user script runs (ADR-0059, ADR-0062)
+bubblewrap
+# TKernel, TKMath
+libocct-foundation-7.9 (>= 7.9.2+dfsg)
+# TKBRep, TKG2d, TKG3d, TKGeomBase
+libocct-modeling-data-7.9 (>= 7.9.2+dfsg)
+# TKBO, TKFillet, TKGeomAlgo, TKMesh, TKPrim, TKTopAlgo, TKOffset, TKHLR (ADR-0166)
+libocct-modeling-algorithms-7.9 (>= 7.9.2+dfsg)
+# TKDE, TKDESTEP, TKXCAF, TKXSBase
+libocct-data-exchange-7.9 (>= 7.9.2+dfsg)
+# TKCAF, TKCDF, TKLCAF
+libocct-ocaf-7.9 (>= 7.9.2+dfsg)
+# bridges and libskiko: libc.so.6, libm.so.6, ld-linux-x86-64.so.2
+libc6
+# libstdc++.so.6
+libstdc++6
+# libgcc_s.so.1
+libgcc-s1
+# libskiko: libGL.so.1
+libgl1
+# libskiko: libfontconfig.so.1
+libfontconfig1
+# libskiko: libX11.so.6
+libx11-6

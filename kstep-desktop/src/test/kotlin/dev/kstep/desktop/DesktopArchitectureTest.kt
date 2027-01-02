@@ -495,4 +495,19 @@ class DesktopArchitectureTest :
                 }.map { root.relativize(it.first).toString() }
                 .shouldBeEmpty()
         }
+
+        "the package kind marker selects texts and smoke expectations only (ADR-0243)" {
+            val allowed =
+                setOf(
+                    "dev/kstep/desktop/about/NativeGeometryStatus.kt",
+                    "dev/kstep/desktop/run/WorkerLocation.kt",
+                    "dev/kstep/desktop/packaging/NativeSmoke.kt",
+                )
+            sources()
+                .filter { (path, text) ->
+                    (text.contains("kstep.desktop.packageKind") || text.contains("PACKAGE_KIND_PROPERTY")) &&
+                        root.relativize(path).toString().replace('\\', '/') !in allowed
+                }.map { root.relativize(it.first).toString() }
+                .shouldBeEmpty()
+        }
     })

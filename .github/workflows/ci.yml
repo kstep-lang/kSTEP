@@ -464,3 +464,154 @@ jobs:
             **/build/test-results/**
           retention-days: 7
           if-no-files-found: ignore
+
+  # -------------------------------------------------------------------------------------
+  # Job 5 -- the Debian package of kSTEP Desktop (ADR-0243, experimental). It builds the package, checks it in two
+  # fresh Ubuntu 26.04 containers and runs the installed package once on the runner. Nothing of the package leaves the
+  # job: no upload, no release, no repository. The licence notices of Skia are not complete yet, so it must not be
+  # distributed in this state.
+  # -------------------------------------------------------------------------------------
+  desktop-deb:
+    name: Debian package of kSTEP Desktop (ubuntu-26.04)
+    runs-on: ubuntu-26.04
+    # Job timeout > sum of the step timeouts (apt 25 + Gradle 20 + container A 20 + container B 12 + runner 8), ADR-0184.
+    timeout-minutes: 90
+    env:
+      IMAGE: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compute the apt cache key (one cache entry per ISO week)
+        id: aptweek
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the downloaded apt packages (read only; build-native writes them)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-archives
+          key: apt-occt-ubuntu-26.04-${{ steps.aptweek.outputs.week }}
+          restore-keys: |
+            apt-occt-ubuntu-26.04-
+
+      - name: Install the build, runtime and package tools
+        timeout-minutes: 25
+        run: |
+          APT_DIR="$HOME/apt-archives"
+          mkdir -p "$APT_DIR/partial"
+          APT_OPTS=(-o Dir::Cache::Archives="$APT_DIR" -o APT::Sandbox::User=root -o Acquire::Retries=3 -o Acquire::http::Timeout=30)
+          PKGS=(libocct-foundation-dev libocct-modeling-data-dev libocct-modeling-algorithms-dev libocct-data-exchange-dev libocct-ocaf-dev libeigen3-dev libboost-dev libgl1 libfontconfig1 libfreetype6 libx11-6 bubblewrap)
+          downloaded=0
+          for attempt in 1 2 3; do
+            if sudo timeout 120 apt-get "${APT_OPTS[@]}" update \
+              && sudo timeout 600 apt-get "${APT_OPTS[@]}" install -y --no-install-recommends --download-only "${PKGS[@]}"; then
+              downloaded=1
+              break
+            fi
+            echo "::warning::apt download attempt $attempt failed or timed out"
+            sleep 15
+          done
+          if [ "$downloaded" != 1 ]; then
+            echo "::error::apt-get could not download the packages after 3 attempts"
+            exit 1
+          fi
+          sudo timeout 300 apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${PKGS[@]}"
+          sudo chown -R "$(id -u):$(id -g)" "$APT_DIR"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle (read-only cache)
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+
+      - name: Build the input archive and the package (twice, reproducibly)
+        timeout-minutes: 20
+        run: |
+          VERSION="$(sed -n 's/^[[:space:]]*version = "\([^"]*\)".*/\1/p' build.gradle.kts | head -1)"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          ./gradlew :kstep-desktop:desktopDebInput -Pkstep.native.embedInJar=false \
+            -Pkstep.occt.require=true -Pkstep.planegcs.require=true --no-build-cache --stacktrace
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
+          ZIP="kstep-desktop/build/distributions/kstep-desktop-${VERSION}-linux-x86-64.zip"
+          mkdir -p "$RUNNER_TEMP/deb" "$RUNNER_TEMP/deb-again"
+          bash scripts/release/build-desktop-deb.sh "$ZIP" "$VERSION" "$RUNNER_TEMP/deb"
+          bash scripts/release/build-desktop-deb.sh "$ZIP" "$VERSION" "$RUNNER_TEMP/deb-again"
+          cmp "$RUNNER_TEMP/deb/kstep-desktop_${VERSION}_amd64.deb" "$RUNNER_TEMP/deb-again/kstep-desktop_${VERSION}_amd64.deb"
+          bash scripts/release/checksum.sh "$RUNNER_TEMP/deb/kstep-desktop_${VERSION}_amd64.deb"
+
+      - name: Container A -- static checks, clean installation, headless smoke, removal
+        timeout-minutes: 20
+        run: |
+          docker run --rm \
+            -v "$PWD/scripts:/tools/scripts:ro" \
+            -v "$PWD/kstep-tests/src/test/resources:/fixtures:ro" \
+            -v "$HOME/apt-archives:/apt-cache:ro" \
+            -v "$RUNNER_TEMP/deb:/deb:ro" \
+            -e VERSION \
+            "$IMAGE" bash -euo pipefail -c '
+              cp /apt-cache/*.deb /var/cache/apt/archives/ 2>/dev/null || true
+              APT=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o APT::Keep-Downloaded-Packages=true)
+              timeout 300 apt-get "${APT[@]}" update
+              # Only tools of the checks. Anything the package depends on would hide a missing Depends entry.
+              timeout 600 apt-get "${APT[@]}" install -y --no-install-recommends lintian binutils desktop-file-utils
+              bash /tools/scripts/release/verify-desktop-deb.sh --require-lintian --install \
+                --fixture /fixtures/export-box-20x30x40.kstep.kts \
+                "/deb/kstep-desktop_${VERSION}_amd64.deb" "$VERSION"
+            '
+
+      - name: Container B -- the window starts under Xvfb
+        timeout-minutes: 12
+        run: |
+          docker run --rm \
+            -v "$PWD/scripts:/tools/scripts:ro" \
+            -v "$PWD/kstep-tests/src/test/resources:/fixtures:ro" \
+            -v "$HOME/apt-archives:/apt-cache:ro" \
+            -v "$RUNNER_TEMP/deb:/deb:ro" \
+            -e VERSION \
+            "$IMAGE" bash -euo pipefail -c '
+              cp /apt-cache/*.deb /var/cache/apt/archives/ 2>/dev/null || true
+              timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+              bash /tools/scripts/release/verify-desktop-deb.sh --window-smoke \
+                --fixture /fixtures/export-box-20x30x40.kstep.kts \
+                "/deb/kstep-desktop_${VERSION}_amd64.deb" "$VERSION"
+            '
+
+      - name: Installed package on the runner -- worker sandbox required
+        timeout-minutes: 8
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns || echo "kernel.apparmor_restrict_unprivileged_userns: not present"
+          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Dir::Cache::Archives="$HOME/apt-archives" \
+            -o APT::Sandbox::User=root install -y --no-install-recommends "$RUNNER_TEMP/deb/kstep-desktop_${VERSION}_amd64.deb"
+          SMOKE="$(mktemp -d)"
+          cp kstep-tests/src/test/resources/export-box-20x30x40.kstep.kts "$SMOKE/"
+          cd "$SMOKE"
+          timeout 180 /usr/lib/jvm/java-21-openjdk-amd64/bin/java @/usr/lib/kstep-desktop/app.args \
+            -Djava.awt.headless=true -cp '/usr/lib/kstep-desktop/lib/app/*' dev.kstep.desktop.packaging.NativeSmoke \
+            "$SMOKE" "$SMOKE/export-box-20x30x40.kstep.kts" --require-sandbox </dev/null
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Debian package of kSTEP Desktop (experimental, not published)"
+            DEB="$RUNNER_TEMP/deb/kstep-desktop_${VERSION:-unknown}_amd64.deb"
+            if [ -f "$DEB" ]; then
+              echo '```'
+              cat "$DEB.sha256" || true
+              dpkg-deb --info "$DEB"
+              dpkg-deb --contents "$DEB"
+              echo '```'
+            else
+              echo "No package was built."
+            fi
+            echo "Job status: ${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+        # No upload step on purpose (ADR-0243): the licence notices of Skia are not complete.

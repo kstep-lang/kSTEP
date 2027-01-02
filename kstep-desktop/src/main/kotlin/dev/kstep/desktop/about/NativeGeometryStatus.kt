@@ -8,6 +8,10 @@ import dev.kstep.geometry.OcctKernel
 /** Set by the launcher of the app with bundled geometry (ADR-0154). */
 internal const val BUNDLE_DIR_PROPERTY: String = "kstep.native.bundle.dir"
 
+/** Set by app.args of the Debian package (ADR-0243). Selects texts and smoke expectations only, never security behaviour. */
+internal const val PACKAGE_KIND_PROPERTY: String = "kstep.desktop.packageKind"
+internal const val DEB_PACKAGE_KIND: String = "deb"
+
 private val OVERRIDE_PROPERTIES = listOf("kstep.occt.bridge.library", "kstep.planegcs.bridge.library")
 
 /** The value of the "Native geometry" row of the About dialog: where OCCT and PlaneGCS come from, or why not. */
@@ -18,6 +22,9 @@ internal fun nativeGeometryStatus(
 ): String {
     val override = OVERRIDE_PROPERTIES.firstNotNullOfOrNull { property(it)?.takeIf(String::isNotBlank) }
     if (occt is OcctAvailability.Available && planeGcs is PlaneGcsAvailability.Available) {
+        if (property(PACKAGE_KIND_PROPERTY) == DEB_PACKAGE_KIND) {
+            return "system OCCT ${occt.occtVersion}, PlaneGCS (Debian package)"
+        }
         return if (override != null) "override ($override)" else "bundled (OCCT ${occt.occtVersion}, PlaneGCS)"
     }
     if (override == null && property(BUNDLE_DIR_PROPERTY).isNullOrBlank()) return "not included (JVM-only build)"

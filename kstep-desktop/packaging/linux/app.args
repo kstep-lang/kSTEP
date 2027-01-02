@@ -1,0 +1,5 @@
+-Dkstep.desktop.packageKind=deb
+-Dkstep.desktop.workerLibDir=/usr/lib/kstep-desktop/lib/kstep-worker
+-Dskiko.library.path=/usr/lib/kstep-desktop/lib/app
+-Dkstep.occt.bridge.library=/usr/lib/kstep-desktop/lib/native/linux-x86-64/libkstep_occt_bridge.so
+-Dkstep.planegcs.bridge.library=/usr/lib/kstep-desktop/lib/native/linux-x86-64/libkstep_planegcs_bridge.so

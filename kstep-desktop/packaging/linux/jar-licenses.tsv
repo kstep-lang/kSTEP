@@ -1,0 +1,23 @@
+# Licence manifest of the jars in the Debian package of kSTEP Desktop (ADR-0243).
+# build-desktop-deb.sh needs exactly one row per jar (full match of name_regex, extended regular expression) and writes
+# DEBIAN copyright from it. Evidence: POM and META-INF of the resolved jars. Tab-separated:
+# name_regex	component	spdx	copyright	upstream	licence_files(;)
+kstep-[a-z0-9-]+-[0-9][0-9.]*\.jar	kSTEP	Apache-2.0	2026 Irakli Betchvaia	https://github.com/kstep-lang/kSTEP	Apache-2.0.txt
+kotlin-(build-tools-api|compiler-embeddable|daemon-embeddable|reflect|script-runtime|scripting-[a-z-]+|stdlib)-[0-9][0-9.]*\.jar	Kotlin	Apache-2.0	JetBrains s.r.o. and Kotlin contributors	https://kotlinlang.org/	Apache-2.0.txt
+(atomicfu|kotlinx-[a-z-]+)-jvm-[0-9][0-9.]*\.jar	Kotlin libraries (kotlinx)	Apache-2.0	JetBrains s.r.o. and contributors	https://github.com/Kotlin	Apache-2.0.txt
+kotlin-logging-jvm-[0-9][0-9.]*\.jar	kotlin-logging	Apache-2.0	Ohad Shai and contributors	https://github.com/oshai/kotlin-logging	Apache-2.0.txt
+kotlin-sdk-(core|server)-jvm-[0-9][0-9.]*\.jar	MCP Kotlin SDK	MIT	the MCP Kotlin SDK authors (upstream line not verified)	https://github.com/modelcontextprotocol/kotlin-sdk	mcp-kotlin-sdk-MIT.txt
+ktor-[a-z-]+-jvm-[0-9][0-9.]*\.jar	Ktor	Apache-2.0	JetBrains s.r.o. and contributors	https://github.com/ktorio/ktor	Apache-2.0.txt
+(animation-core-desktop|animation-desktop|desktop-jvm(-(linux-x64|macos-arm64))?|foundation-desktop|foundation-layout-desktop|material-desktop|material-ripple-desktop|material3-desktop|runtime-desktop|runtime-retain-desktop|runtime-saveable-desktop|ui-backhandler-desktop|ui-desktop|ui-geometry-desktop|ui-graphics-desktop|ui-text-desktop|ui-tooling-preview-desktop|ui-unit-desktop|ui-util-desktop)-[0-9][0-9.]*\.jar	Compose Multiplatform	Apache-2.0	The Android Open Source Project; JetBrains s.r.o. (Compose Multiplatform Team)	https://github.com/JetBrains/compose-multiplatform	Apache-2.0.txt
+(annotation-jvm|collection-jvm|core-common|runtime-annotation-jvm|lifecycle-[a-z-]+|navigationevent-desktop|savedstate-desktop|savedstate-compose-desktop)-[0-9][0-9.]*\.jar	AndroidX	Apache-2.0	The Android Open Source Project; JetBrains s.r.o. (multiplatform ports)	https://developer.android.com/jetpack/androidx	Apache-2.0.txt
+skiko-awt(-runtime-(linux-x64|macos-arm64))?-[0-9][0-9.]*\.jar	Skiko (Skia notices incomplete)	Apache-2.0	JetBrains s.r.o. (Compose Multiplatform Team)	https://github.com/JetBrains/skiko	Apache-2.0.txt
+jbr-api-[0-9][0-9.]*\.jar	JetBrains Runtime API	Apache-2.0	JetBrains s.r.o. and contributors	https://github.com/JetBrains/JetBrainsRuntimeApi	Apache-2.0.txt
+annotations-[0-9][0-9.]*\.jar	JetBrains annotations	Apache-2.0	JetBrains s.r.o.	https://github.com/JetBrains/java-annotations	Apache-2.0.txt
+jspecify-[0-9][0-9.]*\.jar	JSpecify	Apache-2.0	The JSpecify Authors	https://jspecify.org/	Apache-2.0.txt
+config-[0-9][0-9.]*\.jar	Typesafe Config	Apache-2.0	com.typesafe and contributors	https://github.com/lightbend/config	Apache-2.0.txt
+jansi-[0-9][0-9.]*\.jar	Jansi (with its embedded native libraries)	Apache-2.0	FuseSource, Corp. and contributors	https://github.com/fusesource/jansi	Apache-2.0.txt
+kotlinpoet-jvm-[0-9][0-9.]*\.jar	KotlinPoet	Apache-2.0	Square, Inc.	https://github.com/square/kotlinpoet	Apache-2.0.txt
+slf4j-(api|simple)-[0-9][0-9.]*\.jar	SLF4J	MIT	2004-2022 QOS.ch Sarl (Switzerland)	https://www.slf4j.org/	slf4j-MIT.txt
+icu4j-[0-9][0-9.]*\.jar	ICU4J	Unicode-DFS-2016	1991-2022 Unicode, Inc.	https://icu.unicode.org/	ICU-LICENSE.txt
+(antlr4|antlr4-runtime|antlr-runtime|ST4)-[0-9][0-9.]*\.jar	ANTLR and StringTemplate	BSD-3-Clause	the ANTLR Project (upstream lines not verified)	https://www.antlr.org/	BSD-3-Clause.txt
+org\.abego\.treelayout\.core-[0-9][0-9.]*\.jar	abego TreeLayout	BSD-3-Clause	abego Software GmbH	http://treelayout.sourceforge.net	BSD-3-Clause.txt

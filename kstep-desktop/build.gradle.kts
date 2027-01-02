@@ -493,6 +493,9 @@ val packagingBrewPrefix: String =
         .orElse(providers.environmentVariable("HOMEBREW_PREFIX"))
         .getOrElse("/opt/homebrew")
 val packagingArchIsArm64: Boolean = System.getProperty("os.arch") in setOf("aarch64", "arm64")
+val packagingIsLinuxX64: Boolean =
+    System.getProperty("os.name").orEmpty().startsWith("Linux") &&
+        System.getProperty("os.arch") in setOf("amd64", "x86_64")
 val packagingVersion: String = macAppVersion(project.version.toString())
 val packagingDir = layout.buildDirectory.dir("packaging")
 val packagingJdk: Provider<String> =
@@ -544,14 +547,27 @@ val desktopWorkerLib =
         into(packagingDir.map { it.dir("kstep-worker") })
     }
 
-// The Skiko runtime jar of the resolved class path (version from the resolution, nothing hard-wired).
+// The Skiko runtime jar of the resolved class path (version from the resolution, nothing hard-wired). Packaging runs on
+// macOS arm64 (ADR-0142) and on Linux x86-64 (ADR-0243); every other host has no library name and fails.
+val packagingSkikoJarPrefix: String? =
+    when {
+        packagingIsMacos && packagingArchIsArm64 -> "skiko-awt-runtime-macos-arm64-"
+        packagingIsLinuxX64 -> "skiko-awt-runtime-linux-x64-"
+        else -> null
+    }
+val packagingSkikoLibrary: String =
+    if (packagingIsLinuxX64) "libskiko-linux-x64.so" else "libskiko-macos-arm64.dylib"
+
 val skikoNativeJar: Provider<File> =
-    configurations.named("runtimeClasspath").map { cfg ->
-        cfg.files.firstOrNull { it.name.startsWith("skiko-awt-runtime-macos-arm64-") }
-            ?: throw GradleException(
-                "no skiko-awt-runtime-macos-arm64 jar on the runtime class path " +
-                    "(desktop packaging is macOS arm64 only, ADR-0142)",
-            )
+    run {
+        val prefix = packagingSkikoJarPrefix
+        configurations.named("runtimeClasspath").map { cfg ->
+            if (prefix == null) {
+                throw GradleException("desktop packaging supports macOS arm64 and Linux x86-64 only")
+            }
+            cfg.files.firstOrNull { it.name.startsWith(prefix) }
+                ?: throw GradleException("no $prefix* jar on the runtime class path (desktop packaging)")
+        }
     }
 
 // Flat, and without the worker jars: jpackage puts every jar below --input on the launcher class path.
@@ -561,10 +577,11 @@ val desktopAppInput =
         duplicatesStrategy = DuplicatesStrategy.FAIL
         from(tasks.named("jar"))
         from(configurations.named("runtimeClasspath"))
-        // The Skiko dylib next to the jars (ADR-0142): it ends up in Contents/app, where the signing script signs it as a
-        // loose Mach-O and -Dskiko.library.path points at it. jpackage puts only *.jar on the class path, the dylib is inert there.
+        // The Skiko library next to the jars (ADR-0142, ADR-0243): on macOS it ends up in Contents/app, where the signing
+        // script signs it as a loose Mach-O; -Dskiko.library.path points at it. Only *.jar go on the class path, the
+        // library is inert there.
         from(skikoNativeJar.map { zipTree(it) }) {
-            include("libskiko-macos-arm64.dylib")
+            include(packagingSkikoLibrary)
         }
         into(packagingDir.map { it.dir("input") })
     }
@@ -689,4 +706,88 @@ tasks.register<DmgTask>("packageDmg") {
     appDir.set(createDistributable.flatMap { it.destDir })
     destDir.set(packagingDir.map { it.dir("dmg") })
     dependsOn(verifyDesktopApp)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Input of the Debian package (ADR-0243): one zip with everything scripts/release/build-desktop-deb.sh needs. Linux
+// x86-64 only; not attached to check/assemble/build. Build with:
+//   ./gradlew :kstep-desktop:desktopDebInput -Pkstep.native.embedInJar=false \
+//       -Pkstep.occt.require=true -Pkstep.planegcs.require=true --no-build-cache
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Fails with instructions on a host or with flags that cannot produce the package input. */
+abstract class DesktopDebHostCheck : DefaultTask() {
+    @get:Input
+    abstract val supportedHost: Property<Boolean>
+
+    @get:Input
+    abstract val embedInJar: Property<String>
+
+    @TaskAction
+    fun check() {
+        if (!supportedHost.get() || embedInJar.get() != "false") {
+            throw GradleException(
+                "desktopDebInput needs Linux x86-64 and -Pkstep.native.embedInJar=false " +
+                    "-Pkstep.occt.require=true -Pkstep.planegcs.require=true (see docs/building.adoc)",
+            )
+        }
+    }
+}
+
+val checkDesktopDebHost =
+    tasks.register<DesktopDebHostCheck>("checkDesktopDebHost") {
+        supportedHost.set(packagingIsLinuxX64)
+        embedInJar.set(packagingEmbedInJar)
+    }
+
+val debRootName = "kstep-desktop-${project.version}-linux-x86-64"
+val debEmbedOff = packagingEmbedInJar == "false"
+
+tasks.register<Zip>("desktopDebInput") {
+    group = "packaging"
+    description = "Builds the input archive of the Debian package of kSTEP Desktop (Linux x86-64, ADR-0243)."
+    dependsOn(checkDesktopDebHost)
+    archiveFileName.set("$debRootName.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("distributions"))
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    val linuxDir = layout.projectDirectory.dir("packaging/linux")
+    val macLicences = layout.projectDirectory.dir("packaging/macos/licenses")
+    into(debRootName) {
+        // Always attached, so that the task is never skipped as NO-SOURCE on a host that the check refuses.
+        from(rootProject.layout.projectDirectory.file("LICENSE"))
+        from(rootProject.layout.projectDirectory.file("NOTICE"))
+        if (packagingIsLinuxX64 && debEmbedOff) {
+            from(linuxDir.file("kstep-desktop")) { into("bin") }
+            from(linuxDir.file("app.args"))
+            from(linuxDir.file("jar-licenses.tsv"))
+            from(linuxDir.file("kstep-desktop.desktop")) { into("share/applications") }
+            from(linuxDir.dir("icons")) { into("share/icons") }
+            from(linuxDir.dir("licenses")) { into("licenses") }
+            from(macLicences) {
+                include("Apache-2.0.txt", "BSL-1.0.txt", "LGPL-2.1.txt", "MPL-2.0.txt", "eigen-BSD.txt")
+                into("licenses")
+            }
+            from(desktopAppInput) { into("lib/app") }
+            from(desktopWorkerLib) { into("lib/kstep-worker") }
+            from(
+                project(":kstep-geometry")
+                    .layout.buildDirectory
+                    .file("native/linux-x86-64/libkstep_occt_bridge.so"),
+            ) { into("lib/native/linux-x86-64") }
+            from(
+                project(":kstep-constraints")
+                    .layout.buildDirectory
+                    .file("native/linux-x86-64/libkstep_planegcs_bridge.so"),
+            ) { into("lib/native/linux-x86-64") }
+        }
+    }
+    if (packagingIsLinuxX64 && debEmbedOff) {
+        dependsOn(":kstep-geometry:compileOcctBridge", ":kstep-constraints:compilePlaneGcsBridge")
+    }
+    dirPermissions { unix("rwxr-xr-x") }
+    eachFile {
+        permissions { unix(if (path.endsWith("/bin/kstep-desktop")) "rwxr-xr-x" else "rw-r--r--") }
+    }
 }

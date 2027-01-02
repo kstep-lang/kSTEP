@@ -1130,6 +1130,273 @@ fi
 expect_rc "verify-deb: usage" 2 bash "$VD"
 expect_rc "verify-deb: invalid version" 2 bash "$VD" "$WORK/none.deb" '0.6.0;x'
 
+# ---- Debian package of kSTEP Desktop (ADR-0243): build-desktop-deb / verify-desktop-deb ------------------------
+REPO="$HERE/../.."
+DBD="$HERE/build-desktop-deb.sh"
+DVD="$HERE/verify-desktop-deb.sh"
+DV=0.6.0
+DZ="kstep-desktop-$DV-linux-x86-64.zip"
+# mkdesktopzip <out.zip> <version> [flag]: the input archive of the package, with the repository's own packaging files.
+mkdesktopzip() {
+  local out="$1" ver="$2"; shift 2
+  python3 -I -W ignore - "$REPO" "$out" "$ver" "$@" <<'PY'
+import io, os, sys, zipfile
+repo, out, ver, flags = sys.argv[1], sys.argv[2], sys.argv[3], set(sys.argv[4:])
+root = "kstep-desktop-%s-linux-x86-64" % ver
+if "wrongroot" in flags: root = "kstep-desktop-9.9.9-linux-x86-64"
+linux = os.path.join(repo, "kstep-desktop/packaging/linux")
+mac = os.path.join(repo, "kstep-desktop/packaging/macos/licenses")
+def text(path):
+    with open(path, "rb") as f: return f.read()
+def jar(entry="dev/kstep/x/A.class"):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z: z.writestr(entry, b"x")
+    return b.getvalue()
+elf = b"\x7fELF\x02\x01\x01" + b"\0" * 11 + b"\x3e\x00" + b"\0" * 32
+arm = b"\x7fELF\x02\x01\x01" + b"\0" * 11 + b"\xb7\x00" + b"\0" * 32
+files = {}
+files["bin/kstep-desktop"] = text(os.path.join(linux, "kstep-desktop"))
+for n in ("app.args", "jar-licenses.tsv"): files[n] = text(os.path.join(linux, n))
+files["share/applications/kstep-desktop.desktop"] = text(os.path.join(linux, "kstep-desktop.desktop"))
+for s in (48, 128, 256): files["share/icons/%d.png" % s] = text(os.path.join(linux, "icons/%d.png" % s))
+for n in os.listdir(os.path.join(linux, "licenses")): files["licenses/" + n] = text(os.path.join(linux, "licenses", n))
+for n in ("Apache-2.0", "BSL-1.0", "LGPL-2.1", "MPL-2.0", "eigen-BSD"):
+    files["licenses/%s.txt" % n] = text(os.path.join(mac, n + ".txt"))
+files["LICENSE"] = b"license\n"
+files["NOTICE"] = b"notice\n"
+cli = "kstep-cli-%s.jar" % ver
+app = ["kstep-desktop-%s.jar" % ver, cli, "ui-desktop-1.11.1.jar", "skiko-awt-runtime-linux-x64-0.144.6.jar"]
+worker = [cli, "kotlin-stdlib-2.4.10.jar", "slf4j-api-2.0.18.jar", "icu4j-72.1.jar", "kotlin-sdk-core-jvm-0.14.0.jar",
+          "antlr4-runtime-4.13.2.jar"]
+if "workerui" in flags: worker.append("ui-desktop-1.11.1.jar")
+for n in app: files["lib/app/" + n] = jar()
+for n in worker: files["lib/kstep-worker/" + n] = jar()
+manifest = list(worker)
+if "manifestextra" in flags: manifest.append("missing-1.0.jar")
+if "manifestmissing" in flags: manifest.remove("slf4j-api-2.0.18.jar")
+files["lib/kstep-worker/worker-classpath.txt"] = ("\n".join(manifest) + "\n").encode()
+files["lib/app/libskiko-linux-x64.so"] = elf
+for b in ("occt", "planegcs"): files["lib/native/linux-x86-64/libkstep_%s_bridge.so" % b] = elf
+if "extra" in flags: files["lib/app/extra.sh"] = b"x"
+if "slip" in flags: files["../evil"] = b"x"
+if "occt" in flags: files["lib/native/linux-x86-64/libTKernel.so.7.9"] = elf
+if "jre" in flags: files["lib/runtime/bin/java"] = b"x"
+if "nobridge" in flags: del files["lib/native/linux-x86-64/libkstep_occt_bridge.so"]
+if "noskiko" in flags: del files["lib/app/libskiko-linux-x64.so"]
+if "macskiko" in flags:
+    del files["lib/app/libskiko-linux-x64.so"]
+    files["lib/app/libskiko-macos-arm64.dylib"] = b"x"
+if "noelf" in flags: files["lib/native/linux-x86-64/libkstep_occt_bridge.so"] = b"stub\n"
+if "noelfskiko" in flags: files["lib/app/libskiko-linux-x64.so"] = b"stub\n"
+if "armelf" in flags: files["lib/native/linux-x86-64/libkstep_planegcs_bridge.so"] = arm
+if "nomanifest" in flags: del files["lib/kstep-worker/worker-classpath.txt"]
+if "embedded" in flags: files["lib/app/" + cli] = jar("dev/kstep/geometry/native/linux-x86-64/libx.so")
+if "brokenjar" in flags: files["lib/app/ui-desktop-1.11.1.jar"] = b"not a zip\n"
+if "nolicencerow" in flags: files["lib/app/unknown-1.0.jar"] = jar()
+tsv = files["jar-licenses.tsv"]
+if "twolicencerows" in flags:
+    files["jar-licenses.tsv"] = tsv + b"ui-desktop-.*\tx\tMIT\tc\tu\tslf4j-MIT.txt\n"
+if "deniedlicence" in flags:
+    files["jar-licenses.tsv"] = tsv.replace(b"Apache-2.0\t2026 Irakli", b"GPL-2.0-only\t2026 Irakli")
+    assert files["jar-licenses.tsv"] != tsv
+if "missinglicencetext" in flags: del files["licenses/mcp-kotlin-sdk-MIT.txt"]
+if "badargs" in flags: files["app.args"] = files["app.args"].replace(b"/usr/lib/kstep-desktop/lib/app", b"/tmp/app")
+if "badexec" in flags:
+    k = "share/applications/kstep-desktop.desktop"
+    files[k] = files[k].replace(b"Exec=kstep-desktop %f", b"Exec=sh -c evil")
+def add(z, name, data, mode=0o100644):
+    i = zipfile.ZipInfo(name)
+    i.create_system = 3
+    i.external_attr = mode << 16
+    z.writestr(i, data)
+with zipfile.ZipFile(out, "w") as z:
+    for n, d in files.items():
+        add(z, root + "/" + n, d, 0o100755 if n == "bin/kstep-desktop" else 0o100644)
+    if "abs" in flags: add(z, "/etc/passwd", b"x")
+    if "symlink" in flags: add(z, root + "/lib/app/link.jar", b"/etc/passwd", 0o120777)
+    if "dup" in flags: add(z, root + "/NOTICE", b"again\n")
+PY
+}
+if command -v python3 >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
+  mkdir -p "$WORK/dd-ok" "$WORK/dd-out"
+  mkdesktopzip "$WORK/dd-ok/$DZ" "$DV"
+  DGOOD="$WORK/dd-ok/$DZ"
+  expect_rc "build-desktop-deb: no arguments" 2 bash "$DBD"
+  expect_rc "build-desktop-deb: two arguments" 2 bash "$DBD" "$DGOOD" "$DV"
+  expect_rc "build-desktop-deb: four arguments" 2 bash "$DBD" "$DGOOD" "$DV" "$WORK/dd-out" extra
+  for bad in "v0.6.0" "0.6" "0.6.0;touch $WORK/dd-pwned" '$(touch '"$WORK"'/dd-pwned)' "" "0.6.0 " "../0.6.0"; do
+    expect_rc "build-desktop-deb rejects version [$bad]" 2 bash "$DBD" "$DGOOD" "$bad" "$WORK/dd-out"
+  done
+  [ ! -e "$WORK/dd-pwned" ]; check "build-desktop-deb: no command injection through the version" $?
+  expect_rc "build-desktop-deb: zip name does not match the version" 2 bash "$DBD" "$DGOOD" 0.6.1 "$WORK/dd-out"
+  expect_rc "build-desktop-deb: missing out-dir" 2 bash "$DBD" "$DGOOD" "$DV" "$WORK/does-not-exist"
+  SOURCE_DATE_EPOCH=abc expect_rc "build-desktop-deb: SOURCE_DATE_EPOCH=abc" 2 bash "$DBD" "$DGOOD" "$DV" "$WORK/dd-out"
+  # Every negative case must fail for its own reason, so the message is checked too.
+  for case in "extra|not on the whitelist" "slip|unsafe entry name" "abs|entry outside" "symlink|symlink entries" \
+    "dup|duplicate entries" "wrongroot|entry outside" "nobridge|missing" "noskiko|missing" "macskiko|not on the whitelist" \
+    "noelf|is not an ELF" "noelfskiko|libskiko-linux-x64.so is not an ELF" "armelf|not built for x86-64" \
+    "occt|not on the whitelist" "jre|not on the whitelist" "nomanifest|missing" "manifestextra|worker jars differ" \
+    "manifestmissing|worker jars differ" "workerui|must not contain UI jars" "embedded|embeds a native bridge" \
+    "brokenjar|cannot read" "nolicencerow|no licence row" "twolicencerows|more than one licence row" \
+    "deniedlicence|licence not acceptable" "missinglicencetext|licence text missing" "badargs|app.args does not match" \
+    "badexec|desktop entry lacks"; do
+    flag="${case%%|*}"; want="${case#*|}"
+    mkdir -p "$WORK/dd-$flag" "$WORK/dd-o-$flag"
+    mkdesktopzip "$WORK/dd-$flag/$DZ" "$DV" "$flag"
+    expect_rc "build-desktop-deb rejects [$flag]" 1 bash "$DBD" "$WORK/dd-$flag/$DZ" "$DV" "$WORK/dd-o-$flag"
+    contains "$WORK/err" "$want"; check "build-desktop-deb [$flag] says '$want'" $?
+    [ -z "$(ls -A "$WORK/dd-o-$flag")" ]; check "build-desktop-deb leaves nothing behind for [$flag]" $?
+  done
+  if ! command -v dpkg-deb >/dev/null 2>&1; then
+    # Proves that the negative cases above do not all fail for the same reason: a valid archive gets to the tool check.
+    expect_rc "build-desktop-deb: a valid archive passes the archive checks" 2 bash "$DBD" "$DGOOD" "$DV" "$WORK/dd-out"
+    contains "$WORK/err" "dpkg-deb not available"; check "build-desktop-deb stops at the tool check only" $?
+  fi
+else
+  echo "note: python3/unzip missing, skipping build-desktop-deb tests" >&2
+fi
+
+# verify-desktop-deb: the command line is checked before any tool is needed.
+: >"$WORK/kstep-desktop_0.6.0_amd64.deb"
+expect_rc "verify-desktop-deb: no argument" 2 bash "$DVD"
+expect_rc "verify-desktop-deb: invalid version" 2 bash "$DVD" "$WORK/kstep-desktop_0.6.0_amd64.deb" '0.6.0;x'
+expect_rc "verify-desktop-deb: both modes" 2 bash "$DVD" --install --window-smoke --fixture "$WORK/none" "$WORK/kstep-desktop_0.6.0_amd64.deb" 0.6.0
+contains "$WORK/err" "exclude each other"; check "verify-desktop-deb names the mode conflict" $?
+expect_rc "verify-desktop-deb: --install without --fixture" 2 bash "$DVD" --install "$WORK/kstep-desktop_0.6.0_amd64.deb" 0.6.0
+contains "$WORK/err" "need --fixture"; check "verify-desktop-deb asks for the fixture" $?
+expect_rc "verify-desktop-deb: --window-smoke without --fixture" 2 bash "$DVD" --window-smoke "$WORK/kstep-desktop_0.6.0_amd64.deb" 0.6.0
+expect_rc "verify-desktop-deb: unknown option" 2 bash "$DVD" --skip-lintian "$WORK/kstep-desktop_0.6.0_amd64.deb" 0.6.0
+contains "$WORK/err" "unknown option"; check "verify-desktop-deb names the unknown option" $?
+
+# The lintian override for the libraries inside libskiko (ADR-0243): present, and for that one file only.
+OVERRIDES="$(sed -n "/lintian\/overrides\/kstep-desktop\" <<'OVR'\$/,/^OVR\$/p" "$DBD" | grep '^kstep-desktop: embedded-library' || true)"
+WANT_OVERRIDES="$(printf 'kstep-desktop: embedded-library %s [usr/lib/kstep-desktop/lib/app/libskiko-linux-x64.so]\n' \
+  expat freetype libjpeg zlib)"
+[ "$OVERRIDES" = "$WANT_OVERRIDES" ]; check "embedded-library is overridden for libskiko only" $?
+! grep -qE 'embedded-library' "$HERE/lintian-suppressions.txt" 2>/dev/null
+check "embedded-library is not suppressed for the whole package" $?
+
+# The launcher with a stub java.
+LAUNCHER="$REPO/kstep-desktop/packaging/linux/kstep-desktop"
+mkdir -p "$WORK/jh/bin" "$WORK/jh-other/bin"
+printf '#!/bin/sh\nfor a in "$@"; do printf "[%%s]\\n" "$a"; done\n' >"$WORK/jh/bin/java"
+printf '#!/bin/sh\necho WRONG\n' >"$WORK/jh-other/bin/java"
+chmod +x "$WORK/jh/bin/java" "$WORK/jh-other/bin/java"
+expect_rc "launcher starts the configured java" 0 env KSTEP_DESKTOP_JAVA_HOME="$WORK/jh" JAVA_HOME="$WORK/jh-other" sh "$LAUNCHER" "a b" "@x" ""
+WANT_ARGS="$(printf '[%s]\n' '@/usr/lib/kstep-desktop/app.args' -cp '/usr/lib/kstep-desktop/lib/app/*' dev.kstep.desktop.MainKt 'a b' '@x' '')"
+[ "$(cat "$WORK/out")" = "$WANT_ARGS" ]; check "launcher passes spaces, @x and an empty argument unchanged" $?
+env -u KSTEP_DESKTOP_JAVA_HOME JAVA_HOME="$WORK/jh-other" sh "$LAUNCHER" >"$WORK/out" 2>&1
+! contains "$WORK/out" "WRONG"; check "launcher ignores JAVA_HOME" $?
+expect_rc "launcher without Java" 1 env KSTEP_DESKTOP_JAVA_HOME="$WORK/no-java" sh "$LAUNCHER"
+contains "$WORK/err" "Java 21 not found"; check "launcher names the missing Java" $?
+[ -x "$LAUNCHER" ]; check "the launcher is executable in the repository" $?
+
+# The clean-machine precondition with a stub dpkg-query.
+mkdir -p "$WORK/dq"
+cat >"$WORK/dq/dpkg-query" <<'DQ'
+#!/usr/bin/env bash
+for a in "$@"; do last="$a"; done
+case " ${STUB_INSTALLED:-} " in *" $last "*) printf 'installed'; exit 0 ;; esac
+exit 1
+DQ
+chmod +x "$WORK/dq/dpkg-query"
+precondition() { # installed packages
+  STUB_INSTALLED="$1" PATH="$WORK/dq:$PATH" bash -c '. "$1"; desktop_deb_clean_precondition "$2"' _ \
+    "$HERE/desktop-deb-lib.sh" "$HERE/desktop-deb-depends.txt"
+}
+expect_rc "precondition: only the C libraries installed" 0 precondition "libc6 libstdc++6 libgcc-s1"
+for p in libgl1 libfontconfig1 libx11-6 openjdk-21-jre bubblewrap libocct-ocaf-7.9 xvfb xauth x11-utils; do
+  expect_rc "precondition refuses an installed $p" 1 precondition "libc6 $p"
+  contains "$WORK/out" "$p is already installed"; check "precondition names $p" $?
+done
+
+# Depends: the desktop needs everything the command line package needs, and exactly Java 21.
+deps_of() { sed -e 's/#.*//' -e 's/[[:space:]]*$//' "$1" | grep . ; }
+while IFS= read -r dep; do
+  case "$dep" in openjdk-* | java*) continue ;; esac
+  grep -qxF -- "$dep" <<<"$(deps_of "$HERE/desktop-deb-depends.txt")"; check "desktop Depends contain [$dep]" $?
+done <<<"$(deps_of "$HERE/deb-depends.txt")"
+[ "$(grep -E 'jre|jdk|java' <<<"$(deps_of "$HERE/desktop-deb-depends.txt")")" = "openjdk-21-jre" ]
+check "the only Java dependency of the desktop is openjdk-21-jre" $?
+
+# The rules of the CI job desktop-deb (ADR-0243): nothing of the package leaves the job.
+desktop_job() { awk '/^  desktop-deb:$/ {f=1; print; next} /^  [a-z-]+:$/ {f=0} f' "$1" | grep -vE '^[[:space:]]*#' ; }
+desktop_ci_rules() { # ci.yml
+  local job
+  job="$(desktop_job "$1")"
+  [ -n "$job" ] || return 1
+  ! grep -q 'upload-artifact' <<<"$job" || return 1
+  ! grep -q 'continue-on-error' <<<"$job" || return 1
+  ! grep -qE 'actions/cache(/save)?@' <<<"$job" || return 1
+  ! grep -qE 'contents:[[:space:]]*write' <<<"$job" || return 1
+  awk '/docker run/ {n++} n {seg[n] = seg[n] "\n" $0}
+       END { for (i = 1; i <= n; i++) { a = index(seg[i], "--install ") > 0; b = index(seg[i], "--window-smoke") > 0
+               if (a && b) exit 1
+               if (a) ia = 1
+               if (b) wb = 1 }
+             exit !(ia && wb) }' <<<"$job"
+}
+CIY="$REPO/.github/workflows/ci.yml"
+desktop_ci_rules "$CIY"; check "ci.yml: the desktop-deb job follows its rules" $?
+ci_mutant() { # name, awk program
+  awk "$2" "$CIY" >"$WORK/ci-mutant.yml"
+  ! cmp -s "$CIY" "$WORK/ci-mutant.yml"; check "ci mutant [$1] differs" $?
+  ! desktop_ci_rules "$WORK/ci-mutant.yml"; check "ci rules reject [$1]" $?
+}
+ci_mutant "job renamed" '{sub(/^  desktop-deb:$/, "  desktop-pkg:")} {print}'
+ci_mutant "artifact upload" '{print} /^  desktop-deb:$/ {print "    uses: actions/upload-artifact@x"}'
+ci_mutant "continue-on-error" '{print} /^  desktop-deb:$/ {print "    continue-on-error: true"}'
+ci_mutant "cache write" '{sub(/actions\/cache\/restore@/, "actions/cache@")} {print}'
+ci_mutant "write permission" '{print} /^  desktop-deb:$/ {print "    permissions: { contents: write }"}'
+ci_mutant "both modes in one container" '{sub(/--window-smoke/, "--install --window-smoke")} {print}'
+! grep -q 'kstep-desktop_' "$REPO/.github/workflows/release.yml" "$HERE/apt-payload.sh"
+check "release.yml and apt-payload.sh do not publish the desktop package" $?
+
+# With dpkg-deb: the package itself.
+if command -v python3 >/dev/null 2>&1 && command -v dpkg-deb >/dev/null 2>&1 && command -v md5sum >/dev/null 2>&1 \
+  && : >"$WORK/touchprobe" && touch -h -d @0 "$WORK/touchprobe" 2>/dev/null; then
+  mkdir -p "$WORK/dh1" "$WORK/dh2"
+  SOURCE_DATE_EPOCH=1700000000 STRIP=true expect_rc "build-desktop-deb happy path" 0 bash "$DBD" "$DGOOD" "$DV" "$WORK/dh1"
+  DDEB="$WORK/dh1/kstep-desktop_${DV}_amd64.deb"
+  [ -f "$DDEB" ]; check "build-desktop-deb wrote the package" $?
+  expect_rc "verify-desktop-deb accepts the built package" 0 bash "$DVD" "$DDEB" "$DV"
+  SOURCE_DATE_EPOCH=1700000000 STRIP=true expect_rc "build-desktop-deb again" 0 bash "$DBD" "$DGOOD" "$DV" "$WORK/dh2"
+  cmp -s "$DDEB" "$WORK/dh2/kstep-desktop_${DV}_amd64.deb"; check "build-desktop-deb is reproducible with a fixed SOURCE_DATE_EPOCH" $?
+  # desktop_mutate <name> <shell commands run in the unpacked package>
+  desktop_mutate() {
+    local name="$1" t="$WORK/dmut-$1"
+    mkdir -p "$t/out"
+    dpkg-deb -R "$DDEB" "$t/tree"
+    (cd "$t/tree" && eval "$2")
+    dpkg-deb --root-owner-group -Zxz -b "$t/tree" "$t/out/kstep-desktop_${DV}_amd64.deb" >/dev/null 2>&1
+    expect_rc "verify-desktop-deb rejects [$name]" 1 bash "$DVD" "$t/out/kstep-desktop_${DV}_amd64.deb" "$DV"
+  }
+  L=usr/lib/kstep-desktop
+  desktop_mutate wrong-version "sed -i 's/^Version: .*/Version: 9.9.9/' DEBIAN/control"
+  desktop_mutate wrong-arch "sed -i 's/^Architecture: .*/Architecture: arm64/' DEBIAN/control"
+  desktop_mutate no-occt-depends "sed -i 's/libocct-ocaf-7.9 ([^)]*), //' DEBIAN/control"
+  desktop_mutate no-bwrap-depends "sed -i 's/bubblewrap, //' DEBIAN/control"
+  desktop_mutate postinst "printf '#!/bin/sh\nexit 0\n' > DEBIAN/postinst && chmod 0755 DEBIAN/postinst"
+  desktop_mutate mode-0777 "chmod 0777 $L/app.args"
+  desktop_mutate setuid "chmod 4755 $L/bin/kstep-desktop"
+  desktop_mutate etc-file "mkdir etc && echo x > etc/kstep-desktop.conf"
+  desktop_mutate wrong-symlink "ln -sfn /usr/bin/true usr/bin/kstep-desktop"
+  desktop_mutate second-symlink "ln -s kstep-desktop usr/bin/kstep-desktop2"
+  desktop_mutate fourth-so "echo x > $L/lib/app/libextra.so"
+  desktop_mutate bundled-occt "echo x > $L/lib/native/libTKernel.so.7.9"
+  desktop_mutate bundled-jre "mkdir -p $L/runtime/bin && echo x > $L/runtime/bin/java"
+  desktop_mutate no-copyright "rm usr/share/doc/kstep-desktop/copyright"
+  desktop_mutate bad-md5 "echo x >> $L/app.args"
+  if command -v desktop-file-validate >/dev/null 2>&1; then
+    # The checksums are renewed, so that only the validator can object.
+    desktop_mutate broken-desktop "echo 'Type=Nonsense' >> usr/share/applications/kstep-desktop.desktop && find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum > DEBIAN/md5sums"
+  else
+    echo "SKIP: broken-desktop mutation needs desktop-file-validate" >&2
+  fi
+else
+  echo "SKIP: build-desktop-deb/verify-desktop-deb happy path and mutations need dpkg-deb, GNU touch (Debian/Ubuntu)" >&2
+fi
+
 # ---- apt-payload ----------------------------------------------------------------------------------------------
 AP="$HERE/apt-payload.sh"
 if command -v jq >/dev/null 2>&1; then

@@ -2,6 +2,8 @@ package dev.kstep.desktop.run
 
 import dev.kstep.cli.ImportWorkerLaunch
 import dev.kstep.desktop.about.BUNDLE_DIR_PROPERTY
+import dev.kstep.desktop.about.DEB_PACKAGE_KIND
+import dev.kstep.desktop.about.PACKAGE_KIND_PROPERTY
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import java.nio.file.Files
@@ -17,7 +19,7 @@ data class WorkerLocation(
     val source: Source,
 ) {
     enum class Source {
-        /** The packaged macOS app: the bundled runtime and the jars of its own worker folder. */
+        /** The packaged app (macOS app or Debian package, ADR-0243): the runtime and jars of its own worker folder. */
         PACKAGED,
 
         /** `gradlew run` / tests: the class path the build hands over. */
@@ -154,14 +156,22 @@ object WorkerLocator {
 
 /**
  * The note shown instead of the OCCT install hint when the desktop runs as the packaged app: the JVM-only build
- * (ADR-0082), or the build with bundled geometry whose libraries did not load (ADR-0154).
+ * (ADR-0082), the build with bundled geometry whose libraries did not load (ADR-0154), or the Debian package
+ * (ADR-0243) whose libraries did not load.
  */
 object PackagedHint {
     fun lines(
         bundleConfigured: Boolean = System.getProperty(BUNDLE_DIR_PROPERTY) != null,
         cause: String? = null,
+        packageKind: String? = System.getProperty(PACKAGE_KIND_PROPERTY),
     ): List<String> =
-        if (bundleConfigured) {
+        if (packageKind == DEB_PACKAGE_KIND) {
+            listOf(
+                "The geometry libraries of this package could not be loaded: ${cause ?: "unknown cause"}.",
+                "Reinstall the package with its dependencies: " +
+                    "sudo apt install --reinstall ./kstep-desktop_<version>_amd64.deb",
+            )
+        } else if (bundleConfigured) {
             listOf(
                 "The bundled geometry libraries could not be loaded: ${cause ?: "unknown cause"}.",
                 "Reinstall kSTEP from the dmg. Developers can point -Dkstep.occt.bridge.library / " +

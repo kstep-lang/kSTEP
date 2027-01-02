@@ -44,7 +44,7 @@ defaults of an installed `kstep`.
 
 Tagged releases are built by a separate workflow, see xref:releasing.adoc[Releasing].
 
-`.github/workflows/ci.yml` runs four jobs on every push to `master`, every
+`.github/workflows/ci.yml` runs five jobs on every push to `master`, every
 pull request, and on demand (`workflow_dispatch`):
 
 |===
@@ -78,6 +78,13 @@ pull request, and on demand (`workflow_dispatch`):
 | none
 | `./gradlew clean check --continue`
 | The JVM suite without native bridges; catches Unix-only test assumptions.
+
+| `desktop-deb`
+| `ubuntu-26.04`
+| OCCT + Eigen + Boost + Skiko runtime libs + bubblewrap
+| `./gradlew :kstep-desktop:desktopDebInput`
+| The Debian package of kSTEP Desktop builds reproducibly, installs in a clean container, renders and starts its window
+  (ADR-0243). Nothing is uploaded.
 |===
 
 The split into two Linux jobs exists because there is no GitHub-hosted GA runner
@@ -423,6 +430,27 @@ docker run --rm -v "$PWD:/w:ro" -v "$HOME/kstep-deb:/s" ubuntu:26.04 bash -c '
 Mount only paths below the home directory under Colima. Under QEMU amd64 emulation `tar` cannot extract (ENOSYS), so `lintian` and
 the md5sums check cannot run there; `KSTEP_VERIFY_NO_EXTRACT=1` skips them loudly. The installation itself works, because `dpkg`
 extracts without `tar`.
+
+== Building — Debian package of kSTEP Desktop (local)
+
+Experimental (ADR-0243), for Ubuntu 26.04 amd64 only. Do not pass the package on: its licence notices are not complete.
+On a Linux x86-64 machine with the OCCT, Eigen and Boost development packages:
+
+[source,bash]
+----
+./gradlew :kstep-desktop:desktopDebInput -Pkstep.native.embedInJar=false \
+  -Pkstep.occt.require=true -Pkstep.planegcs.require=true
+mkdir -p out
+bash scripts/release/build-desktop-deb.sh \
+  kstep-desktop/build/distributions/kstep-desktop-<version>-linux-x86-64.zip <version> out
+bash scripts/release/verify-desktop-deb.sh out/kstep-desktop_<version>_amd64.deb <version>   # static checks
+sudo apt-get install ./out/kstep-desktop_<version>_amd64.deb
+kstep-desktop
+sudo apt-get remove kstep-desktop
+----
+
+The modes `--install` and `--window-smoke` of `verify-desktop-deb.sh` are for clean containers, as root, each in its own
+one (see the job `desktop-deb` in `.github/workflows/ci.yml`).
 
 == Building — dependency verification and locking
 

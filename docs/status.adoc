@@ -18,6 +18,8 @@ bridging to the PlaneGCS 2D geometric constraint solver via JNI; see the
 `docs/adr/ADR-0006-planegcs-constraint-bridge.adoc`. Concretely, as of
 this writing:
 
+* **ADR-0243 (unreleased, experimental):** kSTEP Desktop can be built as a Debian package for Ubuntu 26.04 amd64; checked
+  by a CI job that has not run yet, not tried on a real Linux desktop, not published (licence notices incomplete).
 * **ADR-0242 (unreleased):** in kSTEP Desktop, turning the MCP server off or making a new token ends every agent permission (changes, files, configuration data), also for requests that were already authenticated. Nothing is stored. Tested locally on macOS arm64; CI not run; VoiceOver not checked.
 * **ADR-0241 (unreleased, experimental):** compressed STEP files (`.stpZ`) are read and written; a new error code
   `KSTEP-I-014`. STEP-XML is not supported; no foreign system checked. Tested locally on macOS arm64 with OCCT 8.0.2
