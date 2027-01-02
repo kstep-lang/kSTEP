@@ -263,7 +263,8 @@ class OcctProductConfigurationTest :
             val runner = CliProcessRunner(workDir)
             File(workDir, "cli.kstep.kts").writeText(configurationScript(CALLS))
             runner.run("export", "cli.kstep.kts", "--out", "cli.step").exitCode shouldBe 0
-            val text = runner.run("import", "cli.step")
+            // the runner reads UTF-8; a Windows console charset would otherwise write the umlauts
+            val text = runner.run("import", "cli.step", jvmArgs = listOf("-Dstdout.encoding=UTF-8"))
             text.exitCode shouldBe 0
             text.stdout shouldContain "Configurations (stated in the file):"
             text.stdout shouldContain "Variante für Öffnung [CI-1]  concept Pumps [PC-1], market segment industrial"

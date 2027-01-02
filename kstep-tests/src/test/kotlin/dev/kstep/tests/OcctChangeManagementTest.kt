@@ -314,7 +314,8 @@ class OcctChangeManagementTest :
             val runner = CliProcessRunner(workDir)
             File(workDir, "cli.kstep.kts").writeText(changeScript(CALLS))
             runner.run("export", "cli.kstep.kts", "--out", "cli.step").exitCode shouldBe 0
-            val text = runner.run("import", "cli.step")
+            // the runner reads UTF-8; a Windows console charset would otherwise write the umlauts
+            val text = runner.run("import", "cli.step", jvmArgs = listOf("-Dstdout.encoding=UTF-8"))
             text.exitCode shouldBe 0
             text.stdout shouldContain "Change requests (stated in the file):"
             text.stdout shouldContain "request [CR-1]  Flansch für Öffnung"

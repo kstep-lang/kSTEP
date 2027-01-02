@@ -14,7 +14,20 @@ import java.nio.charset.Charset
  * instead of `?` (ADR-0244): visible in text, and lossless inside a JSON string.
  */
 internal fun PrintStream.printLine(text: Any? = "") {
-    print(escapeUnencodable("$text\n", charset()))
+    print(encodedFor("$text\n", charset()))
+}
+
+/**
+ * [text] as it can be written to a stream with [charset]. A JSON document has to arrive as UTF-8 (RFC 8259), so on any
+ * other charset (a Windows code page) it is written as pure ASCII: even a character the code page holds, such as `\u00fc`,
+ * would otherwise be one byte that a reader of UTF-8 cannot decode.
+ */
+private fun encodedFor(
+    text: String,
+    charset: Charset,
+): String {
+    val isDocument = text.startsWith("{") && text.trimEnd().endsWith("}")
+    return if (isDocument && charset != Charsets.UTF_8) asciiJson(text) else escapeUnencodable(text, charset)
 }
 
 /** [text] with every character [charset] cannot encode replaced by `\uXXXX`, one per UTF-16 code unit. */

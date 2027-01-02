@@ -33,6 +33,16 @@ class CliOutputTest :
             printed(NAME, Charsets.US_ASCII) shouldBe "\\u00fc \\u90e8 \\ud840\\udc00\n"
         }
 
+        "a JSON document on another charset than UTF-8 is pure ASCII, so a reader of UTF-8 gets it" {
+            val document = buildJsonObject { put("name", "J\u00F6rg M\u00FCller") }.toString()
+            val bytes = ByteArrayOutputStream()
+            PrintStream(bytes, true, Charset.forName("windows-1252")).printLine(document)
+
+            bytes.toByteArray().all { it >= 0 } shouldBe true
+            val parsed = Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
+            parsed.getValue("name").jsonPrimitive.content shouldBe "J\u00F6rg M\u00FCller"
+        }
+
         "an escaped JSON document parses to the same string" {
             val document = buildJsonObject { put("name", NAME) }.toString()
             for (charset in listOf(Charsets.US_ASCII, Charset.forName("windows-1252"))) {

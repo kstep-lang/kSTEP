@@ -87,3 +87,9 @@ Only the CI run can show: that MSVC compiles the new C++; that conda installs of
 `GetCommandLineW` and the JDK behave; that OCCT 7.9.3 writes and reads such paths; whether the runner can create symbolic
 links; that the desktop and AsciiDoc modules pass with the bridges; and the run time (expected about 95 to 110 minutes,
 not measured).
+
+== Addendum: first CI run
+
+The first run of the Windows job found one defect: a JSON report was written in the ANSI code page when the code page
+could hold its characters, so a reader of UTF-8 got replacement characters. JSON documents are now pure ASCII on every
+stream that is not UTF-8. Test cases that only exist on macOS or need a shell script are no longer registered on Windows.

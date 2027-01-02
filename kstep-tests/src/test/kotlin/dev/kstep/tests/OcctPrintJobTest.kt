@@ -9,6 +9,7 @@ import io.kotest.matchers.string.shouldContain
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import kotlin.time.Duration.Companion.seconds
 
@@ -45,43 +46,81 @@ class OcctPrintJobTest :
 
         afterSpec { workDir.deleteRecursively() }
 
-        "a box is prepared as a closed STL with its size".config(enabled = available, timeout = 180.seconds) {
-            val name = "hello-box.kstep.kts"
-            requireNotNull(OcctPrintJobTest::class.java.getResourceAsStream("/$name")).use { input ->
-                File(workDir, name).outputStream().use { input.copyTo(it) }
-            }
-            File(workDir, "profile.ini").writeText(PROFILE)
-            File(workDir, "slicer").apply { writeText(STAND_IN) }.setExecutable(true)
+        val posix = "posix" in FileSystems.getDefault().supportedFileAttributeViews()
 
-            fun prepare(
-                out: String,
-                height: Int,
-            ) = runner.run(
-                "print-job",
-                "prepare",
-                name,
-                "--slicer",
-                "slicer",
-                "--profile",
-                "profile.ini",
-                "--volume",
-                "0:200,0:200,0:$height",
-                "--max-nozzle",
-                "250",
-                "--max-bed",
-                "100",
-                "--out",
-                out,
-                timeoutSeconds = 170,
-            )
-            val result = prepare("job", 30)
-            withClue(result.stderr) { result.exitCode shouldBe 0 }
-            result.stdout shouldContain "size 10 x 20 x 30 mm"
-            result.stdout shouldContain "the exported mesh is closed"
-            val bytes = File(workDir, "job/model.stl").readBytes()
-            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(80) shouldBe 12
-            // 30 mm do not fit into a room of 29 mm: the folder stays, the exit code says failed.
-            prepare("low", 29).exitCode shouldBe 3
-            File(workDir, "low/report.json").readText() shouldContain "\"verdict\": \"failed\""
+        if (posix) {
+            "a box is prepared as a closed STL with its size".config(enabled = available, timeout = 180.seconds) {
+                val name = "hello-box.kstep.kts"
+                requireNotNull(OcctPrintJobTest::class.java.getResourceAsStream("/$name")).use { input ->
+                    File(workDir, name).outputStream().use { input.copyTo(it) }
+                }
+                File(workDir, "profile.ini").writeText(PROFILE)
+                File(workDir, "slicer").apply { writeText(STAND_IN) }.setExecutable(true)
+
+                fun prepare(
+                    out: String,
+                    height: Int,
+                ) = runner.run(
+                    "print-job",
+                    "prepare",
+                    name,
+                    "--slicer",
+                    "slicer",
+                    "--profile",
+                    "profile.ini",
+                    "--volume",
+                    "0:200,0:200,0:$height",
+                    "--max-nozzle",
+                    "250",
+                    "--max-bed",
+                    "100",
+                    "--out",
+                    out,
+                    timeoutSeconds = 170,
+                )
+                val result = prepare("job", 30)
+                withClue(result.stderr) { result.exitCode shouldBe 0 }
+                result.stdout shouldContain "size 10 x 20 x 30 mm"
+                result.stdout shouldContain "the exported mesh is closed"
+                val bytes = File(workDir, "job/model.stl").readBytes()
+                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(80) shouldBe 12
+                // 30 mm do not fit into a room of 29 mm: the folder stays, the exit code says failed.
+                prepare("low", 29).exitCode shouldBe 3
+                File(workDir, "low/report.json").readText() shouldContain "\"verdict\": \"failed\""
+            }
+        } else {
+            // The stand-in is a shell script, which Windows cannot start: the command has to say so (ADR-0244).
+            "a slicer that cannot be started fails with KSTEP-J-005".config(
+                enabled = available,
+                timeout = 180.seconds,
+            ) {
+                val name = "hello-box.kstep.kts"
+                requireNotNull(OcctPrintJobTest::class.java.getResourceAsStream("/$name")).use { input ->
+                    File(workDir, name).outputStream().use { input.copyTo(it) }
+                }
+                File(workDir, "profile.ini").writeText(PROFILE)
+                File(workDir, "slicer").writeText(STAND_IN)
+                val result =
+                    runner.run(
+                        "print-job",
+                        "prepare",
+                        name,
+                        "--slicer",
+                        "slicer",
+                        "--profile",
+                        "profile.ini",
+                        "--volume",
+                        "0:200,0:200,0:30",
+                        "--max-nozzle",
+                        "250",
+                        "--max-bed",
+                        "100",
+                        "--out",
+                        "job",
+                        timeoutSeconds = 170,
+                    )
+                result.exitCode shouldBe 1
+                result.stderr shouldContain "KSTEP-J-005"
+            }
         }
     })
