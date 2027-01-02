@@ -119,6 +119,9 @@ class ImportWorkerSupervisor(
         val process =
             try {
                 start(buildCommand(dir))
+            } catch (e: WorkerArgumentsTooLongException) {
+                WorkerTempDir.deleteRecursively(dir)
+                return WorkerOutcome.StartFailed(e.message.orEmpty())
             } catch (e: IOException) {
                 WorkerTempDir.deleteRecursively(dir)
                 return WorkerOutcome.StartFailed(e.message.orEmpty())

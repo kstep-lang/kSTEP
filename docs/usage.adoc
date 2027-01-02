@@ -3447,7 +3447,8 @@ Limits: up to four sections per drawing, no half or offset sections, one hatch f
 the marks can overlap overall dimensions, and the values are our own (ISO 128 was not read, see the ADR). A script's
 section can be replaced but not switched off from the command line. The desktop export has no option for it.
 The layout is our own, not the ISO 7200 grid. In the PDF the text is Helvetica in WinAnsi, in the DXF it is ASCII only: other characters become `?` and
-a warning names the field. On Windows, non-ASCII text on these flags depends on the console code page.
+a warning names the field. On Windows the command line is read in full, also outside the ANSI code page (ADR-0244);
+wildcards (`*`, `?`) cannot be combined with such characters.
 
 The flags beat the block, the block beats the defaults. With `--output json` the report is
 `{"status":"ok","out":"bracket.svg","projection":"first_angle","instances":1,"views":[{"view":"front","direction":"front","visible":4,"hidden":4}],"bytes":1234,"warnings":[]}`;

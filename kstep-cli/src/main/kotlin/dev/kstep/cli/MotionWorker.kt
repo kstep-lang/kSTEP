@@ -55,7 +55,8 @@ object MotionWorker {
     const val MAIN_CLASS: String = "dev.kstep.cli.MotionWorker"
 
     @JvmStatic
-    fun main(args: Array<String>) {
+    fun main(encodedArgs: Array<String>) {
+        val args = WorkerArguments.decode(encodedArgs) ?: exitProcess(DesktopExportWorker.USAGE_EXIT_CODE)
         KotlinLoggingConfiguration.logStartupMessage = false
         val listed = parseJointList(args.toList())
         val parsed = if (listed == null) parse(args.toList()) else null

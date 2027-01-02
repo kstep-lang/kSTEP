@@ -4,6 +4,7 @@
 == Status
 
 Amended by ADR-0217: an experimental Windows x86-64 CI probe exists; Windows stays unsupported.
+Since ADR-0244 that probe is a required CI job; Windows stays unsupported.
 
 Accepted, implemented (kSTEP Geometrie Welle 1 -- run as its own track,
 alongside the M1/M2 numbering, per this ADR's own open question below on

@@ -264,8 +264,19 @@ class UsageErrorTest :
                         "$stepLine(.step/.stp, read in a supervised",
                 )
             changedByCompression.keys.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
+            // ADR-0244 rewords two lines about non-ASCII text on the title block flags (no code page any more).
+            val titleIndent = "      --approver <text> --date <text>       "
+            val before244 = before.lines()
+            val changedByArguments =
+                mapOf(
+                    USAGE_TEXT.lines().single { it.endsWith("document type. PDF holds WinAnsi") } to
+                        before244.single { it.endsWith("document type. Non-ASCII text") },
+                    "${titleIndent}and DXF ASCII, other characters become \"?\". A title block given here" to
+                        before244.single { it.startsWith("${titleIndent}on Windows") },
+                )
+            changedByArguments.keys.forEach { line -> USAGE_TEXT.lines().count { it == line } shouldBe 1 }
             val allLines =
-                old.lines().map { changedByCompression[it] ?: it }.filterNot {
+                old.lines().map { changedByCompression[it] ?: changedByArguments[it] ?: it }.filterNot {
                     it == mcpLine ||
                         it in compressedLines ||
                         it in standardsListLines ||

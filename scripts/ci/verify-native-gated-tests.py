@@ -15,7 +15,7 @@ while the job stays green. This script replaces the former name-glob-only check:
    A class that ran zero tests is an error. No other skip is ever tolerated; the markers must not grow.
 
 Allowlist file: one entry per line, `fully.qualified.ClassName | platforms | reason`, platforms being `all` or a
-comma list of `linux`, `macos`. Blank lines and lines starting with `#` are ignored.
+comma list of `linux`, `macos`, `windows`. Blank lines and lines starting with `#` are ignored.
 
 Exit status: 0 ok, 1 guard violated, 2 usage or input error. Output uses GitHub ::error:: annotations.
 """
@@ -105,7 +105,7 @@ def parse_allowlist(path: Path | None, platform: str):
             continue
         fqcn, platforms, reason = parts
         wanted = {p.strip() for p in platforms.split(",")}
-        if not wanted <= {"all", "linux", "macos"}:
+        if not wanted <= {"all", "linux", "macos", "windows"}:
             errors.append(f"{path}:{number}: unknown platform list '{platforms}'")
             continue
         listed.add(fqcn)
@@ -209,9 +209,13 @@ def verify(root: Path, kinds: list[str], platform: str, allowlist_path: Path | N
 
 
 def main(argv: list[str]) -> int:
+    # Test names may hold any character; a Windows console code page must not end the guard with an encoding error.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--kind", action="append", choices=sorted(KINDS), required=True)
-    parser.add_argument("--platform", choices=("linux", "macos"), required=True)
+    parser.add_argument("--platform", choices=("linux", "macos", "windows"), required=True)
     parser.add_argument("--root", type=Path, default=Path("."))
     parser.add_argument("--allowlist", type=Path, default=None)
     args = parser.parse_args(argv)

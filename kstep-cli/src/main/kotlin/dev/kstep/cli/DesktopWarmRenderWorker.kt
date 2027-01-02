@@ -15,6 +15,7 @@ import java.io.OutputStream
 import java.io.PrintStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import kotlin.system.exitProcess
 
 /**
  * Entry point of the warm render worker of kstep-desktop (ADR-0081). Not a user command: only the desktop's
@@ -50,6 +51,8 @@ object DesktopWarmRenderWorker {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        // The requests come over stdin; the command line carries no arguments of its own.
+        if (WorkerArguments.decode(args) == null) exitProcess(DesktopExportWorker.USAGE_EXIT_CODE)
         // Same reason as in MainKt.main: kotlin-logging's start-up banner would go to stdout.
         KotlinLoggingConfiguration.logStartupMessage = false
         val maxRuns = (System.getProperty(MAX_RUNS_PROPERTY)?.toIntOrNull() ?: 1).coerceIn(1, MAX_RUNS_LIMIT)

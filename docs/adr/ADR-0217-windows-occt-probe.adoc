@@ -3,7 +3,8 @@
 
 == Status
 
-Implemented (unreleased), experimental probe. Wave W1 (OCCT) ran twice on GitHub, see below; the changes of wave W2
+Superseded by <<ADR-0244-windows-native-ci-gate.adoc#,ADR-0244>>: the probe workflow is replaced by a required CI job.
+The open decisions are answered at the end. The text below describes the probe. Wave W1 (OCCT) ran twice on GitHub, see below; the changes of wave W2
 (PlaneGCS, diagnostics) have not run on Windows yet. Geometry and sketches on Windows remain unsupported.
 
 Amends <<ADR-0005-occt-jni-bridge.adoc#,ADR-0005>>, <<ADR-0006-planegcs-constraint-bridge.adoc#,ADR-0006>> and
@@ -173,15 +174,11 @@ workflow, the complete test run and the two failures, run 3 replaces them.
 
 == Open decisions
 
-Defaults in brackets, not yet confirmed by the maintainer.
+Answered with ADR-0244 where it decides them:
 
-* conda-forge or vcpkg as the package source? (conda-forge: prebuilt; vcpkg usually builds OCCT from source.)
-* OCCT 7.9.3 or 8.0.2? (7.9.3)
-* Manual start only, or also on changes to the bridge? (manual only)
-* Ship Windows binaries later? (no; a separate decision: LGPL-2.1 with the OCCT exception needs licence texts, a source
-  offer and replaceable DLLs, plus the licences of the dependencies, signing, and loading without `PATH`)
-* A lock file of all conda packages with hashes after the first run? (yes, follow-up)
-* Who starts the probe after a push? (the maintainer)
-* Eigen 5.0.1 as on the Mac, or 3.4.0? (5.0.1; the Eigen version of the Linux CI was not looked up)
-* A job limit of 300 minutes for the manual run? (yes)
-* If B3 is confirmed: what should `kstep` do on Windows with arguments it cannot receive? (document only for now)
+* Package source: conda-forge. OCCT version: 7.9.3.
+* Trigger: a required job of `ci.yml`, on every push and pull request; the manual probe is removed.
+* Lock file of all conda packages with hashes: yes, `scripts/ci/occt-windows-x64.lock`.
+* Eigen 5.0.1.
+* Arguments outside the ANSI code page: `kstep` reads the real command line (ADR-0244 D4 to D6).
+* Still open: shipping Windows binaries (a separate decision, with licence texts and signing).

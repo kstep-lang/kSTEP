@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Markdown summary of JUnit XML results for the OCCT Windows probe (ADR-0217).
+"""Markdown summary of JUnit XML results for the Windows job with the native bridges (ADR-0217, ADR-0244).
 
 Usage: summarize-test-results.py [repo-root] [--progress <log>]... [--require-planegcs]. Standard library only.
 Reads **/build/test-results/test/TEST-*.xml and the optional progress logs of test-progress.init.gradle.kts (a killed

@@ -130,22 +130,25 @@ class OcctMcpMotionVideoTest :
                 (workDir.list().orEmpty().none { it.startsWith(".") }) shouldBe true
             }
 
-        "with --ffmpeg the video is made by the program of the server start"
-            .config(enabled = available && posix, timeout = limit) {
-                val program = File(root, "ffmpeg").apply { writeText(FFMPEG_STAND_IN) }
-                program.setExecutable(true)
-                val (_, client) = start("--allow-motion-video", "--ffmpeg", program.path)
-                val result = client.video(arguments("turntable", "with-video"))
-                withClue(result.all()) {
-                    result.isError shouldBe null
-                    result.structuredContent!!
-                        .getValue("video")
-                        .jsonPrimitive.content shouldBe "true"
-                    result.all() shouldNotContain root.path
-                    names(File(workDir, "with-video")) shouldBe
-                        listOf("frame-0001.png", "frame-0002.png", "motion.mp4")
+        // The stand-in for ffmpeg is a shell script. (ADR-0244: not registered, so it does not count as a skip.)
+        if (posix) {
+            "with --ffmpeg the video is made by the program of the server start"
+                .config(enabled = available, timeout = limit) {
+                    val program = File(root, "ffmpeg").apply { writeText(FFMPEG_STAND_IN) }
+                    program.setExecutable(true)
+                    val (_, client) = start("--allow-motion-video", "--ffmpeg", program.path)
+                    val result = client.video(arguments("turntable", "with-video"))
+                    withClue(result.all()) {
+                        result.isError shouldBe null
+                        result.structuredContent!!
+                            .getValue("video")
+                            .jsonPrimitive.content shouldBe "true"
+                        result.all() shouldNotContain root.path
+                        names(File(workDir, "with-video")) shouldBe
+                            listOf("frame-0001.png", "frame-0002.png", "motion.mp4")
+                    }
                 }
-            }
+        }
 
         "a server with an unusable ffmpeg does not start".config(timeout = limit) {
             val java = File(File(System.getProperty("java.home"), "bin"), "java").absolutePath

@@ -7,6 +7,19 @@ minor versions may contain breaking changes.
 
 == Unreleased
 
+=== Added (ADR-0244, experimental)
+
+* A required CI job builds the OCCT and PlaneGCS bridges on Windows x64 with MSVC and runs the tests, with pinned
+  conda-forge packages. It replaces the manual probe. Nothing is shipped and Windows stays unsupported. The job has not
+  run yet.
+
+=== Fixed (ADR-0244)
+
+* STEP files whose path contains a character outside the Basic Multilingual Plane were written under a different name.
+* On Windows, command line arguments outside the ANSI code page arrived as `?`, also in the worker processes. Tested on
+  macOS only so far.
+* A character the console cannot print is shown as `\uXXXX` instead of `?`.
+
 === Added (ADR-0243, experimental)
 
 * kSTEP Desktop as a Debian package for Ubuntu 26.04 amd64 (`kstep-desktop`): input archive

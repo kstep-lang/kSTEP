@@ -33,7 +33,7 @@ private val logger = KotlinLogging.logger {}
  *    under a constant file name ([libraryFileName] -- again never derived from any input),
  *    and both the file and its containing directory are marked [java.io.File.deleteOnExit].
  *
- * **Windows (x86-64) is an experimental source build only, not supported and not shipped** (ADR-0217). Only the
+ * **Windows (x86-64) is built by CI only, not supported and not shipped** (ADR-0244). Only the
  * bridge itself is loaded by absolute path; the OCCT `TK*.dll` it depends on are found by the Windows loader, among
  * other places through `PATH`. That is a trust assumption: whoever can write to a `PATH` directory decides which DLL
  * gets loaded. It is acceptable for a throw-away CI runner and **not** acceptable for anything shipped. Windows also
@@ -67,7 +67,7 @@ internal object OcctNativeLibrary {
     internal const val PLATFORM_LINUX_X86_64: String = "linux-x86-64"
     internal const val PLATFORM_MACOS_AARCH64: String = "macos-aarch64"
 
-    /** Experimental CI probe only: not supported, not shipped (ADR-0217). */
+    /** Built by CI only: not supported, not shipped (ADR-0244). */
     internal const val PLATFORM_WINDOWS_X86_64: String = "windows-x86-64"
 
     private const val BRIDGE_BASE_NAME: String = "libkstep_occt_bridge"
@@ -77,7 +77,7 @@ internal object OcctNativeLibrary {
     /**
      * Maps `os.name` / `os.arch` onto one of the whitelisted platform ids, or `null` for any
      * unsupported combination (Intel Mac, Windows arm64, Linux aarch64, ...). Windows x86-64 maps to the
-     * experimental probe id (ADR-0217); that does not make it a supported platform. Pure function so the
+     * CI build id (ADR-0244); that does not make it a supported platform. Pure function so the
      * mapping is unit-testable on every host. Never echoes its inputs into a resource path:
      * only the constants above can flow into [resourcePath].
      */
@@ -267,7 +267,7 @@ internal object OcctNativeLibrary {
                 } else {
                     // Files.createTempDirectory's POSIX-permissions overload throws
                     // UnsupportedOperationException on a non-POSIX filesystem (e.g. Windows) --
-                    // reached only by the experimental Windows probe (ADR-0217), never on the supported
+                    // reached only by the unsupported Windows build (ADR-0244), never on the supported
                     // platforms (linux-x86-64, macos-aarch64).
                     Files.createTempDirectory(TEMP_DIR_PREFIX)
                 }

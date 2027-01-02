@@ -24,7 +24,8 @@ object McpVerifyWorker {
     const val MAIN_CLASS: String = "dev.kstep.cli.McpVerifyWorker"
 
     @JvmStatic
-    fun main(args: Array<String>) {
+    fun main(encodedArgs: Array<String>) {
+        val args = WorkerArguments.decode(encodedArgs) ?: exitProcess(DesktopExportWorker.USAGE_EXIT_CODE)
         // Same reason as in MainKt.main: kotlin-logging's start-up banner would go to stdout.
         KotlinLoggingConfiguration.logStartupMessage = false
         val command = parse(args.toList())

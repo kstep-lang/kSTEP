@@ -5,6 +5,7 @@
 
 Amended by ADR-0217: an experimental Windows x86-64 CI probe exists for the OCCT and PlaneGCS bridges; Windows stays
 unsupported.
+Since ADR-0244 that probe is a required CI job; Windows stays unsupported.
 
 Amended by ADR-0103 and ADR-0154: the "nothing is shipped" consequence below describes the state when this ADR was written. Since v0.6.0 the `-occt` container image and, since v0.10.0, the macOS dmg redistribute OCCT (LGPL).
 

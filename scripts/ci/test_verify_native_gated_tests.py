@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -94,6 +97,39 @@ class GuardTest(unittest.TestCase):
         allow = "# comment\ndev.d.ComposeOcctTest | linux | runs only on macOS in the desktop job\n"
         self.assertEqual(self.run_guard(allow=allow, platform="linux"), [])
         self.assertTrue(self.run_guard(allow=allow, platform="macos"))
+
+    def test_windows_unmarked_skip_and_missing_class_fail(self):
+        self.add_source("kstep-a", "dev.a", "FooOcctTest")
+        self.add_source("kstep-a", "dev.a", "GoneTest")
+        self.add_report("kstep-a", "dev.a.FooOcctTest", [("posix only", True)])
+        errors = self.run_guard(platform="windows")
+        self.assertTrue(any("dev.a.GoneTest" in e for e in errors))
+        self.assertTrue(any("posix only" in e for e in errors))
+
+    def test_windows_is_an_allowlist_platform_and_linux_entries_do_not_exempt_it(self):
+        self.add_source("kstep-a", "dev.a", "FooOcctTest")
+        self.add_source("kstep-d", "dev.d", "ComposeOcctTest")
+        self.add_report("kstep-a", "dev.a.FooOcctTest", [("ok", False)])
+        self.assertTrue(self.run_guard(allow="dev.d.ComposeOcctTest | linux | elsewhere\n", platform="windows"))
+        self.assertEqual(self.run_guard(allow="dev.d.ComposeOcctTest | windows | elsewhere\n", platform="windows"), [])
+
+    def test_unknown_allowlist_platform_fails(self):
+        self.add_source("kstep-a", "dev.a", "FooOcctTest")
+        self.add_report("kstep-a", "dev.a.FooOcctTest", [("ok", False)])
+        errors = self.run_guard(allow="dev.a.FooOcctTest | beos | reason\n", platform="windows")
+        self.assertTrue(any("unknown platform" in e for e in errors))
+
+    def test_command_line_accepts_windows_and_prints_non_ascii_names_on_a_code_page(self):
+        self.add_source("kstep-a", "dev.a", "FooOcctTest")
+        self.add_report("kstep-a", "dev.a.FooOcctTest", [("ok", False), ("name \u4e2d", True)])
+        script = Path(__file__).with_name("verify-native-gated-tests.py")
+        result = subprocess.run(
+            [sys.executable, str(script), "--kind", "occt", "--platform", "windows", "--root", str(self.root)],
+            capture_output=True,
+            env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("name \u4e2d", result.stdout.decode("utf-8"))
 
     def test_allowlisted_class_may_skip_but_others_may_not(self):
         self.add_source("kstep-a", "dev.a", "FooOcctTest")

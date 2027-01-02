@@ -21,7 +21,8 @@ object ImportWorker {
     const val USAGE_EXIT_CODE: Int = 2
 
     @JvmStatic
-    fun main(args: Array<String>) {
+    fun main(encodedArgs: Array<String>) {
+        val args = WorkerArguments.decode(encodedArgs) ?: exitProcess(USAGE_EXIT_CODE)
         // Same reason as in MainKt.main: kotlin-logging's start-up banner would go to stdout.
         KotlinLoggingConfiguration.logStartupMessage = false
         when (val command = resolveImportCommand(args.toList())) {
@@ -128,7 +129,7 @@ object ImportWorkerLaunch {
             add("-cp")
             add(classPath)
             add(mainClass)
-            addAll(workerArgs)
+            addAll(WorkerArguments.encode(workerArgs))
         }
 
     fun stdoutCharset(): Charset = charsetOf("stdout.encoding")

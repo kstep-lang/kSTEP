@@ -10,7 +10,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Real geometry inside the sandbox (ADR-0059): the profile must not break rendering with OpenCascade. Named after OCCT
- * on purpose: CI's skip guard (`TEST-*Occt*.xml`) then covers it. Skipped where no sandbox exists (Windows).
+ * on purpose: CI's skip guard (`TEST-*Occt*.xml`) then covers it. Without a sandbox nothing is rendered;
+ * on Windows the case asserts exactly that state and says nothing about geometry inside a sandbox.
  */
 class WorkerSandboxOcctTest :
     StringSpec({
@@ -23,6 +24,12 @@ class WorkerSandboxOcctTest :
             val dir = TestSupport.newDir()
             try {
                 val sandbox = WorkerSandbox.detect(dir, dir)
+                if (System.getProperty("os.name").orEmpty().startsWith("Windows")) {
+                    // No sandbox on Windows: asserted, so that this case is not empty there (ADR-0244).
+                    sandbox.shouldBeInstanceOf<WorkerSandbox.Unavailable>().kind shouldBe
+                        WorkerSandbox.UnavailableKind.WINDOWS
+                    return@config
+                }
                 if (sandbox is WorkerSandbox.Unavailable) {
                     val linux = System.getProperty("os.name").orEmpty().startsWith("Linux")
                     check(!(linux && System.getProperty("kstep.sandbox.require") == "true")) {

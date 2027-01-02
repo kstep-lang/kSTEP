@@ -4,13 +4,39 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.PrintStream
+import java.nio.charset.Charset
 
 // CLI output ends lines with '\n' on every platform, never with the platform's separator: the JSON reports are
 // machine-readable and the text reports are pinned by golden files.
 
-/** One `print`, so a line is written atomically. */
+/**
+ * One `print`, so a line is written atomically. A character the stream's charset cannot hold is written as `\uXXXX`
+ * instead of `?` (ADR-0244): visible in text, and lossless inside a JSON string.
+ */
 internal fun PrintStream.printLine(text: Any? = "") {
-    print("$text\n")
+    print(escapeUnencodable("$text\n", charset()))
+}
+
+/** [text] with every character [charset] cannot encode replaced by `\uXXXX`, one per UTF-16 code unit. */
+internal fun escapeUnencodable(
+    text: String,
+    charset: Charset,
+): String {
+    val encoder = charset.newEncoder()
+    if (encoder.canEncode(text)) return text
+    val result = StringBuilder()
+    var i = 0
+    while (i < text.length) {
+        val next = i + Character.charCount(text.codePointAt(i))
+        val character = text.substring(i, next)
+        if (encoder.canEncode(character)) {
+            result.append(character)
+        } else {
+            for (unit in character) result.append("\\u").append(unit.code.toString(16).padStart(4, '0'))
+        }
+        i = next
+    }
+    return result.toString()
 }
 
 internal fun outLine(text: Any? = "") = System.out.printLine(text)

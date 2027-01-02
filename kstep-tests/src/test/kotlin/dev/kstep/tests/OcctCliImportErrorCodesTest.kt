@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 
 /**
@@ -50,14 +51,20 @@ class OcctCliImportErrorCodesTest :
             errorOf("import", same.name, "--render", same.name) shouldBe ("invalid_path" to "KSTEP-I-001")
         }
 
-        "KSTEP-I-001: --render onto a symbolic link is invalid_path".config(
-            enabled = available && !System.getProperty("os.name").lowercase().contains("windows"),
-        ) {
+        "KSTEP-I-001: --render onto a symbolic link is invalid_path".config(enabled = available) {
             fixture("box-20x30x40.step")
             val target = File(workDir, "render-target.glb").apply { writeText("x") }
             val link = File(workDir, "render-link.glb")
             Files.deleteIfExists(link.toPath())
-            Files.createSymbolicLink(link.toPath(), target.toPath().toAbsolutePath())
+            try {
+                Files.createSymbolicLink(link.toPath(), target.toPath().toAbsolutePath())
+            } catch (e: IOException) {
+                // Windows allows symbolic links only with a privilege or in developer mode (ADR-0244).
+                val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+                if (!windows || System.getProperty("kstep.occt.require") == "true") throw e
+                println("symbolic links cannot be created on this machine, the case is not checked: ${e.message}")
+                return@config
+            }
             try {
                 errorOf("import", "box-20x30x40.step", "--render", link.name) shouldBe
                     ("invalid_path" to "KSTEP-I-001")

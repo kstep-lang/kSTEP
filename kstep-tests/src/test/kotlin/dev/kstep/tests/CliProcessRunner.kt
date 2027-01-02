@@ -11,7 +11,13 @@ data class CliInvocationResult(
 
 /** Flags for short-lived child JVMs started by tests: C1 only and a serial GC roughly halve their CPU time. */
 internal val SHORT_LIVED_JVM_ARGS: List<String> =
-    listOf("-XX:TieredStopAtLevel=1", "-XX:ReservedCodeCacheSize=128m", "-XX:+UseSerialGC")
+    listOf(
+        "-XX:TieredStopAtLevel=1",
+        "-XX:ReservedCodeCacheSize=128m",
+        "-XX:+UseSerialGC",
+        // As the Windows launcher does (ADR-0244); without effect on the other platforms' behaviour.
+        "--enable-native-access=ALL-UNNAMED",
+    )
 
 /**
  * Subprocess-level `kstep-cli` invocation shared by [CliExportIntegrationTest] and

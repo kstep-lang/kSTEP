@@ -44,7 +44,7 @@ defaults of an installed `kstep`.
 
 Tagged releases are built by a separate workflow, see xref:releasing.adoc[Releasing].
 
-`.github/workflows/ci.yml` runs five jobs on every push to `master`, every
+`.github/workflows/ci.yml` runs six jobs on every push to `master`, every
 pull request, and on demand (`workflow_dispatch`):
 
 |===
@@ -78,6 +78,12 @@ pull request, and on demand (`workflow_dispatch`):
 | none
 | `./gradlew clean check --continue`
 | The JVM suite without native bridges; catches Unix-only test assumptions.
+
+| `build-native-windows`
+| `windows-latest` (x64)
+| OCCT + Eigen + Boost (pinned conda-forge archives, ADR-0244)
+| `gradlew.bat clean test` with both bridges required
+| The native coverage on Windows with MSVC. Nothing is shipped; Windows stays unsupported.
 
 | `desktop-deb`
 | `ubuntu-26.04`
@@ -156,13 +162,14 @@ dependencies of `TKDESTEP` already; on Ubuntu/Debian the dev headers come with
 `libocct-ocaf-dev` (listed explicitly in the CI job that requires OCCT, in case the
 data-exchange package does not pull it in), Homebrew's `opencascade` contains them.
 
-=== Windows: experimental probe only
+=== Windows: built in CI only
 
-Geometry on Windows is not supported. The manual workflow `.github/workflows/occt-windows-probe.yml` only probes whether
-the bridge builds with MSVC against the conda-forge OCCT package (ADR-0217); it is not a CI gate and ships nothing.
-On Windows the bridge is compiled only if both `-Pkstep.occt.includeDir` and `-Pkstep.occt.libDir` are given and the
-MSVC environment (`vcvars64.bat`) is active; at run time the OCCT `bin` folder has to be on `PATH`. Without the two
-properties a Windows build skips the bridge as before.
+Geometry on Windows is not supported and nothing is shipped. The CI job `build-native-windows` builds both bridges with
+MSVC and runs the tests against pinned conda-forge packages (ADR-0244; `scripts/ci/occt-windows-x64.lock`, fetched by
+`scripts/ci/fetch-conda-packages.py`). On Windows a bridge is compiled only if both of its properties are given
+(`-Pkstep.occt.includeDir` and `-Pkstep.occt.libDir`, `-Pkstep.eigen.includeDir` and `-Pkstep.boost.includeDir`) and the
+MSVC environment (`vcvars64.bat`) is active; at run time the OCCT `bin` folder has to be on `PATH`. Without the
+properties a Windows build skips the bridges.
 
 == Building (macOS arm64, Homebrew)
 

@@ -466,7 +466,95 @@ jobs:
           if-no-files-found: ignore
 
   # -------------------------------------------------------------------------------------
-  # Job 5 -- the Debian package of kSTEP Desktop (ADR-0243, experimental). It builds the package, checks it in two
+  # Job 5 -- the native bridges on Windows x64 (ADR-0244). A required gate, but Windows stays unsupported: nothing is
+  # shipped or uploaded. OCCT, Eigen and the Boost headers come from conda-forge as pinned archives
+  # (scripts/ci/occt-windows-x64.lock, every transitive package included): each archive is hashed before use, also after
+  # a cache hit, and conda installs them offline without solving. The OCCT DLLs are found through PATH, acceptable on a
+  # throw-away runner. The built DLLs are never uploaded. The thread dumps of run-with-watchdog.py contain stacks, no
+  # environment variables.
+  # -------------------------------------------------------------------------------------
+  build-native-windows:
+    name: check (windows-latest x64, OCCT + PlaneGCS required)
+    runs-on: windows-latest
+    # Job timeout > sum of the step timeouts (fetch 10 + install 10 + test 170), ADR-0184.
+    timeout-minutes: 210
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle (with dependency + build cache)
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # See the comment on job 'build''s setup-gradle step (ADR-0184): write on master only.
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore the conda archives (hashed again before use)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\occt-pkgs
+          key: conda-win64-${{ hashFiles('scripts/ci/occt-windows-x64.lock') }}
+
+      - name: Fetch and check the pinned conda archives
+        timeout-minutes: 10
+        shell: cmd
+        run: python scripts/ci/fetch-conda-packages.py scripts/ci/occt-windows-x64.lock C:\occt-pkgs --explicit occt-windows\explicit.txt
+
+      - name: Install OCCT, Eigen and the Boost headers from the checked archives
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          # --override-channels keeps the Anaconda default channels (and their terms of use) out.
+          & "$env:CONDA\Scripts\conda.exe" create -y -p C:\occt-env --offline --override-channels -c conda-forge --file occt-windows\explicit.txt
+          if ($LASTEXITCODE -ne 0) { throw "the conda installation failed with exit code $LASTEXITCODE" }
+          foreach ($f in 'include\opencascade\Standard_Version.hxx', 'lib\TKDESTEP.lib', 'lib\TKXCAF.lib',
+              'lib\TKOffset.lib', 'lib\TKHLR.lib', 'bin\TKernel.dll', 'include\eigen3\Eigen\QR',
+              'include\boost\graph\adjacency_list.hpp') {
+            if (-not (Test-Path "C:\occt-env\Library\$f")) { throw "missing C:\occt-env\Library\$f" }
+          }
+
+      # cmd on purpose: in Git Bash /usr/bin/link shadows the MSVC linker and /I arguments get rewritten.
+      # The conda directories go to the END of PATH so that they shadow nothing.
+      # "test", not "check": ktlint and verifyPublicationCoverage already run in the other jobs.
+      - name: Build the bridges and run all tests (native paths required)
+        timeout-minutes: 170
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+          call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set "PATH=%PATH%;C:\occt-env\Library\bin;C:\occt-env"
+          python scripts/ci/run-with-watchdog.py --progress "%GITHUB_WORKSPACE%\occt-windows\progress.log" --dumps occt-windows\dumps --limit-minutes 160 --stall-minutes 10 -- cmd /c gradlew.bat clean test --continue --no-build-cache -I scripts/ci/test-progress.init.gradle.kts "-Pkstep.test.progressLog=%GITHUB_WORKSPACE%\occt-windows\progress.log" -Pkstep.occt.require=true -Pkstep.planegcs.require=true -Pkstep.occt.includeDir=C:/occt-env/Library/include/opencascade -Pkstep.occt.libDir=C:/occt-env/Library/lib -Pkstep.eigen.includeDir=C:/occt-env/Library/include/eigen3 -Pkstep.boost.includeDir=C:/occt-env/Library/include --stacktrace
+
+      - name: Verify the native-gated test suites actually ran (not skipped)
+        if: ${{ !cancelled() }}
+        run: python scripts/ci/verify-native-gated-tests.py --kind occt --kind planegcs --platform windows --allowlist scripts/ci/native-gated-allowlist.txt
+
+      - name: Summarize the test results
+        if: always()
+        shell: cmd
+        run: python scripts/ci/summarize-test-results.py . --progress occt-windows\progress.log --require-planegcs >> "%GITHUB_STEP_SUMMARY%"
+
+      - name: Upload reports and logs (never a DLL)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-windows-native
+          path: |
+            occt-windows/
+            **/build/reports/tests/**
+            **/build/test-results/**
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # -------------------------------------------------------------------------------------
+  # Job 6 -- the Debian package of kSTEP Desktop (ADR-0243, experimental). It builds the package, checks it in two
   # fresh Ubuntu 26.04 containers and runs the installed package once on the runner. Nothing of the package leaves the
   # job: no upload, no release, no repository. The licence notices of Skia are not complete yet, so it must not be
   # distributed in this state.

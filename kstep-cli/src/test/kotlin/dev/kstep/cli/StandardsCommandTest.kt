@@ -672,6 +672,7 @@ class StandardsCommandTest :
             val process =
                 ProcessBuilder(
                     File(File(System.getProperty("java.home"), "bin"), "java").path,
+                    "--enable-native-access=ALL-UNNAMED",
                     "-cp",
                     System.getProperty("java.class.path"),
                     "dev.kstep.cli.MainKt",

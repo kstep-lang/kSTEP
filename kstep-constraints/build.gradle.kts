@@ -36,8 +36,8 @@ tasks.withType<Test>().configureEach {
 // docs/adr/ADR-0006-planegcs-constraint-bridge.adoc for the full rationale and license findings,
 // and docs/adr/ADR-0026-macos-native-bridges.adoc for the macOS arm64 extension; Intel Mac and
 // Windows are unsupported).
-// Windows x86-64 additionally has an MSVC branch that is an experimental CI probe, not supported
-// (docs/adr/ADR-0217-windows-occt-probe.adoc): it runs only when BOTH -Pkstep.eigen.includeDir and
+// Windows x86-64 additionally has an MSVC branch that only CI builds, not supported
+// (docs/adr/ADR-0244-windows-native-ci-gate.adoc): it runs only when BOTH -Pkstep.eigen.includeDir and
 // -Pkstep.boost.includeDir are given, from a shell with the MSVC environment (vcvars64) set up.
 // Unlike kstep-geometry's OCCT bridge, this does
 // NOT link against a system-installed library: the PlaneGCS solver sources are vendored directly
@@ -76,7 +76,7 @@ val nativePlatform: NativePlatform? =
             NativePlatform("linux-x86-64", "g++", "so", "linux")
         hostOsName.contains("Mac", ignoreCase = true) && hostOsArch in setOf("aarch64", "arm64") ->
             NativePlatform("macos-aarch64", "clang++", "dylib", "darwin")
-        // Experimental CI probe, not supported (ADR-0217). startsWith, not contains("win"): that would match "Darwin".
+        // CI only, not supported (ADR-0244). startsWith, not contains("win"): that would match "Darwin".
         hostOsName.startsWith("Windows", ignoreCase = true) && hostOsArch == "amd64" ->
             NativePlatform("windows-x86-64", "cl.exe", "dll", "win32")
         // Intel Mac, Windows arm64, other: unsupported, the task is skipped (never failed).
@@ -119,7 +119,7 @@ val boostIncludeDir =
                 else -> "/usr/include"
             },
         )
-// The Windows probe is opt-in (ADR-0217): without both properties a Windows build skips the bridge as before.
+// The Windows build is opt-in (ADR-0217, ADR-0244): without both properties a Windows build skips the bridge as before.
 val headersExplicit =
     providers.gradleProperty("kstep.eigen.includeDir").isPresent &&
         providers.gradleProperty("kstep.boost.includeDir").isPresent
@@ -190,7 +190,7 @@ if (!nativeBuildable) {
             "boostPresent=$boostPresent [looked in ${boostIncludeDir.get()}], compilerAvailable=$compilerAvailable). " +
             (
                 if (isWindows) {
-                    "Windows is not supported; there is only an experimental CI probe (ADR-0217) that needs " +
+                    "Windows is not supported; only CI builds the bridge there (ADR-0244), which needs " +
                         "-Pkstep.eigen.includeDir, -Pkstep.boost.includeDir and an MSVC environment. "
                 } else {
                     ""
@@ -202,7 +202,7 @@ if (!nativeBuildable) {
     )
 }
 
-// MSVC command line of the experimental Windows probe (ADR-0217). The include order matches the g++/clang++ one
+// MSVC command line of the unsupported Windows build (ADR-0244). The include order matches the g++/clang++ one
 // (this module's own Console.h must win). cl.exe runs inside msvcTmpDir, so the object files land there without a
 // /Fo<dir>\ argument (argument quoting of a trailing backslash). The commit id comes from a generated header (/FI)
 // because a quoted /D value would lose its quotes on the Windows command line. No counterpart to --no-undefined is
@@ -252,7 +252,7 @@ val compilePlaneGcsBridge =
         description =
             "Compiles the vendored PlaneGCS sources plus this module's JNI shim into one shared object " +
             "(Linux x86-64 / macOS arm64; skipped when Eigen/Boost dev headers or the C++ compiler are absent). " +
-            "Windows x86-64 is an experimental, opt-in CI probe, not supported."
+            "Windows x86-64 is an opt-in build for CI, not supported."
         onlyIf { nativeBuildable }
         inputs.dir(cppSourceDir)
         inputs.property("eigenIncludeDir", eigenIncludeDir)

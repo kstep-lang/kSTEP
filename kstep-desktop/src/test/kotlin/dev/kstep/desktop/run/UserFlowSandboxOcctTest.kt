@@ -29,6 +29,12 @@ class UserFlowSandboxOcctTest :
             val box = UserScriptSandbox.production()
             val state = box.resolve()
             val linux = System.getProperty("os.name").orEmpty().startsWith("Linux")
+            if (System.getProperty("os.name").orEmpty().startsWith("Windows")) {
+                // No sandbox on Windows: asserted, so that this case is not empty there (ADR-0244).
+                state.shouldBeInstanceOf<UserSandboxState.Unavailable>().kind shouldBe
+                    WorkerSandbox.UnavailableKind.WINDOWS
+                return@config
+            }
             if (state is UserSandboxState.Unavailable) {
                 check(!(linux && System.getProperty("kstep.sandbox.require") == "true")) {
                     "the Linux sandbox is required but unavailable: ${state.detail}"

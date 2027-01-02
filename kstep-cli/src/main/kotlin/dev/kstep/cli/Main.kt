@@ -183,8 +183,8 @@ val COMMAND_HELP: Map<String, String> =
                                             a warning); scale, sheet number, unit and projection symbol are automatic
       --title <text>                       Title block fields (each at most once, 1 to 120 characters, implies
       --drawing-number <text>               --title-block): title, drawing number, legal owner, creator, approver,
-      --owner <text> --creator <text>       date (free text; exactly "today" = the current date, YYYY-MM-DD), revision, document type. Non-ASCII text
-      --approver <text> --date <text>       on Windows depends on the console code page. A title block given here
+      --owner <text> --creator <text>       date (free text; exactly "today" = the current date, YYYY-MM-DD), revision, document type. PDF holds WinAnsi
+      --approver <text> --date <text>       and DXF ASCII, other characters become "?". A title block given here
       --revision <text>                     replaces the script's titleBlock { } as a whole
                                             Without --revision, REV. shows the revision the script declares for the
                                             one thing drawn (experimental)
@@ -1632,6 +1632,19 @@ private fun startFfmpeg(path: String): Path =
         exitProcess(1)
     }
 
+/** The arguments as typed: on Windows read from the real command line (ADR-0244); ends the process if unreadable. */
+private fun recoveredArguments(args: Array<String>): Array<String> =
+    when (val recovered = CommandLineArguments.recover(args, "dev.kstep.cli.MainKt")) {
+        is CommandLineArguments.Result.Ok -> {
+            recovered.warning?.let { errLine(it) }
+            recovered.args
+        }
+        is CommandLineArguments.Result.Unreadable -> {
+            errLine("kstep: ${recovered.message}")
+            exitProcess(USAGE_EXIT_CODE)
+        }
+    }
+
 fun main(args: Array<String>) {
     // kotlin-logging prints a one-line "kotlin-logging: initializing... active logger factory:
     // ..." banner to STDOUT (not stderr) the very first time ANY KotlinLogging.logger{} call
@@ -1645,7 +1658,7 @@ fun main(args: Array<String>) {
     // this process touches KotlinLogging.logger{} (i.e. first thing in main()), or the banner has
     // already printed by the time this assignment runs.
     KotlinLoggingConfiguration.logStartupMessage = false
-    val command = resolveCommand(args)
+    val command = resolveCommand(recoveredArguments(args))
     if (NativeDist.isActive() &&
         (
             command is CliCommand.Export ||

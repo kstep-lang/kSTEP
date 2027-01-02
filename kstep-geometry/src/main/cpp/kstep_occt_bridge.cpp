@@ -32,6 +32,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <new>
+#include <cstdint>
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -3121,10 +3123,89 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeShapeMeasure(JNIEnv* env, jobject 
     return nullptr;
 }
 
+namespace {
+// C++ types in the signatures, so no C linkage.
+extern "C++" {
+/** Throws OutOfMemoryError without allocating anything on the C++ side. */
+void throwJavaOutOfMemory(JNIEnv* env) {
+    jclass cls = env->FindClass("java/lang/OutOfMemoryError");
+    if (cls != nullptr) {
+        env->ThrowNew(cls, "out of native memory");
+        env->DeleteLocalRef(cls);
+    }
+}
+
+/** Copies a Java string into UTF-16; false with a pending Java exception (OutOfMemoryError). */
+bool copyJavaString(JNIEnv* env, jstring s, std::u16string& out) {
+    const jsize len = env->GetStringLength(s);
+    try {
+        out.assign(static_cast<size_t>(len), u'\0');
+    } catch (const std::bad_alloc&) {
+        throwJavaOutOfMemory(env);
+        return false;
+    }
+    if (len > 0) env->GetStringRegion(s, 0, len, reinterpret_cast<jchar*>(&out[0]));
+    return !env->ExceptionCheck();
+}
+
+/**
+ * Java string as real UTF-8 (ADR-0244). JNI's own UTF accessor is not used: it gives "modified UTF-8", which writes a
+ * character outside the BMP as two separately encoded surrogate halves. false = a Java exception is pending
+ * (IllegalArgumentException for NUL or an unpaired surrogate, OutOfMemoryError). The message never contains the
+ * string. Must not be called while holding g_mutex.
+ */
+bool javaStringToUtf8(JNIEnv* env, jstring s, const char* what, std::string& out) {
+    try {
+        std::u16string units;
+        if (!copyJavaString(env, s, units)) return false;
+        out.clear();
+        out.reserve(units.size() * 3);
+        for (size_t i = 0; i < units.size(); ++i) {
+            std::uint32_t c = units[i];
+            if (c == 0) {
+                throwJava(env, "java/lang/IllegalArgumentException", std::string(what) + " contains a NUL character");
+                return false;
+            }
+            if (c >= 0xD800 && c <= 0xDFFF) {
+                const bool paired = c <= 0xDBFF && i + 1 < units.size() && units[i + 1] >= 0xDC00 &&
+                                    units[i + 1] <= 0xDFFF;
+                if (!paired) {
+                    throwJava(
+                        env, "java/lang/IllegalArgumentException",
+                        std::string(what) + " contains an unpaired surrogate");
+                    return false;
+                }
+                c = 0x10000 + ((c - 0xD800) << 10) + (static_cast<std::uint32_t>(units[++i]) - 0xDC00);
+            }
+            if (c < 0x80) {
+                out.push_back(static_cast<char>(c));
+            } else if (c < 0x800) {
+                out.push_back(static_cast<char>(0xC0 | (c >> 6)));
+                out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+            } else if (c < 0x10000) {
+                out.push_back(static_cast<char>(0xE0 | (c >> 12)));
+                out.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+            } else {
+                out.push_back(static_cast<char>(0xF0 | (c >> 18)));
+                out.push_back(static_cast<char>(0x80 | ((c >> 12) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+            }
+        }
+        return true;
+    } catch (const std::bad_alloc&) {
+        throwJavaOutOfMemory(env);
+        return false;
+    }
+}
+}  // extern "C++"
+}  // namespace
+
 JNIEXPORT jint JNICALL
 Java_dev_kstep_geometry_occt_OcctBridge_nativeWriteStep(
     JNIEnv* env, jobject /*self*/, jlong handle, jstring absolutePath, jstring schema) {
-    // GetStringUTFChars(env, nullptr) is undefined behavior (SIGSEGV, or a hard abort under
+    // Reading a null jstring through JNI is undefined behavior (SIGSEGV, or a hard abort under
     // -Xcheck:jni) -- Kotlin's compile-time non-null checks on OcctBridge's declared parameter
     // types do NOT run here: `OcctBridge` is a public object precisely so out-of-module callers
     // (including test code) can reach these native methods directly, and a native method has no
@@ -3139,19 +3220,12 @@ Java_dev_kstep_geometry_occt_OcctBridge_nativeWriteStep(
         return 0;
     }
 
-    const char* pathChars = env->GetStringUTFChars(absolutePath, nullptr);
-    if (pathChars == nullptr) {
-        return 0;  // OutOfMemoryError already pending
+    std::string path;
+    std::string schemaValue;
+    if (!javaStringToUtf8(env, absolutePath, "nativeWriteStep: absolutePath", path) ||
+        !javaStringToUtf8(env, schema, "nativeWriteStep: schema", schemaValue)) {
+        return 0;
     }
-    std::string path(pathChars);
-    env->ReleaseStringUTFChars(absolutePath, pathChars);
-
-    const char* schemaChars = env->GetStringUTFChars(schema, nullptr);
-    if (schemaChars == nullptr) {
-        return 0;  // OutOfMemoryError already pending
-    }
-    std::string schemaValue(schemaChars);
-    env->ReleaseStringUTFChars(schema, schemaChars);
 
     try {
         // write.step.schema is process-global OCCT state (Interface_Static.hxx) -- serialize the
@@ -3267,16 +3341,6 @@ bool layerNameValid(const std::u16string& name) {
     return nonBlank;
 }
 
-/** Copies a Java string into UTF-16; false on OutOfMemoryError (pending exception). */
-bool copyJavaString(JNIEnv* env, jstring s, std::u16string& out) {
-    const jchar* chars = env->GetStringChars(s, nullptr);
-    if (chars == nullptr) return false;
-    const jsize len = env->GetStringLength(s);
-    out.assign(reinterpret_cast<const char16_t*>(chars), static_cast<size_t>(len));
-    env->ReleaseStringChars(s, chars);
-    return true;
-}
-
 TCollection_ExtendedString toExtendedString(const std::u16string& s) {
     return TCollection_ExtendedString(reinterpret_cast<const Standard_ExtString>(s.c_str()));
 }
@@ -3344,14 +3408,12 @@ static jint writeStyledImpl(
         throwJava(env, "java/lang/NullPointerException", "nativeWriteStepStyled: null argument");
         return 0;
     }
-    const char* pathChars = env->GetStringUTFChars(absolutePath, nullptr);
-    if (pathChars == nullptr) return 0;
-    std::string path(pathChars);
-    env->ReleaseStringUTFChars(absolutePath, pathChars);
-    const char* schemaChars = env->GetStringUTFChars(schema, nullptr);
-    if (schemaChars == nullptr) return 0;
-    std::string schemaValue(schemaChars);
-    env->ReleaseStringUTFChars(schema, schemaChars);
+    std::string path;
+    std::string schemaValue;
+    if (!javaStringToUtf8(env, absolutePath, "nativeWriteStepStyled: absolutePath", path) ||
+        !javaStringToUtf8(env, schema, "nativeWriteStepStyled: schema", schemaValue)) {
+        return 0;
+    }
 
     // Copy and validate every argument BEFORE taking the lock.
     const jsize nFaces = env->GetArrayLength(faceIndices);
@@ -3650,14 +3712,12 @@ JNIEXPORT jintArray JNICALL Java_dev_kstep_geometry_occt_OcctBridge_nativeWriteS
     }
     std::vector<jint> pmi;
     if (!readPmiFaceIndices(env, faceIndices, "nativeWriteStepFaceNumbers", pmi)) return nullptr;
-    const char* pathChars = env->GetStringUTFChars(absolutePath, nullptr);
-    if (pathChars == nullptr) return nullptr;
-    std::string path(pathChars);
-    env->ReleaseStringUTFChars(absolutePath, pathChars);
-    const char* schemaChars = env->GetStringUTFChars(schema, nullptr);
-    if (schemaChars == nullptr) return nullptr;
-    std::string schemaValue(schemaChars);
-    env->ReleaseStringUTFChars(schema, schemaChars);
+    std::string path;
+    std::string schemaValue;
+    if (!javaStringToUtf8(env, absolutePath, "nativeWriteStepFaceNumbers: absolutePath", path) ||
+        !javaStringToUtf8(env, schema, "nativeWriteStepFaceNumbers: schema", schemaValue)) {
+        return nullptr;
+    }
     try {
         bool found = false;
         bool schemaAccepted = false;

@@ -35,7 +35,7 @@ private val logger = KotlinLogging.logger {}
  *    under a constant file name ([libraryFileName] -- again never derived from any input), and
  *    both the file and its containing directory are marked [java.io.File.deleteOnExit].
  *
- * **Windows (x86-64) is an experimental source build only, not supported and not shipped** (ADR-0217). Unlike the OCCT
+ * **Windows (x86-64) is built by CI only, not supported and not shipped** (ADR-0244). Unlike the OCCT
  * bridge there are no third-party DLLs to find through `PATH` (Eigen and Boost are header-only); only the MSVC runtime
  * is needed. Windows cannot delete a loaded DLL, so `deleteOnExit` fails there and one `kstep-planegcs-*` temp
  * directory per JVM stays behind.
@@ -68,7 +68,7 @@ internal object PlaneGcsNativeLibrary {
     internal const val PLATFORM_LINUX_X86_64: String = "linux-x86-64"
     internal const val PLATFORM_MACOS_AARCH64: String = "macos-aarch64"
 
-    /** Experimental CI probe only: not supported, not shipped (ADR-0217). */
+    /** Built by CI only: not supported, not shipped (ADR-0244). */
     internal const val PLATFORM_WINDOWS_X86_64: String = "windows-x86-64"
 
     private const val BRIDGE_BASE_NAME: String = "libkstep_planegcs_bridge"
@@ -78,7 +78,7 @@ internal object PlaneGcsNativeLibrary {
     /**
      * Maps `os.name` / `os.arch` onto one of the whitelisted platform ids, or `null` for any
      * unsupported combination (Intel Mac, Windows arm64, Linux aarch64, ...). Windows x86-64 maps to the
-     * experimental probe id (ADR-0217); that does not make it a supported platform. Pure function so the
+     * CI build id (ADR-0244); that does not make it a supported platform. Pure function so the
      * mapping is unit-testable on every host. Never echoes its inputs into a resource path:
      * only the constants above can flow into [resourcePath].
      */
@@ -268,7 +268,7 @@ internal object PlaneGcsNativeLibrary {
                 } else {
                     // Files.createTempDirectory's POSIX-permissions overload throws
                     // UnsupportedOperationException on a non-POSIX filesystem (e.g. Windows) --
-                    // reached only by the experimental Windows probe (ADR-0217), never on the supported
+                    // reached only by the unsupported Windows build (ADR-0244), never on the supported
                     // platforms (linux-x86-64, macos-aarch64).
                     Files.createTempDirectory(TEMP_DIR_PREFIX)
                 }

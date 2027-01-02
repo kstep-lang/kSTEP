@@ -71,6 +71,24 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 }
 
+// ADR-0244: the Windows launcher reads the real command line through java.lang.foreign; without this flag newer JDKs
+// warn on stderr. Only the .bat changes, applicationDefaultJvmArgs (Linux/macOS launchers) stays as it is.
+tasks.named<CreateStartScripts>("startScripts") {
+    doLast(
+        object : Action<Task> {
+            override fun execute(t: Task) {
+                val script = (t as CreateStartScripts).windowsScript
+                val optionsLine = Regex("set DEFAULT_JVM_OPTS=[^\r\n]*")
+                val text = script.readText()
+                check(optionsLine.containsMatchIn(text)) { "no DEFAULT_JVM_OPTS line in " + script.name }
+                script.writeText(
+                    optionsLine.replace(text) { it.value + " \"--enable-native-access=ALL-UNNAMED\"" },
+                )
+            }
+        },
+    )
+}
+
 // The JVM-only distribution zip (kstep-cli-<version>.zip, also what the container image and the Scoop bucket
 // package) carries the licence files at its root, like the native archive does.
 distributions {

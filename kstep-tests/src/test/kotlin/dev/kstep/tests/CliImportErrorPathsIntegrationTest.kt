@@ -31,7 +31,7 @@ class CliImportErrorPathsIntegrationTest :
         }
 
         val isWindows = System.getProperty("os.name").lowercase().contains("windows")
-        val canChmod = !isWindows && System.getProperty("user.name") != "root"
+        val canChmod = System.getProperty("user.name") != "root"
 
         fun errorOf(vararg args: String): Pair<String, String> {
             val result = runner.run(*args, "--output", "json")
@@ -138,16 +138,19 @@ class CliImportErrorPathsIntegrationTest :
             errorOf("import", "box-20x30x40.step") shouldBe ("geometry_unavailable" to "KSTEP-S-007")
         }
 
-        "a FIFO is not a regular file and is rejected before any open (no blocking)".config(
-            enabled = !isWindows && File("/usr/bin/mkfifo").exists(),
-        ) {
-            val fifo = File(workDir, "pipe.step")
-            fifo.delete()
-            ProcessBuilder("mkfifo", fifo.path).start().waitFor() shouldBe 0
-            try {
-                errorOf("import", fifo.name) shouldBe ("not_a_regular_file" to "KSTEP-I-004")
-            } finally {
+        // Windows has no FIFO. (ADR-0244: not registered, so it does not count as a skip.)
+        if (!isWindows) {
+            "a FIFO is not a regular file and is rejected before any open (no blocking)".config(
+                enabled = File("/usr/bin/mkfifo").exists(),
+            ) {
+                val fifo = File(workDir, "pipe.step")
                 fifo.delete()
+                ProcessBuilder("mkfifo", fifo.path).start().waitFor() shouldBe 0
+                try {
+                    errorOf("import", fifo.name) shouldBe ("not_a_regular_file" to "KSTEP-I-004")
+                } finally {
+                    fifo.delete()
+                }
             }
         }
 
@@ -162,15 +165,18 @@ class CliImportErrorPathsIntegrationTest :
             }
         }
 
-        "an unreadable input file (mode 000) is io_error (KSTEP-I-012)".config(enabled = canChmod) {
-            val file = File(workDir, "unreadable-cli.step")
-            fixture("import/box-20x30x40.step").copyTo(file, overwrite = true)
-            try {
-                file.setReadable(false, false) shouldBe true
-                errorOf("import", file.name) shouldBe ("io_error" to "KSTEP-I-012")
-            } finally {
-                file.setReadable(true, false)
-                file.delete()
+        // Windows has no POSIX permission bits. (ADR-0244: not registered, so it does not count as a skip.)
+        if (!isWindows) {
+            "an unreadable input file (mode 000) is io_error (KSTEP-I-012)".config(enabled = canChmod) {
+                val file = File(workDir, "unreadable-cli.step")
+                fixture("import/box-20x30x40.step").copyTo(file, overwrite = true)
+                try {
+                    file.setReadable(false, false) shouldBe true
+                    errorOf("import", file.name) shouldBe ("io_error" to "KSTEP-I-012")
+                } finally {
+                    file.setReadable(true, false)
+                    file.delete()
+                }
             }
         }
     })

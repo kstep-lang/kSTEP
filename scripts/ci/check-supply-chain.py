@@ -3,12 +3,14 @@
 
 Checks: (a) every `uses:` is pinned to a 40-hex SHA with a `# v...` comment, (b) dependabot covers actions, gradle and npm,
 (c) the verification metadata exists, is switched on and knows the Skiko runtime of all three CI platforms, (d) no workflow
-weakens or rewrites the verification, (e) release.yml: job `attest` holds id-token/attestations, `publish` needs it and holds neither.
+weakens or rewrites the verification, (e) release.yml: job `attest` holds id-token/attestations, `publish` needs it and holds neither, (f) the conda lock file of the
+Windows job is well formed and every workflow installs with conda offline only (ADR-0244).
 Exit 0 = clean, 1 = findings.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import sys
 from pathlib import Path
@@ -103,9 +105,41 @@ def check_release(root: Path) -> list[str]:
     return out
 
 
+CONDA_LOCK = "scripts/ci/occt-windows-x64.lock"
+CONDA_INSTALL = re.compile(r"""\bconda(?:\.exe|\.bat)?["']?\s+(?:create|install)\b""", re.IGNORECASE)
+
+
+def _lock_parser():
+    """parse_lock of fetch-conda-packages.py: one definition of the format."""
+    spec = importlib.util.spec_from_file_location("fetch_conda", Path(__file__).with_name("fetch-conda-packages.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses looks the module up
+    spec.loader.exec_module(module)
+    return module.parse_lock
+
+
+def check_conda(root: Path) -> list[str]:
+    out: list[str] = []
+    lock = root / CONDA_LOCK
+    if not lock.is_file():
+        out.append(f"{CONDA_LOCK} missing")
+    else:
+        try:
+            _lock_parser()(lock.read_text(encoding="utf-8"))
+        except ValueError as e:
+            out.append(f"{CONDA_LOCK}: {e}")
+    for wf in sorted((root / ".github" / "workflows").glob("*.yml")):
+        for n, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            if CONDA_INSTALL.search(line) and "--offline" not in line.split():
+                out.append(f"{wf.name}:{n}: conda create/install without --offline: {line.strip()}")
+    return out
+
+
 def run(root: Path) -> list[str]:
     return (check_pinning(root) + check_dependabot(root) + check_metadata(root)
-            + check_no_weakening(root) + check_release(root))
+            + check_no_weakening(root) + check_release(root) + check_conda(root))
 
 
 if __name__ == "__main__":

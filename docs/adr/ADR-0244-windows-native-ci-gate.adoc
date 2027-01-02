@@ -1,0 +1,89 @@
+= ADR-0244: The native bridges on Windows as a required CI job, with paths and arguments outside the ANSI code page
+:toc:
+
+== Status
+
+Implemented (unreleased), experimental. The changes were built and tested on macOS arm64 only; the Windows job has not
+run yet. Windows stays unsupported: nothing is shipped.
+
+Supersedes <<ADR-0217-windows-occt-probe.adoc#,ADR-0217>>.
+
+== Context
+
+The probe of ADR-0217 showed that both bridges compile with MSVC and that the tests run to the end, with one failure: a
+command line argument outside the ANSI code page arrived as `?`. Windows support starts with a regular gate (roadmap,
+"Windows support", step 1). A gate that only runs by hand finds nothing, and packages that are pinned only in part make a
+required job unreproducible.
+
+Two defects were found on the way:
+
+* The JDK builds the argument array of `main` from the ANSI command line. A character outside the code page is lost before
+  kSTEP sees it, both for the command line of the user and for the command line of the worker processes.
+* The OCCT bridge passed paths through `GetStringUTFChars`, which returns _modified_ UTF-8. A path with a character
+  outside the Basic Multilingual Plane was created under a different name. This was observed on macOS with U+20000 before
+  the fix: 24 new test cases, 20 failed (4 files not written under the requested name, 16 missing rejections of an
+  unpaired surrogate or NUL).
+
+== Decisions
+
+D1. The job `build-native-windows` of `ci.yml` is required (no `continue-on-error`). It runs `clean test --no-build-cache`
+with both bridges required, then the skip guard with `--platform windows`, and uploads reports only on failure, never a
+DLL. The existing `windows` job without bridges stays. The probe workflow is removed.
+
+D2. OCCT 7.9.3 (without VTK), Eigen and the Boost headers come from conda-forge. Every archive, transitive ones included,
+is listed with its SHA-256 in `scripts/ci/occt-windows-x64.lock`. `scripts/ci/fetch-conda-packages.py` downloads from one
+fixed HTTPS host, hashes before use (also after a cache hit), and writes an explicit file with local paths; conda installs
+it with `--offline`. The supply-chain guard checks the format of the lock file and that no workflow installs with conda
+online.
+
+D3. The bridge converts Java strings to UTF-8 itself (UTF-16 in, real UTF-8 out) for the STEP writers and the schema.
+A NUL or an unpaired surrogate is an `IllegalArgumentException` without the path in the message.
+
+D4. On Windows `kstep` reads its own command line with `GetCommandLineW` (`java.lang.foreign` through reflection, because
+the toolchain is JDK 21), and splits it by the rules of the Microsoft C runtime. With the same number of arguments as the
+JDK passed, it is used only if every argument that the ANSI code page can represent is equal; otherwise the call ends with
+a usage error. With a different number, the real command line wins without this comparison. If the command line cannot be
+read, the arguments of the JDK are kept with a warning, or, if one is visibly damaged, the call ends with a usage error.
+The Windows start script passes `--enable-native-access=ALL-UNNAMED`.
+
+D5. The parent passes non ASCII worker arguments as one ASCII argument (`--kstep-argv`, base64url of UTF-16). Pure ASCII
+command lines are unchanged. Above 24 000 characters the start fails with a structured error instead of exceeding the
+limit of Windows.
+
+D6. A character that the console encoding cannot represent is printed as `\uXXXX`, not as `?`.
+
+D7. Cases that cannot exist on Windows are not registered there, so that they are not counted as skips: the FIFO and the
+mode 000 cases of `CliImportErrorPathsIntegrationTest` (no such files), the `/dev/stdin` case of
+`CliImportWorkerIntegrationTest`, and the shell script stand-in for ffmpeg in `OcctMcpMotionVideoTest`. The two desktop
+sandbox cases assert `UnavailableKind.WINDOWS` there instead. The symbolic link case of `OcctCliImportErrorCodesTest` runs
+where a link can be created and fails where the bridge is required but no link can be created. The skip guard got the
+platform name `windows`; no allowlist entry and no new marker was added.
+
+== Updating the lock file
+
+Dependabot does not know this file. By hand: create an environment for `win-64` with the wanted versions
+(`conda create --dry-run --json --platform win-64 --override-channels -c conda-forge occt=<build> eigen=<version>
+libboost-headers=<version>`), take the file names of all packages, and take each SHA-256 from the metadata of conda-forge.
+Replace the whole file, review the diff of versions, and let the CI run. The test of the fetch script pins the number of
+packages.
+
+== Known limits
+
+* Characters outside the ANSI code page in the installation path (`-cp`) or in the temporary folder
+  (`-Djava.io.tmpdir`) of the worker processes are not covered.
+* Arguments passed to external programs (slicer, ffmpeg) and the arguments of the desktop application are unchanged.
+* Wildcards cannot be combined with non ANSI characters on the command line of `kstep`.
+* A Windows with the UTF-8 system code page is not tested.
+* The OCCT DLLs are found through `PATH`: acceptable on a throw-away runner, not for a distribution (ADR-0217).
+* OCCT is 7.9.3 on Windows and Linux, 8.0.2 on the development Mac.
+
+== Verification
+
+Done on macOS arm64 only: the new tests for the bridge paths, the command line splitting, the worker transport and the
+console escaping; the end-to-end export, import and drawing with Chinese file names; the self-tests of the CI scripts; the
+supply-chain guard.
+
+Only the CI run can show: that MSVC compiles the new C++; that conda installs offline from the explicit file; how
+`GetCommandLineW` and the JDK behave; that OCCT 7.9.3 writes and reads such paths; whether the runner can create symbolic
+links; that the desktop and AsciiDoc modules pass with the bridges; and the run time (expected about 95 to 110 minutes,
+not measured).

@@ -161,14 +161,18 @@ class CliImportWorkerIntegrationTest :
             privateTmp.listDirectoryEntries().filter { it.name.startsWith("kstep-") }.shouldBeEmpty()
         }
 
-        "a path naming a descriptor of the worker is a structured error, never a read of foreign descriptors".config(
-            enabled = !windows && Files.exists(Path.of("/dev/stdin")),
-        ) {
-            // /dev/fd/N, /dev/std* and /proc/self/... would name the worker's own descriptors. They are not regular
-            // files (or are symbolic links, which are refused): the import ends with a structured error.
-            val result = runner.run("import", "/dev/stdin", "--output", "json")
-            result.exitCode shouldBe 1
-            val doc = pureJson(result.stdout)
-            listOf("KSTEP-I-003", "KSTEP-I-004") shouldContain doc["code"]!!.jsonPrimitive.content
+        // Windows has no /dev/stdin. (ADR-0244: not registered, so it does not count as a skip.)
+        if (!windows) {
+            "a path naming a descriptor of the worker is a structured error, never a read of foreign descriptors"
+                .config(
+                    enabled = Files.exists(Path.of("/dev/stdin")),
+                ) {
+                    // /dev/fd/N, /dev/std* and /proc/self/... would name the worker's own descriptors. They are not regular
+                    // files (or are symbolic links, which are refused): the import ends with a structured error.
+                    val result = runner.run("import", "/dev/stdin", "--output", "json")
+                    result.exitCode shouldBe 1
+                    val doc = pureJson(result.stdout)
+                    listOf("KSTEP-I-003", "KSTEP-I-004") shouldContain doc["code"]!!.jsonPrimitive.content
+                }
         }
     })

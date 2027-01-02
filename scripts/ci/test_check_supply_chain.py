@@ -42,12 +42,19 @@ METADATA = "<verification-metadata><configuration><verify-metadata>true</verify-
     f'<component group="g" name="{p}" version="1"/>' for p in guard.PLATFORMS) + "</components></verification-metadata>"
 
 
-def make(root: Path, release: str = RELEASE, dependabot: str = DEPENDABOT, metadata: str | None = METADATA, ci: str = "") -> None:
+LOCK = f"# comment\nwin-64/a-1.conda {'b' * 64}\n"
+
+
+def make(root: Path, release: str = RELEASE, dependabot: str = DEPENDABOT, metadata: str | None = METADATA, ci: str = "",
+         lock: str | None = LOCK) -> None:
     wf = root / ".github" / "workflows"
     wf.mkdir(parents=True)
     (wf / "release.yml").write_text(release)
     (wf / "ci.yml").write_text(ci or f"jobs:\n  b:\n    steps:\n      - uses: ./local\n      - uses: actions/checkout@{SHA} # v1\n")
     (root / ".github" / "dependabot.yml").write_text(dependabot)
+    if lock is not None:
+        (root / "scripts" / "ci").mkdir(parents=True)
+        (root / "scripts" / "ci" / "occt-windows-x64.lock").write_text(lock)
     if metadata is not None:
         (root / "gradle").mkdir()
         (root / "gradle" / "verification-metadata.xml").write_text(metadata)
@@ -99,6 +106,26 @@ class SupplyChainGuard(unittest.TestCase):
     def test_attest_lacks_attestations(self) -> None:
         r = RELEASE.replace("      attestations: write\n", "")
         self.assertTrue(any("lacks 'attestations: write'" in f for f in self.findings(release=r)))
+
+    def test_conda_lock_missing(self) -> None:
+        self.assertTrue(any("lock missing" in f for f in self.findings(lock=None)))
+
+    def test_conda_lock_malformed(self) -> None:
+        self.assertTrue(any("line 1" in f for f in self.findings(lock="win-64/a-1.conda nohash\n")))
+
+    def test_conda_install_without_offline(self) -> None:
+        for command in (
+            "run: conda create -y -p x --file y",
+            "run: conda install numpy",
+            'run: |\n  & "$env:CONDA\\Scripts\\conda.exe" create -y -p x',
+            'run: |\n  "%CONDA%\\Scripts\\conda.exe" install x',
+        ):
+            with self.subTest(command=command):
+                self.assertTrue(any("--offline" in f for f in self.findings(ci=command + "\n")))
+
+    def test_conda_offline_and_comments_are_fine(self) -> None:
+        ci = '# conda create is only done offline\nrun: |\n  & "x\\conda.exe" create -y --offline --file y\n  conda list\n'
+        self.assertEqual(self.findings(ci=ci), [])
 
     def test_real_repository(self) -> None:
         root = Path(__file__).resolve().parents[2]

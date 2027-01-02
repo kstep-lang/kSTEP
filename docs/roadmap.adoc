@@ -485,8 +485,8 @@ xref:status.adoc#status[Status] for `KSTEP-M-002`'s scope):
   shows are closed (first known one: a modelled thread), then a cross-check in FreeCAD and one printed and measured
   part. A model engine (crank drive, gears) is the target of the release after that.
 
-  *Windows support (planned 2026-12-30, brought forward the same day: next, after the Linux desktop package).* Today the bridges only build in an experimental
-  probe (ADR-0217). Waves, each small: (1) build the OCCT and PlaneGCS bridges regularly and make the Windows geometry
+  *Windows support (planned 2026-12-30, brought forward the same day: next, after the Linux desktop package).* Step (1) is implemented
+  (ADR-0244), unreleased, and its first CI run is pending. Waves, each small: (1) build the OCCT and PlaneGCS bridges regularly and make the Windows geometry
   tests a CI gate, including the command line argument outside the ANSI code page; (2) load and bundle the native
   libraries, with the licence texts and LGPL obligations; (3) protect private files and isolate worker processes on
   Windows (today: no ACL hardening, no sandbox); (4) an installation package for kSTEP Desktop and the command line with
